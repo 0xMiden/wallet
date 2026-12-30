@@ -15,7 +15,7 @@ import { animate, motion, motionValue, usePresence, useReducedMotion, type HTMLM
 
 import { glassScreenClassName } from 'components/ui/FloatingActionMenu';
 import { outlineSurfaceClassName } from 'components/ui/surfaces';
-import { durations, playSpring, springs, usePreset } from 'lib/animation';
+import { cancelSpring, durations, playSpring, springs, usePreset } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
 import { HOST_MODAL_LAYER } from 'lib/ui/host-modal';
 import { cn } from 'lib/ui/util';
@@ -205,12 +205,13 @@ const GrowingSurface: FC<GrowingCardProps> = ({
       if (!card) return;
       const box = button.getBoundingClientRect();
       // It leaves the button as large as the press has made it, and goes back to one at rest.
-      const size = opening ? box.width : button.offsetWidth;
+      const restSize = button.offsetWidth;
+      const size = opening ? box.width : restSize;
       from.current = {
         left: box.left + (box.width - size) / 2 - card.left,
         top: box.top + (box.height - size) / 2 - (card.top - values.drag.get()),
         size,
-        held: size / button.offsetWidth,
+        held: restSize > 0 ? size / restSize : 1,
         // Closed on its way in, the content goes on from what it shows.
         early: opening || values.grow.get() < 0.9
       };
@@ -278,7 +279,7 @@ const GrowingSurface: FC<GrowingCardProps> = ({
     if (!(source.element instanceof HTMLInputElement)) source.element.style.visibility = 'hidden';
     const dx = source.left - now.left;
     const dy = source.top - now.top;
-    const grown = source.fontSize / now.fontSize - 1;
+    const grown = now.fontSize > 0 ? source.fontSize / now.fontSize - 1 : 0;
     const distance = Math.hypot(dx, dy);
     if (distance < 1) return;
     line.style.transformOrigin = '0 0';
@@ -319,13 +320,20 @@ const GrowingSurface: FC<GrowingCardProps> = ({
     const timers: number[] = [];
     let frame = 0;
 
+    const anims: Array<{ stop?: () => void }> = [];
     if (isPresent) {
+      cancelSpring(shell);
+      shell.style.transform = '';
+      shell.style.transformOrigin = '';
+      shell.style.borderRadius = '';
+      shell.style.opacity = '';
+      inside.style.opacity = '';
       onShown(true);
       if (reduceMotion) {
         values.grow.set(1);
         draw();
         card.style.opacity = '0';
-        animate(card, { opacity: 1 }, fade.transition);
+        anims.push(animate(card, { opacity: 1 }, fade.transition));
       } else {
         measureButton(true);
         draw();
@@ -337,23 +345,23 @@ const GrowingSurface: FC<GrowingCardProps> = ({
         frame = requestAnimationFrame(() => {
           if (!reduceMotion) {
             measureButton(true);
-            animate(values.grow, 1, { ...springs.morphExpand, velocity: OPENING_SPEED });
+            anims.push(animate(values.grow, 1, { ...springs.morphExpand, velocity: OPENING_SPEED }));
           }
-          animate(values.glass, 1, reduceMotion ? fade.transition : { duration: durations.normal, ease: 'easeOut' });
+          anims.push(animate(values.glass, 1, reduceMotion ? fade.transition : { duration: durations.normal, ease: 'easeOut' }));
         });
       });
     } else if (reduceMotion) {
-      animate(values.glass, 0, fade.transition);
-      animate(card, { opacity: 0 }, { ...fade.transition, onComplete: done });
+      anims.push(animate(values.glass, 0, fade.transition));
+      anims.push(animate(card, { opacity: 0 }, { ...fade.transition, onComplete: done }));
     } else if (leaveTo.current === 'page') {
       values.lift.jump(0);
       values.grow.jump(1);
       draw();
-      animate(inside, { opacity: 0 }, { duration: durations.fast });
+      anims.push(animate(inside, { opacity: 0 }, { duration: durations.fast }));
       const box = shell.getBoundingClientRect();
       const distance = Math.max(box.top, 1);
-      const wide = window.innerWidth / box.width - 1;
-      const high = window.innerHeight / box.height - 1;
+      const wide = box.width > 0 ? window.innerWidth / box.width - 1 : 0;
+      const high = box.height > 0 ? window.innerHeight / box.height - 1 : 0;
       shell.style.transformOrigin = '0 0';
       playSpring(
         shell,
@@ -378,20 +386,22 @@ const GrowingSurface: FC<GrowingCardProps> = ({
           onShown(false);
           values.glass.jump(0);
           drawGlass();
-          animate(shell, { opacity: 0 }, { ...fade.transition, onComplete: done });
+          anims.push(animate(shell, { opacity: 0 }, { ...fade.transition, onComplete: done }));
         }, PAGE_COVER_MS)
       );
     } else {
       measureButton(false);
-      animate(values.glass, 0, { ...fade.transition, delay: durations.exit });
-      animate(values.drag, 0, { ...springs.morphCollapse, velocity: thrown.current });
-      animate(values.lift, 0, springs.morphCollapse);
-      animate(values.grow, 0, { ...springs.morphCollapse, restDelta: 0.002, restSpeed: 0.05, onComplete: done });
+      anims.push(animate(values.glass, 0, { ...fade.transition, delay: durations.exit }));
+      anims.push(animate(values.drag, 0, { ...springs.morphCollapse, velocity: thrown.current }));
+      anims.push(animate(values.lift, 0, springs.morphCollapse));
+      anims.push(animate(values.grow, 0, { ...springs.morphCollapse, restDelta: 0.002, restSpeed: 0.05, onComplete: done }));
     }
     return () => {
       live = false;
       cancelAnimationFrame(frame);
       timers.forEach(timer => window.clearTimeout(timer));
+      anims.forEach(anim => anim.stop?.());
+      cancelSpring(shell);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs as the card comes or goes; the rest is read then
   }, [isPresent]);
@@ -451,7 +461,7 @@ const GrowingSurface: FC<GrowingCardProps> = ({
   return (
     <>
       <Dialog.Overlay asChild forceMount>
-        <div ref={glassRef} className={glassScreenClassName} />
+        <div ref={glassRef} className={cn(glassScreenClassName, 'data-[state=closed]:pointer-events-none')} />
       </Dialog.Overlay>
       <Dialog.Content
         ref={contentRef}
@@ -467,7 +477,7 @@ const GrowingSurface: FC<GrowingCardProps> = ({
         data-testid={testId}
         className={cn(
           'fixed inset-0 flex flex-col items-center justify-end px-3 outline-none',
-          'pt-[max(16px,env(safe-area-inset-top))] pb-[max(var(--app-safe-bottom,16px),calc(var(--keyboard-height,0px)+12px))]',
+          'pt-[max(16px,env(safe-area-inset-top))] pb-[max(var(--app-safe-bottom,16px),calc(var(--keyboard-height,0px)+12px))] data-[state=closed]:pointer-events-none',
           HOST_MODAL_LAYER
         )}
       >

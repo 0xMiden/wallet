@@ -78,4 +78,8 @@ describe('GrowingCard', () => {
     pointer('pointerup', 200);
     expect(screen.getByTestId('card')).toHaveAttribute('data-state', 'open');
   });
+
+  it('disables pointer events on closing overlay layers', () => {
+    expect(screen.getByTestId('card')).toHaveClass('data-[state=closed]:pointer-events-none');
+  });
 });
