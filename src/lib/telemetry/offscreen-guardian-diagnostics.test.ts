@@ -270,9 +270,13 @@ describe('offscreen guardian diagnostics', () => {
     expect(readSubmitGateRecordFailureReason(hostile)).toBe('record_failed');
     expect(() => markSubmitGateRecordFailure(null, 'crossing_write_failed')).not.toThrow();
 
-    let deep: { cause?: unknown } = {};
-    for (let i = 0; i < 20; i++) deep = { cause: deep };
-    expect(readSubmitGateRecordFailureReason(deep)).toBe('record_failed');
+    const deepTail = {};
+    markSubmitGateRecordFailure(deepTail, 'wallet_locked');
+    let withinDepth: { cause?: unknown } = deepTail;
+    for (let i = 0; i < 15; i++) withinDepth = { cause: withinDepth };
+    expect(readSubmitGateRecordFailureReason(withinDepth)).toBe('wallet_locked');
+    const pastDepth: { cause?: unknown } = { cause: withinDepth };
+    expect(readSubmitGateRecordFailureReason(pastDepth)).toBe('record_failed');
 
     const taggedRoot = new Error('root');
     markSubmitGateRecordFailure(taggedRoot, 'storage_unavailable');
