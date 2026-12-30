@@ -592,7 +592,13 @@ async function offscreenSignViaSW(
 // A missing op_id, a settled dispatch, a refusal or no answer at all all mean no submit, failed before it like any other
 // pre-submit step.
 async function sendSubmitGate(request: OffscreenSubmitGateRequest, refusalLabel: string): Promise<void> {
-  const resp = (await chrome.runtime.sendMessage(request)) as OffscreenSubmitGateResponse | undefined;
+  let resp: OffscreenSubmitGateResponse | undefined;
+  try {
+    resp = (await chrome.runtime.sendMessage(request)) as OffscreenSubmitGateResponse | undefined;
+  } catch (sendError) {
+    markSubmitGateRefusal(sendError, 'no_response');
+    throw sendError;
+  }
   if (resp?.ok !== true) {
     const err = new Error(`${refusalLabel}: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
     markSubmitGateRefusal(

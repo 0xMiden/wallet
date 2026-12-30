@@ -9353,6 +9353,24 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         }
       });
 
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SUBMIT_GATE) {
+          throw new Error('Could not establish connection. mtst1qsecret');
+        }
+        return undefined;
+      });
+      const gateRejectedReply = await dispatchAndAwait('op-guardian-gate-rejected-ipc');
+      expect(gateRejectedReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'no_response'
+        }
+      });
+
       const serializedDiagnostics = JSON.stringify([
         typeReply.errorOffscreenGuardian,
         wrappedSignReply.errorOffscreenGuardian,
@@ -9363,7 +9381,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         gateUnknownReply.errorOffscreenGuardian,
         gateNoRespReply.errorOffscreenGuardian,
         gateHostileReply.errorOffscreenGuardian,
-        gateInactiveReply.errorOffscreenGuardian
+        gateInactiveReply.errorOffscreenGuardian,
+        gateRejectedReply.errorOffscreenGuardian
       ]);
       for (const secret of ['mtst1qsecret', '0xdeadbeef', '0xabcdef', '42000', '12345', 'private-canary']) {
         expect(serializedDiagnostics).not.toContain(secret);
