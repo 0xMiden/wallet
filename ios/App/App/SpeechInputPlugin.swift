@@ -123,7 +123,7 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
         let base = language.split(separator: "-").first.map(String.init) ?? language
         let regional = Locale.preferredLanguages.first { $0 == base || $0.hasPrefix(base + "-") }
         let supported = Set(SFSpeechRecognizer.supportedLocales().map(\.identifier))
-        let candidates = [regional, language, base == "en" ? "en-US" : nil].compactMap { $0 }
+        let candidates = [language.contains("-") ? language : regional, language, regional, base == "en" ? "en-US" : nil].compactMap { $0 }
         if let match = candidates.first(where: { supported.contains($0) }) {
             return SFSpeechRecognizer(locale: Locale(identifier: match))
         }
@@ -142,8 +142,8 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        self.request = request
 
+        var installedTap = false
         do {
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.record, mode: .measurement, options: .duckOthers)
@@ -158,12 +158,15 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             input.removeTap(onBus: 0)
+            installedTap = true
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                 request.append(buffer)
             }
             engine.prepare()
             try engine.start()
+            self.request = request
         } catch {
+            if installedTap { self.request = request }
             tearDown()
             call.reject("The microphone could not start", "FAILED")
             return

@@ -60,6 +60,7 @@ export function useSpeechInput(active: boolean, onEnd: (text: string) => void) {
       if (!current) return;
       listeningRef.current = false;
       startingRef.current = false;
+      attemptRef.current += 1;
       setListening(false);
       setTranscript('');
       onEndRef.current(text);
