@@ -10082,6 +10082,15 @@
     "message": "退款地址",
     "englishSource": "Refund address"
   },
+  "depositFlowRefundPlaceholder": {
+    "message": "$chain$ 退款地址",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
   "nearIntentsRefundPlaceholder": {
     "message": "您的 $chain$ 地址",
     "englishSource": "Your $chain$ address",
@@ -11939,10 +11948,6 @@
     "message": "已入金减去已收款",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "变更",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "到达",
     "englishSource": "Arrives in"
@@ -12109,36 +12114,6 @@
   "depositFlowChooseRoute": {
     "message": "选择路径",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "$fee$手续费",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "无手续费",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "收到的最多",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "最快",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$减去",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "已收到存款。点击完成。",
@@ -12798,6 +12773,36 @@
   "depositFlowArrivesEpoch": {
     "message": "约 2 分钟",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "约 2 分钟",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "约 1 分钟",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "不支持该金额",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "$route$不支持该金额。请选择其他路径。",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "$route$不支持该金额。请尝试其他金额。",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "该桥接尚未启动",

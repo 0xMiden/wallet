@@ -10082,6 +10082,15 @@
     "message": "환불 주소",
     "englishSource": "Refund address"
   },
+  "depositFlowRefundPlaceholder": {
+    "message": "$chain$ 환불 주소",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
   "nearIntentsRefundPlaceholder": {
     "message": "귀하의 $chain$ 주소",
     "englishSource": "Your $chain$ address",
@@ -11939,10 +11948,6 @@
     "message": "입금된 금액에서 수령한 금액을 뺀 금액",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "변경",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "도착:",
     "englishSource": "Arrives in"
@@ -12109,36 +12114,6 @@
   "depositFlowChooseRoute": {
     "message": "경로 선택",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "$fee$ 수수료",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "수수료 없음",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "가장 많이 받은",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "가장 빠른",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$ 미만",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "입금 완료. 탭하여 완료하세요.",
@@ -12798,6 +12773,36 @@
   "depositFlowArrivesEpoch": {
     "message": "약 2분",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "약 2분",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "약 1분",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "이 금액에는 사용할 수 없음",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "이 금액에는 $route$ 경로를 사용할 수 없습니다. 다른 경로를 선택하세요.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "이 금액에는 $route$ 경로를 사용할 수 없습니다. 다른 금액을 시도해 보세요.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "브릿지는 시작되지 않았습니다",

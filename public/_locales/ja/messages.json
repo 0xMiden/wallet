@@ -10082,6 +10082,15 @@
     "message": "払い戻しアドレス",
     "englishSource": "Refund address"
   },
+  "depositFlowRefundPlaceholder": {
+    "message": "$chain$の払い戻しアドレス",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
   "nearIntentsRefundPlaceholder": {
     "message": "あなたの$chain$アドレス",
     "englishSource": "Your $chain$ address",
@@ -11939,10 +11948,6 @@
     "message": "入金額から受取額を差し引いた額",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "変更",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "到着",
     "englishSource": "Arrives in"
@@ -12109,36 +12114,6 @@
   "depositFlowChooseRoute": {
     "message": "ルートを選択してください",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "$fee$手数料",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "手数料なし",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "最も多く寄せられた質問",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "最速",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$未満",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "入金が確認されました。タップして完了してください。",
@@ -12798,6 +12773,36 @@
   "depositFlowArrivesEpoch": {
     "message": "約2分",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "約2分",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "約1分",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "この金額では利用できません",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "この金額では$route$を利用できません。別のルートを選択してください。",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "この金額では$route$を利用できません。別の金額をお試しください。",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "ブリッジは開始されませんでした",

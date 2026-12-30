@@ -1,12 +1,18 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { ClearFieldButton } from 'components/ui/ClearFieldButton';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
+import { HeaderRule } from 'components/ui/HeaderRule';
+import { Pill } from 'components/ui/Pill';
 import { TokenAmount } from 'components/ui/TokenAmount';
+import { cancelSpring, durations, easings, playSpring, resolveTransition, springs } from 'lib/animation';
 import { type AmountDisplayOptions, formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { hapticLight } from 'lib/mobile/haptics';
+import { isMobile } from 'lib/platform';
 import { Drawer, DrawerContent, DrawerTitle } from 'lib/ui/drawer';
 import { cn } from 'lib/ui/util';
 
@@ -18,15 +24,20 @@ export type DepositRounding = 'up' | 'down';
 
 /**
  * The display text of an amount, without a symbol. `exact` shows every digit, for an amount the
- * user typed or must send. Display only, never transaction input.
+ * user typed or must send. `precisionSymbol` gives the token its own number of digits, as `DepositAmount` does (ETH
+ * shows more). Display only, never transaction input.
  */
-export function depositAmountText(value: DepositAmountValue, rounding: DepositRounding | 'exact'): string {
+export function depositAmountText(
+  value: DepositAmountValue,
+  rounding: DepositRounding | 'exact',
+  precisionSymbol?: string
+): string {
   switch (rounding) {
     case 'exact':
       return formatAmountDisplay(value.amount, { decimals: value.decimals, formatting: 'exact' });
     case 'up':
     case 'down':
-      return formatAmountDisplay(value.amount, { decimals: value.decimals, rounding });
+      return formatAmountDisplay(value.amount, { decimals: value.decimals, rounding, symbol: precisionSymbol });
   }
 }
 
@@ -41,12 +52,20 @@ export const DepositAmount: React.FC<{
   symbol: string;
   rounding: DepositRounding | 'exact';
   className?: string;
+  symbolClassName?: string;
   'data-testid'?: string;
-}> = ({ value, symbol, rounding, className, 'data-testid': dataTestId }) => {
+}> = ({ value, symbol, rounding, className, symbolClassName, 'data-testid': dataTestId }) => {
   const options: Pick<AmountDisplayOptions, 'formatting' | 'rounding'> =
     rounding === 'exact' ? { formatting: 'exact' } : { formatting: 'adaptive', rounding };
   return value.decimals === undefined ? (
-    <TokenAmount amount={value.amount} symbol={symbol} {...options} className={className} data-testid={dataTestId} />
+    <TokenAmount
+      amount={value.amount}
+      symbol={symbol}
+      {...options}
+      className={className}
+      symbolClassName={symbolClassName}
+      data-testid={dataTestId}
+    />
   ) : (
     <TokenAmount
       amount={value.amount}
@@ -54,6 +73,7 @@ export const DepositAmount: React.FC<{
       symbol={symbol}
       {...options}
       className={className}
+      symbolClassName={symbolClassName}
       data-testid={dataTestId}
     />
   );
@@ -189,6 +209,7 @@ export const DepositNotice: React.FC<{
 };
 
 export interface DepositFieldProps {
+  /** The field's accessible name; on screen the placeholder says it. */
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -197,14 +218,14 @@ export interface DepositFieldProps {
   hint?: string;
   /** The error under the field. The caller reports it (`useUserVisibleError`). */
   error?: string;
-  /** A control at the end of the pill, such as Paste. */
-  trailing?: React.ReactNode;
+  /** Fills the field from the clipboard. Shown as a pill only while the field is empty. */
+  onPaste?: () => void;
   'data-testid'?: string;
 }
 
 /**
- * A text field in the deposit views. The mock-up has no field: this one takes the look of its `.search` pill, with a
- * `p.sec` label above and a `.notice` line under it.
+ * An address field in the deposit views, set as the Send page's recipient: open text with no box that wraps, so a
+ * pasted address shows whole, with its line and the Paste pill under it.
  */
 export const DepositField: React.FC<DepositFieldProps> = ({
   label,
@@ -213,34 +234,86 @@ export const DepositField: React.FC<DepositFieldProps> = ({
   placeholder,
   hint,
   error,
-  trailing,
+  onPaste,
   'data-testid': dataTestId
 }) => {
-  const id = React.useId();
-  const lineId = `${id}-line`;
+  const { t } = useTranslation();
+  const reduceMotion = useReducedMotion();
+  const lineId = React.useId();
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const shown = useRef(value);
   const line = error ?? hint;
+
+  // Set via the ref because this repo's @types/react types enterKeyHint on inputs but not textareas.
+  useEffect(() => fieldRef.current?.setAttribute('enterkeyhint', 'done'), []);
+
+  // Grow with the text as it wraps, from the height it is drawn at and before paint, as Send's field does.
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    if (!field) return;
+    const drawn = field.style.height ? parseFloat(getComputedStyle(field).height) : NaN;
+    cancelSpring(field);
+    field.style.height = 'auto';
+    const next = field.scrollHeight;
+    const previous = shown.current;
+    shown.current = value;
+    if (next === 0) {
+      field.style.height = '';
+      return;
+    }
+    playSpring(
+      field,
+      resolveTransition(reduceMotion, springs.standard),
+      Number.isNaN(drawn) ? next : drawn,
+      next,
+      height => ({ height: `${height}px` }),
+      'px'
+    );
+    // A whole address arriving or going fades; typing does not.
+    if (!reduceMotion && Math.abs(value.length - previous.length) > 1 && (!value || !previous)) {
+      field.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: durations.fast * 1000, easing: 'ease-out' });
+    }
+    // Only a new value moves the field.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+
   return (
     <div className={s.FIELD}>
-      <label htmlFor={id} className={s.FIELD_LABEL}>
-        {label}
-      </label>
-      <div className={cn(s.SEARCH, error !== undefined && s.FIELD_BOX_ERROR)}>
-        <input
-          id={id}
-          type="text"
+      <HeaderRule />
+      <div className={s.FIELD_ROW}>
+        <textarea
+          ref={fieldRef}
+          rows={1}
           value={value}
-          onChange={event => onChange(event.target.value)}
+          // An address is one line: a pasted line break is dropped, and Enter puts the keyboard away.
+          onChange={event => onChange(event.target.value.replace(/[\r\n]+/g, ''))}
+          onKeyDown={event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            event.currentTarget.blur();
+          }}
           placeholder={placeholder}
+          aria-label={label}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
           autoComplete="off"
           aria-invalid={error !== undefined}
           aria-describedby={line === undefined ? undefined : lineId}
-          className={s.SEARCH_INPUT}
+          className={cn(s.FIELD_INPUT, error !== undefined && 'text-negative-ink')}
           data-testid={dataTestId}
         />
-        {trailing}
+        {value !== '' && (
+          <ClearFieldButton
+            onClear={() => {
+              onChange('');
+              // On a phone the keyboard would come up over the Paste pill that clearing brings back.
+              if (isMobile()) fieldRef.current?.blur();
+              else fieldRef.current?.focus();
+            }}
+            className="-my-2 -mr-3"
+          />
+        )}
       </div>
       {line !== undefined && (
         <p
@@ -252,6 +325,27 @@ export const DepositField: React.FC<DepositFieldProps> = ({
           {line}
         </p>
       )}
+      <AnimatePresence initial={false} mode="popLayout">
+        {onPaste && value === '' && (
+          <motion.div
+            key="paste"
+            className="mt-3 flex"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={resolveTransition(reduceMotion, { duration: durations.fast, ease: easings.standard })}
+          >
+            <Pill
+              tone="outline"
+              icon={<Icon name={IconName.FileCopy} size="xs" />}
+              onClick={onPaste}
+              data-testid={dataTestId && `${dataTestId}-paste`}
+            >
+              {t('paste')}
+            </Pill>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

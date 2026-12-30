@@ -103,13 +103,13 @@ export async function reviewDepositAddressLeg(page: Page, leg: DepositAddressLeg
   await expect(page.getByTestId('deposit-token-sheet')).toBeHidden({ timeout: STEP_MS });
   const change = page.getByTestId('deposit-route-change');
   // A token with one route shows no route control. With more than one, pick the route of the leg. These are steps of
-  // the form, not checks: each wait throws when its sheet does not open or close.
+  // the form, not checks: each wait throws when the list does not open or close.
   if (await change.isVisible()) {
-    const sheet = page.getByTestId('deposit-route-sheet');
+    const list = page.getByTestId('deposit-route-list');
     await change.click();
-    await sheet.waitFor({ state: 'visible', timeout: STEP_MS });
+    await list.waitFor({ state: 'visible', timeout: STEP_MS });
     await page.getByTestId(`deposit-route-${leg.route}`).click();
-    await sheet.waitFor({ state: 'hidden', timeout: STEP_MS });
+    await list.waitFor({ state: 'hidden', timeout: STEP_MS });
   }
   await page.getByTestId('deposit-amount-input').fill(amountText);
   const review = page.getByTestId('deposit-amount-review');

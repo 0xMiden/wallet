@@ -287,20 +287,23 @@ describe('DepositFlow', () => {
     expect(relayProps?.otherRoutes).toBeUndefined();
   });
 
-  it('hands the relay pair to NEAR Intents when the route sheet picks it, with the amount', () => {
+  it('hands the relay pair to NEAR Intents when the list of routes picks it, with the amount and what the list showed', () => {
+    mockQuote = { loading: false, quote: QUOTE, amountUnits: 5_000_000n };
+    const relayRoutes = [{ id: 'epoch', name: 'Epoch', arrivesIn: 'soon', selected: true }];
     render(<DepositFlow {...props()} />);
     act(() => relayProps?.onFormChange?.({ chainId: 1, token: 'CIRCLE_USDC', amount: '5', step: 'amount' }));
-    act(() => relayProps?.onOtherRoute?.('other'));
+    act(() => relayProps?.onOtherRoute?.('other', []));
     expect(screen.getByTestId('relay-screen')).toBeInTheDocument();
 
-    act(() => relayProps?.onOtherRoute?.('near-intents'));
+    act(() => relayProps?.onOtherRoute?.('near-intents', relayRoutes));
 
     expect(screen.getByTestId('near-screen')).toBeInTheDocument();
     expect(nearProps).toMatchObject({
       config: CONFIG,
       catalog: CATALOG,
       initialPairId: '1:CIRCLE_USDC',
-      initialAmount: '5'
+      initialAmount: '5',
+      picked: { relayRoutes, quote: QUOTE }
     });
     expect(nearProps?.pairs.pairs.map(pair => pair.option.id)).toEqual(['1:CIRCLE_USDC', '1:ETH', SOL_PAIR]);
   });
@@ -315,15 +318,22 @@ describe('DepositFlow', () => {
   });
 
   it('hands back to the relay screen with the pair, the amount and the route, and no pending deposit', () => {
+    const received = { amount: '6.9' };
     render(<DepositFlow {...props()} />);
     act(() => relayProps?.onOtherToken?.(SOL_PAIR));
     act(() => nearProps?.onRelay({ pairId: SOL_PAIR, amount: '7' }));
     expect(screen.getByTestId('near-screen')).toBeInTheDocument();
 
-    act(() => nearProps?.onRelay({ pairId: '1:CIRCLE_USDC', amount: '7', route: 'epoch' }));
+    act(() => nearProps?.onRelay({ pairId: '1:CIRCLE_USDC', amount: '7', route: 'epoch', received }));
 
     expect(screen.getByTestId('relay-screen')).toBeInTheDocument();
-    expect(relayProps?.initialForm).toEqual({ chainId: 1, token: 'CIRCLE_USDC', amount: '7', route: 'epoch' });
+    expect(relayProps?.initialForm).toEqual({
+      chainId: 1,
+      token: 'CIRCLE_USDC',
+      amount: '7',
+      route: 'epoch',
+      received
+    });
     expect(relayProps?.pendingDepositId).toBeUndefined();
   });
 

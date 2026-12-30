@@ -10,7 +10,7 @@ import { PageHeader } from 'components/PageHeader';
 import { useAccount } from 'lib/miden/front';
 import { tokenQuote, priceSymbolFor } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
+import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { requestOneClickQuote } from 'lib/one-click/client';
 import { persistNearIntentsDeposit } from 'lib/one-click/tracking';
@@ -29,10 +29,9 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 import { DepositAmountView } from 'screens/deposit-flow/DepositAmountView';
 import { DepositReviewView } from 'screens/deposit-flow/DepositReviewView';
-import { type DepositRouteOption, DepositRouteSheet } from 'screens/deposit-flow/DepositRouteSheet';
+import type { DepositRouteOption } from 'screens/deposit-flow/DepositRoutePicker';
 import { DepositTokenSheet } from 'screens/deposit-flow/DepositTokenSheet';
 import { DepositField, DepositNotice } from 'screens/deposit-flow/parts';
-import * as s from 'screens/deposit-flow/styles';
 import type { DepositAmountValue, DepositLayout } from 'screens/deposit-flow/types';
 import { resolveSelection } from 'screens/near-intents-flow/chains';
 import { isPreviewRefundAddress } from 'screens/near-intents-flow/preview-refund';
@@ -42,7 +41,13 @@ import { approxFiatAmount } from 'screens/send-flow/amount-format';
 import { useBridgeInBalanceCap } from './bridge-in-balance-cap';
 import type { RelayHandover } from './deposit-handover';
 import { type DepositPair, type DepositPairs, firstNearPair, nearPairId } from './deposit-pairs';
-import { arrivalKeyOf, rankRouteOptions, relayRouteNameKey, relayRouteOfId } from './deposit-routes';
+import {
+  arrivalKeyOf,
+  rankRouteOptions,
+  relayRouteNameKey,
+  relayRouteOfId,
+  routeUnavailableKey
+} from './deposit-routes';
 import {
   isNearNoLiquidity,
   isUsableRefundAddress,
@@ -60,6 +65,12 @@ import { useNearDepositQuote } from './useNearDepositQuote';
 /** The amount a review shows while its quote refreshes. */
 const ZERO_AMOUNT: DepositAmountValue = { amount: '0' };
 
+/** What the relay screen knew when NEAR Intents was picked in its list of routes, for the amount it had typed. */
+export interface NearRoutePick {
+  relayRoutes: readonly DepositRouteOption[];
+  quote: OneClickQuoteResponse | undefined;
+}
+
 export interface NearDepositFlowProps {
   config: NearIntentsConfig;
   catalog: NearIntentsCatalog;
@@ -71,9 +82,11 @@ export interface NearDepositFlowProps {
   initialPairId?: string;
   /** The typed amount to open on, decimal text. */
   initialAmount: string;
+  /** The flow opens from a pick in the list of routes: it shows the numbers of that list until it has its own. */
+  picked?: NearRoutePick;
   reportDeposit?: ReportDeposit;
   /**
-   * Hands the flow to the relay screen: a pick of a relay route in the route sheet, or of a pair that the relay serves
+   * Hands the flow to the relay screen: a pick of a relay route in the list of routes, or of a pair that the relay serves
    * in the token sheet.
    */
   onRelay: (handover: RelayHandover) => void;
@@ -90,22 +103,27 @@ function nearPairOf(pairs: DepositPairs, id: string | undefined): DepositPair | 
 }
 
 /**
- * The relay rows of the route sheet for a pair that the relay also serves. This flow quotes only NEAR Intents, so a
- * relay row has no amount and no fee line, as a route whose numbers are not known has none on the relay screen
- * (`relayRouteRows` in `relay-amounts.ts`): a route can take a bridge fee, and in `deduct` mode every relay route
- * keeps a relay fee. The relay screen quotes the route after the hand-over.
+ * The relay rows of the list of routes, for a pair that the relay also serves. This flow prices only NEAR Intents, so
+ * it knows what a relay route gives only for the amount that the relay screen handed over (`known`).
  */
-function relayRouteRows(pair: DepositPair, t: (key: string) => string): DepositRouteOption[] {
+function relayRouteRows(
+  pair: DepositPair,
+  known: readonly DepositRouteOption[] | undefined,
+  t: (key: string) => string
+): DepositRouteOption[] {
   const relay = pair.relay;
   if (relay === undefined) return [];
-  return relay.routes.map(route => ({
-    id: route,
-    name: t(relayRouteNameKey(route)),
-    arrivesIn: t(arrivalKeyOf(route, relay.chainId)),
-    best: false,
-    fastest: false,
-    selected: false
-  }));
+  return relay.routes.map(route => {
+    const row = known?.find(candidate => candidate.id === route);
+    return {
+      id: route,
+      name: t(relayRouteNameKey(route)),
+      arrivesIn: t(arrivalKeyOf(route, relay.chainId)),
+      received: row?.received,
+      unavailable: row?.unavailable,
+      selected: false
+    };
+  });
 }
 
 /**
@@ -120,6 +138,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   pairs,
   initialPairId,
   initialAmount,
+  picked,
   reportDeposit,
   onRelay,
   onClose
@@ -137,7 +156,6 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const [refundInput, setRefundInput] = useState('');
   const [step, setStep] = useState<'amount' | 'review'>('amount');
   const [tokenSheetOpen, setTokenSheetOpen] = useState(false);
-  const [routeSheetOpen, setRouteSheetOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
   const [submittedPreview, setSubmittedPreview] = useState<{
@@ -365,18 +383,17 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
 
   const handleRoutePick = useCallback(
     (id: string) => {
-      setRouteSheetOpen(false);
       const relayRoute = relayRouteOfId(id);
       if (relayRoute === undefined || pair === undefined) return;
-      onRelay({ pairId: pair.option.id, amount, route: relayRoute });
+      const received = amount === initialAmount ? picked?.relayRoutes.find(row => row.id === id)?.received : undefined;
+      onRelay({ pairId: pair.option.id, amount, route: relayRoute, received });
     },
-    [amount, onRelay, pair]
+    [amount, initialAmount, onRelay, pair, picked]
   );
 
   // Paste reads the native clipboard on mobile only, as the Receive form did: in a WebView the web clipboard read shows
   // the platform callout, and the extension has no clipboard read permission.
   const handlePaste = useCallback(async () => {
-    hapticLight();
     try {
       const { value, type } = await Clipboard.read();
       const text = type?.startsWith('text') ? value.trim() : '';
@@ -407,7 +424,8 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const { chain, token, output } = route;
   const network = pair.option.network;
   const sourceToken = { symbol: token.symbol, logoFaucetId: output.faucetId };
-  const receivedToken = { symbol: output.symbol, logoFaucetId: output.faucetId };
+  // The name of the token sheet's row: the catalogue writes some symbols in another case (USDCX).
+  const receivedToken = { symbol: pair.option.receivedSymbol, logoFaucetId: output.faucetId };
   const routeName = t('depositFlowNearRoute');
   const arrivesIn = t('depositFlowNearArrives');
   const networkGas = t('depositFlowNearGasIncluded');
@@ -423,7 +441,14 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     !nearIntentsQuoteExpired(submittedPreview.quote)
       ? submittedPreview.quote
       : undefined;
-  const displayedQuote = quote ?? savedPreview;
+  // The quote that the list of routes showed for this pair and amount, until the first one of this flow is in.
+  const pickedCurrent =
+    picked !== undefined && amount === initialAmount && pair.option.id === nearPairOf(pairs, initialPairId)?.option.id;
+  const pickedQuote =
+    pickedCurrent && step === 'amount' && quoteState.error === undefined && picked.quote !== undefined
+      ? picked.quote
+      : undefined;
+  const displayedQuote = quote ?? savedPreview ?? pickedQuote;
   const bridgeFee = nearFeeOf(displayedQuote, token.asset.decimals, waiting, t('loading'));
   const received = displayedQuote === undefined ? undefined : nearQuoteReceived(displayedQuote, output.decimals);
   const receivedUsd = quoteUsdOf(displayedQuote?.quote.amountOutUsd);
@@ -437,22 +462,18 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     (computedFallbackUsd !== undefined && Number.isFinite(computedFallbackUsd) ? computedFallbackUsd : undefined);
   const feeShare = displayedQuote === undefined ? undefined : nearQuoteFee(displayedQuote, token.asset.decimals)?.share;
 
-  const routes = rankRouteOptions(
-    [
-      ...relayRouteRows(pair, t),
-      nearRouteOption({
-        name: routeName,
-        arrivesIn,
-        loadingText: t('loading'),
-        quote,
-        waiting,
-        sourceDecimals: token.asset.decimals,
-        outputDecimals: output.decimals,
-        selected: true
-      })
-    ],
-    pair.relay?.chainId ?? 0
-  );
+  const routes = rankRouteOptions([
+    ...relayRouteRows(pair, pickedCurrent ? picked.relayRoutes : undefined, t),
+    nearRouteOption({
+      name: routeName,
+      arrivesIn,
+      quote: displayedQuote,
+      waiting,
+      error: quoteFailed ? quoteState.error : undefined,
+      outputDecimals: output.decimals,
+      selected: true
+    })
+  ]);
 
   const refundField = (
     <DepositField
@@ -462,23 +483,19 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         setRefundInput(value);
         setSubmitFailed(false);
       }}
-      placeholder={t('nearIntentsRefundPlaceholder', { chain: chain.name })}
+      placeholder={t('depositFlowRefundPlaceholder', { chain: chain.name })}
       hint={t('nearIntentsRefundHint', { symbol: token.symbol })}
       error={refundError ? t('nearIntentsRefundInvalid', { chain: chain.name }) : undefined}
-      trailing={
-        isMobile() && refundInput.trim() === '' ? (
-          <button type="button" onClick={() => handlePaste()} className={s.CHG} data-testid="near-deposit-refund-paste">
-            {t('paste')}
-          </button>
-        ) : undefined
-      }
+      onPaste={isMobile() ? () => void handlePaste() : undefined}
       data-testid="near-deposit-refund"
     />
   );
 
   const quoteNotice = quoteFailed ? (
     <DepositNotice kind="negative" role="alert" data-testid="near-deposit-quote-failed">
-      {isNearNoLiquidity(quoteState.error) ? t('nearIntentsNoLiquidity') : t('oneClickQuoteUnavailable')}
+      {isNearNoLiquidity(quoteState.error)
+        ? t(routeUnavailableKey(routes), { route: routeName })
+        : t('oneClickQuoteUnavailable')}
     </DepositNotice>
   ) : undefined;
 
@@ -499,8 +516,9 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         onSelectToken={() => setTokenSheetOpen(true)}
         bridgeFee={bridgeFee}
         routeName={routeName}
-        routeCount={routes.length}
-        onChangeRoute={() => setRouteSheetOpen(true)}
+        routes={routes}
+        routePicked={picked !== undefined}
+        onSelectRoute={handleRoutePick}
         arrivesIn={arrivesIn}
         networkGas={networkGas}
         received={received}
@@ -571,14 +589,6 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         tokens={pairs.pairs.map(candidate => candidate.option)}
         selectedId={pair.option.id}
         onSelect={handleTokenPick}
-      />
-      <DepositRouteSheet
-        open={routeSheetOpen}
-        onOpenChange={setRouteSheetOpen}
-        routes={routes}
-        receivedSymbol={output.symbol}
-        feeSymbol={token.symbol}
-        onSelect={handleRoutePick}
       />
     </div>
   );

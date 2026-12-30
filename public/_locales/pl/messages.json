@@ -10085,6 +10085,15 @@
     "message": "Adres zwrotu środków",
     "englishSource": "Refund address"
   },
+  "depositFlowRefundPlaceholder": {
+    "message": "Adres zwrotu $chain$",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
   "nearIntentsRefundPlaceholder": {
     "message": "Twój adres $chain$",
     "englishSource": "Your $chain$ address",
@@ -11944,10 +11953,6 @@
     "message": "Wpłacone minus otrzymane",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "Zmiana",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "Przybywa do",
     "englishSource": "Arrives in"
@@ -12114,36 +12119,6 @@
   "depositFlowChooseRoute": {
     "message": "Wybierz trasę",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "Opłata $fee$",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "Brak opłat",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "Najczęściej otrzymywane",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "Najszybszy",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$ mniej",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "Wpłata otrzymana. Naciśnij, aby zakończyć.",
@@ -12803,6 +12778,36 @@
   "depositFlowArrivesEpoch": {
     "message": "Około 2 minuty",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "Około 2 minuty",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "Około 1 minuty",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "Niedostępne dla tej kwoty",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "Trasa $route$ jest niedostępna dla tej kwoty. Wybierz inną trasę.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "Trasa $route$ jest niedostępna dla tej kwoty. Spróbuj podać inną kwotę.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "Most nie został uruchomiony",

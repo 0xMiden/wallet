@@ -10083,6 +10083,15 @@
     "message": "Geri ödeme adresi",
     "englishSource": "Refund address"
   },
+  "depositFlowRefundPlaceholder": {
+    "message": "$chain$ geri ödeme adresi",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
   "nearIntentsRefundPlaceholder": {
     "message": "$chain$ adresiniz",
     "englishSource": "Your $chain$ address",
@@ -11941,10 +11950,6 @@
     "message": "Para yatırılan tutar ile alınan tutarın farkı",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "Değişiklik",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "Şu anda",
     "englishSource": "Arrives in"
@@ -12111,36 +12116,6 @@
   "depositFlowChooseRoute": {
     "message": "Bir yol seçin",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "$fee$ ücreti",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "Ücret yok",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "En çok alınan",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "En hızlı",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$'dan az",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "Para yatırma işlemi tamamlandı. Tamamlamak için dokunun.",
@@ -12800,6 +12775,36 @@
   "depositFlowArrivesEpoch": {
     "message": "Yaklaşık 2 dakika",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "Yaklaşık 2 dakika",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "Yaklaşık 1 dakika",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "Bu tutar için kullanılamıyor",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "$route$ bu tutar için kullanılamıyor. Başka bir yol seçin.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "$route$ bu tutar için kullanılamıyor. Farklı bir tutar deneyin.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "Köprü çalışmaya başlamadı",

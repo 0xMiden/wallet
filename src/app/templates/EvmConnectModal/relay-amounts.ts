@@ -9,7 +9,7 @@
  *   the typed amount less what arrives.
  * - In `deduct` gas mode each route first keeps the relay fee reserve out of the typed amount (`relay-fee-reserve.ts`):
  *   it bridges the rest. The receipt and the review show two rows: the fee of the route ("Bridge fee") and the reserve
- *   ("Relay fee"). The route sheet has one fee for each route: the sum.
+ *   ("Relay fee"). The list of routes shows what arrives after both.
  *
  * These are module functions, not code in the screen: each branch in the screen's body counts against the hooks lint
  * rule (see `EvmBridgeDepositScreen.tsx`).
@@ -18,7 +18,7 @@ import { formatUnits } from 'viem';
 
 import { convertUnits } from 'lib/epoch/send-amount-search';
 import { executorSendSplit } from 'lib/usdcx/executor-send';
-import type { DepositRouteOption } from 'screens/deposit-flow/DepositRouteSheet';
+import type { DepositRouteOption } from 'screens/deposit-flow/DepositRoutePicker';
 import type { DepositAmountValue, DepositFee } from 'screens/deposit-flow/types';
 
 import { rankRouteOptions } from './deposit-routes';
@@ -49,6 +49,8 @@ export interface RelayAmountsInput {
   circleQuoteFailed: boolean;
   /** The Epoch quote failed (the store is `failed`): its fee has no value, and nothing waits for one. */
   epochQuoteFailed: boolean;
+  /** The Epoch quote failed because the allocator takes no deposit of this amount (`isEpochQuoteRefused`). */
+  epochQuoteRefused?: boolean;
   /**
    * What the Epoch quote of the typed amount gives, while the Epoch route is chosen and that quote is the one in the
    * store (`epochReceiveOf`), else null.
@@ -85,6 +87,8 @@ export interface RelayRouteView {
   feeShare: number | undefined;
   /** No quote fits the typed amount: the fee takes all of it. */
   noFit: boolean;
+  /** The numbers of the typed amount are still on their way. */
+  waiting: boolean;
 }
 
 /**
@@ -218,7 +222,7 @@ export function relayRouteView(route: RelayRoute, input: RelayAmountsInput): Rel
     const fee: DepositFee = takesNoFee(route, input) ? { kind: 'none' } : notKnown;
     // A 1:1 route has no fee of its own, whatever the relay fee is.
     const bridgeFee: DepositFee = isOneToOne(route, input) ? { kind: 'none' } : notKnown;
-    return { sendUnits: null, received: undefined, fee, bridgeFee, relayFee, feeShare: undefined, noFit };
+    return { sendUnits: null, received: undefined, fee, bridgeFee, relayFee, feeShare: undefined, noFit, waiting };
   }
   const sendUnits = input.typedUnits;
   // The numbers are known, so the reserve is known: the fee of the route is the rest of the one fee.
@@ -231,7 +235,8 @@ export function relayRouteView(route: RelayRoute, input: RelayAmountsInput): Rel
     bridgeFee: feeOfUnits(routeFeeUnits, input.sourceDecimals),
     relayFee,
     feeShare: sendUnits > 0n ? Number(known.feeUnits) / Number(sendUnits) : undefined,
-    noFit
+    noFit,
+    waiting: false
   };
 }
 
@@ -249,6 +254,11 @@ export function amountValueUsd(
   return Number(amountValueText(value)) * priceUsd;
 }
 
+/** The allocator's answer for an amount that no solver takes. */
+export function isEpochQuoteRefused(error: string | null | undefined): boolean {
+  return error != null && /quote (?:isn't|is not) available|gives nothing on Miden/i.test(error);
+}
+
 /** Base units with their decimals, or undefined for null units. */
 export function unitsValue(units: bigint | null, decimals: number): DepositAmountValue | undefined {
   return units === null ? undefined : { amount: units, decimals };
@@ -260,37 +270,35 @@ export interface RelayRouteRowsInput {
   selected: RelayRoute;
   chainId: number;
   amounts: RelayAmountsInput;
+  /** What is known of the routes that are not chosen (`useRelayRoutePreviews`). Defaults to `amounts`. */
+  otherAmounts?: RelayAmountsInput;
   nameOf: (route: RelayRoute) => string;
   arrivesInOf: (route: RelayRoute, chainId: number) => string;
 }
 
-/**
- * The relay rows of the route sheet: what each route receives for the typed send amount and its fee, ranked by what
- * arrives (`rankRouteOptions`: "Most received" and "Fastest" by the real numbers). A route whose numbers are not known
- * yet (the Epoch route while another route is chosen) has no amount and no fee line, but the chosen route always shows
- * its fee.
- */
+/** The relay rows of the list of routes: what each route receives for the typed send amount, most first. */
 export function relayRouteRows({
   routes,
   selected,
   chainId,
   amounts,
+  otherAmounts = amounts,
   nameOf,
   arrivesInOf
 }: RelayRouteRowsInput): DepositRouteOption[] {
   const rows = routes.map((route): DepositRouteOption => {
-    const view = relayRouteView(route, amounts);
     const isSelected = route === selected;
+    const input = isSelected ? amounts : otherAmounts;
+    const view = relayRouteView(route, input);
     return {
       id: route,
       name: nameOf(route),
       arrivesIn: arrivesInOf(route, chainId),
       received: view.received,
-      fee: isSelected || view.received !== undefined ? view.fee : undefined,
-      best: false,
-      fastest: false,
+      loading: view.waiting,
+      unavailable: view.noFit || (route === 'epoch' && input.typedUnits !== null && input.epochQuoteRefused === true),
       selected: isSelected
     };
   });
-  return rankRouteOptions(rows, chainId);
+  return rankRouteOptions(rows);
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Dexie from 'dexie';
 import { decodeFunctionData, getAddress, toFunctionSelector } from 'viem';
 
@@ -227,6 +227,9 @@ const mockEpochState: MockEpochState = {
 jest.mock('./useEpochLockConfig', () => ({
   useEpochLockConfig: () => ({ config: undefined, pendingRoutes: [] })
 }));
+/** What the Epoch route would deliver while it is not chosen: the typed 1.5 less 0.001. */
+const mockPreviewEpoch = jest.fn();
+jest.mock('lib/epoch/send-preview', () => ({ previewRelaySendQuote: () => mockPreviewEpoch() }));
 jest.mock('lib/epoch', () => ({
   MIDEN_DESTINATION_CHAIN_ID: 1,
   evmToMidenMinTokenOut:
@@ -570,6 +573,7 @@ beforeEach(() => {
   // Epoch's fee: 0.001 USDC.
   quoteWith(1_000n);
   answerReads();
+  mockPreviewEpoch.mockReset().mockResolvedValue(1_499_000n);
   jest.mocked(initiateBridgedReceiveTransaction).mockResolvedValue('bridge-tx');
   jest.mocked(waitForEvmReceipt).mockResolvedValue(undefined);
   relayAnswers(async () => MINED);
@@ -588,7 +592,7 @@ afterEach(() => {
 });
 
 describe('EvmBridgeDepositScreen from a relay source: Circle xReserve', () => {
-  it('opens on Circle USDC with the Circle route and no arrival row', async () => {
+  it('opens on Circle USDC with the Circle route and its arrival time', async () => {
     await renderRelay();
     await typeAmount('1.5');
 
@@ -597,7 +601,7 @@ describe('EvmBridgeDepositScreen from a relay source: Circle xReserve', () => {
     );
     expect(screen.getByTestId('deposit-receipt-route')).toHaveTextContent('depositFlowRouteCircle');
     expect(screen.queryByTestId('deposit-route-change')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('deposit-receipt-arrival')).not.toBeInTheDocument();
+    expect(screen.getByTestId('deposit-receipt-arrival')).toHaveTextContent('depositFlowArrivesCircle');
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('none');
     expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('1.5 USDCx');
     expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
@@ -619,7 +623,7 @@ describe('EvmBridgeDepositScreen from a relay source: Circle xReserve', () => {
     fireEvent.click(screen.getByTestId('deposit-amount-review'));
     await settle();
 
-    expect(screen.getByTestId('deposit-review-facts')).toHaveTextContent('usdcxArrival');
+    expect(screen.getByTestId('deposit-review-facts')).toHaveTextContent('depositFlowArrivesCircle');
     expect(screen.getByTestId('deposit-review-facts')).toHaveTextContent('depositFlowRouteCircle');
     fireEvent.click(screen.getByTestId('deposit-review-confirm'));
     await settle();
@@ -1033,31 +1037,30 @@ describe('EvmBridgeDepositScreen from a relay source: Circle and Epoch on one to
     ];
   });
 
-  it('tags a direct xReserve deposit as most received and Epoch as fastest', async () => {
+  const rows = () => screen.getAllByRole('radio').map(option => option.getAttribute('data-testid'));
+
+  it('lists a direct xReserve deposit first, since it delivers all of the amount', async () => {
     await renderRelay();
     await typeAmount('1.5');
     fireEvent.click(screen.getByTestId('deposit-route-change'));
 
-    expect(screen.getByTestId('deposit-route-usdcx')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('deposit-route-usdcx-best')).toBeInTheDocument();
-    expect(screen.getByTestId('deposit-route-epoch-fastest')).toBeInTheDocument();
-    expect(screen.queryByTestId('deposit-route-agglayer')).not.toBeInTheDocument();
+    expect(rows()).toEqual(['deposit-route-usdcx', 'deposit-route-epoch']);
+    expect(screen.getByTestId('deposit-route-usdcx')).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('tags the route with the smaller real fee as most received', async () => {
+  it('lists the route with the smaller real fee first, before and after it is chosen', async () => {
     mockCircleSource = EXECUTOR_SOURCE;
     await renderRelay();
     await typeAmount('1.5');
     fireEvent.click(screen.getByTestId('deposit-route-change'));
-    // The Epoch fee is not known before its route is chosen: Circle's known fee leads.
-    expect(screen.getByTestId('deposit-route-usdcx-best')).toBeInTheDocument();
+    // Epoch's 0.001 USDC is less than Circle's 0.02 USDC.
+    expect(rows()).toEqual(['deposit-route-epoch', 'deposit-route-usdcx']);
 
     fireEvent.click(screen.getByTestId('deposit-route-epoch'));
     await settle();
+    await waitFor(() => expect(screen.getByTestId('deposit-route-change')).toHaveAttribute('aria-expanded', 'false'));
     fireEvent.click(screen.getByTestId('deposit-route-change'));
-    // Epoch's 0.001 USDC is less than Circle's 0.02 USDC.
-    expect(screen.getByTestId('deposit-route-epoch-best')).toBeInTheDocument();
-    expect(screen.queryByTestId('deposit-route-usdcx-best')).not.toBeInTheDocument();
+    expect(rows()).toEqual(['deposit-route-epoch', 'deposit-route-usdcx']);
   });
 
   it('names what the Epoch route delivers by its Miden faucet, not by the EVM token', async () => {

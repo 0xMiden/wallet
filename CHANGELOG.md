@@ -12,6 +12,7 @@
 - [CHANGE][mobile] Show new Bread artwork on the load screen.
 - [FEAT][mobile] Open the wallet in one motion: the load screen art settles over the passcode, and the filled dots join and open into the balance card.
 - [FEAT][mobile] Swipe down on the Deposit page to close it and return Home.
+- [CHANGE][all] Center the Deposit amount with Send's rolling digits, and choose the route in place: every route shows what arrives and how long it takes, one that cannot take the amount is greyed out, and the refund address is open text that shows the whole address.
 - [FIX][all] Make screens match: one filter row on Markets, Alerts and Red Packets, plain Markets rows with full token names, dashed empty states, dark token headings, round network tags, grey weekdays in Activity, uncut letters in pills, and Deposit as the one name for bridging in.
 - [CHANGE][all] Write titles, rows and buttons in sentence case, show locked badges in a neutral tag, and ask for the passcode in the unlock sheet when exporting the wallet file.
 - [FEAT][all] Redesign the token page: the logo, name and price centred over a chart coloured by its direction, hold the chart to read a moment's price, what you hold in boxes under it, then recent activity in one card with each row's own date, with the token's details folded at the bottom and Send and Receive pinned.

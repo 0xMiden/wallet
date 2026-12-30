@@ -10084,6 +10084,15 @@
     "message": "Адреса для повернення коштів",
     "englishSource": "Refund address"
   },
+  "depositFlowRefundPlaceholder": {
+    "message": "Адреса повернення $chain$",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
   "nearIntentsRefundPlaceholder": {
     "message": "Ваша адреса $chain$",
     "englishSource": "Your $chain$ address",
@@ -11941,10 +11950,6 @@
     "message": "Поповнено мінус отримано",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "Зміна",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "Надходить у",
     "englishSource": "Arrives in"
@@ -12111,36 +12116,6 @@
   "depositFlowChooseRoute": {
     "message": "Оберіть маршрут",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "Комісія $fee$",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "Без комісії",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "Найпопулярніші",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "Найшвидше",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$ менше",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "Депозит отримано. Натисніть, щоб завершити.",
@@ -12800,6 +12775,36 @@
   "depositFlowArrivesEpoch": {
     "message": "Приблизно 2 хвилини",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "Приблизно 2 хвилини",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "Приблизно 1 хвилина",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "Недоступно для цієї суми",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "Маршрут $route$ недоступний для цієї суми. Оберіть інший маршрут.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "Маршрут $route$ недоступний для цієї суми. Спробуйте вказати іншу суму.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "Міст не запустився",

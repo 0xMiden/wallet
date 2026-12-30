@@ -10087,6 +10087,15 @@
     "message": "Adresse de remboursement",
     "englishSource": "Refund address"
   },
+  "depositFlowRefundPlaceholder": {
+    "message": "Adresse de remboursement $chain$",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
   "nearIntentsRefundPlaceholder": {
     "message": "Votre adresse $chain$",
     "englishSource": "Your $chain$ address",
@@ -11944,10 +11953,6 @@
     "message": "Solde créditeur moins montants reçus",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "Modification",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "Arrive dans",
     "englishSource": "Arrives in"
@@ -12114,36 +12119,6 @@
   "depositFlowChooseRoute": {
     "message": "Choisissez un itinéraire",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "Frais $fee$",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "Pas de frais",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "Les plus reçus",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "Le plus rapide",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$ moins",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "Dépôt reçu. Appuyez pour terminer.",
@@ -12803,6 +12778,36 @@
   "depositFlowArrivesEpoch": {
     "message": "Environ 2 minutes",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "Environ 2 minutes",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "Environ 1 minute",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "Indisponible pour ce montant",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "$route$ n'est pas disponible pour ce montant. Choisissez un autre itinéraire.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "$route$ n'est pas disponible pour ce montant. Essayez un autre montant.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "Le pont n’a pas démarré",

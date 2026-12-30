@@ -29,15 +29,14 @@ import { type DepositAddressStatus, DepositAddressView } from 'screens/deposit-f
 import { DepositAmountView } from 'screens/deposit-flow/DepositAmountView';
 import { DepositQrSheet } from 'screens/deposit-flow/DepositQrSheet';
 import { DepositReviewView } from 'screens/deposit-flow/DepositReviewView';
-import { DepositRouteSheet } from 'screens/deposit-flow/DepositRouteSheet';
 import { DepositTokenSheet } from 'screens/deposit-flow/DepositTokenSheet';
 import { OPEN_WALLET_ACTION_ENABLED, OpenWalletSheet } from 'screens/deposit-flow/OpenWalletSheet';
 import { DepositNotice } from 'screens/deposit-flow/parts';
-import type { DepositLayout } from 'screens/deposit-flow/types';
+import type { DepositFee, DepositLayout } from 'screens/deposit-flow/types';
 
 import { errorMessage } from './deposit-errors';
 import { depositSheetOf } from './deposit-handover';
-import { arrivalKeyOf, mergeRouteOptions } from './deposit-routes';
+import { arrivalKeyOf, mergeRouteOptions, routeUnavailableKey } from './deposit-routes';
 import {
   arrivalBurnStale,
   circleRelayFeeEstimateOf,
@@ -53,6 +52,7 @@ import {
   amountValueUsd,
   epochReceiveOf,
   type EpochSendQuote,
+  isEpochQuoteRefused,
   type RelayAmountsInput,
   relayRouteRows,
   relayRouteView,
@@ -95,6 +95,7 @@ import { feeReserveFieldOf, relayBridgeUnitsOrNull } from './relay-fee-reserve';
 import { relayTokenChoiceId, relayTokenChoices } from './relay-token-choices';
 import { RelayDepositProgress } from './RelayDepositProgress';
 import { useDepositCore, useDepositFormReport } from './useDepositCore';
+import { useRelayRoutePreviews } from './useRelayRoutePreviews';
 
 /**
  * The deposit-address screen of a relay source: the amount, the review, the address that waits for the funds, then the
@@ -113,7 +114,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     onOtherToken,
     otherRoutes,
     onOtherRoute,
-    onFormChange
+    onFormChange,
+    initialForm
   } = props;
   const core = useDepositCore(props);
   const {
@@ -151,6 +153,9 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     setAmount,
     nativeUsdFaucetId,
     agglayerRecovery,
+    allocatorUrl,
+    fastToken,
+    sharedFastToken,
     tokenLabel,
     arrivingName,
     midenUsdc,
@@ -205,7 +210,6 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   const pendingRoute = relayRouteOf(pendingDeposit);
   const [relayStartError, setRelayStartError] = useState<DepositError | null>(null);
   const [startPhase, setStartPhase] = useState<RelayStartPhase>('idle');
-  const [routeSheetOpen, setRouteSheetOpen] = useState(false);
   const [qrSheetOpen, setQrSheetOpen] = useState(false);
   const [walletSheetOpen, setWalletSheetOpen] = useState(false);
   const [slideResetKey, setSlideResetKey] = useState(0);
@@ -314,12 +318,48 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     circleFee: usdcxQuotedFeeUnits,
     circleQuoteFailed: usdcxQuoteFailed,
     epochQuoteFailed: epochFlow === 'evm-to-miden' && epochStatus === 'failed',
+    epochQuoteRefused: epochFlow === 'evm-to-miden' && epochStatus === 'failed' && isEpochQuoteRefused(epochError),
     epochReceive: epochReceiveOf(relayRoute, fastReady, epochSend, midenUsdcDecimalsOf(midenUsdc)),
     loadingText: t('loading'),
     relayReserve: relayReserves,
     relayReserveUnavailable
   };
   const relayView = relayRouteView(relayRoute, relayAmountsInput);
+  // The routes that are not chosen, priced for the list of routes only.
+  const previews = useRelayRoutePreviews({
+    active: relay && relayStep === 'amount',
+    routes: availableRelayRoutes,
+    selected: relayRoute,
+    gasMode,
+    relaySource,
+    chainId: sourceChainId,
+    tokenAddress: sourceTokenAddress,
+    tokenDecimals: feeTokenDecimals,
+    midenAccountId: midenAccount.publicKey,
+    amount,
+    agglayer: agglayerRecovery,
+    usdcxSource,
+    executor: bridgeConfig.config?.relay?.executor,
+    allocatorUrl,
+    epochToken: fastToken ?? sharedFastToken
+  });
+  const previewAmounts: RelayAmountsInput = {
+    ...relayAmountsInput,
+    epochReceive: previews.epochReceive,
+    epochQuoteFailed: previews.epochFailed,
+    epochQuoteRefused: previews.epochRefused,
+    relayReserve: previews.reserves,
+    relayReserveUnavailable: relayReserveUnavailable || previews.reserveUnavailable
+  };
+  // A route that was just picked keeps the numbers of its row until its own quote is in. The amount step only shows
+  // them: Review waits for the quote (`relaySendUnits`).
+  const pickedView = relayView.waiting ? relayRouteView(relayRoute, previewAmounts) : relayView;
+  const amountView = pickedView.received === undefined ? relayView : pickedView;
+  const amountReceived =
+    amountView.received ??
+    (relayView.waiting && initialForm?.route === relayRoute && initialForm.amount === amount
+      ? initialForm.received
+      : undefined);
   // What the user sends: the typed amount, once the route's numbers are known (Review waits until then).
   const relaySendUnits = relayView.sendUnits;
   const relaySent = unitsValue(relaySendUnits, sourceDecimals);
@@ -329,6 +369,16 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   const relayGasFee = relayView.relayFee;
   const circleRelayFeeLabel = circleRelayFeeLabelOf(relayRoute, t('depositFlowRelayFeeLimit'));
   const circleRelayFeeEstimate = circleRelayFeeEstimateOf(relayRoute, feeReserve.circleEstimate, feeTokenDecimals);
+  // The estimate has its row from the start of the wait, so the total does not move down when it lands.
+  const loadingCircleEstimate: DepositFee | undefined =
+    relayRoute === 'usdcx' && usdcxExecutorRoute && gasMode === 'deduct'
+      ? { kind: 'rate', text: t('loading') }
+      : undefined;
+  const amountCircleEstimate =
+    circleRelayFeeEstimate ??
+    (relayView.waiting
+      ? (circleRelayFeeEstimateOf(relayRoute, previews.circleEstimate, feeTokenDecimals) ?? loadingCircleEstimate)
+      : undefined);
   const relayFeeShare = relayView.feeShare;
   const relayUsd = amountValueUsd(unitsValue(typedUnits, sourceDecimals), depositPrice.priceUsd);
   const relayReceivedUsd = amountValueUsd(relayReceived, depositPrice.priceUsd);
@@ -341,6 +391,19 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   // for the time before the selection is read: a record from an earlier build can name the EVM token there.
   const pendingArrivingName = arrivingName || (pendingDeposit?.outputSymbol ?? '');
   const relayNetwork = { id: bridgeNetwork?.id ?? '', name: networkName };
+  // Each row receives what its route gives for the typed send amount, most first.
+  const relayRouteOptions = relayRouteRows({
+    routes: availableRelayRoutes,
+    selected: relayRoute,
+    chainId: sourceChainId,
+    amounts: relayAmountsInput,
+    otherAmounts: previewAmounts,
+    nameOf: routeNameOf,
+    arrivesInOf
+  });
+  // The relay routes and the routes of another flow (NEAR Intents) for this pair, in one list.
+  const routeOptions = mergeRouteOptions(relayRouteOptions, otherRoutes);
+
   // A quote that failed on the amount step is said under the receipt: Epoch's, or Circle's fee quote of the executor
   // route.
   const relayQuoteError = ((): DepositError | null => {
@@ -359,10 +422,13 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     // `deduct` mode: the wallet has no price of the token, so it cannot reserve the relay fee.
     if (relayReserveUnavailable) return { text: t('depositFlowRelayFeeUnavailable'), id: 'raw_bridge_deposit_failed' };
     switch (relayRoute) {
-      case 'epoch':
-        return epochFlow === 'evm-to-miden' && epochError
-          ? { text: epochError, id: 'raw_bridge_deposit_failed' }
-          : null;
+      case 'epoch': {
+        if (epochFlow !== 'evm-to-miden' || !epochError) return null;
+        const text = isEpochQuoteRefused(epochError)
+          ? t(routeUnavailableKey(routeOptions), { route: routeNameOf(relayRoute) })
+          : epochError;
+        return { text, id: 'raw_bridge_deposit_failed' };
+      }
       case 'usdcx':
         return usdcxQuoteFailed
           ? { text: t('usdcxForwardQuoteUnavailable'), id: 'usdcxForwardQuoteUnavailable' }
@@ -372,20 +438,6 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     }
   })();
   useUserVisibleError(relayQuoteError === null ? null : relayQuoteError.id, 'notice');
-
-  // Each row receives what its route gives for the typed send amount, so the tags go by the real numbers: "Most
-  // received" is the row that receives most, "Fastest" the route with the shortest stated time (`rankRouteOptions`, the
-  // mock-up's `routeRowsV`). The Epoch numbers are known only while Epoch is the chosen route.
-  const relayRouteOptions = relayRouteRows({
-    routes: availableRelayRoutes,
-    selected: relayRoute,
-    chainId: sourceChainId,
-    amounts: relayAmountsInput,
-    nameOf: routeNameOf,
-    arrivesInOf
-  });
-  // The relay routes and the routes of another flow (NEAR Intents) for this pair, in one sheet.
-  const sheetRouteOptions = mergeRouteOptions(relayRouteOptions, otherRoutes, sourceChainId);
 
   const relayChoices = useMemo(
     () => (relay ? relayTokenChoices(bridgeConfig, sourceNetworks, nativeUsdFaucetId ?? undefined) : []),
@@ -1019,18 +1071,22 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             network={relayNetwork}
             onSelectToken={handleOpenTokenDrawer}
             // Every relay route takes its fee out of the amount sent, so the fee reads with a minus sign.
-            bridgeFee={relayBridgeFee}
+            bridgeFee={amountView.bridgeFee}
             // `deduct` mode: the relayer takes its gas out of the deposit, and the gas row shows that relay fee.
-            relayFee={relayGasFee}
+            relayFee={amountView.relayFee}
             relayFeeLabel={circleRelayFeeLabel}
-            relayFeeEstimate={circleRelayFeeEstimate}
+            relayFeeEstimate={amountCircleEstimate}
             routeName={routeNameOf(relayRoute)}
-            routeCount={sheetRouteOptions.length}
-            onChangeRoute={() => setRouteSheetOpen(true)}
-            // The mock-up states no arrival time for Circle and leaves the row out (`viewAmount`).
-            arrivesIn={relayRoute === 'usdcx' ? undefined : arrivesInOf(relayRoute, sourceChainId)}
-            received={relayReceived}
-            receivedUsd={relayReceivedUsd}
+            routes={routeOptions}
+            routePicked={initialForm?.route !== undefined}
+            onSelectRoute={id => {
+              const picked = availableRelayRoutes.find(candidate => candidate === id);
+              if (picked !== undefined) handleRouteChange(picked);
+              else onOtherRoute?.(id, relayRouteOptions);
+            }}
+            arrivesIn={arrivesInOf(relayRoute, sourceChainId)}
+            received={amountReceived}
+            receivedUsd={amountValueUsd(amountReceived, depositPrice.priceUsd)}
             depositCapUsd={capVerdict.state === 'exceeded' ? capVerdict.capUsd : undefined}
             depositCapUnpriced={capVerdict.state === 'unpriced' ? capHoldError?.text : undefined}
             notice={
@@ -1140,19 +1196,6 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
         tokens={relaySheet.tokens}
         selectedId={relayTokenChoiceId(sourceChainId, token)}
         onSelect={handleRelayTokenPick}
-      />
-      <DepositRouteSheet
-        open={routeSheetOpen}
-        onOpenChange={setRouteSheetOpen}
-        routes={sheetRouteOptions}
-        receivedSymbol={arrivingName}
-        feeSymbol={tokenLabel}
-        onSelect={id => {
-          setRouteSheetOpen(false);
-          const picked = availableRelayRoutes.find(candidate => candidate === id);
-          if (picked !== undefined) handleRouteChange(picked);
-          else onOtherRoute?.(id);
-        }}
       />
       {pendingDeposit !== null && (
         <DepositQrSheet open={qrSheetOpen} onOpenChange={setQrSheetOpen} value={getAddress(pendingDeposit.address)} />

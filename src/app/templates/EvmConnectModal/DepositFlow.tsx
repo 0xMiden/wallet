@@ -14,6 +14,7 @@ import { type RelayServiceState, useRelayService } from 'lib/evm-relay/use-relay
 import type { NearIntentsConfig } from 'lib/one-click/types';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import type { WalletAccount } from 'lib/shared/types';
+import type { DepositRouteOption } from 'screens/deposit-flow/DepositRoutePicker';
 import { resolveSelection } from 'screens/near-intents-flow/chains';
 import { useNearIntentsCatalog } from 'screens/near-intents-flow/useNearIntentsCatalog';
 
@@ -23,12 +24,14 @@ import { NEAR_ROUTE_ID } from './deposit-routes';
 import { type DepositUnavailableCause, DepositUnavailable } from './DepositUnavailable';
 import { EvmBridgeDepositScreen } from './EvmBridgeDepositScreen';
 import { nearRouteOption } from './near-deposit';
-import { NearDepositFlow } from './NearDepositFlow';
+import { NearDepositFlow, type NearRoutePick } from './NearDepositFlow';
 import { depositSourceNetworks, relayTokenChoiceId, relayTokenChoices } from './relay-token-choices';
 import { useNearDepositQuote } from './useNearDepositQuote';
 
 /** Which screen runs the Deposit flow: the relay screen, or the NEAR Intents flow on a pair. */
-type FlowMode = { kind: 'relay'; opening?: RelayOpeningForm } | { kind: 'near'; pairId?: string; amount: string };
+type FlowMode =
+  | { kind: 'relay'; opening?: RelayOpeningForm }
+  | { kind: 'near'; pairId?: string; amount: string; picked?: NearRoutePick };
 
 export interface DepositFlowProps {
   /** The Miden account that receives the deposit. */
@@ -52,7 +55,7 @@ export interface DepositFlowProps {
 /**
  * The Deposit flow with its routes: the relay routes (Agglayer, Epoch, Circle xReserve) through the relay screen, and
  * NEAR Intents through `NearDepositFlow`. One token sheet lists the pairs of both. The relay screen runs a pair that the
- * relay serves; a pair that only NEAR Intents serves, or a pick of NEAR Intents in the route sheet, hands the selection
+ * relay serves; a pair that only NEAR Intents serves, or a pick of NEAR Intents in the list of routes, hands the selection
  * to the NEAR Intents flow, and a pick of a relay route or a relay token there hands it back.
  */
 export const DepositFlow: React.FC<DepositFlowProps> = ({
@@ -128,7 +131,7 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
       catalog === undefined || relayPair?.near === undefined ? undefined : resolveSelection(catalog, relayPair.near),
     [catalog, relayPair?.near]
   );
-  // The NEAR Intents quote of the relay screen's pair and amount, for its row in the route sheet. It runs only on the
+  // The NEAR Intents quote of the relay screen's pair and amount, for its row in the list of routes. It runs only on the
   // amount step, where the sheet opens.
   const relayNearQuote = useNearDepositQuote({
     config: nearConfig,
@@ -148,15 +151,14 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
             nearRouteOption({
               name: t('depositFlowNearRoute'),
               arrivesIn: t('depositFlowNearArrives'),
-              loadingText: t('loading'),
               quote: relayNearQuote.quote,
               waiting: relayNearQuote.amountUnits !== undefined && relayNearQuote.loading,
-              sourceDecimals: relayNearRoute.token.asset.decimals,
+              error: relayNearQuote.error,
               outputDecimals: relayNearRoute.output.decimals,
               selected: false
             })
           ],
-    [relayNearQuote.amountUnits, relayNearQuote.loading, relayNearQuote.quote, relayNearRoute, t]
+    [relayNearQuote.amountUnits, relayNearQuote.error, relayNearQuote.loading, relayNearQuote.quote, relayNearRoute, t]
   );
   const tokenSheet = useMemo<DepositTokenSheetRows | undefined>(
     () =>
@@ -164,13 +166,18 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     [catalog, pairs]
   );
 
-  // The relay screen hands over: a pick of NEAR Intents in the route sheet, or of a row that only NEAR Intents serves.
+  // The relay screen hands over: a pick of NEAR Intents in the list of routes, or of a row that only NEAR Intents serves.
   const handleOtherRoute = useCallback(
-    (id: string) => {
+    (id: string, relayRoutes: readonly DepositRouteOption[]) => {
       if (id !== NEAR_ROUTE_ID || relayPair?.near === undefined) return;
-      setMode({ kind: 'near', pairId: relayPair.option.id, amount: relayForm?.amount ?? '' });
+      setMode({
+        kind: 'near',
+        pairId: relayPair.option.id,
+        amount: relayForm?.amount ?? '',
+        picked: { relayRoutes, quote: relayNearQuote.quote }
+      });
     },
-    [relayForm?.amount, relayPair]
+    [relayForm?.amount, relayNearQuote.quote, relayPair]
   );
   const handleOtherToken = useCallback(
     (id: string) => {
@@ -182,11 +189,12 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
   );
   // The NEAR Intents flow hands back: a pick of a relay route, or of a row that the relay serves.
   const handleRelay = useCallback(
-    ({ pairId, amount, route }: RelayHandover) => {
+    ({ pairId, amount, route, received }: RelayHandover) => {
       const relay = pairs.pairs.find(candidate => candidate.option.id === pairId)?.relay;
       if (relay === undefined || !relayOffered) return;
-      setRelayForm(null);
-      setMode({ kind: 'relay', opening: { chainId: relay.chainId, token: relay.token, amount, route } });
+      // Known at once, so the list of routes keeps its NEAR Intents row through the hand-over.
+      setRelayForm({ chainId: relay.chainId, token: relay.token, amount, step: 'amount' });
+      setMode({ kind: 'relay', opening: { chainId: relay.chainId, token: relay.token, amount, route, received } });
     },
     [pairs, relayOffered]
   );
@@ -217,7 +225,7 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
   }
 
   if (nearConfig !== null && catalog !== undefined) {
-    const near = mode?.kind === 'near' ? mode : { pairId: undefined, amount: '' };
+    const near = mode?.kind === 'near' ? mode : { pairId: undefined, amount: '', picked: undefined };
     return (
       <NearDepositFlow
         config={nearConfig}
@@ -226,6 +234,7 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
         pairs={pairs}
         initialPairId={near.pairId}
         initialAmount={near.amount}
+        picked={near.picked}
         reportDeposit={reportDeposit}
         onRelay={handleRelay}
         onClose={onClose}

@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
-import { normalizeDecimalInput, normalizeLeadingZeroes } from 'components/AmountInput';
+import { AmountInput } from 'components/AmountInput';
+import { AnimatedAmountText } from 'components/AnimatedAmountText';
 import { NetworkLogo } from 'components/NetworkChip';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button } from 'components/ui/Button';
@@ -14,8 +15,8 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
 
+import { type DepositRouteOption, DepositRoutePicker } from './DepositRoutePicker';
 import {
-  DepositAmount,
   depositAmountText,
   DepositFactCard,
   DepositFactRow,
@@ -34,6 +35,8 @@ import type {
 
 /** A total longer than this many characters drops from 26px to 20px, as the mock-up's `quote()` does. */
 const LONG_TOTAL_CHARS = 8;
+/** Room for an 18-decimal amount; a paste past it is cut. */
+const MAX_AMOUNT_CHARS = 40;
 
 /** The id that reports the cap notice on screen, or null when no cap notice shows. */
 function capErrorIdOf(capUsd: number | undefined, unpriced: string | undefined): UserErrorId | null {
@@ -67,11 +70,12 @@ export interface DepositAmountViewProps {
   bridgeFeeDeducted?: boolean;
   /** The chosen route's name (Agglayer, Epoch). */
   routeName: string;
-  /** How many routes can take this pair: "Change" shows only when there is more than one. */
-  routeCount: number;
-  /** Opens the route sheet. */
-  onChangeRoute: () => void;
-  /** The route's arrival time, already translated. Omit to leave the row out. */
+  /** The routes that can take this pair, the chosen one included: the Route row opens them when there is more than one. */
+  routes: readonly DepositRouteOption[];
+  onSelectRoute: (id: string) => void;
+  /** The page takes over from the one where this route was picked: the list of routes shows once and closes. */
+  routePicked?: boolean;
+  /** The route's arrival time, already translated. Omit to leave it out. */
   arrivesIn?: string;
   /**
    * Who pays the network gas, already translated (the mock-up's `fees().gas`). Defaults to "Paid by Bread", the relay
@@ -105,10 +109,31 @@ export interface DepositAmountViewProps {
   onReview: () => void;
 }
 
+/** A total that the rolling figure can draw: plain digits, not "<0.000001" or a dash. */
+const PLAIN_AMOUNT = /^\d+(?:\.\d+)?$/;
+
+/** The "You receive" figure. Memoized: its digits are measured on each render, so it draws only when its value changes. */
+const ReceivedTotal = React.memo<{ text: string; symbol: string; logoFaucetId: string | undefined }>(
+  ({ text, symbol, logoFaucetId }) => (
+    <span className={cn('inline-flex items-center gap-2', text.length > LONG_TOTAL_CHARS && s.TOT_VALUE_LONG)}>
+      <TokenLogo faucetId={logoFaucetId} size="sm" className="shrink-0" />
+      {PLAIN_AMOUNT.test(text) && (
+        <span aria-hidden="true" className="inline-flex items-center gap-[0.25em]">
+          <AnimatedAmountText value={text} group={null} caret={null} />
+          {symbol}
+        </span>
+      )}
+      <span className={cn(PLAIN_AMOUNT.test(text) && 'sr-only')} data-testid="deposit-receipt-total-amount">
+        {`${text} ${symbol}`}
+      </span>
+    </span>
+  )
+);
+
 /**
- * The deposit amount screen (mock-up `viewAmount`): one large amount, the token-and-network
- * button, the receipt card that ends on a ruled "You receive" total, the deposit cap notice and the
- * pinned "Review" button. The caller draws the page header above it.
+ * The deposit amount screen: the amount centered with the token-and-network button under it, as Send's amount step,
+ * then the receipt (the Route row, its fees and the "You receive" total), the deposit cap notice and the pinned
+ * "Review" button. The caller draws the page header above it.
  */
 export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   layout = 'mobile',
@@ -123,8 +148,9 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   bridgeFee,
   bridgeFeeDeducted = true,
   routeName,
-  routeCount,
-  onChangeRoute,
+  routes,
+  onSelectRoute,
+  routePicked,
   arrivesIn,
   networkGas,
   relayFee,
@@ -143,16 +169,15 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   // The cap notices are the deposit screen's cap errors: they have the same ids there.
   useUserVisibleError(capErrorIdOf(depositCapUsd, depositCapUnpriced), 'notice');
   const ext = layout === 'extension';
-  const amountUsdText = useUsdEstimateText(amountUsd);
+  // Nothing typed is worth nothing: the line holds its place, so the amount and the token button stay one group.
+  const amountUsdText = useUsdEstimateText(Number(amount) > 0 ? amountUsd : 0);
   const receivedUsdText = useUsdEstimateText(received ? receivedUsd : undefined);
-  const totalText = received ? depositAmountText(received, 'down') : '0.00';
+  const totalText = received ? depositAmountText(received, 'down', receivedToken.symbol) : '0.00';
 
-  const onChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const normalized = normalizeLeadingZeroes(normalizeDecimalInput(event.target.value));
-    if (!/^\d*(?:\.\d*)?$/.test(normalized)) return;
-    const fraction = normalized.split('.')[1] ?? '';
-    if (fraction.length > decimals) return;
-    onAmountChange(normalized);
+  const onValueChange = (value: string | undefined) => {
+    const next = value ?? '';
+    if ((next.split('.')[1] ?? '').length > decimals) return;
+    onAmountChange(next);
   };
 
   return (
@@ -170,22 +195,28 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
       }
     >
       <div className={cn(s.BASE, 'flex flex-col', s.TOP_AFTER_HEADER.amount[layout])}>
-        <span className={s.LAB3}>{t('depositFlowDepositAmount')}</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          enterKeyHint="done"
-          placeholder="0.00"
-          aria-label={t('amount')}
+        <AmountInput
+          preservePrecision
           value={amount}
-          onChange={onChange}
-          className={cn(s.N3, ext && s.N3_EXT)}
+          onValueChange={onValueChange}
+          decimalsLimit={decimals}
+          maxLength={MAX_AMOUNT_CHARS}
+          placeholder="0"
+          align="center"
+          size={ext ? 'default' : 'hero'}
+          showDivider={false}
+          aria-label={t('amount')}
+          secondary={
+            <span
+              className={cn('block min-h-6 font-heading text-base font-bold break-all text-muted', !ext && '-mt-2')}
+              aria-live="polite"
+              data-testid="deposit-amount-usd"
+            >
+              {amountUsdText}
+            </span>
+          }
           data-testid="deposit-amount-input"
         />
-        <span className={cn(s.EST3, ext && s.EST3_EXT)} aria-live="polite" data-testid="deposit-amount-usd">
-          {amountUsdText}
-        </span>
         <button
           type="button"
           onClick={() => {
@@ -194,7 +225,7 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
           }}
           aria-haspopup="dialog"
           aria-label={t('depositFlowTokenOnNetworkChange', { token: sourceToken.symbol, network: network.name })}
-          className={s.TK4}
+          className={cn(s.TK4, ext ? 'mt-2.5' : 'mt-3')}
           data-testid="deposit-token-selector"
         >
           <span className={s.TK4_SEG}>
@@ -209,100 +240,82 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
           </span>
         </button>
 
-        <DepositFactCard layout={layout} className={ext ? 'mt-3.5' : 'mt-6'} data-testid="deposit-receipt">
-          <DepositFactRow
-            label={t('depositFlowBridgeFee')}
-            token={bridgeFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
-            data-testid="deposit-receipt-fee"
-          >
-            <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
-          </DepositFactRow>
-          <DepositFactRow label={t('route')} data-testid="deposit-receipt-route">
-            {routeName}
-            {routeCount > 1 && (
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  hapticLight();
-                  onChangeRoute();
-                }}
-                className={s.CHG}
-                data-testid="deposit-route-change"
-              >
-                {t('depositFlowChange')}
-                <Icon name={IconName.ChevronDown} fill="currentColor" aria-hidden="true" className={s.ICON_12} />
-              </button>
-            )}
-          </DepositFactRow>
-          {arrivesIn !== undefined && (
-            <DepositFactRow label={t('depositFlowArrivesIn')} data-testid="deposit-receipt-arrival">
-              {arrivesIn}
-            </DepositFactRow>
-          )}
-          {relayFeeEstimate !== undefined && (
-            <DepositFactRow
-              label={t('depositFlowRelayFeeEstimate')}
-              token={relayFeeEstimate.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
-              data-testid="deposit-receipt-relay-fee-estimate"
-            >
-              <DepositFeeValue fee={relayFeeEstimate} symbol={sourceToken.symbol} />
-            </DepositFactRow>
-          )}
-          {relayFee === undefined ? (
-            <DepositFactRow label={t('depositFlowNetworkGas')} data-testid="deposit-receipt-gas">
-              {networkGas ?? t('depositFlowPaidByBread')}
-            </DepositFactRow>
-          ) : (
-            <DepositFactRow
-              label={relayFeeLabel ?? t('depositFlowRelayFee')}
-              token={relayFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
-              data-testid="deposit-receipt-relay-fee"
-            >
-              <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
-            </DepositFactRow>
-          )}
-          <div className={cn(s.TOT, ext && s.TOT_EXT)} data-testid="deposit-receipt-total">
-            <span className={s.TOT_LABEL}>{t('depositFlowYouReceive')}</span>
-            <b className={s.TOT_VALUE}>
-              <span
-                className={cn(
-                  'inline-flex items-center gap-2',
-                  totalText.length > LONG_TOTAL_CHARS && s.TOT_VALUE_LONG
+        <DepositFactCard layout={layout} className={ext ? 'mt-3.5' : 'mt-4'} data-testid="deposit-receipt">
+          <DepositRoutePicker
+            routes={routes}
+            routeName={routeName}
+            arrivesIn={arrivesIn}
+            receivedToken={receivedToken}
+            onSelect={onSelectRoute}
+            closeOnMount={routePicked}
+            fees={
+              <>
+                <DepositFactRow
+                  label={t('depositFlowBridgeFee')}
+                  token={bridgeFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+                  data-testid="deposit-receipt-fee"
+                >
+                  <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
+                </DepositFactRow>
+                {relayFeeEstimate !== undefined && (
+                  <DepositFactRow
+                    label={t('depositFlowRelayFeeEstimate')}
+                    token={relayFeeEstimate.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+                    data-testid="deposit-receipt-relay-fee-estimate"
+                  >
+                    <DepositFeeValue fee={relayFeeEstimate} symbol={sourceToken.symbol} />
+                  </DepositFactRow>
                 )}
-                data-testid="deposit-receipt-total-amount"
-              >
-                <TokenLogo faucetId={receivedToken.logoFaucetId} size="sm" className="shrink-0" />
-                {received ? (
-                  <DepositAmount value={received} symbol={receivedToken.symbol} rounding="down" />
+                {relayFee === undefined ? (
+                  <DepositFactRow label={t('depositFlowNetworkGas')} data-testid="deposit-receipt-gas">
+                    {networkGas ?? t('depositFlowPaidByBread')}
+                  </DepositFactRow>
                 ) : (
-                  `${totalText} ${receivedToken.symbol}`
+                  <DepositFactRow
+                    label={relayFeeLabel ?? t('depositFlowRelayFee')}
+                    token={relayFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+                    data-testid="deposit-receipt-relay-fee"
+                  >
+                    <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
+                  </DepositFactRow>
                 )}
-              </span>
-              <small className={s.TOT_SMALL}>{receivedUsdText}</small>
-            </b>
-          </div>
+              </>
+            }
+            total={
+              <div className={cn(s.TOT, ext && s.TOT_EXT)} data-testid="deposit-receipt-total">
+                <span className={s.TOT_LABEL}>{t('depositFlowYouReceive')}</span>
+                <b className={s.TOT_VALUE}>
+                  <ReceivedTotal
+                    text={totalText}
+                    symbol={receivedToken.symbol}
+                    logoFaucetId={receivedToken.logoFaucetId}
+                  />
+                  <small className={s.TOT_SMALL}>{receivedUsdText}</small>
+                </b>
+              </div>
+            }
+          >
+            <div className={cn(s.BODY_STACK, 'pt-2')}>
+              {field}
+              {depositCapUsd !== undefined && (
+                <DepositNotice
+                  kind="negative"
+                  role="alert"
+                  title={t('depositFlowOverCapTitle')}
+                  data-testid="deposit-cap-notice"
+                >
+                  {t('depositFlowOverCapBody', { cap: formatUsdDisplay(depositCapUsd, { minimumFractionDigits: 0 }) })}
+                </DepositNotice>
+              )}
+              {depositCapUsd === undefined && depositCapUnpriced !== undefined && (
+                <DepositNotice kind="negative" role="alert" data-testid="deposit-cap-unpriced">
+                  {depositCapUnpriced}
+                </DepositNotice>
+              )}
+              {notice}
+            </div>
+          </DepositRoutePicker>
         </DepositFactCard>
-
-        <div className={cn(s.BODY_STACK, 'pt-4')}>
-          {field}
-          {depositCapUsd !== undefined && (
-            <DepositNotice
-              kind="negative"
-              role="alert"
-              title={t('depositFlowOverCapTitle')}
-              data-testid="deposit-cap-notice"
-            >
-              {t('depositFlowOverCapBody', { cap: formatUsdDisplay(depositCapUsd, { minimumFractionDigits: 0 }) })}
-            </DepositNotice>
-          )}
-          {depositCapUsd === undefined && depositCapUnpriced !== undefined && (
-            <DepositNotice kind="negative" role="alert" data-testid="deposit-cap-unpriced">
-              {depositCapUnpriced}
-            </DepositNotice>
-          )}
-          {notice}
-        </div>
       </div>
     </HomeGroupPaneBody>
   );
