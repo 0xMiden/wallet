@@ -3,10 +3,16 @@ import { act, renderHook } from '@testing-library/react';
 import { readUsdcxMinimumBurn } from './burn';
 import { useBurnMinimum } from './use-burn-minimum';
 
+let mockRpcUrl = 'https://rpc-a.example';
+let mockFaucetId: string | null = 'faucet-a';
 jest.mock('./burn', () => ({ readUsdcxMinimumBurn: jest.fn() }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveRpcUrl: () => mockRpcUrl }));
+jest.mock('lib/miden-chain/native-asset', () => ({ getNativeAssetIdSync: () => mockFaucetId }));
 
 beforeEach(() => {
   jest.mocked(readUsdcxMinimumBurn).mockReset();
+  mockRpcUrl = 'https://rpc-a.example';
+  mockFaucetId = 'faucet-a';
 });
 
 it('shows 1 USDCx until the read lands, then the read minimum', async () => {
@@ -71,4 +77,32 @@ it('passes an AbortSignal and aborts it when disabled or unmounted', () => {
   expect(secondSignal?.aborted).toBe(false);
   unmount();
   expect(secondSignal?.aborted).toBe(true);
+});
+
+it('resets to the default minimum and re-reads when RPC URL or faucet changes or re-enable fails', async () => {
+  jest
+    .mocked(readUsdcxMinimumBurn)
+    .mockResolvedValueOnce(8_000_000n)
+    .mockResolvedValueOnce(6_000_000n)
+    .mockRejectedValueOnce(new Error('rpc down'));
+  const { result, rerender } = renderHook(({ enabled }) => useBurnMinimum(enabled), {
+    initialProps: { enabled: true }
+  });
+  await act(async () => {});
+  expect(result.current).toBe(8_000_000n);
+
+  mockRpcUrl = 'https://rpc-b.example';
+  rerender({ enabled: true });
+  expect(result.current).toBe(1_000_000n);
+  expect(readUsdcxMinimumBurn).toHaveBeenCalledTimes(2);
+  await act(async () => {});
+  expect(result.current).toBe(6_000_000n);
+
+  rerender({ enabled: false });
+  expect(result.current).toBe(1_000_000n);
+  mockFaucetId = 'faucet-b';
+  rerender({ enabled: true });
+  await act(async () => {});
+  expect(result.current).toBe(1_000_000n);
+  expect(readUsdcxMinimumBurn).toHaveBeenCalledTimes(3);
 });
