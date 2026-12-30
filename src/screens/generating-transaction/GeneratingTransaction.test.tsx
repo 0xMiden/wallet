@@ -2997,4 +2997,66 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
       jest.useRealTimers();
     }
   });
+
+  it('hides Retry and renders withdrawalRecoveryUnavailable for a definitively unretryable Sepolia burn', async () => {
+    const renderPage = async () => {
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(<GeneratingTransactionPage txId="tx-1" />);
+      });
+      return { container, root };
+    };
+    const sepoliaBase = {
+      type: 'bridged-send',
+      accountId: 'acc-1',
+      status: ITransactionStatus.Failed,
+      stage: 'sending',
+      initiatedAt: 0,
+      processingStartedAt: 1_700_000_000,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    };
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        submitEvidence: [{ ...checkableEntry, preSubmitEnd: true }]
+      }),
+      loaded: true
+    };
+    const unretryable = await renderPage();
+    expect(
+      Array.from(unretryable.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeUndefined();
+    expect(unretryable.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')?.textContent).toBe(
+      'withdrawalRecoveryUnavailable'
+    );
+    act(() => unretryable.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        submitEvidence: [checkableEntry]
+      }),
+      loaded: true
+    };
+    const uncertain = await renderPage();
+    expect(
+      Array.from(uncertain.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeDefined();
+    expect(uncertain.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => uncertain.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        restoredFromBackup: true
+      }),
+      loaded: true
+    };
+    const restored = await renderPage();
+    expect(restored.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => restored.root.unmount());
+  });
 });

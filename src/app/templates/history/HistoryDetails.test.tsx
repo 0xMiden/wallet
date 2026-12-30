@@ -20,7 +20,12 @@ import {
   PREPARED_OWNER,
   PREPARED_RECIPIENT
 } from 'lib/epoch/testing/earn-prepared';
-import type { IOneClickPhase, IOneClickTrackingData, ITransactionType } from 'lib/miden/db/types';
+import {
+  ITransactionStatus,
+  type IOneClickPhase,
+  type IOneClickTrackingData,
+  type ITransactionType
+} from 'lib/miden/db/types';
 import { DEFAULT_TOKEN_METADATA, MIDEN_METADATA } from 'lib/miden/metadata/defaults';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
 import { TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
@@ -6251,6 +6256,27 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.queryByText('retryEarnDelivery')).toBeNull();
     expect(screen.getByText('withdrawalRecoveryUnavailable')).toBeInTheDocument();
     expect(mockRetryEarnWithdrawReceive).not.toHaveBeenCalled();
+  });
+
+  it('hides Retry and explains why a definitively unretryable Sepolia burn cannot be retried', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'sending',
+      initiatedAt: 100,
+      processingStartedAt: 110,
+      preSubmitStop: true,
+      submitEvidence: [{ attemptId: 'a1', capturedAt: 110, source: 'stage', preSubmitEnd: true }],
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('retry')).toBeNull();
+    expect(screen.getByTestId('withdrawal-recovery-unavailable')).toHaveTextContent('withdrawalRecoveryUnavailable');
   });
 
   it('updates the action from source Retry to saved delivery Retry and then removes it while progressing', async () => {

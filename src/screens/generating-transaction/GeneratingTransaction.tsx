@@ -571,6 +571,16 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
     marketDeposit !== undefined && transactionComplete && hasErrors && !unconfirmed && !canRetry;
   const offerNewSend =
     !offerNewMarketDeposit && isNearIntentsSend && transactionComplete && hasErrors && !unconfirmed && !canRetry;
+  const failedTxRow = activeTransaction ?? completedTransaction;
+  const withdrawalRecoveryUnavailable =
+    transactionComplete &&
+    hasErrors &&
+    !unconfirmed &&
+    !canRetry &&
+    failedTxRow !== undefined &&
+    failedTxRow.status === ITransactionStatus.Failed &&
+    isDefinitivelyUnretryableSepoliaBurn(failedTxRow) &&
+    !failedTxRow.restoredFromBackup;
   const onStartNewSend = useCallback(() => navigate('/send'), []);
   const onStartNewMarketDeposit = useCallback(() => {
     if (!marketDeposit) return;
@@ -792,6 +802,11 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
               >
                 {t('marketDepositStartNew', { defaultValue: 'Start a new deposit' })}
               </Button>
+            )}
+            {withdrawalRecoveryUnavailable && (
+              <p data-testid="withdrawal-recovery-unavailable" className="text-center text-sm text-ink">
+                {t('withdrawalRecoveryUnavailable')}
+              </p>
             )}
             <Button
               type="button"
