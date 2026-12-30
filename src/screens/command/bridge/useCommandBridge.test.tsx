@@ -1403,6 +1403,7 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     jest.useFakeTimers({ now });
     jest.spyOn(Date, 'now').mockRestore();
     try {
+      balance('9000300', now - 10_000);
       jest.mocked(quoteBridgeTransfer).mockImplementation(async request => ({
         ...payout(request),
         validity: { kind: 'time', expiresAt: now + 120_000 }
@@ -1413,13 +1414,14 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
       act(() => result.current.reviewTransfer());
       expect(result.current.review).toBeDefined();
 
+      // capturedAt is offset by 10s so expiry (50s from now) falls between useQuoteClock's 15s ticks.
       await act(async () => {
-        jest.advanceTimersByTime(59_000);
+        jest.advanceTimersByTime(49_999);
       });
       expect(result.current.funding).toBe('funded');
       expect(result.current.review).toBeDefined();
       await act(async () => {
-        jest.advanceTimersByTime(1_000);
+        jest.advanceTimersByTime(1);
       });
       expect(result.current.funding).toBe('unknown');
       expect(result.current.review).toBeUndefined();
