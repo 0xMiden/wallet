@@ -11,7 +11,13 @@ import { ProposalFeeUnknownError } from './constants';
 import { assertCachedViewEffectApproved, effectRefusal, isEffectChecked } from './proposal-effect-guard';
 import type { ITransaction } from '../db/types';
 import { canonicalWalletAccountId, getBech32AddressFromAccountId } from '../sdk/helpers';
-import { isIndefiniteSubmitOutcomeError, isKilledPipeline, markErrorBeforeSubmit } from '../sdk/sdk-error-code';
+import {
+  hasErrorBeforeSubmit,
+  isApplyAfterSubmitError,
+  isIndefiniteSubmitOutcomeError,
+  isKilledPipeline,
+  markErrorBeforeSubmit
+} from '../sdk/sdk-error-code';
 
 /** A keystore signer as the wallet's signing paths take it: hex public key and hex `SigningInputs` in, signature out. */
 export type RawSigner = (publicKey: string, signingInputs: string, beforeSign?: () => void) => Promise<Uint8Array>;
@@ -128,8 +134,15 @@ export async function withEffectCheckedSigner<T>(
     result = await run(signer);
   } catch (error) {
     // The abandoned-write class the Guardian arms use outranks a recorded refusal. Anything else still throws it.
-    if (isKilledPipeline(error) || isIndefiniteSubmitOutcomeError(error)) throw error;
-    if (check.failed) throw check.failed.error;
+    if (isKilledPipeline(error) || isIndefiniteSubmitOutcomeError(error) || isApplyAfterSubmitError(error)) {
+      throw error;
+    }
+    if (check.failed) {
+      throw isSepoliaBurn(transaction) &&
+        (hasErrorBeforeSubmit(error) || check.failed.error instanceof ProposalFeeUnknownError)
+        ? markErrorBeforeSubmit(check.failed.error)
+        : check.failed.error;
+    }
     throw error;
   }
   if (check.failed) throw check.failed.error;
