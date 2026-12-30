@@ -159,7 +159,7 @@ export const EarnWithdrawStatus: React.FC<EarnWithdrawStatusProps> = ({ txId }) 
             timestamp={row.completedAt ?? row.initiatedAt}
             market={market}
             marketUid={inputs.marketUid}
-            withdrawn={creditedLabel && <TokenValue faucetId={row.faucetId}>{amountLabel}</TokenValue>}
+            withdrawn={creditedLabel && <TokenValue faucetId={undefined}>{amountLabel}</TokenValue>}
             // The source chain is the market's own, read from the row's market uid, never a fixed network.
             route={earnWithdrawRoute(inputs.marketUid)}
             transactionId={

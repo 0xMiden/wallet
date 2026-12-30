@@ -69,9 +69,13 @@ export const bridgeOutReceived = (
 
 /** The chain a bridge pays out on. Agglayer stores its bridge's own network id, so its route's chain id wins. */
 export const bridgeOutChain = (
-  row: Pick<IHistoryEntry, 'bridgeAgglayerRoute' | 'bridgeDestinationNetwork'>
+  row: Pick<IHistoryEntry, 'bridgeProvider' | 'bridgeAgglayerRoute' | 'bridgeDestinationNetwork'>
 ): ReturnType<typeof getChain> =>
-  getChain(row.bridgeAgglayerRoute?.chainId ?? row.bridgeDestinationNetwork ?? DEFAULT_CHAIN_ID);
+  getChain(
+    row.bridgeProvider === 'agglayer'
+      ? (row.bridgeAgglayerRoute?.chainId ?? DEFAULT_CHAIN_ID)
+      : (row.bridgeAgglayerRoute?.chainId ?? row.bridgeDestinationNetwork ?? DEFAULT_CHAIN_ID)
+  );
 
 interface BridgeOutHeroInput {
   /** The status of its badge. */

@@ -1,5 +1,6 @@
 import React, { FC, ReactNode } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { formatMoneyAmount } from './transactionUtils';
@@ -12,6 +13,13 @@ export interface DepositSide {
 
 const sideText = ({ amount, symbol }: DepositSide): string => (amount ? `${amount} ${symbol}` : symbol);
 
+const sameAmount = (first: string | undefined, second: string | undefined): boolean => {
+  if (first === undefined || second === undefined) return first === second;
+  const a = new BigNumber(first.replace(/,/g, ''));
+  const b = new BigNumber(second.replace(/,/g, ''));
+  return a.isFinite() && b.isFinite() ? a.eq(b) : first === second;
+};
+
 /**
  * The amount a bridge's page leads with, in either direction, from both sides unrounded: what arrives, or what was sent
  * while nothing says what arrives. `sent` is there only when a fee made the two differ, for the line under it.
@@ -22,7 +30,9 @@ export const crossingAmounts = (sent: DepositSide, arriving?: DepositSide): { sh
   if (arriving === undefined) return { shown: sideText(typed) };
   // A credited amount is rounded down, so the sent one is compared in both of its forms.
   const tookFee =
-    sent.amount !== undefined && arriving.amount !== typed.amount && arriving.amount !== format('receives');
+    sent.amount !== undefined &&
+    !sameAmount(arriving.amount, typed.amount) &&
+    !sameAmount(arriving.amount, format('receives'));
   if (!tookFee) return { shown: sideText(arriving) };
   return {
     // A quote has every digit its token has. It is rounded as the credited amount will be, so it does not change then.

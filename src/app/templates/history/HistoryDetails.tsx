@@ -1198,12 +1198,12 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       : undefined;
   // So does a deposit from a connected wallet. What an Earn withdrawal brought back over the bridge is not one.
   const walletDeposit = entry && sectionPolicy?.inboundBridge && !entry.bridgeInFromEarnWithdraw ? entry : undefined;
-  const walletDepositChain = getChain(walletDeposit?.bridgeInSourceChainId ?? DEFAULT_CHAIN_ID);
-  // A claim that recorded no chain names none, rather than the default one.
-  const walletDepositNetwork =
+  // A claim that recorded no chain names none and gets no explorer links, rather than the default one.
+  const walletDepositChain =
     walletDeposit?.txType === 'bridged-receive' || walletDeposit?.bridgeInSourceChainId !== undefined
-      ? walletDepositChain?.name
+      ? getChain(walletDeposit?.bridgeInSourceChainId ?? DEFAULT_CHAIN_ID)
       : undefined;
+  const walletDepositNetwork = walletDepositChain?.name;
   const walletDepositLock = walletDeposit && lockedDepositStateOf(walletDeposit);
   const walletDepositAmounts = walletDeposit && bridgeInRowDisplay(bridgeConfig, walletDeposit, now);
   const depositHero = nearIntentsDeposit
@@ -1907,7 +1907,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     withdrawn={
                       // Until the credit lands the hero already shows this side.
                       !earnWithdrawShowsSource(earnWithdraw, transaction?.amount) && (
-                        <TokenValue faucetId={entry.faucetId}>
+                        <TokenValue faucetId={undefined}>
                           {`${formatMoneyAmount(earnWithdraw.sourceAmount, 'receives', earnWithdraw.sourceSymbol)} ${earnWithdraw.sourceSymbol}`}
                         </TokenValue>
                       )
