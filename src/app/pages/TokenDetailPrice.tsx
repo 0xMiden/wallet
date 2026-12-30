@@ -1,4 +1,4 @@
-import React, { FC, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { format } from 'date-fns';
 import { useReducedMotion } from 'framer-motion';
@@ -141,6 +141,7 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
   bleed
 }) => {
   const { t } = useTranslation();
+  const fillId = `token-price-fill-${useId().replace(/:/g, '')}`;
   const [timeframe, setTimeframe] = useState<ChartRange>('1D');
   const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
@@ -320,6 +321,7 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
             // `pan-y`: an upward or downward drag still scrolls the page, and cancels the reading.
             className="relative h-full w-full touch-pan-y select-none outline-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset"
             data-testid="token-detail-chart-reader"
+            data-owns-touch=""
             onPointerDown={event => {
               // A touch at the screen's edge is the start of a back swipe, not a reading.
               if (event.pointerType === 'touch') {
@@ -344,7 +346,7 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
               <AreaChart data={line} margin={CHART_MARGIN} accessibilityLayer={false}>
                 <defs>
                   {/* The line's own colour fading to nothing: an area, not a second colour. */}
-                  <linearGradient id="token-price-fill" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor={CHART_STROKE} stopOpacity={0.22} />
                     <stop offset="100%" stopColor={CHART_STROKE} stopOpacity={0} />
                   </linearGradient>
@@ -355,7 +357,7 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
                   dataKey="value"
                   stroke={CHART_STROKE}
                   strokeWidth={2.5}
-                  fill={fixed ? 'none' : 'url(#token-price-fill)'}
+                  fill={fixed ? 'none' : `url(#${fillId})`}
                   dot={false}
                   activeDot={false}
                   isAnimationActive={bending}
@@ -379,8 +381,15 @@ export const TokenDetailPrice: FC<TokenDetailPriceProps> = ({
             {fixed && !point && (
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 left-full size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
-                style={{ backgroundColor: chartConfig.price.color }}
+                className="pointer-events-none absolute left-full size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                style={{
+                  top: `${
+                    yDomain[1] !== yDomain[0]
+                      ? ((yDomain[1] - (line[line.length - 1]?.value ?? yDomain[0])) / (yDomain[1] - yDomain[0])) * 100
+                      : 50
+                  }%`,
+                  backgroundColor: chartConfig.price.color
+                }}
                 data-testid="token-detail-chart-now"
               />
             )}

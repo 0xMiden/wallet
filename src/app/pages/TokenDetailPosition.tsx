@@ -26,6 +26,42 @@ type TokenDetailPositionProps = {
   quote: TokenPriceInfo | undefined;
   /** Cells the page draws before these, so a last cell alone in its row can take all of it. */
   cellsBefore: number;
+  /** Optional pre-read position state when the parent also gates its holdings grid on visibility. */
+  tracked?: ReturnType<typeof useTrackedPosition>;
+  hasTrackedProp?: boolean;
+};
+
+/** Renders the holdings grid only when it has base cells or a visible tracked position. */
+export const TokenDetailHoldingsGate: FC<{
+  accountId: string;
+  network: string;
+  faucetId: string;
+  held: bigint;
+  decimals: number;
+  quote: TokenPriceInfo | undefined;
+  cellsBefore: number;
+  hasBaseCells: boolean;
+  className: string;
+  children: React.ReactNode;
+}> = ({ accountId, network, faucetId, held, decimals, quote, cellsBefore, hasBaseCells, className, children }) => {
+  const tracked = useTrackedPosition(accountId, network, faucetId, true);
+  if (!hasBaseCells && tracked === undefined) return null;
+  return (
+    <div className={className} data-testid="token-detail-holdings">
+      {children}
+      <TokenDetailPosition
+        accountId={accountId}
+        network={network}
+        faucetId={faucetId}
+        held={held}
+        decimals={decimals}
+        quote={quote}
+        cellsBefore={cellsBefore}
+        tracked={tracked}
+        hasTrackedProp
+      />
+    </div>
+  );
 };
 
 /** Cells of the holdings grid: since-arrival profit and loss of the held amount, shown as a number only when this device's records explain it. */
@@ -36,12 +72,15 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
   held,
   decimals,
   quote,
-  cellsBefore
+  cellsBefore,
+  tracked: trackedProp,
+  hasTrackedProp = false
 }) => {
   const { t } = useTranslation();
   const isBasket = quote?.kind === 'basket';
   const canTrackPosition = !isBasket && provenBadgeNetwork() === MIDEN_NETWORK_NAME.MAINNET;
-  const tracked = useTrackedPosition(accountId, network, faucetId, canTrackPosition);
+  const ownTracked = useTrackedPosition(accountId, network, faucetId, canTrackPosition && !hasTrackedProp);
+  const tracked = hasTrackedProp ? trackedProp : ownTracked;
   // A basket is valued from its vault, which has no price at the time each token arrived.
   if (!isBasket && (!canTrackPosition || tracked === undefined)) return null;
 

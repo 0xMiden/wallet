@@ -47,7 +47,7 @@ import type { AssetMetadata } from 'lib/miden/metadata/types';
 import { getSwapPartners, normalizedFaucetId, priceSymbolFor, quoteMayArrive } from 'lib/miden/swap/tokens';
 import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
 import { getExplorerAccountUrl } from 'lib/miden-chain/constants';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { provenBadgeNetwork, getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
@@ -82,7 +82,7 @@ import {
   TokenDetailUnder,
   TokenDetailUnverified
 } from './TokenDetailParts';
-import { TokenDetailPosition } from './TokenDetailPosition';
+import { TokenDetailHoldingsGate, TokenDetailPosition } from './TokenDetailPosition';
 import { TokenDetailPrice } from './TokenDetailPrice';
 
 /** How many of the token's latest rows the page lists before "See all". */
@@ -626,53 +626,87 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
   // The balance's page says its price here, unless a warning above already says why there is none.
   const priceCell = !priceIsHero && !quoteWarning;
-  const positionCells =
-    positionHeld !== undefined && metadata ? (
-      <TokenDetailPosition
-        key={scopeKey}
-        accountId={account.publicKey}
-        network={effectiveNetwork}
-        faucetId={canonicalTokenId}
-        held={positionHeld}
-        decimals={metadata.decimals}
-        quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
-        cellsBefore={charted ? 2 : priceCell ? 1 : 0}
-      />
-    ) : null;
-  const renderHoldings = () =>
-    marketDiscovery || !(charted || priceCell || positionCells) ? null : (
-      // Closer to the price above than a section of its own: 20px, not the page's 32.
-      <div className={classNames('grid grid-cols-2 gap-2', !command && '-mt-3')} data-testid="token-detail-holdings">
-        {charted && (
-          <>
-            <TokenDetailCell label={t('available')} sub={balanceLines} data-testid="token-detail-available">
-              {/* The unit is text, not the formatter's symbol, which pads ETH to six decimals. */}
-              <TokenAmount amount={shownBalance} animated rounding="down" renderText={text => `${text} ${symbol}`} />
-            </TokenDetailCell>
-            <TokenDetailCell label={t('tokenDetailValue')} data-testid="token-detail-value">
-              <UsdAmount amount={fiatValue} animated rounding="down" />
-            </TokenDetailCell>
-          </>
-        )}
-        {priceCell && (
-          <TokenDetailCell
-            label={t('marketsColPrice')}
-            hint={quoteSource?.body}
-            hintTestId="token-detail-quote-context"
-            data-testid="token-detail-unit-price"
-          >
-            {quoteVisible && quote ? (
-              <UsdAmount amount={quote.price} />
-            ) : displayQuoteState === 'loading' ? (
-              EMPTY_METRIC_DASH
-            ) : (
-              t('tokenDetailPnlUnknown')
-            )}
+  const positionQuote = liveQuote?.kind === 'nominal' ? undefined : liveQuote;
+  const positionIsBasket = positionQuote?.kind === 'basket';
+  const canTrackPosition =
+    positionHeld !== undefined &&
+    metadata !== undefined &&
+    !positionIsBasket &&
+    provenBadgeNetwork() === MIDEN_NETWORK_NAME.MAINNET;
+  const hasBaseCells = charted || priceCell;
+  const holdingsClass = classNames('grid grid-cols-2 gap-2', !command && '-mt-3');
+  const holdingsCells = (
+    <>
+      {charted && (
+        <>
+          <TokenDetailCell label={t('available')} sub={balanceLines} data-testid="token-detail-available">
+            {/* The unit is text, not the formatter's symbol, which pads ETH to six decimals. */}
+            <TokenAmount amount={shownBalance} animated rounding="down" renderText={text => `${text} ${symbol}`} />
           </TokenDetailCell>
+          <TokenDetailCell label={t('tokenDetailValue')} data-testid="token-detail-value">
+            <UsdAmount amount={fiatValue} animated rounding="down" />
+          </TokenDetailCell>
+        </>
+      )}
+      {priceCell && (
+        <TokenDetailCell
+          label={t('marketsColPrice')}
+          hint={quoteSource?.body}
+          hintTestId="token-detail-quote-context"
+          data-testid="token-detail-unit-price"
+        >
+          {quoteVisible && quote ? (
+            <UsdAmount amount={quote.price} />
+          ) : displayQuoteState === 'loading' ? (
+            EMPTY_METRIC_DASH
+          ) : (
+            t('tokenDetailPnlUnknown')
+          )}
+        </TokenDetailCell>
+      )}
+    </>
+  );
+  const renderHoldings = () => {
+    if (marketDiscovery) return null;
+    if (canTrackPosition && positionHeld !== undefined && metadata !== undefined) {
+      return (
+        <TokenDetailHoldingsGate
+          key={scopeKey}
+          accountId={account.publicKey}
+          network={effectiveNetwork}
+          faucetId={canonicalTokenId}
+          held={positionHeld}
+          decimals={metadata.decimals}
+          quote={positionQuote}
+          cellsBefore={charted ? 2 : priceCell ? 1 : 0}
+          hasBaseCells={hasBaseCells}
+          className={holdingsClass}
+        >
+          {holdingsCells}
+        </TokenDetailHoldingsGate>
+      );
+    }
+    const showBasket = positionHeld !== undefined && metadata !== undefined && positionIsBasket;
+    if (!hasBaseCells && !showBasket) return null;
+    return (
+      // Closer to the price above than a section of its own: 20px, not the page's 32.
+      <div className={holdingsClass} data-testid="token-detail-holdings">
+        {holdingsCells}
+        {showBasket && (
+          <TokenDetailPosition
+            key={scopeKey}
+            accountId={account.publicKey}
+            network={effectiveNetwork}
+            faucetId={canonicalTokenId}
+            held={positionHeld}
+            decimals={metadata.decimals}
+            quote={positionQuote}
+            cellsBefore={charted ? 2 : priceCell ? 1 : 0}
+          />
         )}
-        {positionCells}
       </div>
     );
+  };
 
   const renderContent = () => (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
