@@ -3465,9 +3465,10 @@ export class Vault {
     throw loginKeyUnavailable();
   }
 
-  async signTransaction(publicKey: string, signingInputs: string): Promise<string> {
+  async signTransaction(publicKey: string, signingInputs: string, beforeSign?: () => void): Promise<string> {
     const secretKey = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(publicKey), this.vaultKey);
-    let secretKeyBytes = new Uint8Array(Buffer.from(secretKey, 'hex'));
+    beforeSign?.();
+    const secretKeyBytes = new Uint8Array(Buffer.from(secretKey, 'hex'));
     const wasmSigningInputs = SigningInputs.deserialize(new Uint8Array(Buffer.from(signingInputs, 'hex')));
     const wasmSecretKey = AuthSecretKey.deserialize(secretKeyBytes);
     const signature = wasmSecretKey.signData(wasmSigningInputs);
@@ -3507,7 +3508,13 @@ export class Vault {
    * under `accAuthSecretKeyStrgKey` fall through the hot path: the JS
    * fallback's deserialize+sign is identical to the previous implementation.
    */
-  async signWord(publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true): Promise<string> {
+  async signWord(
+    publicKey: string,
+    wordHex: string,
+    transactionId?: string,
+    rotationProposal?: true,
+    beforeSign?: () => void
+  ): Promise<string> {
     const accounts = await this.fetchAccounts();
     let account = accounts.find(acc => acc.coldPublicKey === publicKey);
     let transaction: ITransaction | undefined;
@@ -3521,6 +3528,7 @@ export class Vault {
       }
     }
     const isCold = account !== undefined;
+    if (isCold && beforeSign) throw new Error('Expected the Guardian hot signer');
     if (isCold && (await this.fetchSeedPhraseStatus()) !== 'stored') {
       if (!transactionId) throw new PublicError(getMessage('recoverySeedRequired'));
       transaction ??= await Repo.transactions.get(transactionId);
@@ -3561,6 +3569,11 @@ export class Vault {
 
     if (rotationProposal === true) throw new PublicError(getMessage('recoveryActionUnavailable'));
     const hotCiphertext = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(publicKey), this.vaultKey);
+    beforeSign?.();
+    // Native signing can wait for biometrics and cannot run the review check after that wait.
+    if (beforeSign && !secureHotKey.canSignHotDigestInline(hotCiphertext)) {
+      throw new Error('This device key cannot enforce the Circle withdrawal review deadline');
+    }
     return secureHotKey.signHotDigest(hotCiphertext, wordHex);
   }
 

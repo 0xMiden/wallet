@@ -9,7 +9,7 @@
  * (acknowledged in the migration plan, Risks §6).
  */
 
-import { AuthSecretKey } from '@miden-sdk/miden-sdk/lazy';
+import { AuthSecretKey, Word } from '@miden-sdk/miden-sdk/lazy';
 import { Buffer } from 'buffer';
 
 import { readWasmHandle } from 'lib/miden/sdk/wasm-handle';
@@ -48,7 +48,7 @@ function describeHotKey(sk: AuthSecretKey): GeneratedHotKey {
 }
 
 export async function signHotDigest(ciphertext: string, wordHex: string): Promise<string> {
-  const { Word } = await import('@miden-sdk/miden-sdk/lazy');
+  // Keep the vault's pre-sign check and the synchronous WASM signature in one turn.
   return readWasmHandle(AuthSecretKey.deserialize(new Uint8Array(Buffer.from(ciphertext, 'hex'))), sk =>
     readWasmHandle(Word.fromHex(wordHex), word =>
       readWasmHandle(sk.sign(word), signature => `0x${Buffer.from(signature.serialize().slice(1)).toString('hex')}`)

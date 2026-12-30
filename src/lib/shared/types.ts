@@ -609,6 +609,8 @@ export interface GuardianSignatureSchemeStatus {
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';
 
 export interface WalletState {
+  /** Non-secret review session. A new unlock or account change invalidates prior consent. */
+  unlockId?: string;
   storageUnavailable?: boolean;
   /** Authoritative storage-failure id from `getWalletStorageFailure`, including a volatile id whose disk write failed. */
   storageFailure?: string;

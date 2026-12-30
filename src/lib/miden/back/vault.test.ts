@@ -1031,6 +1031,33 @@ describe('Vault (instance)', () => {
       expect(failing.free).toHaveBeenCalledTimes(1);
     });
 
+    it('vetoes a Sepolia hot-key signature after asynchronous key retrieval', async () => {
+      const vault = await seedVault('pw');
+      await seedSecret(vault, 'hot-pk', 'hot-ciphertext');
+      const signHotDigest = jest.requireMock<typeof import('lib/secure-hot-key')>('lib/secure-hot-key').signHotDigest;
+      const check = jest.fn(() => {
+        throw new Error('Review expired');
+      });
+      const signing = vault.signWord('hot-pk', '0xabc', undefined, undefined, check);
+      await signing.catch(() => undefined);
+      expect(signHotDigest).not.toHaveBeenCalled();
+      expect(check).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks a pending Sepolia review again after key retrieval before signing', async () => {
+      const vault = await seedVault('pw');
+      await seedSecret(vault, 'acc-pub-key-1', '00'.repeat(32));
+      const key = defaultDeserializedSecret();
+      mockAuthSecretKeyDeserialize.mockReturnValueOnce(key);
+      const check = jest.fn(() => {
+        throw new Error('Review expired');
+      });
+      const signing = vault.signTransaction('acc-pub-key-1', '00'.repeat(8), check);
+      await signing.catch(() => undefined);
+      expect(key.signData).not.toHaveBeenCalled();
+      expect(check).toHaveBeenCalledTimes(1);
+    });
+
     it('signTransaction returns a hex signature', async () => {
       const vault = await seedVault('pw');
       await seedSecret(vault, 'acc-pub-key-1', '00'.repeat(32));

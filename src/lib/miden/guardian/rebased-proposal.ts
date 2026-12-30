@@ -1,5 +1,6 @@
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 
+import { assertSepoliaBurnCurrent, bridgeOperationOf, bridgeRequestHash, isSepoliaBurn } from 'lib/bridge/operation';
 import type { ISwapExtraInputs, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { RequestOrder } from 'lib/miden/sdk/apply-after-submit';
@@ -69,21 +70,39 @@ export const proposeRebased = async (
   approvalExpirationDelta?: number
 ): Promise<Proposal> => {
   const recordsOrder = transaction.type === 'swap';
+  const binding = isSepoliaBurn(transaction) ? bridgeOperationOf(transaction)?.sepoliaBurn : undefined;
+  if (binding) assertSepoliaBurnCurrent(transaction);
   const shortfallTarget = shortfallTargetOf(transaction);
   const options = {
     ...(recordsOrder && isPrivateSwapOrder(transaction) ? { privateOrder: true } : {}),
-    ...(shortfallTarget ? { shortfallTarget } : {})
+    ...(shortfallTarget ? { shortfallTarget } : {}),
+    ...(binding ? { reviewedBurnNote: binding.noteId } : {})
   };
   // The rebuild keeps the same order note, so a private order is read off it as it was at the build.
   const rebased =
     Object.keys(options).length > 0
       ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, options)
       : await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
+  // Only the SDK rebase can change request bytes. It checked the sole output note in its hold.
+  // Keep the new hash beside those exact bytes on both copies of the admitted operation.
+  if (binding) binding.requestHash = bridgeRequestHash(rebased.requestBytes);
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);
   // The proposal exists by now: a failure here never means none was made.
   await withProposalStep('rebased_request_persist', () =>
     Repo.transactions.where({ id: transaction.id }).modify(t => {
+      if (binding) {
+        const operation = bridgeOperationOf(t);
+        if (
+          !operation?.sepoliaBurn ||
+          operation.revision !== bridgeOperationOf(transaction)?.revision ||
+          operation.sepoliaBurn.noteId !== binding.noteId ||
+          !t.requestBytes ||
+          bridgeRequestHash(t.requestBytes) !== operation.sepoliaBurn.requestHash
+        )
+          throw new Error('Bridge operation identity changed');
+        operation.sepoliaBurn.requestHash = binding.requestHash;
+      }
       t.requestBytes = rebased.requestBytes;
       if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
     })

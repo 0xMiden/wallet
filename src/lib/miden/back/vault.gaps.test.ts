@@ -204,6 +204,11 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
   };
 });
 
+const mockSignWithHotKey = jest.fn(async () => ({ signatureHex: '0xnative' }));
+jest.mock('lib/secure-hot-key/hotKeyPlugin', () => ({
+  HotKey: { signWithHotKey: () => mockSignWithHotKey() }
+}));
+
 const mockRevealHotKey = jest.fn(async (_ciphertext: string, _approval?: string) => 'ab'.repeat(32));
 jest.mock('lib/secure-hot-key', () => ({
   ...jest.requireActual<object>('lib/secure-hot-key'),
@@ -271,6 +276,33 @@ beforeEach(() => {
 });
 
 describe('Vault instance signWord', () => {
+  it('keeps reviewed Sepolia commitments on mobile software keys only', async () => {
+    (isMobile as jest.Mock).mockReturnValue(true);
+    const { isAndroid } = jest.requireMock('lib/platform');
+    isAndroid.mockReturnValueOnce(true);
+    const vault = await seedVault('pw');
+    await encryptAndSaveMany(
+      [
+        [keys.accAuthSecretKey('legacy'), 'tag:payload'],
+        [keys.accAuthSecretKey('falcon'), 'falcon:v2:tag:handle'],
+        [keys.accAuthSecretKey('software'), '01020304']
+      ],
+      (vault as any).vaultKey
+    );
+    const check = jest.fn();
+    for (const key of ['legacy', 'falcon']) {
+      await expect(vault.signWord(key, '0xabc', undefined, undefined, check)).rejects.toThrow(/review/i);
+    }
+    expect(mockSignWithHotKey).not.toHaveBeenCalled();
+    expect(mockSign).not.toHaveBeenCalled();
+    check.mockClear();
+    await expect(vault.signWord('software', '0xabc', undefined, undefined, check)).resolves.toBe('0xaabbcc');
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(mockSign).toHaveBeenCalledTimes(1);
+    await expect(vault.signWord('legacy', '0xabc')).resolves.toBe('0xnative');
+    expect(mockSignWithHotKey).toHaveBeenCalledTimes(1);
+  });
+
   it('returns a 0x-prefixed hex signature derived from the stored secret', async () => {
     const vault = await seedVault('pw');
     const vaultKey = (vault as any).vaultKey as CryptoKey;

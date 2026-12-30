@@ -25,8 +25,17 @@ import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { hasSepoliaFunds, sepoliaFundingStatus } from 'lib/usdcx/funding';
 import { isCurrentUsdcxFeeBudget } from 'lib/usdcx/sponsorship';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
+import { useBurnMinimum } from 'lib/usdcx/use-burn-minimum';
+import {
+  isSepoliaWithdrawal,
+  parseUsdcxAmount,
+  usdcxBurnAmountIssue,
+  UsdcxBurnError,
+  usdcxMinimumBurn
+} from 'lib/usdcx/withdrawal';
 import { ensureNativeSessionChain } from 'lib/walletconnect/native';
 import { useEvmWalletConnection } from 'lib/walletconnect/useEvmWalletConnection';
 
@@ -45,6 +54,8 @@ export function useCommandBridge() {
   useWalletStore(state => state.balances);
   useWalletStore(state => state.balancesLoading);
   useWalletStore(state => state.balanceReadFailed);
+  useWalletStore(state => state.balanceRefreshFailed);
+  useWalletStore(state => state.storageUnavailable);
   useWalletStore(state => state.tokenPrices);
   useWalletStore(state => state.tokenPricesStatus);
   const wallet = useEvmWalletConnection();
@@ -76,6 +87,7 @@ export function useCommandBridge() {
   const consent = useRef<ReviewedTransfer>();
   const [review, setReview] = useState<ReviewedTransfer>();
   const [quote, setQuote] = useState<TransferQuote | null>(null);
+  const [quoteFailure, setQuoteFailure] = useState<UsdcxBurnError>();
   const [isQuoting, setIsQuoting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [operationId, setOperationId] = useState<string>();
@@ -88,6 +100,7 @@ export function useCommandBridge() {
     generation.current++;
     consent.current = undefined;
     setReview(undefined);
+    setQuoteFailure(undefined);
     setError(false);
   }, []);
   if (scopeRef.current !== scope) {
@@ -157,6 +170,19 @@ export function useCommandBridge() {
       : undefined;
   const networkFeeBudget =
     measuredFeeBudget && isCurrentUsdcxFeeBudget(measuredFeeBudget) ? measuredFeeBudget : undefined;
+  // Only the selected, catalog-derived native Circle send has a feeChain.
+  const sepolia = isCircleSend && isSepoliaWithdrawal(feeChain?.chainId);
+  // A lock and unlock can be batched into one ready-to-ready render of the same account.
+  const unlockId = useWalletStore(state => (sepolia ? state.unlockId : undefined));
+  const faucetMinimum = useBurnMinimum(sepolia);
+  const minimum = sepolia ? usdcxMinimumBurn(faucetMinimum, feeChain?.chainId) : undefined;
+  const gross = sepolia ? parseUsdcxAmount(selection.amount) : undefined;
+  const amountIssue =
+    sepolia && selection.amount ? usdcxBurnAmountIssue(gross, faucetMinimum, feeChain?.chainId) : undefined;
+  const funding =
+    sepolia && !amountIssue && gross && account && networkFeeBudget
+      ? sepoliaFundingStatus(account.publicKey, gross, networkFeeBudget)
+      : undefined;
   const externalAccountId = selection.direction === 'in' ? (wallet.address ?? '') : selection.externalAccountId;
   const context: BridgeReviewContext | undefined =
     route && account && !locked
@@ -171,8 +197,11 @@ export function useCommandBridge() {
   current.current = context;
   const material = configKey([
     scope,
+    unlockId,
     route,
     networkFeeBudget,
+    minimum?.toString(),
+    funding,
     externalAccountId,
     wallet.connected,
     chainId,
@@ -243,13 +272,19 @@ export function useCommandBridge() {
     ? walletBridgeBalanceCap(context.route, context.amount, context.accounts.midenAccount)
     : { status: 'unavailable' };
   const quoteKey = configKey([material, selection.amount, revision]);
+  const canQuote = !blocked && (!sepolia || (!operationId && funding === 'funded'));
   useEffect(() => {
     const abort = new AbortController();
     const original = generation.current;
+    const active = () =>
+      !abort.signal.aborted &&
+      alive.current &&
+      original === generation.current &&
+      (!sepolia || useWalletStore.getState().unlockId === unlockId);
     const captured = current.current;
     setQuote(null);
     setIsQuoting(false);
-    if (!captured || !sourceReady || !isAddress(captured.accounts.evmAddress) || blocked) return;
+    if (!captured || !sourceReady || !isAddress(captured.accounts.evmAddress) || !canQuote) return;
     try {
       validateTransferAmount(captured.route, captured.amount);
     } catch {
@@ -257,19 +292,24 @@ export function useCommandBridge() {
     }
     setIsQuoting(true);
     void quoteBridgeTransfer({ route: captured.route, amount: captured.amount, ...captured.accounts }, abort.signal)
-      .then(
-        result => {
-          if (!abort.signal.aborted && alive.current && original === generation.current) setQuote(result);
-        },
-        () => {
-          if (!abort.signal.aborted && alive.current && original === generation.current) setError(true);
-        }
-      )
+      .then(result => {
+        if (!active()) return;
+        if (sepolia) assertReviewedBridge({ ...captured, quote: result ?? undefined }, captured, Date.now());
+        setQuote(result);
+      })
+      .catch(reason => {
+        if (!active()) return;
+        if (sepolia)
+          setQuoteFailure(
+            reason instanceof UsdcxBurnError ? reason : new UsdcxBurnError('usdcxPayoutQuoteUnavailable')
+          );
+        else setError(true);
+      })
       .finally(() => {
-        if (!abort.signal.aborted && alive.current && original === generation.current) setIsQuoting(false);
+        if (active()) setIsQuoting(false);
       });
     return () => abort.abort();
-  }, [quoteKey, sourceReady, blocked]);
+  }, [quoteKey, sourceReady, canQuote, sepolia, unlockId]);
   const quoteDeadline =
     quote?.validity.kind === 'time'
       ? quote.validity.expiresAt
@@ -277,8 +317,33 @@ export function useCommandBridge() {
         ? quote.authorization.expiresAt * 1000
         : undefined;
   useQuoteClock(quoteDeadline);
+  const refreshQuote = () => {
+    autoReviewPending.current = false;
+    invalidate();
+    setQuote(null);
+    setRevision(value => value + 1);
+  };
+  const expired = sepolia && quoteDeadline !== undefined && quoteDeadline <= Date.now();
+  useEffect(() => {
+    if (!expired || operationId || pending.current) return;
+    invalidate();
+    setQuote(null);
+    setQuoteFailure(new UsdcxBurnError('bridgeReviewChanged'));
+  }, [expired, operationId, invalidate]);
+  const generationAtRender = generation.current;
+  const retryQuote = () => {
+    if (
+      !quoteFailure ||
+      generationAtRender !== generation.current ||
+      pending.current ||
+      admittedRowId.current ||
+      !alive.current
+    )
+      return;
+    refreshQuote();
+  };
   let canReview = false;
-  if (context && sourceReady && !blocked && !isSubmitting && !operationId && cap.status === 'allowed') {
+  if (context && sourceReady && canQuote && !isSubmitting && !operationId && cap.status === 'allowed') {
     try {
       assertReviewedBridge({ ...context, quote: quote ?? undefined }, context, Date.now());
       canReview = true;
@@ -288,6 +353,15 @@ export function useCommandBridge() {
   }
   const reviewTransfer = useCallback(() => {
     if (!canReview || !current.current || pending.current || admittedRowId.current) return;
+    if (
+      sepolia &&
+      (generation.current !== generationAtRender ||
+        useWalletStore.getState().unlockId !== unlockId ||
+        gross === undefined ||
+        !current.current.networkFeeBudget ||
+        !hasSepoliaFunds(current.current.accounts.midenAccount, gross, current.current.networkFeeBudget))
+    )
+      return;
     const captured: ReviewedTransfer = structuredClone({ ...current.current, quote: quote ?? undefined });
     try {
       assertReviewedBridge(captured, current.current, Date.now());
@@ -296,8 +370,9 @@ export function useCommandBridge() {
       return;
     }
     consent.current = captured;
+    if (sepolia) setError(false);
     setReview(captured);
-  }, [canReview, quote]);
+  }, [canReview, quote, sepolia, generationAtRender, gross, unlockId]);
 
   useEffect(() => {
     if (!autoReviewPending.current || !canReview || review || operationId || isSubmitting) return;
@@ -373,10 +448,13 @@ export function useCommandBridge() {
         !live ||
         !latestRoute ||
         state.status === WalletStatus.Locked ||
+        (sepolia && state.unlockId !== unlockId) ||
         state.currentAccount?.publicKey !== live.accounts.midenAccount ||
         (latestRoute.provider === 'xreserve' &&
           latestRoute.mode === 'send' &&
           (!isCurrentUsdcxFeeBudget(live.networkFeeBudget) ||
+            (sepolia &&
+              (gross === undefined || !hasSepoliaFunds(live.accounts.midenAccount, gross, live.networkFeeBudget))) ||
             !hasKnownScale(
               resolveDisplayMetadata(
                 live.networkFeeBudget.faucetId,
@@ -388,6 +466,15 @@ export function useCommandBridge() {
         throw new EpochReviewChangedError();
       return { ...live, route: latestRoute };
     };
+    if (sepolia) {
+      try {
+        assertReviewedBridge(captured, getContext(), Date.now());
+      } catch {
+        refreshQuote();
+        setError(true);
+        return;
+      }
+    }
     pending.current = true;
     setIsSubmitting(true);
     setError(false);
@@ -422,7 +509,8 @@ export function useCommandBridge() {
         if (admittedRowId.current) {
           generation.current++;
           consent.current = undefined;
-        } else invalidate();
+        } else if (sepolia) refreshQuote();
+        else invalidate();
         setError(true);
       }
     } finally {
@@ -449,6 +537,11 @@ export function useCommandBridge() {
     environment: getEffectiveNetworkName(),
     burnFee,
     networkFeeBudget,
+    minimum,
+    amountIssue,
+    quoteFailure,
+    retryQuote,
+    funding,
     setAmount: (amount: string) => change({ amount }),
     setExternalAccountId: (externalAccountId: string) => change({ externalAccountId }),
     setDirection: (direction: 'in' | 'out') => change({ direction, route: '', amount: '' }),

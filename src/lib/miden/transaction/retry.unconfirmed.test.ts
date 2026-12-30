@@ -1,4 +1,5 @@
 // Real Dexie, real judgement and writes; external reads and bridge adoption are faked.
+import { getMessage } from 'lib/i18n/core';
 import { inVerdictTurn } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
 import { snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
@@ -7,10 +8,13 @@ import { ClaimFeeContext, getClaimFeeAhead } from './claim-fee';
 import {
   guardianHoldRetryMessage,
   TRANSACTION_BEING_CHECKED_RETRY_ERROR,
-  TRANSACTION_LANDING_PENDING_RETRY_ERROR
+  TRANSACTION_LANDING_PENDING_RETRY_ERROR,
+  TRANSACTION_RETRY_UNSAFE_ERROR
 } from './constants';
+import { generateTransactionsLoop } from './index';
 import { ClaimFeeRefusedError } from './initiate';
 import { NodeReads, RPC_READ_TIMEOUT_MS } from './reconcile-reads';
+import { reconcileUnconfirmedTransactions } from './reconcile-unconfirmed';
 import { acknowledgementOf, requeueFailedTransaction, RETRY_REFUSAL_COPY, RetryOptions } from './retry';
 import { isGuardianHoldRetryError } from './retry-refusal';
 import { ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
@@ -31,6 +35,7 @@ jest.mock('../sdk/helpers', () => ({
   sameWalletAccountId: (a: string, b: string) => a.split('_')[0] === b.split('_')[0]
 }));
 jest.mock('lib/telemetry/report-operation', () => ({ reportOperation: jest.fn() }));
+jest.mock('../activity/notes', () => ({ queueNoteImport: jest.fn(), importAllNotes: jest.fn() }));
 jest.mock('../activity/bridge-in', () => ({
   ...jest.requireActual('../activity/bridge-in'),
   adoptLandedConsume: jest.fn()
@@ -373,6 +378,127 @@ describe('the manual consume Retry fee gate', () => {
     });
     await requeueFailedTransaction(failed.id);
     expect(await Repo.transactions.get(failed.id)).toBeUndefined();
+  });
+});
+
+describe('Sepolia burns with an unresolved submit', () => {
+  const burn = (overrides: Partial<ITransaction>) =>
+    unconfirmedSend({
+      type: 'bridged-send',
+      amount: 2_830_000n,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork: 11155111,
+        destinationAddress: '0xrecipient',
+        usdcxBurn: {
+          noteId: NOTE,
+          destinationDomain: 0,
+          sourceNetwork: 'testnet',
+          phase: 'pending',
+          payoutFeeAllowance: '1500000'
+        }
+      },
+      processingStartedAt: undefined,
+      completedAt: undefined,
+      attemptId: undefined,
+      stage: undefined,
+      mayHaveSubmitted: undefined,
+      ...overrides
+    });
+
+  it('refuses a crossing that arrived during the Retry check, even without an evidence array', async () => {
+    const row = burn({ status: ITransactionStatus.Failed, submitEvidence: undefined });
+    await Repo.transactions.put(row);
+    mockVerifySendLanded.mockImplementationOnce(async () => {
+      await Repo.transactions.update(row.id, { mayHaveSubmitted: true });
+      return 'unknown';
+    });
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(TRANSACTION_RETRY_UNSAFE_ERROR);
+    expect(await read()).toEqual({ ...row, mayHaveSubmitted: true });
+  });
+
+  it('keeps a definitive verdict from the node instead of requeueing an old burn with a transaction id', async () => {
+    mockNode.current = DEAD;
+    const row = burn({ transactionId: hex(2), requestBytes: new Uint8Array([9]), mayHaveSubmitted: true });
+    await Repo.transactions.put(row);
+    const error = await refusal(row.id);
+    const failed = await read();
+    expect(failed).toMatchObject({
+      status: ITransactionStatus.Failed,
+      transactionId: row.transactionId,
+      neverCommittedAt: expect.any(Number),
+      submitEvidence: [expect.objectContaining({ verdict: 'never-committed' })]
+    });
+    expect(error).toHaveProperty('message', getMessage('withdrawalRecoveryUnavailable'));
+    mockNode.current = LANDED;
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('withdrawalRecoveryUnavailable'));
+    expect(mockVerifySendLanded).not.toHaveBeenCalled();
+    expect(await read()).toEqual(failed);
+  });
+
+  it('preserves a pre-submit stop and the negative verdict recorded before the requeue write', async () => {
+    const row = burn({
+      status: ITransactionStatus.Failed,
+      requestBytes: new Uint8Array([9]),
+      preSubmitKill: true,
+      submitEvidence: undefined
+    });
+    await Repo.transactions.put(row);
+    mockVerifySendLanded.mockImplementationOnce(async () => {
+      await Repo.transactions.update(row.id, { neverCommittedAt: NOW });
+      return 'unknown';
+    });
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('withdrawalRecoveryUnavailable'));
+    expect(await read()).toEqual({ ...row, neverCommittedAt: NOW });
+  });
+
+  it('respects a negative verdict recorded during the transaction id lookup', async () => {
+    const row = burn({ status: ITransactionStatus.Failed, transactionId: hex(2), submitEvidence: undefined });
+    await Repo.transactions.put(row);
+    mockVerifySendLanded.mockImplementationOnce(async () => {
+      await Repo.transactions.update(row.id, { neverCommittedAt: NOW });
+      return 'landed';
+    });
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(TRANSACTION_BEING_CHECKED_RETRY_ERROR);
+    expect(await read()).toEqual({ ...row, neverCommittedAt: NOW });
+  });
+
+  it('returns uncertain Queued burns to passive reconciliation and selects the next transaction in the same lap', async () => {
+    const stale = burn({ status: ITransactionStatus.Queued, requestBytes: new Uint8Array([9]) });
+    const legacy = burn({
+      id: 'legacy',
+      status: ITransactionStatus.Queued,
+      submitEvidence: undefined,
+      mayHaveSubmitted: true,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    });
+    const next = fundingClaim({ id: 'later', initiatedAt: NOW });
+    await Repo.transactions.bulkPut([stale, legacy, next]);
+    const prepare = jest.fn(async (_id: string) => ({ ready: false }));
+    const sign = jest.fn();
+    const signWord = jest.fn();
+    await generateTransactionsLoop(sign, false, {
+      prepareRecoveryTransaction: prepare,
+      getAccounts: async () => [],
+      getPublicKeyForCommitment: async () => '',
+      signWord
+    });
+    expect(prepare.mock.calls).toEqual([[next.id]]);
+    expect((await Repo.transactions.get(legacy.id))?.status).toBe(ITransactionStatus.Unconfirmed);
+    const identity = {
+      id: stale.id,
+      amount: stale.amount,
+      extraInputs: stale.extraInputs,
+      submitEvidence: stale.submitEvidence,
+      requestBytes: stale.requestBytes
+    };
+    expect(await read()).toMatchObject({ ...identity, status: ITransactionStatus.Unconfirmed });
+    const storage = { get: async () => ({}), set: async () => {}, remove: async () => {} };
+    await reconcileUnconfirmedTransactions({ storage, createReads: async () => LANDED });
+    expect(await read()).toMatchObject({ ...identity, status: ITransactionStatus.Completed });
+    expect(await Repo.transactions.count()).toBe(3);
+    expect(sign).not.toHaveBeenCalled();
+    expect(signWord).not.toHaveBeenCalled();
   });
 });
 

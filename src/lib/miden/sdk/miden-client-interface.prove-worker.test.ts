@@ -580,6 +580,57 @@ describe('newTransaction (site 6)', () => {
     }
   });
 
+  it.each(['worker', 'offscreen-prover', 'delegated', 'inline'])(
+    'awaits the last Sepolia veto after client acquisition with no retry (%s)',
+    async mode => {
+      const harness = buildHarness();
+      harness.inRealm.onLocalProve = () => undefined;
+      try {
+        const runtime =
+          mode === 'offscreen-prover' ? await loadOffscreenProved(harness) : await load(harness, mode === 'worker');
+        let innerVisits = 0;
+        harness.fakeClient._withInnerWebClient.mockImplementation(async callback => {
+          innerVisits++;
+          return callback(harness.inner);
+        });
+        const recheck = jest.fn(async () => {
+          await Promise.resolve();
+          throw new Error('Review lapsed');
+        });
+        const guard = Object.assign(
+          jest.fn(() => {
+            throw new Error('Deadline elapsed');
+          }),
+          mode === 'inline' ? {} : { recheck }
+        );
+        const stages: string[] = [];
+        const attempt = runtime.withWasmClientLock(async () =>
+          runtime.client.newTransaction(
+            'acct',
+            new Uint8Array([4]),
+            mode === 'delegated' || mode === 'inline',
+            stage => {
+              stages.push(stage);
+            },
+            guard
+          )
+        );
+        await expect(attempt).rejects.toMatchObject({ errorBeforeSubmit: true });
+        expect(stages.filter(stage => stage === 'submitting')).toHaveLength(1);
+        expect(recheck).toHaveBeenCalledTimes(mode === 'inline' ? 0 : 1);
+        expect(guard).toHaveBeenCalledTimes(mode === 'inline' ? 1 : 0);
+        expect(mode === 'offscreen-prover' ? innerVisits : harness.executeRequest.mock.calls.length).toBe(
+          mode === 'offscreen-prover' ? 2 : 1
+        );
+        expect(harness.submitProven).not.toHaveBeenCalled();
+        expect(harness.inner.submitProvenTransaction).not.toHaveBeenCalled();
+        expect(harness.order.some(step => step.endsWith(' submit'))).toBe(false);
+      } finally {
+        delete process.env.MIDEN_USE_OFFSCREEN_PROVING;
+      }
+    }
+  );
+
   it('an awaited successful submit gate retains exactly one source submission', async () => {
     const harness = buildHarness();
     const { client, withWasmClientLock } = await load(harness);

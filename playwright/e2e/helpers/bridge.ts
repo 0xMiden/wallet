@@ -16,6 +16,7 @@ import type { MidenCli } from './miden-cli';
 import { swOf } from './swap';
 import {
   ARC_PAYOUT,
+  ETHEREUM_SEPOLIA_PAYOUT,
   minimumUsdcxPayout,
   redactProjectId,
   USDCX_DECIMALS,
@@ -878,6 +879,22 @@ export async function waitForReviewSubmitEnabled(page: Page, timeoutMs: number):
   if (refusal !== undefined) throw new Error(`the review refused the burn before submit: review-error "${refusal}"`);
 }
 
+/** The ready Sepolia review quotes a fee and a positive net amount, both in six-decimal USDC. */
+export function matchesSepoliaReviewPayout(gross: string, fee: string | null, net: string | null): boolean {
+  const units = (cell: string | null) => {
+    const value = cell?.trim().match(/^((?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d{1,6})?) USDC$/)?.[1];
+    return value === undefined ? undefined : parseUnits(value.replace(/,/g, ''), USDCX_DECIMALS);
+  };
+  const feeUnits = units(fee);
+  const netUnits = units(net);
+  return (
+    feeUnits !== undefined &&
+    netUnits !== undefined &&
+    netUnits > 0n &&
+    feeUnits + netUnits === parseUnits(gross, USDCX_DECIMALS)
+  );
+}
+
 export interface BridgeOutUsdcxOptions {
   destAddress: `0x${string}`;
   /** Human amount, as typed, e.g. '1'. */
@@ -952,9 +969,27 @@ export async function bridgeOutUsdcx(wallet: Wallet, opts: BridgeOutUsdcxOptions
   const maximumFee = detailRowValue(page, enText('networkFeeMax'));
   await expect(maximumFee, 'the maximum fee row names the native fee asset').toContainText(sponsorshipFee);
   await expect(maximumFee.locator(':scope > div:first-child')).toContainText(opts.nativeSymbol);
-  await expect(payoutRowValue(page, 'usdcx-payout-fee'), "the review says Circle's fee varies").toHaveText(payout.fee);
   await expect(page.getByTestId('usdcx-burn-notice')).toHaveText(notice);
   await waitForReviewSubmitEnabled(page, REVIEW_READY_TIMEOUT_MS);
+  if (payoutChain.chainId === ETHEREUM_SEPOLIA_PAYOUT.chainId) {
+    await expect
+      .poll(
+        async () => {
+          const [fee, net] = await Promise.all(
+            ['usdcx-payout-fee', 'usdcx-payout-net'].map(id =>
+              payoutRowValue(page, id).filter({ visible: true }).textContent({ timeout: step })
+            )
+          );
+          return matchesSepoliaReviewPayout(opts.amount, fee ?? null, net ?? null);
+        },
+        { timeout: step, message: 'the ready Sepolia fee and net sum to the gross withdrawal' }
+      )
+      .toBe(true);
+  } else {
+    await expect(payoutRowValue(page, 'usdcx-payout-fee'), "the review says Circle's fee varies").toHaveText(
+      payout.fee
+    );
+  }
   await page.screenshot({ path: path.join(opts.screenshotDir, 'usdcx-review-light.png') });
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.screenshot({ path: path.join(opts.screenshotDir, 'usdcx-review-dark.png') });

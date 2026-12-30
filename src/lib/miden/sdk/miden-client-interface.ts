@@ -500,10 +500,13 @@ const noAssertLive: AssertLive = () => {};
 /** A leaf's stage stamp; the 'submitting' call carries the evidence read just before the submit (#1081). */
 type LeafStage = (stage: ITransactionStage, detail?: StageDetail) => Promise<void> | void;
 
+/** Only an offscreen reviewed write has a service-worker check. Inline checks stay synchronous. */
+type SubmitCheck = (() => void) & { recheck?: () => Promise<void> };
+
 /** What a staged submit carries besides its execution. */
 interface StagedSubmit {
   /** Runs just before the submit; a throw stops the write before it. */
-  beforeSubmit?: () => void;
+  beforeSubmit?: SubmitCheck;
   /**
    * A swap's order, read off its request before the execute, for the 'submitting' stamp's evidence and the landed facts
    * (`applyAfterSubmit`).
@@ -2959,8 +2962,17 @@ export class MidenClientInterface {
     accountId: string,
     requestBytes: Uint8Array,
     delegateTransaction?: boolean,
-    onStage?: LeafStage
+    stageStamp?: LeafStage,
+    beforeSubmit?: SubmitCheck
   ): Promise<TransactionResult> {
+    // A withdrawal veto after a successful proof is final. A local prover fallback here would sign a second time.
+    let reviewingSubmit = false;
+    const onStage: LeafStage | undefined = beforeSubmit
+      ? (stage, detail) => {
+          if (stage === 'submitting') reviewingSubmit = true;
+          return stageStamp?.(stage, detail);
+        }
+      : stageStamp;
     return proveWithFallback(
       async (prover, attempt) => {
         let execution = unobservedTransactionExecution('ordinary_new_transaction');
@@ -2978,7 +2990,8 @@ export class MidenClientInterface {
                 return { accountId: acctId, request };
               },
               attempt,
-              onStage
+              onStage,
+              beforeSubmit
             );
           }
           // Staged execute → prove → submit → apply rather than the all-in-one
@@ -2997,11 +3010,14 @@ export class MidenClientInterface {
           if (attempt.evicted()) throw evictedPoisonError('operation abandoned after newTransaction executeRequest');
           assertIgnoredInputNotesConsumed(request, () => executed.result.executedTransaction());
           recordProveTiming('newTransaction staged: executeRequest returned; proving');
-          if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage);
+          if (attempt.provesInWorker())
+            return await this.submitWorkerProof(executed, attempt, onStage, { beforeSubmit });
           // A dApp transaction or an Agglayer bridge the node accepted must not end Failed, which
           // hides the L1 claim (#1233). With no result to return, the dApp's `waitForTransaction`
           // still answers with an error, one saying the network accepted it and naming its id.
-          const result = await this.proveInRealmAndSubmit(executed, prover, attempt, 'newTransaction', onStage);
+          const result = await this.proveInRealmAndSubmit(executed, prover, attempt, 'newTransaction', onStage, {
+            beforeSubmit
+          });
           recordProveTiming('newTransaction staged: apply returned');
           return result;
         } catch (error) {
@@ -3010,7 +3026,8 @@ export class MidenClientInterface {
         }
       },
       delegateTransaction,
-      this.liveness
+      this.liveness,
+      () => reviewingSubmit
     );
   }
 
@@ -3052,6 +3069,7 @@ export class MidenClientInterface {
     }
     // A gated write's stamp waits for the service worker to record the crossing, a real parking point, so ownership is
     // asked again whether or not the write has a check of its own before its submit (#1081).
+    if (beforeSubmit?.recheck) await beforeSubmit.recheck();
     if (attempt.evicted()) {
       throw evictedPoisonError('operation abandoned after worker prove or submit gate');
     }
@@ -3121,6 +3139,7 @@ export class MidenClientInterface {
     }
     // The prove and the stage stamp both park, and an eviction during either hands the client to a
     // successor: submitting on it would be a second borrow of a client this write no longer owns.
+    if (beforeSubmit?.recheck) await beforeSubmit.recheck();
     if (attempt.evicted()) {
       throw evictedPoisonError(`operation abandoned after the ${write} prove`);
     }
@@ -3179,7 +3198,7 @@ export class MidenClientInterface {
     buildExecuteArgs: (wasm: any, inner: WasmWebClient) => Promise<{ accountId: any; request: TransactionRequest }>,
     attempt: ProveAttempt,
     onStage?: LeafStage,
-    beforeSubmit?: () => void
+    beforeSubmit?: SubmitCheck
   ): Promise<TransactionResult> {
     try {
       recordProveTiming('proveLocallyViaOffscreen entered');
@@ -3234,6 +3253,7 @@ export class MidenClientInterface {
         throw evictedPoisonError('operation abandoned after offscreen prove or submit gate');
       }
       await access._withInnerWebClient(async inner => {
+        if (beforeSubmit?.recheck) await beforeSubmit.recheck();
         if (attempt.evicted()) {
           throw evictedPoisonError('operation abandoned while acquiring offscreen submit client');
         }
@@ -3549,7 +3569,8 @@ export function remoteProver(): TransactionProver | undefined {
 export async function proveWithFallback<T>(
   fn: (prover: TransactionProver | undefined, attempt: ProveAttempt) => Promise<T>,
   delegateTransaction: boolean | undefined,
-  liveness: ClientLiveness
+  liveness: ClientLiveness,
+  reviewingSubmit?: () => boolean
 ): Promise<T> {
   assertE2eTransactionsAllowed();
   recordProveTiming(`withProverFallback entered delegateTransaction=${delegateTransaction}`);
@@ -3638,6 +3659,7 @@ export async function proveWithFallback<T>(
     clearConnectivityIssue('prover');
     return result;
   } catch (err) {
+    if (!submitReached && reviewingSubmit?.()) throw markErrorBeforeSubmit(err);
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
     // A private order that can never be posted is refused on every build, so it takes no local fallback.
     if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);

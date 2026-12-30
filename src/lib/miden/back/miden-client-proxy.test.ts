@@ -5942,6 +5942,49 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     expect(answer).toEqual({ ok: true });
   });
 
+  it('answers the Sepolia recheck for this live op without recording the crossing twice', async () => {
+    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    const recheck = jest.fn(async () => true).mockRejectedValueOnce(new Error('review lapsed'));
+    const submitGate = Object.assign(
+      jest.fn(async () => true),
+      { recheck }
+    );
+    const answers: unknown[] = [];
+    let opId = '';
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => {
+      opId = env.op_id;
+      answers.push(await handleOffscreenSubmitGate(gateReq(opId)));
+      for (let i = 0; i < 2; i++)
+        answers.push(
+          await handleOffscreenSubmitGate({
+            target: 'sw',
+            type: 'OFFSCREEN_SUBMIT_GATE',
+            op_id: opId,
+            action: 'recheck'
+          })
+        );
+      return { ok: true, op_id: opId, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const p = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await p;
+    expect(submitGate).toHaveBeenCalledTimes(1);
+    expect(answers).toMatchObject([{ ok: true }, { ok: false }, { ok: true }]);
+    expect(
+      await handleOffscreenSubmitGate({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: opId, action: 'recheck' })
+    ).toMatchObject({ ok: false });
+    expect(recheck).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses when the leaf has already settled or could not record the crossing', async () => {
     const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
     const answers: unknown[] = [];

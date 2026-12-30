@@ -395,6 +395,10 @@
     "message": "Sadece yakma",
     "englishSource": "Burn only"
   },
+  "usdcxSepoliaGuardianNotice": {
+    "message": "Guardian anahtarınız iOS veya Android tarafından korunuyorsa tutar ne olursa olsun Circle üzerinden Sepolia ağına para çekemezsiniz. Yazılım anahtarları desteklenir.",
+    "englishSource": "If iOS or Android protects your Guardian key, you can’t use Circle to withdraw any amount to Sepolia. Software keys are supported."
+  },
   "usdcxCircleWithdrawalNotice": {
     "message": "\"Burn confirmed\", USDCx'in Miden'de yakıldığı anlamına gelir. \"Confirmed\", Circle'ın para çekme işlemini onaylanmış olarak bildirdiği anlamına gelir. USDCx'i yakan note ve hedef adres herkese açıktır. Yayınlanmış bir note geri alınamaz.",
     "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
@@ -7731,6 +7735,10 @@
         "content": "$1"
       }
     }
+  },
+  "usdcxEstimatedCircleFee": {
+    "message": "Tahmini Circle ücreti",
+    "englishSource": "Estimated Circle fee"
   },
   "usdcxCircleFee": {
     "message": "Circle ücreti",

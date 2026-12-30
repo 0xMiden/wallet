@@ -10,7 +10,12 @@ import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { getUsdcxSourceChain } from 'lib/usdcx/constant';
 import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
 import { buildExecutorBurnIntent, quoteExecutorBurn } from 'lib/usdcx/executor';
-import { UsdcxBurnError } from 'lib/usdcx/withdrawal';
+import {
+  isSepoliaRoute,
+  USDCX_BURN_CHECK_THRESHOLD,
+  UsdcxBurnError,
+  validateUsdcxWithdrawal
+} from 'lib/usdcx/withdrawal';
 
 import { assertXReserveRouteAvailable } from './deposit-preflight';
 import { parseArcAmount } from './deposit-terms';
@@ -38,7 +43,15 @@ export async function quoteXReserve(request: QuoteRequest, signal: AbortSignal):
         throw new Error('Circle quote terms changed');
     };
     assertCurrent();
-    parseArcAmount(amount);
+    const gross = parseArcAmount(amount);
+    if (isSepoliaRoute(route) && route.source.kind === 'miden') {
+      const chainId = route.recovery.config.supportedEvmChains[route.destination.network]!.chainId;
+      validateUsdcxWithdrawal(route.source.faucetId, chainId, gross);
+      const { readUsdcxMinimumBurn } = await import('lib/usdcx/burn');
+      const minimum = await readUsdcxMinimumBurn({ requireProof: gross < USDCX_BURN_CHECK_THRESHOLD });
+      assertCurrent();
+      validateUsdcxWithdrawal(route.source.faucetId, chainId, gross, minimum);
+    }
     let result: QuoteResult;
     if (route.mode === 'send') result = await quoteXReserveWithdrawal(request);
     else {
@@ -75,6 +88,7 @@ export async function quoteXReserve(request: QuoteRequest, signal: AbortSignal):
     return result;
   } catch (error) {
     if (signal.aborted && error === signal.reason) throw error;
+    if (isSepoliaRoute(request.route) && error instanceof UsdcxBurnError) throw error;
     throw new UsdcxBurnError('bridgeReviewChanged');
   }
 }

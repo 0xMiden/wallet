@@ -125,6 +125,7 @@ import {
   type WasmLockHold
 } from '../sdk/miden-client';
 import type { PswapCancelRequestOptions, PswapConsumeRequestInputs } from '../sdk/miden-client-interface';
+import { soleOwnOutputNoteId } from '../sdk/own-output-request';
 import {
   errorMessageParts,
   isGuardianCanonicalizationError,
@@ -441,6 +442,55 @@ export function isPostPushProposalVerificationFailure(error: unknown): boolean {
 export function normalizeProposalHexWord(hex: string): string {
   const digits = hex.startsWith('0x') || hex.startsWith('0X') ? hex.slice(2) : hex;
   return `0x${digits.toLowerCase().padStart(64, '0')}`;
+}
+
+// Override methods only for this request. Writes (including the monotonic auth timestamp)
+// still reach the SDK instance shared with other requests.
+function scopedReceiver<T extends object>(instance: T, overrides: object): T {
+  return new Proxy(instance, {
+    get: (target, key, receiver) =>
+      Object.hasOwn(overrides, key) ? Reflect.get(overrides, key) : Reflect.get(target, key, receiver)
+  });
+}
+
+function reviewedMultisig(multisig: Multisig, id: string, check: () => void): Multisig {
+  const active = () => (multisig as unknown as { guardian?: GuardianHttpClient }).guardian;
+  const client = active();
+  const dispatch = client && Reflect.get(client, 'fetch');
+  // A bound or yielded execution wrapper can ignore the receiver. Never sign through it.
+  if (
+    !client ||
+    typeof dispatch !== 'function' ||
+    client.signDeltaProposal !== Object.getPrototypeOf(client).signDeltaProposal ||
+    client.pushDelta !== Object.getPrototypeOf(client).pushDelta
+  ) {
+    throw new Error('Cannot guard the reviewed Guardian request');
+  }
+
+  // guardian-client authenticates each attempt, including authentication_replay retries, then
+  // calls this.fetch synchronously into the wallet's web or Capacitor transport.
+  const transport = scopedReceiver(client, {
+    fetch(path: string, init: RequestInit) {
+      if (active() !== client) throw new Error('Guardian changed during approval');
+      check();
+      return dispatch.call(client, path, init);
+    }
+  });
+  // prepareCustomExecution can relay a missing approval, or echo it in pushDelta's pending status.
+  const sign = client.signDeltaProposal.bind(transport);
+  const guardian = scopedReceiver(client, {
+    signDeltaProposal(request: Parameters<typeof sign>[0]) {
+      if (
+        request.accountId !== multisig.accountId ||
+        normalizeProposalHexWord(request.commitment) !== normalizeProposalHexWord(id)
+      ) {
+        throw new Error('Guardian proposal changed during approval');
+      }
+      return sign(request);
+    },
+    pushDelta: client.pushDelta.bind(transport)
+  });
+  return scopedReceiver(multisig, { guardian });
 }
 
 /**
@@ -1341,7 +1391,15 @@ export class MultisigService {
     proposalType: string,
     approvalExpirationDelta?: number,
     /** A swap whose order note is private: its order is read off the private PSWAP note too. */
-    { privateOrder = false, shortfallTarget }: { privateOrder?: boolean; shortfallTarget?: RebasedShortfallTarget } = {}
+    {
+      privateOrder = false,
+      shortfallTarget,
+      reviewedBurnNote
+    }: {
+      privateOrder?: boolean;
+      shortfallTarget?: RebasedShortfallTarget;
+      reviewedBurnNote?: string;
+    } = {}
   ): Promise<{ proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder }> {
     return await this.withChainSyncedHold('rebased custom proposal', async (hold, client) => {
       const { notes, builder } = await this.proposalStep('rebase_build', async () => ({
@@ -1351,6 +1409,8 @@ export class MultisigService {
       assertWasmHoldCurrent(hold, 'rebased custom proposal: after the fee-aware builder');
       const { rebased, order } = await this.proposalStep('rebase_build', async () => {
         const request = builder.withOwnOutputNotes(new NoteArray(notes)).build();
+        if (reviewedBurnNote !== undefined && soleOwnOutputNoteId(request) !== reviewedBurnNote)
+          throw new Error('Bridge burn note changed');
         // Read off the request whose bytes are returned, after the hold check above: the notes it was built from may
         // have moved into its NoteArray by value.
         return {
@@ -2387,19 +2447,31 @@ export class MultisigService {
   async signAndCreateTransactionRequest(
     id: string,
     requestBytes?: Uint8Array,
-    lockOptions?: Parameters<typeof withWasmClientLock>[1]
+    lockOptions?: Parameters<typeof withWasmClientLock>[1],
+    beforeSign?: () => void
   ): Promise<TransactionRequest> {
     this.preSubmitAccountSnapshot = undefined;
     return withProposalStep('sign_lock', () =>
       withWasmClientLock(async hold => {
-        const proposal = await this.proposalStep('proposal_sign', () => this.multisig.signProposal(id));
+        let requestMultisig = this.multisig;
+        const proposal = await this.proposalStep('proposal_sign', () => {
+          if (!beforeSign) return requestMultisig.signProposal(id);
+          const check = () => {
+            assertWasmHoldCurrent(hold, 'before signing the reviewed Guardian proposal');
+            beforeSign();
+          };
+          check();
+          if (!this.requestSigner) throw new Error('Missing reviewed Guardian signer');
+          requestMultisig = reviewedMultisig(requestMultisig, id, check);
+          return this.requestSigner.withApprovalGuard(id, check, () => requestMultisig.signProposal(id));
+        });
         assertWasmHoldCurrent(hold, 'guardian request: after proposal signing');
         if (proposal.metadata.proposalType === 'custom') {
           if (!requestBytes) {
             throw new Error('Request Bytes are required for custom execution');
           }
           const advice = await withProposalStep('custom_advice', () =>
-            this.multisig.prepareCustomExecution(id, requestBytes)
+            requestMultisig.prepareCustomExecution(id, requestBytes)
           );
           assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
           this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
@@ -2409,7 +2481,7 @@ export class MultisigService {
           });
         }
         const request = await withProposalStep('proposal_request', () =>
-          this.multisig.createTransactionProposalRequest(id)
+          requestMultisig.createTransactionProposalRequest(id)
         );
         assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
         this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);

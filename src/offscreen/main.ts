@@ -617,6 +617,20 @@ async function passSubmitGate(context: DispatchContext, evidence?: SubmitEvidenc
   );
 }
 
+// The initial gate records the crossing. An inner client acquisition or final chain tip can still wait after it.
+// Ask the same live SW operation to verify its review and unlocked session, then check local time and ownership.
+async function recheckSepoliaSubmit(context: DispatchContext, expiresAt: number): Promise<void> {
+  assertSepoliaDeadline(expiresAt);
+  const { op_id } = context;
+  if (!op_id || context.settled || context.gateClosed) throw new Error('No live withdrawal operation');
+  await sendSubmitGate(
+    { target: SW_TARGET, type: OFFSCREEN_SUBMIT_GATE, op_id, action: 'recheck' },
+    'offscreen submit review refused'
+  );
+  if (context.settled || context.gateClosed) throw new Error('Withdrawal operation ended');
+  assertWasmHoldCurrent(context.hold, 'after the withdrawal review');
+}
+
 async function retractSubmitGate(context: DispatchContext): Promise<void> {
   const { op_id } = context;
   if (!op_id || context.settled || context.gateClosed) {
@@ -653,6 +667,12 @@ function postStageEvent(context: DispatchContext, stage: ITransactionStage, evid
   } catch {
     /* a synchronous sendMessage throw must not reach the write — see (2) above */
   }
+}
+
+// The SW checks the complete operation in its submit gate. The response and final tip read can still park.
+function assertSepoliaDeadline(expiresAt: number | undefined): void {
+  if (expiresAt !== undefined && (!Number.isFinite(expiresAt) || Date.now() >= expiresAt))
+    throw new Error('Circle withdrawal requires a new review');
 }
 
 // A single-key write's stage stamps. Where the service worker gates the op (`gated`: the call's `submitGated`, or the
@@ -1420,7 +1440,8 @@ const DISPATCH: Record<string, DispatchFn> = {
     accountId: string,
     requestBytes: Uint8Array,
     delegateTransaction?: boolean,
-    submitGateRequired = false
+    submitGateRequired = false,
+    sepoliaExpiresAt?: number
   ) => {
     let result;
     try {
@@ -1428,7 +1449,14 @@ const DISPATCH: Record<string, DispatchFn> = {
         accountId,
         requestBytes,
         delegateTransaction ?? undefined,
-        leafStageStamp(context, submitGateRequired || context.submitGated)
+        leafStageStamp(context, submitGateRequired || context.submitGated),
+        ...(sepoliaExpiresAt === undefined
+          ? []
+          : [
+              Object.assign(() => assertSepoliaDeadline(sepoliaExpiresAt), {
+                recheck: () => recheckSepoliaSubmit(context, sepoliaExpiresAt)
+              })
+            ])
       );
     } catch (error) {
       await observeOffscreenVaultShortfall(error, context, client, accountId, {
@@ -1504,8 +1532,16 @@ const DISPATCH: Record<string, DispatchFn> = {
       }
     };
     try {
-      const [accountId, trBytes, delegateTransaction, , oneClickDeadline, oneClickRequired, testAuthorizationKind] =
-        args;
+      const [
+        accountId,
+        trBytes,
+        delegateTransaction,
+        ,
+        oneClickDeadline,
+        oneClickRequired,
+        testAuthorizationKind,
+        sepoliaExpiresAt
+      ] = args;
       // This op's own id and lock hold, threaded in by `handleCall` before any
       // await so both are provably ours (issue #775). The hold is what keeps a pause from
       // silencing the watchdog of whichever holder took the lock after an
@@ -1736,6 +1772,8 @@ const DISPATCH: Record<string, DispatchFn> = {
           if (oneClickRequired) {
             runSync('one_click_deadline', latestPass, () => assertOneClickDeadline(oneClickDeadline ?? undefined));
           }
+          if (sepoliaExpiresAt !== undefined) await recheckSepoliaSubmit(context, sepoliaExpiresAt);
+          assertSepoliaDeadline(sepoliaExpiresAt);
           if (attempt.canarySubmitDeadline !== undefined && Date.now() >= attempt.canarySubmitDeadline) {
             const canaryError = new Error('Wallet canary slot expired before submitting the order');
             escaped = { error: canaryError, substep: 'canary_deadline', pass: latestPass };

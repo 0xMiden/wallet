@@ -581,6 +581,7 @@ const opStageCallbacks = new Map<string, StageCallback>();
  * refuses the gate too, since a crossing that cannot be recorded must not happen.
  */
 export type SubmitGate = ((evidence?: SubmitEvidenceFields) => Promise<boolean>) & {
+  recheck?: () => Promise<boolean>;
   retract?: () => Promise<boolean>;
   settle?: () => void;
   failClosed?: () => Promise<void>;
@@ -1285,8 +1286,12 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
   const gate = opSubmitGates.get(op_id);
   if (!inFlight.has(op_id) || gate === undefined) return { ok: false, error: `op ${op_id} is not awaiting a submit` };
   let run: () => Promise<boolean>;
-  let verb: 'retract' | 'record';
-  if (msg.action === 'retract') {
+  let verb: 'retract' | 'record' | 'recheck';
+  if (msg.action === 'recheck') {
+    if (!gate.recheck) return { ok: false, error: 'No active withdrawal review' };
+    run = gate.recheck;
+    verb = 'recheck';
+  } else if (msg.action === 'retract') {
     const retract = gate.retract;
     if (retract === undefined) {
       return { ok: false, error: `op ${op_id} does not support retracting its submit` };
@@ -1590,7 +1595,8 @@ export function dispatchGuardianPipeline(
   submitGate?: SubmitGate,
   oneClickDeadline?: string,
   oneClickRequired = false,
-  testAuthorizationKind?: GuardianPipelineArgs[6]
+  testAuthorizationKind?: GuardianPipelineArgs[6],
+  sepoliaExpiresAt?: number
 ): Promise<TransactionResult> {
   // Typed against the shared wire contract so a dropped or reordered slot is a
   // compile error here rather than an argument the offscreen leaf silently misreads.
@@ -1602,7 +1608,8 @@ export function dispatchGuardianPipeline(
     oneClickDeadline ?? null,
     oneClickRequired
   ];
-  if (testAuthorizationKind !== undefined) args.push(testAuthorizationKind);
+  if (testAuthorizationKind !== undefined || sepoliaExpiresAt !== undefined) args.push(testAuthorizationKind ?? null);
+  if (sepoliaExpiresAt !== undefined) args.push(sepoliaExpiresAt);
   return dispatchOffscreenWrite('guardianPipeline', args, signCallback, onStage, submitGate);
 }
 
@@ -2815,7 +2822,8 @@ export const midenClientProxy = {
     delegateTransaction: boolean | undefined,
     signCallback: RawSignCallback,
     onStage?: StageCallback,
-    submitGate?: SubmitGate
+    submitGate?: SubmitGate,
+    sepolia?: { expiresAt: number; assertCurrent: () => void }
   ): Promise<TransactionResult> {
     const guardedStage: StageCallback | undefined = submitGate
       ? async (stage, detail) => {
@@ -2829,7 +2837,13 @@ export const midenClientProxy = {
         withHoldSigner(hold, signCallback, async () => {
           const client = await getMidenClient();
           try {
-            return await client.newTransaction(accountId, requestBytes, delegateTransaction, guardedStage);
+            return await client.newTransaction(
+              accountId,
+              requestBytes,
+              delegateTransaction,
+              guardedStage,
+              ...(sepolia ? [sepolia.assertCurrent] : [])
+            );
           } catch (error) {
             await observeVaultShortfallInHold({
               error,
@@ -2845,7 +2859,7 @@ export const midenClientProxy = {
     return dispatchOffscreenWrite(
       'newTransaction',
       submitGate
-        ? [accountId, requestBytes, delegateTransaction, true]
+        ? [accountId, requestBytes, delegateTransaction, true, ...(sepolia ? [sepolia.expiresAt] : [])]
         : [accountId, requestBytes, delegateTransaction],
       signCallback,
       onStage,

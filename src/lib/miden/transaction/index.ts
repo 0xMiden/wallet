@@ -9,7 +9,12 @@ import { GuardianExecutionRefusedError, type Proposal } from '@openzeppelin/mide
 import { v4 as uuid } from 'uuid';
 
 import { configKey } from 'lib/bridge/core/routes';
-import { assertBridgeOperationCurrent, bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
+import {
+  assertBridgeOperationCurrent,
+  bridgeOperationOf,
+  hasBridgeOperation,
+  isSepoliaBurn
+} from 'lib/bridge/operation';
 import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import { getMessage } from 'lib/i18n/core';
 import {
@@ -221,7 +226,7 @@ import {
   TRANSACTION_EXPIRED_ERROR
 } from './constants';
 import { assertCustomEffectsApproved, customEffectsCheckAccess, verifyPreparedCustomRequest } from './custom-effects';
-import { withEffectCheckedSigner } from './effect-checked-signer';
+import { type RawSigner, withEffectCheckedSigner } from './effect-checked-signer';
 import { getAllUncompletedTransactions, getTransactionsInProgress, getUncompletedTransactions } from './get';
 import {
   type AttemptContext,
@@ -280,15 +285,10 @@ import {
   landedDeliveryTargetValues,
   landedExecuteDeliveryValues
 } from './reconcile-unconfirmed';
-import { bridgeProviderOf } from './retry';
+import { bridgeProviderOf, hasPendingBridgeSubmit } from './retry';
 import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
 import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
-import {
-  attemptMayHaveCrossed,
-  canAwaitVerdict,
-  isFailedSignatureSwitchBeforeSubmit,
-  isUnresolvedEntry
-} from './verdict-rules';
+import { attemptMayHaveCrossed, canAwaitVerdict, isFailedSignatureSwitchBeforeSubmit } from './verdict-rules';
 import { adoptBridgeDeliveries, adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
@@ -362,6 +362,7 @@ import {
   retireWasmClientForUnheldTrap,
   type WasmClientLockOptions,
   type WasmLockHold,
+  withHoldSigner,
   withWasmClientLock,
   withWasmLockWatchdogPaused
 } from '../sdk/miden-client';
@@ -847,6 +848,7 @@ const stageStampFor =
  * called first thing when the attempt's outcome is decided; a gate still recording then answers no.
  */
 type OffscreenSubmitGateOptions = {
+  reviewedBurn?: ITransaction;
   retractCrossing?: () => Promise<void>;
   retireCrossing?: () => Promise<void>;
 };
@@ -855,7 +857,7 @@ const offscreenSubmitGate = (
   stamp: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>,
   options?: OffscreenSubmitGateOptions
 ) => {
-  const { retractCrossing, retireCrossing } = options ?? {};
+  const { reviewedBurn, retractCrossing, retireCrossing } = options ?? {};
   let opened = false;
   let settled = false;
   let retractGeneration = 0;
@@ -922,6 +924,19 @@ const offscreenSubmitGate = (
       });
     },
     {
+      ...(reviewedBurn
+        ? {
+            recheck: async () => {
+              if (settled || !opened) return false;
+              const generation = retractGeneration;
+              // This is a read of the original crossing, never another stamp or another attempt.
+              const { assertQueuedSepoliaCurrent } = await import('./sepolia-approval');
+              await assertOwnedNativeBridgeSource(reviewedBurn);
+              assertQueuedSepoliaCurrent(reviewedBurn);
+              return opened && !settled && generation === retractGeneration;
+            }
+          }
+        : {}),
       ...(retractCrossing
         ? {
             retract: async () => {
@@ -2485,7 +2500,7 @@ const settleLandedValueRow = async (txId: string, error: unknown, attemptId: str
 };
 
 const isOwnedNativeBridge = (transaction: ITransaction): boolean =>
-  transaction.type === 'bridged-send' && hasBridgeOperation(transaction);
+  transaction.type === 'bridged-send' && (hasBridgeOperation(transaction) || isSepoliaBurn(transaction));
 
 const hasEpochReviewedOutput = (transaction: ITransaction): boolean =>
   transaction.type === 'bridged-send' &&
@@ -2513,12 +2528,34 @@ async function assertOwnedNativeBridgeSource(transaction: ITransaction, stored?:
     !expected ||
     !operation ||
     expected.operationId !== operation.operationId ||
-    expected.revision !== operation.revision
+    expected.revision !== operation.revision ||
+    configKey(expected.sepoliaBurn) !== configKey(operation.sepoliaBurn)
   )
     throw new Error('Bridge operation identity changed');
+  if (isSepoliaBurn(transaction)) {
+    const { assertQueuedSepoliaCurrent } = await import('./sepolia-approval');
+    assertQueuedSepoliaCurrent(transaction);
+    assertQueuedSepoliaCurrent(row);
+    assertBridgeOperationCurrent(row, expected);
+    return;
+  }
   assertBridgeOperationCurrent(transaction, expected);
   assertBridgeOperationCurrent(row, expected);
   assertBridgeOperationCurrent(row, operation);
+}
+
+const queuedUncertainBurn = (row: ITransaction): boolean =>
+  row.status === ITransactionStatus.Queued && isSepoliaBurn(row) && hasPendingBridgeSubmit(row);
+
+// Earlier Retry writes could put an unresolved withdrawal back in Queued. Preserve all original evidence and
+// hand it back to the reconciler without letting a stale queue snapshot overwrite a landing or a node verdict.
+async function restoreUnconfirmedBurn(id: string): Promise<void> {
+  await Repo.transactions.where({ id }).modify(row => {
+    if (!queuedUncertainBurn(row)) return false;
+    row.status = ITransactionStatus.Unconfirmed;
+    row.completedAt ??= Math.floor(Date.now() / 1000);
+    return undefined;
+  });
 }
 
 async function mayStartOwnedNativeBridge(transaction: ITransaction): Promise<boolean> {
@@ -2529,12 +2566,11 @@ async function mayStartOwnedNativeBridge(transaction: ITransaction): Promise<boo
   const row = await Repo.transactions.where({ id: transaction.id }).first();
   if (!row) throw new Error('Bridge operation is unavailable');
   // The existing node verdict, not a generated id or a lease, decides whether an earlier source can be retried.
-  if (
-    (row.status !== ITransactionStatus.Queued && row.status !== ITransactionStatus.GeneratingTransaction) ||
-    (row.neverCommittedAt === undefined &&
-      (row.submitEvidence?.some(isUnresolvedEntry) || (row.mayHaveSubmitted && !row.submitEvidence?.length)))
-  )
+  if (row.status !== ITransactionStatus.Queued && row.status !== ITransactionStatus.GeneratingTransaction) return false;
+  if (hasPendingBridgeSubmit(row)) {
+    if (queuedUncertainBurn(row)) await restoreUnconfirmedBurn(row.id);
     return false;
+  }
   await assertOwnedNativeBridgeSource(transaction, row);
   return true;
 }
@@ -2729,10 +2765,12 @@ export const generateTransaction = async (
   const provider: GuardianAccountProvider = {
     ...guardianProvider,
     getAccounts,
-    signWord: (publicKey, wordHex, transactionId, rotationProposal) =>
-      rotationProposal === true
+    signWord: (publicKey, wordHex, transactionId, rotationProposal, beforeSign) => {
+      if (beforeSign) return guardianProvider.signWord(publicKey, wordHex, transactionId, rotationProposal, beforeSign);
+      return rotationProposal === true
         ? guardianProvider.signWord(publicKey, wordHex, transactionId ?? transaction.id, true)
-        : guardianProvider.signWord(publicKey, wordHex, transactionId ?? transaction.id)
+        : guardianProvider.signWord(publicKey, wordHex, transactionId ?? transaction.id);
+    }
   };
   try {
     await generateTransactionWithProvider(transaction, signCallback, useWorker, provider);
@@ -3404,8 +3442,12 @@ const generateTransactionWithProvider = async (
           // An earn deposit and an Epoch bridge stay unstamped: their callers need a terminal answer (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
           if (isReviewedNativeBridge(transaction)) {
+            const approval = isSepoliaBurn(transaction)
+              ? (await import('./sepolia-approval')).sepoliaApproval(transaction)
+              : undefined;
             const stamp = ownedBridgeStageStamp(transaction, stageStampFor(transaction.id, attempt));
             const submitGate = offscreenSubmitGate(stamp, {
+              reviewedBurn: approval ? transaction : undefined,
               retireCrossing:
                 attempt === undefined
                   ? undefined
@@ -3424,7 +3466,8 @@ const generateTransactionWithProvider = async (
                   transaction.delegateTransaction,
                   signer,
                   stamp,
-                  submitGate.gate
+                  submitGate.gate,
+                  ...(approval ? [approval] : [])
                 )
             });
           }
@@ -3840,6 +3883,7 @@ const assertStillHoldingLock = (hold: WasmLockHold, where: string): void => {
  * `dispatchGuardianPipeline` re-hydrates from the offscreen round-trip.
  */
 type RunGuardianPipelineOptions = {
+  burnApproval?: { assertCurrent: () => void; signer: RawSigner };
   oneClickDeadline?: string;
   oneClickRequired?: boolean;
   onSubmitCallReached?: () => void;
@@ -3858,6 +3902,7 @@ const runGuardianPipeline = async (
   delegateTransaction: boolean | undefined,
   setStage: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>,
   {
+    burnApproval,
     oneClickDeadline,
     oneClickRequired = false,
     onSubmitCallReached,
@@ -4095,6 +4140,7 @@ const runGuardianPipeline = async (
     });
     try {
       if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
+      burnApproval?.assertCurrent();
       if (canarySubmitDeadline !== undefined && Date.now() >= canarySubmitDeadline)
         throw new Error('Wallet canary slot expired before submitting the order');
     } catch (error) {
@@ -4118,6 +4164,10 @@ const runGuardianPipeline = async (
   const runPipeline = async (hold: WasmLockHold) => {
     const midenClient = await withProposalStep('client_build', () => getMidenClient());
     try {
+      if (burnApproval) {
+        burnApproval.assertCurrent();
+        return await withHoldSigner(hold, burnApproval.signer, () => runPipelineInner(hold, midenClient));
+      }
       return await runPipelineInner(hold, midenClient);
     } catch (error) {
       await observeVaultShortfallInHold({
@@ -6702,6 +6752,7 @@ const generateGuardianTransaction = async (
     : baseStampStage;
   const attemptId = transaction.attemptId;
   const submitGate = offscreenSubmitGate(stampStage, {
+    reviewedBurn: isSepoliaBurn(transaction) ? transaction : undefined,
     retractCrossing:
       attemptId === undefined ? undefined : () => retractSubmitCrossing(transaction.id, attemptId, 'sending'),
     retireCrossing:
@@ -6736,6 +6787,14 @@ const generateGuardianTransaction = async (
     // operator (best-effort abandoned below). A silent operator is the case that
     // matters, and the hold's deadline ceiling evicts it at about 30s.
     await assertOwnedNativeBridgeSource(transaction);
+    const approval = isSepoliaBurn(transaction)
+      ? (await import('./sepolia-approval')).sepoliaApproval(transaction)
+      : undefined;
+    const guardedSigner = (key: string, inputs: string) => {
+      approval?.assertCurrent();
+      const sign: RawSigner = signCallback;
+      return sign(key, inputs, approval?.assertCurrent);
+    };
     const tr =
       transaction.type === 'switch-guardian'
         ? await withOutgoingGuardianDeadline(
@@ -6747,10 +6806,18 @@ const generateGuardianTransaction = async (
               ),
             'co-signing the switch-guardian request with the outgoing guardian'
           )
-        : await service.signAndCreateTransactionRequest(proposalResult.id, transaction.requestBytes);
+        : approval
+          ? await service.signAndCreateTransactionRequest(
+              proposalResult.id,
+              transaction.requestBytes,
+              undefined,
+              approval.assertCurrent
+            )
+          : await service.signAndCreateTransactionRequest(proposalResult.id, transaction.requestBytes);
     // Past the guardian round trip. Everything below can reach the chain, so the
     // direct-switch escape in the catch is closed from here on.
     guardianCoSignReturned = true;
+    approval?.assertCurrent();
 
     const chainAnchorB64 = proposalResult.metadata?.chainAnchor;
     // A NEAR Intents send (a `bridged-send` row, or a `send` row of an older build) must not submit past its deadline.
@@ -6833,13 +6900,14 @@ const generateGuardianTransaction = async (
             transaction.accountId,
             requestBytes,
             transaction.delegateTransaction,
-            signCallback,
+            approval ? guardedSigner : signCallback,
             stampStage,
             chainAnchorB64,
             submitGate.gate,
             oneClickDeadline,
             oneClickRequired,
-            testAuthorizationKind
+            testAuthorizationKind,
+            ...(approval ? [approval.expiresAt] : [])
           )
       });
     } else {
@@ -6854,6 +6922,7 @@ const generateGuardianTransaction = async (
         options: {
           oneClickDeadline,
           oneClickRequired,
+          ...(approval ? { burnApproval: { ...approval, signer: guardedSigner } } : {}),
           testAuthorizationKind,
           shortfallContext: (() => {
             const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
@@ -7310,11 +7379,16 @@ export const generateTransactionsLoop = async (
   }
 
   // Find transactions waiting to process
-  const queuedTransactions = await readTransactionIndexChunks(
+  const queued = await readTransactionIndexChunks(
     Repo.transactions,
     statusIndexSpecs([ITransactionStatus.Queued]),
     () => true
   );
+  const queuedTransactions: ITransaction[] = [];
+  for (const row of queued) {
+    if (queuedUncertainBurn(row)) await restoreUnconfirmedBurn(row.id);
+    else queuedTransactions.push(row);
+  }
   // `initiatedAt` is whole SECONDS, so rows queued in the same second tie -- and a
   // stable sort then preserves whatever order Dexie handed back, which is primary-key
   // order over random `uuid()`s. FIFO was approximate and a deliberate enqueue order

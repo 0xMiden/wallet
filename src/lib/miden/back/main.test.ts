@@ -3180,6 +3180,15 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     expect(signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE' }, ownSender, jest.fn())).toBe(false);
   });
 
+  it('routes the final Sepolia recheck to the existing live operation', async () => {
+    const reply = jest.fn();
+    const message = { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate', action: 'recheck' };
+    expect(signListener()(message, ownSender, reply)).toBe(true);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).toHaveBeenCalledWith(message);
+    expect(reply).toHaveBeenCalledWith({ ok: true });
+  });
+
   it('routes OFFSCREEN_SUBMIT_GATE retract actions and rejects invalid gate actions (#2325)', async () => {
     const retractReply = jest.fn();
     expect(

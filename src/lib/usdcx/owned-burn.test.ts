@@ -1,113 +1,56 @@
-import { padHex } from 'viem';
+// Register the shared SDK mocks before loading the real wallet modules.
+import './testing/burn-boundaries';
+
+import { formatUnits, padHex } from 'viem';
 
 import { bindTransferQuote } from 'lib/bridge/core/quote';
 import { assertReviewedBridge, type ReviewedTransfer } from 'lib/bridge/core/review';
-import { bridgeOperationOf } from 'lib/bridge/operation';
+import { bridgeOperationOf, bridgeRequestHash } from 'lib/bridge/operation';
 import { runXReserveSend } from 'lib/bridge/providers/xreserve/flows';
 import { accounts, native, now } from 'lib/bridge/testing/fixtures';
 import { reviewedCircleTransfer } from 'lib/bridge/testing/operation-fixtures';
+import { quoteBridgeTransfer } from 'lib/bridge/wallet-transport';
 import * as Repo from 'lib/miden/repo';
+import * as Initiate from 'lib/miden/transaction/initiate';
+import { sepoliaApproval } from 'lib/miden/transaction/sepolia-approval';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { parseBridgeConfig } from 'lib/remote-config/schema';
+import testnetDocument from 'lib/remote-config/testing/testnet.json';
 
-import { initiateUsdcxBurn } from './burn';
+import { buildUsdcxBurnRequest, initiateUsdcxBurn } from './burn';
 import { getUsdcxDestination } from './constant';
+import { currentUsdcxFeeScope } from './fee-scope';
 
-const faucetProof = (minimum?: bigint) => ({
-  getStorageSlotValue: () => (minimum === undefined ? undefined : { toFelts: () => [{ asInt: () => minimum }] })
-});
-const mockMinimumProof = jest.fn(async () => faucetProof());
-const mockOwnNotes = jest.fn(() => [{ id: () => ({ toString: () => 'burn-note-id' }) }]);
-jest.mock('@miden-sdk/miden-sdk/lazy', () => {
-  const felts = { toFelts: () => [] };
-  const builder = {
-    withOwnOutputNotes: () => builder,
-    withFeeConversionSalt: () => builder,
-    build: () => ({ serialize: () => new Uint8Array([1, 2, 3]), expectedOutputOwnNotes: () => mockOwnNotes() })
-  };
-  return {
-    ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
-    AccountId: { fromHex: (hex: string) => ({ toString: () => hex.toLowerCase() }) },
-    Endpoint: jest.fn(),
-    RpcClient: jest.fn(() => ({
-      getAccountProof: () => mockMinimumProof(),
-      free: () => undefined
-    })),
-    NoteScript: { burn: () => ({}) },
-    FeltArray: jest.fn(),
-    FungibleAsset: jest.fn(() => ({ vaultKey: () => felts, intoWord: () => felts })),
-    NetworkAccountTarget: jest.fn(() => ({ toAttachment: () => ({}) })),
-    Note: { withAttachments: () => ({}) },
-    NoteArray: jest.fn(),
-    NoteAssets: jest.fn(),
-    NoteAttachment: { fromWords: () => ({}) },
-    NoteAttachmentScheme: jest.fn(),
-    NoteExecutionHint: { always: () => ({}) },
-    NoteMetadata: jest.fn(),
-    NoteRecipient: { fromScript: () => ({}) },
-    NoteStorage: jest.fn(),
-    NoteTag: jest.fn(),
-    TransactionRequestBuilder: jest.fn(() => builder),
-    Word: jest.fn()
-  };
-});
-jest.mock('lib/miden/sdk/helpers', () => ({
-  ...jest.requireActual('lib/miden/sdk/helpers'),
-  getBech32AddressFromAccountId: (id: { toString: () => string }) => id.toString(),
-  randomFeeSalt: () => ({})
+const { faucetProof, fetchMock, mockLeaf, mockMinimumProof, mockOwnNotes, mockSubmit, mockVault, payoutIntent } =
+  jest.requireActual<typeof import('./testing/burn-boundaries')>('./testing/burn-boundaries');
+
+// Keep the real queue and make its read-only export replaceable for the late recipient mutation test.
+jest.mock('lib/miden/transaction/initiate', () => ({
+  __esModule: true,
+  ...jest.requireActual('lib/miden/transaction/initiate')
 }));
-jest.mock('lib/miden/back/miden-client-proxy', () => ({ midenClientProxy: {} }));
-jest.mock('lib/miden/activity/notes', () => ({ queueNoteImport: jest.fn() }));
-jest.mock('lib/miden/guardian/account', () => ({ resolveGuardianEndpoint: jest.fn() }));
-jest.mock('lib/store', () => ({ getIntercom: jest.fn() }));
-jest.mock('lib/miden-chain/native-asset', () => ({
-  getNativeAssetId: async () => jest.requireActual('lib/bridge/testing/fixtures').native.faucetId,
-  getNativeAssetIdSync: () => jest.requireActual('lib/bridge/testing/fixtures').native.faucetId,
-  getSdkSyncedNativeAssetIdSync: () => jest.requireActual('lib/bridge/testing/fixtures').native.faucetId,
-  cacheScope: () => 'rpc-a|testnet'
+let mockUnlockId: string | undefined;
+jest.mock('lib/miden/back/store', () => ({
+  store: { getState: () => ({ unlockId: mockUnlockId }) },
+  isUnlocked: () => !!mockUnlockId
 }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
-  getActiveOverride: () => null,
-  getEffectiveNetworkName: () => 'testnet',
-  getEffectiveRpcUrl: jest.fn(() => 'https://wallet-rpc.example/private')
+jest.mock('lib/store', () => ({
+  getIntercom: jest.fn(),
+  useWalletStore: { getState: () => ({ unlockId: mockUnlockId, accounts: [], setLastCompletedTxHash: jest.fn() }) }
 }));
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: () => jest.requireActual('lib/bridge/testing/fixtures').referenceSnapshot('testnet')
 }));
 
-const fetchMock = jest.fn();
-const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
-beforeAll(() => Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock }));
-afterAll(() => {
-  if (descriptor) Object.defineProperty(globalThis, 'fetch', descriptor);
-  else Reflect.deleteProperty(globalThis, 'fetch');
-});
+const endpoints = jest.requireMock<typeof import('lib/miden-chain/effective-endpoints')>(
+  'lib/miden-chain/effective-endpoints'
+);
+const nativeAsset = jest.requireMock<typeof import('lib/miden-chain/native-asset')>('lib/miden-chain/native-asset');
+const runtime = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+
 let live: ReviewedTransfer;
 let changeIntent: (intent: ReturnType<typeof payoutIntent>) => void;
-function payoutIntent() {
-  const token =
-    live.route.destination.kind === 'erc20'
-      ? (`0x${live.route.destination.address.slice(2)}` satisfies `0x${string}`)
-      : '0x';
-  return {
-    maxFee: '100000',
-    spec: {
-      version: 1,
-      sourceDomain: 26,
-      destinationDomain: 0,
-      destinationToken: padHex(token, { size: 32 }),
-      destinationRecipient: padHex(`0x${accounts.evmAddress.slice(2)}`, { size: 32 }),
-      value: '5900000',
-      hookData: {
-        remoteDomain: 10007,
-        remoteDepositor: padHex(`0x${accounts.midenAccount.slice(2)}00`, { size: 32 }),
-        remoteToken: padHex(`0x${native.faucetId.slice(2)}00`, { size: 32 }),
-        forwardingContractAddress: '0x0000000000000000000000000000000000000000',
-        forwardingCalldata: '0x'
-      }
-    }
-  };
-}
 function input() {
   const incoming = reviewedCircleTransfer();
   const route = {
@@ -145,17 +88,21 @@ function input() {
     destinationChainId: 11155111,
     networkFeeBudget: structuredClone(review.networkFeeBudget),
     operation: { operationId: 'circle-native', review },
-    checks: { readCurrent: async () => live, now: () => now }
+    checks: { readCurrent: async () => live, now: () => Date.now(), assertSessionCurrent: () => {} }
   };
 }
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockUnlockId = 'test-unlock';
+  mockVault.balance = 10_000_000n;
   mockMinimumProof.mockReset().mockResolvedValue(faucetProof());
   jest.spyOn(Date, 'now').mockReturnValue(now);
   jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://wallet-rpc.example/private');
   changeIntent = () => undefined;
   fetchMock.mockReset().mockImplementation(async () => {
-    const intent = payoutIntent();
+    const intent = payoutIntent(
+      live.route.destination.kind === 'erc20' ? `0x${live.route.destination.address.slice(2)}` : '0x'
+    );
     changeIntent(intent);
     const body = { batches: [{ burnIntents: [intent] }] };
     return { ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body };
@@ -169,10 +116,50 @@ it('queues the exact burn through real admission with note-bound native source a
   const row = await Repo.transactions.get(id);
   expect(row?.type).toBe('bridged-send');
   expect(row?.amount).toBe(6000000n);
-  expect(row?.approvedOutputNoteIds).toEqual(['burn-note-id']);
+  expect(row?.approvedOutputNoteIds).toEqual([mockOwnNotes.mock.calls[0]![0]]);
   expect(row?.extraInputs.usdcxBurn?.phase).toBe('pending');
   expect(row?.extraInputs.usdcxBurn?.sourceNetwork).toBe('testnet');
+  if (!row) throw new Error('Missing reviewed burn');
+  jest.spyOn(endpoints, 'getEffectiveNetworkName').mockReturnValue(MIDEN_NETWORK_NAME.DEVNET);
+  row.extraInputs.usdcxBurn.sourceNetwork = 'devnet';
+  expect(() => sepoliaApproval(row)).toThrow('Circle withdrawal requires a new review');
 });
+
+it.each([MIDEN_NETWORK_NAME.DEVNET, MIDEN_NETWORK_NAME.LOCALNET])(
+  'admits a configured %s burn to Sepolia without requiring Testnet approval',
+  async network => {
+    const config = parseBridgeConfig({ ...testnetDocument, network }, network);
+    if (!config) throw new Error('Missing configured network');
+    jest.spyOn(endpoints, 'getEffectiveNetworkName').mockReturnValue(network);
+    jest.spyOn(endpoints, 'provenBadgeNetwork').mockReturnValue(network);
+    jest.spyOn(nativeAsset, 'cacheScope').mockReturnValue(`rpc-a|${network}`);
+    jest.spyOn(runtime, 'getBridgeConfigSnapshot').mockReturnValue({
+      network,
+      config,
+      status: 'ready',
+      derived: null,
+      lastFetch: null
+    });
+    mockMinimumProof.mockResolvedValue(faucetProof(1_000_000n));
+    const id = await initiateUsdcxBurn({
+      senderPublicKey: accounts.midenAccount,
+      faucetId: native.faucetId,
+      amount: 2_000_000n,
+      destinationAddress: accounts.evmAddress,
+      destinationChainId: config.supportedEvmChains.sepolia!.chainId,
+      networkFeeBudget: { faucetId: native.faucetId, maxAmount: '300', scope: currentUsdcxFeeScope() }
+    });
+    const row = await Repo.transactions.get(id);
+    if (!row) throw new Error('Missing configured burn');
+    expect(row.extraInputs.usdcxBurn.sourceNetwork).toBe(network);
+    expect(row.approvedOutputNoteIds).toEqual([mockOwnNotes.mock.calls[0]![0]]);
+    expect(sepoliaApproval(row)).toBeUndefined();
+    for (const source of ['testnet', undefined]) {
+      row.extraInputs.usdcxBurn.sourceNetwork = source;
+      expect(() => sepoliaApproval(row)).toThrow('Circle withdrawal requires a new review');
+    }
+  }
+);
 it('prepares the exact read-only Circle payout before native admission', async () => {
   await initiateUsdcxBurn(input());
   expect(fetchMock).toHaveBeenCalledWith(
@@ -275,7 +262,7 @@ it('adapts the reviewed provider send to the exact existing native queue', async
   const id = await runXReserveSend(request.operation, request.checks);
   const row = await Repo.transactions.get(id);
   expect(row?.amount).toBe(6000000n);
-  expect(row?.extraInputs.usdcxBurn?.noteId).toBe('burn-note-id');
+  expect(row?.extraInputs.usdcxBurn?.noteId).toBe(mockOwnNotes.mock.calls[0]![0]);
   expect(bridgeOperationOf(row!)?.operationId).toBe('circle-native');
   expect(await Repo.transactions.count()).toBe(1);
 });
@@ -434,4 +421,251 @@ it('aborts pending operation recovery, live review reads, and payout quotes clea
   smallQuoteController.abort(new Error('small quote abort'));
   await expect(pendingSmallQuote).rejects.toThrow('small quote abort');
   expect(await Repo.transactions.count()).toBe(0);
+});
+
+jest.mock('lib/miden/spending-limits/valuation', () => ({ resolveSpendsUsd: jest.fn() }));
+
+describe('Sepolia admission with a live spending limit', () => {
+  const valuation = jest.requireMock<typeof import('lib/miden/spending-limits/valuation')>(
+    'lib/miden/spending-limits/valuation'
+  );
+  beforeEach(async () => {
+    await Repo.spendingLimits.put({
+      accountId: accounts.midenAccount,
+      revision: 'v1',
+      createdAt: 1,
+      updatedAt: 1,
+      limit: '50000000'
+    });
+    jest.mocked(valuation.resolveSpendsUsd).mockResolvedValue(6_000_000n);
+  });
+  afterEach(async () => {
+    await Repo.spendingLimits.clear();
+  });
+
+  it('books the approved spend once and finds it passively even after expiry', async () => {
+    const original = input();
+    const id = await initiateUsdcxBurn(original);
+    expect(await Repo.transactions.get(id)).toMatchObject({ spentUsd: 6_000_000n });
+    jest.spyOn(Date, 'now').mockReturnValue(now + 60000);
+    await expect(initiateUsdcxBurn(original)).resolves.toBe(id);
+    expect(valuation.resolveSpendsUsd).toHaveBeenCalledTimes(1);
+    expect(mockOwnNotes).toHaveBeenCalledTimes(1);
+    expect(await Repo.transactions.count()).toBe(1);
+  });
+
+  it.each(['price', 'insert'])('vetoes a session change during %s without booking a spend', async phase => {
+    const controller = new AbortController();
+    const invalidate = jest.fn(() => controller.abort());
+    if (phase === 'price') {
+      jest.mocked(valuation.resolveSpendsUsd).mockImplementationOnce(async () => {
+        invalidate();
+        return 6_000_000n;
+      });
+    } else {
+      Repo.transactions.hook('creating', invalidate);
+    }
+    try {
+      const result = await initiateUsdcxBurn({ ...input(), signal: controller.signal }).catch(() => undefined);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      expect(mockOwnNotes).toHaveBeenCalledTimes(1);
+      expect(await Repo.transactions.count()).toBe(0);
+      expect(result).toBeUndefined();
+    } finally {
+      Repo.transactions.hook('creating').unsubscribe(invalidate);
+    }
+  });
+
+  it('rejects a recipient swapped after the owner built and approved the exact request', async () => {
+    const original = Initiate.initiateBridgedSendTransaction;
+    const queued = jest.spyOn(Initiate, 'initiateBridgedSendTransaction').mockImplementationOnce((...args) => {
+      args[3] = '0x' + '2'.repeat(40);
+      return original(...args);
+    });
+    await expect(initiateUsdcxBurn(exactBurn())).rejects.toThrow('usdcxInvalidDestination');
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(mockOwnNotes).toHaveBeenCalledTimes(1);
+    expect(await Repo.transactions.count()).toBe(0);
+    expect(mockLeaf).not.toHaveBeenCalled();
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  it('rolls back the stamped row when the deadline arrives inside add', async () => {
+    const expire = jest.fn(() => {
+      jest.spyOn(Date, 'now').mockReturnValue(now + 60000);
+    });
+    Repo.transactions.hook('creating', expire);
+    try {
+      const result = await initiateUsdcxBurn(input()).catch(() => undefined);
+      expect(expire).toHaveBeenCalledTimes(1);
+      expect(valuation.resolveSpendsUsd).toHaveBeenCalledTimes(1);
+      expect(await Repo.transactions.count()).toBe(0);
+      expect(result).toBeUndefined();
+    } finally {
+      Repo.transactions.hook('creating').unsubscribe(expire);
+    }
+  });
+});
+
+function exactBurn(amount = 3_000_000n) {
+  const request = input();
+  const review = request.operation.review;
+  request.amount = amount;
+  review.amount = review.quote.request.amount = formatUnits(amount, 6);
+  review.quote.received = formatUnits(amount - 100_000n, 6);
+  changeIntent = intent => {
+    intent.spec.value = String(amount - 100_000n);
+  };
+  mockMinimumProof.mockResolvedValue(faucetProof(1_000_000n));
+  live = structuredClone(review);
+  return request;
+}
+
+async function refusedBeforeBuild(promise: Promise<unknown>) {
+  await expect(promise).rejects.toThrow();
+  expect(mockOwnNotes).not.toHaveBeenCalled();
+  expect(mockLeaf).not.toHaveBeenCalled();
+  expect(mockSubmit).not.toHaveBeenCalled();
+  return Repo.transactions.count();
+}
+
+it('refuses a below-floor Sepolia quote before contacting Circle', async () => {
+  const { route } = exactBurn().operation.review;
+  await expect(
+    quoteBridgeTransfer({ route, amount: '2.83', ...accounts }, new AbortController().signal)
+  ).rejects.toThrow('usdcxBelowMinimumBurn');
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(mockOwnNotes).not.toHaveBeenCalled();
+});
+
+it.each([undefined, 4_000_000n])('checks the faucet before quoting 3 with minimum %s', async minimum => {
+  const { route } = exactBurn().operation.review;
+  mockMinimumProof.mockResolvedValue(faucetProof(minimum));
+  await expect(
+    quoteBridgeTransfer({ route, amount: '3', ...accounts }, new AbortController().signal)
+  ).rejects.toThrow();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('refuses an unreviewed alternate caller even above the proof threshold', async () => {
+  expect(
+    await refusedBeforeBuild(initiateUsdcxBurn({ ...exactBurn(6_000_000n), checks: undefined, operation: undefined }))
+  ).toBe(0);
+});
+
+it('refuses a below-floor burn even with a matching positive quote', async () => {
+  expect(await refusedBeforeBuild(initiateUsdcxBurn(exactBurn(2_830_000n)))).toBe(0);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it.each([undefined, 3_000_299n])('requires a current native vault covering fee and gross, got %s', async balance => {
+  mockVault.balance = balance;
+  expect(await refusedBeforeBuild(initiateUsdcxBurn(exactBurn()))).toBe(0);
+});
+
+it('refuses an original review at its deadline while reading the new quote', async () => {
+  const request = exactBurn();
+  changeIntent = intent => {
+    intent.spec.value = '2900000';
+    jest.spyOn(Date, 'now').mockReturnValue(now + 60000);
+  };
+  expect(await refusedBeforeBuild(initiateUsdcxBurn(request))).toBe(0);
+});
+
+it('carries the shorter refreshed deadline without changing the original review identity', async () => {
+  const request = exactBurn();
+  const validity = request.operation.review.quote.validity;
+  if (validity.kind !== 'time') throw new Error('Expected time');
+  validity.expiresAt += 1000;
+  live = structuredClone(request.operation.review);
+  const id = await initiateUsdcxBurn(request);
+  expect((await Repo.transactions.get(id))?.extraInputs.bridgeOperation).toMatchObject({
+    review: request.operation.review,
+    sepoliaBurn: { expiresAt: now + 60000 }
+  });
+});
+
+it.each(['-1', '3000000', '99999', '100001'])('refuses a malformed or changed refreshed net with fee %s', async fee => {
+  const request = exactBurn();
+  changeIntent = intent => {
+    intent.maxFee = fee;
+    intent.spec.value = String(3000000 - Number(fee));
+  };
+  expect(await refusedBeforeBuild(initiateUsdcxBurn(request))).toBe(0);
+});
+
+it('refuses copied review metadata even for matching note bytes at raw admission', async () => {
+  const request = exactBurn();
+  const { burnNoteId, requestBytes } = buildUsdcxBurnRequest(
+    accounts.midenAccount,
+    request.amount,
+    accounts.evmAddress,
+    0
+  );
+  const operation = {
+    ...request.operation,
+    sepoliaBurn: {
+      noteId: burnNoteId,
+      requestHash: bridgeRequestHash(requestBytes),
+      expiresAt: now + 60_000,
+      unlockId: 'test-unlock'
+    }
+  };
+  await expect(
+    Initiate.initiateBridgedSendTransaction(
+      accounts.midenAccount,
+      request.amount,
+      native.faucetId,
+      accounts.evmAddress,
+      11155111,
+      'usdcx',
+      burnNoteId,
+      requestBytes,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      {
+        noteId: burnNoteId,
+        destinationDomain: 0,
+        networkFeeBudget: request.networkFeeBudget,
+        sourceNetwork: 'testnet',
+        phase: 'pending'
+      },
+      undefined,
+      undefined,
+      operation
+    )
+  ).rejects.toThrow('usdcxPayoutQuoteUnavailable');
+  expect(await Repo.transactions.count()).toBe(0);
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
+
+it('invalidates a review when the wallet locks and unlocks during a quote', async () => {
+  const request = exactBurn();
+  changeIntent = intent => {
+    intent.spec.value = '2900000';
+    mockUnlockId = 'new-unlock';
+  };
+  expect(await refusedBeforeBuild(initiateUsdcxBurn(request))).toBe(0);
+});
+
+it('keeps passive lookup of an earlier sub-3 burn without replaying it or changing its payout', async () => {
+  const id = await initiateUsdcxBurn(exactBurn());
+  const old = exactBurn(2_830_000n);
+  const legacyPayout = { transactionHash: '0x1234', blockNumber: '24', value: '1730000' };
+  await Repo.transactions.update(id, {
+    amount: old.amount,
+    mayHaveSubmitted: true,
+    'extraInputs.bridgeOperation.review': old.operation.review,
+    'extraInputs.bridgeOperation.sepoliaBurn': undefined,
+    'extraInputs.usdcxBurn.payout': legacyPayout
+  });
+  const before = await Repo.transactions.get(id);
+  jest.spyOn(Date, 'now').mockReturnValue(now + 60000);
+  await expect(initiateUsdcxBurn(old)).resolves.toBe(id);
+  expect(await Repo.transactions.get(id)).toEqual(before);
+  expect(mockOwnNotes).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(mockSubmit).not.toHaveBeenCalled();
 });

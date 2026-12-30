@@ -395,6 +395,10 @@
     "message": "僅限銷毀",
     "englishSource": "Burn only"
   },
+  "usdcxSepoliaGuardianNotice": {
+    "message": "如果您的 Guardian 金鑰受 iOS 或 Android 保護，無論金額多少，都無法透過 Circle 提領至 Sepolia。支援使用軟體金鑰。",
+    "englishSource": "If iOS or Android protects your Guardian key, you can’t use Circle to withdraw any amount to Sepolia. Software keys are supported."
+  },
   "usdcxCircleWithdrawalNotice": {
     "message": "「Burn confirmed」表示 USDCx 已在 Miden 上被銷毀。「Confirmed」表示 Circle 已將該筆提領報告為已確認。用於銷毀 USDCx 的交易note 及其目的地地址均為公開資訊。已發布的交易note 無法被撤回。",
     "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
@@ -7730,6 +7734,10 @@
         "content": "$1"
       }
     }
+  },
+  "usdcxEstimatedCircleFee": {
+    "message": "預估 Circle 手續費",
+    "englishSource": "Estimated Circle fee"
   },
   "usdcxCircleFee": {
     "message": "Circle 手續費",

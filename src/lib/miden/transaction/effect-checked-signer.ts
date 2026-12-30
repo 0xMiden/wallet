@@ -2,6 +2,7 @@ import { SigningInputs, SigningInputsType, type TransactionSummary } from '@mide
 import { Buffer } from 'buffer';
 
 import { summaryToView } from 'app/confirm/decode';
+import { isSepoliaBurn } from 'lib/bridge/operation';
 import { getMessage } from 'lib/i18n/core';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { sponsorshipApprovalOf } from 'lib/usdcx/sponsorship';
@@ -13,7 +14,7 @@ import { canonicalWalletAccountId, getBech32AddressFromAccountId } from '../sdk/
 import { isIndefiniteSubmitOutcomeError, isKilledPipeline } from '../sdk/sdk-error-code';
 
 /** A keystore signer as the wallet's signing paths take it: hex public key and hex `SigningInputs` in, signature out. */
-export type RawSigner = (publicKey: string, signingInputs: string) => Promise<Uint8Array>;
+export type RawSigner = (publicKey: string, signingInputs: string, beforeSign?: () => void) => Promise<Uint8Array>;
 
 /** Throws why `transaction`'s write may not sign `signingInputsHex`. `feeScope` is the scope of its fee read. */
 async function assertSignable(transaction: ITransaction, signingInputsHex: string, feeScope: string): Promise<void> {
@@ -99,17 +100,21 @@ export async function withEffectCheckedSigner<T>(
   const refuseAfterFailure = (): void => {
     if (check.failed) throw check.failed.error;
   };
+  const beforeSign = isSepoliaBurn(transaction)
+    ? (await import('./sepolia-approval')).sepoliaApproval(transaction)?.assertCurrent
+    : undefined;
   const signer: RawSigner = async (publicKey, signingInputs) => {
     refuseAfterFailure();
     try {
       await assertSignable(transaction, signingInputs, feeScope);
+      beforeSign?.();
     } catch (error) {
       check.failed ??= { error };
       throw error;
     }
     // Asked again: a sibling sign of this write can fail while this one waits on its check.
     refuseAfterFailure();
-    return sign(publicKey, signingInputs);
+    return beforeSign ? sign(publicKey, signingInputs, beforeSign) : sign(publicKey, signingInputs);
   };
   let result: T;
   try {

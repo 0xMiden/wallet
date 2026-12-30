@@ -485,6 +485,33 @@ describe('setupTransactionProcessor', () => {
 });
 
 describe('vaultGuardianProvider — locked-vault guard (#313)', () => {
+  it.each(['single-key', 'Guardian'])(
+    'vetoes a Sepolia %s signature if the vault changed while reading a key',
+    async kind => {
+      const { swSignCallback, vaultGuardianProvider } = await import('./transaction-processor');
+      const sign = jest.fn(() => 'ab');
+      const keyRead = jest.fn(async (check: () => void) => {
+        await Promise.resolve();
+        mockWithUnlocked.mockImplementation((fn: (value: object) => unknown) => fn({ vault: {} }));
+        check();
+        return sign();
+      });
+      const vault = {
+        signTransaction: (_pk: string, _inputs: string, check: () => void) => keyRead(check),
+        signWord: (_pk: string, _word: string, _id: string, _rotation: unknown, check: () => void) => keyRead(check)
+      };
+      mockWithUnlocked.mockImplementation((fn: (value: object) => unknown) => fn({ vault }));
+      const current = jest.fn();
+      const signing =
+        kind === 'Guardian'
+          ? vaultGuardianProvider.signWord('pk', '0xabc', undefined, undefined, current)
+          : swSignCallback('pk', 'aa', current);
+      await signing.catch(() => undefined);
+      expect(keyRead).toHaveBeenCalledTimes(1);
+      expect(sign).not.toHaveBeenCalled();
+    }
+  );
+
   it('refuses both offscreen and Guardian signing while storage is unavailable', async () => {
     mockStorageGet.mockResolvedValue({ miden_wallet_storage_failure_v1: 'unverified-store' });
     const { swSignCallback, vaultGuardianProvider } = await import('./transaction-processor');

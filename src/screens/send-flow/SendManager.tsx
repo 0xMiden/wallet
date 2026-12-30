@@ -52,7 +52,15 @@ import {
 import { useRouteDwell } from 'lib/telemetry/use-route-dwell';
 import { usdcxPayoutFeeShortfall } from 'lib/usdcx/constant';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
-import { isUsdcxWithdrawalAvailable, isUsdcxWithdrawalNetwork } from 'lib/usdcx/withdrawal';
+import { useBurnMinimum } from 'lib/usdcx/use-burn-minimum';
+import {
+  isSepoliaWithdrawal,
+  isUsdcxWithdrawalAvailable,
+  isUsdcxWithdrawalNetwork,
+  parseUsdcxAmount,
+  usdcxBurnAmountIssue,
+  usdcxMinimumBurn
+} from 'lib/usdcx/withdrawal';
 import { navigate, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts, type CommandDrafts } from 'screens/command/command-drafts';
 import { isContactAddressChain } from 'screens/contacts/contact-network';
@@ -713,26 +721,30 @@ export const SendManager: React.FC<SendManagerProps> = ({
     }
   }, [selectedNetwork, usdcxAvailable, bridgeRoute, setValue, token, destinationChainId, bridgeConfig, command]);
 
-  // The destination chain of a USDCx burn, or undefined when this send is not one.
-  const usdcxChainId = useMemo(
+  // Legacy route cards preview their variable payout fee before selection.
+  const availableUsdcxChainId = useMemo(
     () =>
       usdcxAvailable && bridgeChainId !== undefined
         ? usdcxBridgeNetworks().find(network => network.id === bridgeNetwork)?.chainId
         : undefined,
     [usdcxAvailable, bridgeChainId, bridgeNetwork]
   );
-  // A USDCx burn's destination and amount. Circle takes its fee from the payout there, so the amount must exceed it.
-  const usdcxPayout = useMemo(
-    () =>
-      usdcxChainId === undefined || amountBaseUnits === undefined
-        ? undefined
-        : { chainId: usdcxChainId, amount: amountBaseUnits },
-    [usdcxChainId, amountBaseUnits]
-  );
-  const payoutFeeShortfall = useMemo(
-    () => usdcxPayout && usdcxPayoutFeeShortfall(usdcxPayout.chainId, usdcxPayout.amount),
-    [usdcxPayout]
-  );
+  // The token may also be sent through NEAR Intents. Only the selected Circle route owns these checks.
+  const usdcxChainId = bridgeRoute === 'usdcx' ? availableUsdcxChainId : undefined;
+  const sepoliaBurn = isSepoliaWithdrawal(usdcxChainId);
+  // Compact Send chooses a provider after Amount. RouteOptions replaces Epoch and AggLayer with
+  // Circle for this token, but may also offer NEAR Intents. Until Route, use the common fee reserve.
+  const sharedSepolia = !command && sepoliaBurn && selectedNetwork?.nearIntentsChainId !== undefined;
+  const prepareBurn = !sharedSepolia || currentStep === SendFlowStep.Route;
+  const faucetMinimum = useBurnMinimum(sepoliaBurn && prepareBurn);
+  const burnMinimum = sepoliaBurn ? usdcxMinimumBurn(faucetMinimum, usdcxChainId) : undefined;
+  const burnUnits = sepoliaBurn && amount ? parseUsdcxAmount(amount) : amountBaseUnits;
+  const burnIssue = useMemo(() => {
+    if (usdcxChainId === undefined || !amount) return;
+    if (burnMinimum !== undefined) return usdcxBurnAmountIssue(burnUnits, burnMinimum, usdcxChainId);
+    const fee = burnUnits && usdcxPayoutFeeShortfall(usdcxChainId, burnUnits);
+    return fee ? { key: 'usdcxSendMoreThanPayoutFee', values: fee } : undefined;
+  }, [amount, burnMinimum, burnUnits, usdcxChainId]);
 
   const epochQuoteEnabled = isBridge && isValidRecipient && bridgeChainId !== undefined && !usdcxAvailable;
   const epochQuote = useEpochQuote({
@@ -791,7 +803,6 @@ export const SendManager: React.FC<SendManagerProps> = ({
     pathname === '/send' && isBridge && (command || currentStep === SendFlowStep.Route),
     command ? nearIntentsQuote.status === 'ready' : nearIntents !== undefined
   );
-  const routeBlocked = isBridge && (routeEligibility.blocked || (requiresEpochQuote && !currentEpochQuote));
 
   // E2E-only hook: mirror the forward-quote's state so the harness can assert on
   // WHY a quote is missing instead of on the "$" the fee happens to render.
@@ -1048,12 +1059,13 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // of the two reserves. Until the measurement lands the burn has no cap at all: Max and Continue stay
   // disabled, the amount field says why, and Available keeps the static figure.
   // Keyed on the account and chain only, so editing the recipient never measures again.
+  const feeChainId = prepareBurn && !(sharedSepolia && burnIssue) ? usdcxChainId : undefined;
   const burnFeeTarget = useMemo(
     () =>
-      publicKey && token && nativeFaucetId !== null && token.id === nativeFaucetId && usdcxChainId !== undefined
-        ? { accountPublicKey: publicKey, destinationChainId: usdcxChainId }
+      publicKey && token && nativeFaucetId !== null && token.id === nativeFaucetId && feeChainId !== undefined
+        ? { accountPublicKey: publicKey, destinationChainId: feeChainId }
         : undefined,
-    [publicKey, token, nativeFaucetId, usdcxChainId]
+    [publicKey, token, nativeFaucetId, feeChainId]
   );
   const burnFee = useBurnFeeReserve(burnFeeTarget);
   const burnFeeUnmeasured = burnFeeTarget !== undefined && burnFee.status !== 'measured';
@@ -1066,6 +1078,27 @@ export const SendManager: React.FC<SendManagerProps> = ({
     const burnCap = Math.max(0, token.balance - Number(burnFee.reserve) / 10 ** token.decimals);
     return Math.min(staticCap, burnCap);
   }, [token, nativeFaucetId, verificationBaseFee, burnFee.reserve]);
+
+  // On a shared destination a failed or unaffordable burn must leave the other card selectable.
+  const burnOverCap = !!(
+    burnFeeTarget &&
+    amount &&
+    token &&
+    typedAmountExceedsBalance(amount, spendableBalance, token.decimals)
+  );
+  const burnFeeIssue = burnFeeUnmeasured ? burnFeeMessage : burnOverCap ? 'insufficientFeeAsset' : undefined;
+  const routeFeeIssue = sharedSepolia ? burnFeeIssue : undefined;
+  const routeBlocked =
+    isBridge &&
+    (routeEligibility.blocked ||
+      (sepoliaBurn && !!burnIssue) ||
+      !!routeFeeIssue ||
+      (requiresEpochQuote && !currentEpochQuote));
+  const previewChainId = isSepoliaWithdrawal(availableUsdcxChainId) ? usdcxChainId : availableUsdcxChainId;
+  const usdcxPayout: SendRouteProps['usdcxPayout'] =
+    previewChainId === undefined || burnUnits === undefined
+      ? undefined
+      : { chainId: previewChainId, amount: burnUnits, minimum: burnMinimum, feeIssue: routeFeeIssue };
 
   // Shown on the Amount step so the quoted "Available" is the number the validation
   // below actually enforces. The form's own `token` keeps the true balance, which is
@@ -1228,10 +1261,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
       !amount ||
       !recipientAddress ||
       (looksLikeMidenName(recipientAddress) && resolvedMidenName?.registryScope !== getMidenNameScope()) ||
+      ((sepoliaBurn || command) && !!burnIssue) ||
+      !!routeFeeIssue ||
       (command &&
         (!isValidRecipient ||
           !!errors.amount ||
-          !!payoutFeeShortfall ||
           !validations.amount.isValidSync(amount) ||
           !token.scaleIsKnown ||
           typedAmountExceedsBalance(amount, spendableBalance, token.decimals))) ||
@@ -1261,7 +1295,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     }
     // The one way into review, so the burn's cap is checked here too: an amount accepted on the Amount step
     // before the measured reserve landed, or under a smaller one, goes back there with the reason shown.
-    if (burnFeeTarget && (burnFeeUnmeasured || typedAmountExceedsBalance(amount, spendableBalance, token.decimals))) {
+    if (burnFeeUnmeasured || burnOverCap) {
       const reserveHoldsWholeBalance = spendableBalance <= 0 && token.balance > 0;
       const overCapMessage = reserveHoldsWholeBalance ? 'feeReserveBlocksSend' : 'amountMustBeLessThanBalance';
       setError('amount', { type: 'manual', message: burnFeeUnmeasured ? burnFeeMessage : overCapMessage });
@@ -1327,7 +1361,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     isBridge,
     bridgeNetwork,
     bridgeRoute,
-    burnFeeTarget,
+    burnOverCap,
     burnFeeUnmeasured,
     burnFeeMessage,
     spendableBalance,
@@ -1340,13 +1374,15 @@ export const SendManager: React.FC<SendManagerProps> = ({
     selectedNetwork,
     isValidRecipient,
     errors.amount,
-    payoutFeeShortfall,
+    sepoliaBurn,
+    burnIssue,
     command,
     commandDrafts,
     restoredSendIntent,
     saveCommandDraft,
     nearIntents,
     routeEligibility.blocked,
+    routeFeeIssue,
     requiresEpochQuote,
     epochReviewQuote
   ]);
@@ -1801,12 +1837,13 @@ export const SendManager: React.FC<SendManagerProps> = ({
       goToStep(SendFlowStep.SelectAmount);
     }
   };
+  const amountBurnIssue = sharedSepolia && burnIssue?.key === 'usdcxBelowMinimumBurn' ? undefined : burnIssue;
   const amountProps: SendAmountProps = {
     token: spendableToken,
     amount: amount || '',
-    isValidAmount: !errors.amount && !payoutFeeShortfall && validations.amount.isValidSync(amount),
-    error: errors.amount?.message?.toString() ?? (payoutFeeShortfall ? 'usdcxSendMoreThanPayoutFee' : undefined),
-    errorValues: errors.amount ? undefined : payoutFeeShortfall,
+    isValidAmount: !errors.amount && !amountBurnIssue && validations.amount.isValidSync(amount),
+    error: errors.amount?.message?.toString() ?? amountBurnIssue?.key,
+    errorValues: errors.amount ? undefined : amountBurnIssue?.values,
     errorDiagnostics: validateUiEvidence(errors.amount?.message, 'field', {
       kind: 'burn_fee',
       burnFeeFailure: burnFee.failure

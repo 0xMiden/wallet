@@ -4,6 +4,7 @@ import { parseUnits } from 'viem';
 import { quoteAmounts } from 'lib/bridge/core/quote';
 import { isCanonicalUsdcxFeeBudget } from 'lib/bridge/core/review';
 import { configKey } from 'lib/bridge/core/routes';
+import { validateTransferAmount } from 'lib/bridge/core/rules';
 import { verifyBridgeSubmission, type SubmissionChecks } from 'lib/bridge/core/submission';
 import { captureBridgeWalletScope, findAdmittedBridgeOperation, type BridgeOperationInput } from 'lib/bridge/operation';
 import { startBridgeReceiveSubmission } from 'lib/miden/activity/bridge-receive';
@@ -61,10 +62,7 @@ export async function runXReserveReceive(
   );
 }
 
-export async function runXReserveSend(
-  operation: BridgeOperationInput,
-  checks: Pick<SubmissionChecks, 'readCurrent' | 'now'>
-): Promise<string> {
+export async function runXReserveSend(operation: BridgeOperationInput, checks: SubmissionChecks): Promise<string> {
   operation = structuredClone(operation);
   const { review } = operation;
   const { route, amount, accounts, networkFeeBudget } = review;
@@ -77,6 +75,7 @@ export async function runXReserveSend(
     !isCanonicalUsdcxFeeBudget(networkFeeBudget)
   )
     throw new Error('Circle send terms changed');
+  validateTransferAmount(route, amount);
   return initiateUsdcxBurn({
     senderPublicKey: accounts.midenAccount,
     faucetId: route.source.faucetId,

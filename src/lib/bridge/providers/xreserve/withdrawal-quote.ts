@@ -5,6 +5,13 @@ import type { QuoteRequest, QuoteResult } from 'lib/bridge/core/quote';
 import { validateTransferAmount } from 'lib/bridge/core/rules';
 import { getUsdcxDestination, type UsdcxDestination, usdcxSourceChains } from 'lib/usdcx/constant';
 import { usdcxExpectedRemoteTokenFor, usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
+import {
+  isConsistentWithdrawalDomain,
+  isSepoliaRoute,
+  parseUsdcxAmount,
+  UsdcxBurnError,
+  validateUsdcxWithdrawal
+} from 'lib/usdcx/withdrawal';
 
 import { field, unsignedDecimal } from './cctp-schema';
 import { postCircleJson } from './circle-http';
@@ -21,12 +28,18 @@ export async function quoteXReserveWithdrawal(request: QuoteRequest): Promise<Qu
     !chain
   )
     throw new Error('Circle withdrawal route unavailable');
+  const gross = isSepoliaRoute(route) ? parseUsdcxAmount(amount) : parseUnits(amount, 6);
+  if (gross === undefined) throw new UsdcxBurnError('usdcxInvalidAmount');
+  if (isSepoliaRoute(route)) validateUsdcxWithdrawal(route.source.faucetId, chain.chainId, gross);
+  const destination = getUsdcxDestination(chain.chainId);
+  if (!isConsistentWithdrawalDomain(chain.chainId, destination.domain, route.recovery.network))
+    throw new UsdcxBurnError('usdcxInvalidDestination');
   return readXReserveWithdrawalQuote({
-    amount: parseUnits(amount, 6),
+    amount: gross,
     faucetId: route.source.faucetId,
     midenAccount,
     evmAddress,
-    destination: getUsdcxDestination(chain.chainId)
+    destination
   });
 }
 

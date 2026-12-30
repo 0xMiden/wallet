@@ -16,6 +16,7 @@ import {
   enText,
   expectArcPreselected,
   isArcSnapshotFailure,
+  matchesSepoliaReviewPayout,
   parseBridgeReceiveState,
   readNativeDisplaySymbol,
   reviewQueryParam,
@@ -359,6 +360,13 @@ describe('usdcxPayoutRowsText', () => {
       expect(usdcxPayoutRowsText(chain.chainId, formatUnits(chain.burnUnits, USDCX_DECIMALS))).toEqual(VARIES);
     }
     expect(usdcxPayoutRowsText(sepolia.id, '10')).toEqual(VARIES);
+  });
+
+  it('checks both ready Sepolia USDC rows against gross without accepting the pending fee text', () => {
+    expect(matchesSepoliaReviewPayout('5', '1.234567 USDC', '3.765433 USDC')).toBe(true);
+    expect(matchesSepoliaReviewPayout('5', VARIES.fee, null)).toBe(false);
+    expect(matchesSepoliaReviewPayout('5', '1.234567 USDC', '3.765432 USDC')).toBe(false);
+    expect(matchesSepoliaReviewPayout('5', '5 USDC', '0 USDC')).toBe(false);
   });
 
   it('refuses an amount the allowance takes whole, which the wallet refuses, and takes the least amount above it', () => {

@@ -947,7 +947,7 @@ function registerOffscreenSignHandler(): void {
     if (m.type === OFFSCREEN_SUBMIT_GATE) {
       if (typeof m.op_id !== 'string') return false;
       const opId = m.op_id;
-      const action = m.action === 'retract' ? 'retract' : m.action === 'enter' ? 'enter' : undefined;
+      const action = m.action === 'retract' || m.action === 'enter' || m.action === 'recheck' ? m.action : undefined;
       if (m.action !== undefined && action === undefined) {
         sendResponse({ ok: false, error: 'Invalid submit gate action' });
         return true;

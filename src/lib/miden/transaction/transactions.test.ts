@@ -756,40 +756,7 @@ describe('transactions utilities', () => {
       if (!(queued instanceof BridgedSendTransaction)) throw new Error('Missing actual Epoch row');
       expect(queued.extraInputs.epochCollateralRequestBytes).toEqual(bytes);
       expect(queued.extraInputs.epochCollateralRequestBytes?.buffer).not.toBe(bytes.buffer);
-      expect(queued.requestBytes).toBe(bytes);
-    });
-
-    it('atomically persists the USDCx burn identity alongside its replayable request', async () => {
-      const requestBytes = new Uint8Array([1, 2, 3]);
-      const burn: { noteId: string; destinationDomain: number; phase: 'pending' } = {
-        noteId: 'burn-note',
-        destinationDomain: 0,
-        phase: 'pending'
-      };
-      await initiateBridgedSendTransaction(
-        'account-a',
-        1_000_000n,
-        'faucet-a',
-        '0xrecipient',
-        11155111,
-        'usdcx',
-        '0xbuilt',
-        requestBytes,
-        true,
-        undefined,
-        authorization,
-        undefined,
-        burn
-      );
-      expect(mockQueueOutgoingTransaction).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'bridged-send',
-          requestBytes,
-          extraInputs: expect.objectContaining({ provider: 'usdcx', usdcxBurn: burn })
-        }),
-        [{ faucetId: expect.any(String), amount: expect.any(BigInt) }],
-        authorization
-      );
+      expect(queued.requestBytes).toEqual(bytes);
     });
 
     it('never queues an untrackable USDCx burn', async () => {

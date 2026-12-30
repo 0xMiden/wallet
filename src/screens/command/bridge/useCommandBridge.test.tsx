@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { formatUnits, parseUnits } from 'viem';
 
 import { deriveBridgeRoutes } from 'lib/bridge/catalog';
 import { assetKey } from 'lib/bridge/core/assets';
@@ -18,12 +19,16 @@ import {
 } from 'lib/epoch/bridge-in-recovery';
 import { switchWebWalletChain } from 'lib/epoch/client';
 import { EpochReviewChangedError } from 'lib/epoch/review-error';
+import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { WalletStatus } from 'lib/shared/types';
+import { initiateUsdcxBurn, readUsdcxMinimumBurn } from 'lib/usdcx/burn';
 import type { BurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
-import { createLocationState, HistoryAction } from 'lib/woozie';
+import { createLocationState, HistoryAction, Provider as LocationProvider } from 'lib/woozie';
+import { WalletType } from 'screens/onboarding/types';
 
 import { CommandDraftProvider, useCommandDrafts } from '../command-drafts';
 import { CommandWorkbench } from '../CommandWorkbench';
@@ -39,17 +44,33 @@ jest.mock('framer-motion', () => ({
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 let mockSnapshot: BridgeConfigSnapshot;
 let mockLocked = false;
+let mockIsMobile = false;
 let mockRpc = 'https://wallet-rpc.example/private';
 let mockAddress = accounts.evmAddress;
 let mockFee: BurnFeeReserve;
 let mockNativeCorroborated = true;
 let mockNativeScaleKnown = true;
 let mockNativeFaucetId = native.faucetId;
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
+  isMobile: () => mockIsMobile
+}));
+jest.mock('lib/bridge/operation', () => ({
+  ...jest.requireActual('lib/bridge/operation'),
+  findAdmittedBridgeOperation: jest.fn().mockResolvedValue(undefined)
+}));
+jest.mock('lib/token-list/useTokenLogoUri', () => ({ useTokenLogoUri: () => undefined }));
+jest.mock('lib/usdcx/burn', () => ({ readUsdcxMinimumBurn: jest.fn(), initiateUsdcxBurn: jest.fn() }));
+jest.mock('lib/miden/activity', () => ({
+  requestSWTransactionProcessing: jest.fn(),
+  startBackgroundTransactionProcessing: jest.fn()
+}));
 jest.mock('lib/usdcx/use-burn-fee-reserve', () => ({ useBurnFeeReserve: () => mockFee }));
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual('lib/miden-chain/native-asset'),
   cacheScope: () => 'rpc-a|testnet',
   getNativeAssetIdSync: () => mockNativeFaucetId,
+  getVerificationBaseFeeSync: () => 10,
   getNativeAssetMetadataSync: () => ({ symbol: 'USDCx', decimals: 6, scaleIsUnknown: false }),
   getSdkSyncedNativeAssetIdSync: () =>
     mockNativeCorroborated ? jest.requireActual('lib/bridge/testing/fixtures').native.faucetId : null
@@ -62,9 +83,12 @@ jest.mock('lib/miden/metadata/resolve', () => ({
     scaleIsUnknown: !mockNativeScaleKnown
   })
 }));
+const mockBalances: Record<string, TokenBalanceData[]> = {};
 const mockState = {
-  currentAccount: { publicKey: accounts.midenAccount },
-  balances: {} satisfies Record<string, TokenBalanceData[]>,
+  unlockId: 'session-one',
+  status: WalletStatus.Ready,
+  currentAccount: { publicKey: accounts.midenAccount, type: WalletType.OffChain },
+  balances: mockBalances,
   balancesLoading: {},
   balanceReadFailed: {},
   tokenPricesStatus: 'ready',
@@ -157,12 +181,18 @@ function quote(request: QuoteRequest, received = '1'): TransferQuote {
 beforeEach(() => {
   jest.clearAllMocks();
   jest.mocked(submitReviewedBridge).mockReset();
+  jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(1_000_000n);
+  delete mockBalances[accounts.midenAccount];
   jest.spyOn(Date, 'now').mockReturnValue(now);
   mockSnapshot = referenceSnapshot('testnet');
   mockLocked = false;
+  mockIsMobile = false;
   mockRpc = scope.rpcUrl;
   jest.mocked(getEffectiveNetworkName).mockReturnValue(MIDEN_NETWORK_NAME.TESTNET);
   mockState.currentAccount.publicKey = accounts.midenAccount;
+  mockState.currentAccount.type = WalletType.OffChain;
+  mockState.status = WalletStatus.Ready;
+  mockState.unlockId = 'session-one';
   mockAddress = accounts.evmAddress;
   mockFee = {
     status: 'measured',
@@ -1027,4 +1057,286 @@ it('Escape in a token menu leaves the Command workbench open', async () => {
   } finally {
     window.history.replaceState(previousState, '', previousUrl);
   }
+});
+
+describe('Command Bridge native Circle withdrawals to Sepolia', () => {
+  function balance(units: string, capturedAt = now) {
+    const rows: TokenBalanceData[] = [
+      {
+        tokenId: native.faucetId,
+        tokenSlug: 'usdcx',
+        metadata: { symbol: 'USDCx', name: 'USDCx', decimals: 6 },
+        balance: Number(units) / 1e6,
+        balanceBaseUnits: units,
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ];
+    tagBalanceSnapshot(
+      rows,
+      { ...scope, effectiveNetwork: scope.network, accountNonce: '3', capturedAt },
+      accounts.midenAccount
+    );
+    mockBalances[accounts.midenAccount] = rows;
+  }
+
+  function circleRoute(network: string) {
+    const route = deriveBridgeRoutes(mockSnapshot).find(
+      item => item.provider === 'xreserve' && item.mode === 'send' && item.destination.network === network
+    );
+    if (!route) throw new Error('Missing Circle withdrawal fixture');
+    return route;
+  }
+
+  function payout(request: QuoteRequest) {
+    return bindTransferQuote(request, {
+      kind: 'withdrawal',
+      fee: '0.500001',
+      received: formatUnits(parseUnits(request.amount, 6) - 500001n, 6),
+      validity: { kind: 'time', expiresAt: now + 60000 }
+    });
+  }
+
+  beforeEach(() => {
+    // The initial tab is inbound. Its optional USD cap has no bearing on the outbound vault read.
+    mockSnapshot.config!.limits = undefined;
+    jest
+      .mocked(submitReviewedBridge)
+      .mockImplementation(
+        jest.requireActual<typeof import('lib/bridge/wallet-submit')>('lib/bridge/wallet-submit').submitReviewedBridge
+      );
+    balance('9000300');
+    jest.mocked(quoteBridgeTransfer).mockImplementation(async request => payout(request));
+  });
+
+  async function enter(amount = '3') {
+    const consumer = renderHook(useCommandBridge, { wrapper });
+    await act(async () => {
+      consumer.result.current.setDirection('out');
+      consumer.result.current.selectRoute(circleRoute('sepolia').id);
+      consumer.result.current.setExternalAccountId(accounts.evmAddress);
+      consumer.result.current.setAmount(amount);
+    });
+    expect(consumer.result.current.route?.id).toBe(circleRoute('sepolia').id);
+    return consumer;
+  }
+
+  it('rejects an over-precise amount even if the caller bypasses the disabled controls', async () => {
+    const { result } = await enter('2.9999999');
+    expect(quoteBridgeTransfer).not.toHaveBeenCalled();
+    expect(result.current.canReview).toBe(false);
+    act(() => result.current.reviewTransfer());
+    await act(async () => result.current.submit());
+    expect(submitReviewedBridge).not.toHaveBeenCalled();
+  });
+
+  it('uses the higher faucet floor, while a different Circle destination keeps its own policy', async () => {
+    jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(4_000_000n);
+    const { result } = await enter();
+    expect(result.current.canReview).toBe(false);
+    await act(async () => result.current.setAmount('4'));
+    expect(result.current.canReview).toBe(true);
+    act(() => result.current.reviewTransfer());
+    await act(async () => {
+      result.current.selectRoute(circleRoute('arc-testnet').id);
+      result.current.setAmount('1');
+    });
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.canReview).toBe(true);
+    await act(async () => result.current.selectRoute(circleRoute('sepolia').id));
+    expect(result.current.canReview).toBe(false);
+  });
+
+  it.each([
+    [undefined, 'unknown'],
+    ['3000000', 'insufficient'],
+    ['3000299', 'insufficient']
+  ])('blocks review with %s balance units', async (units, funding) => {
+    if (units === undefined) delete mockBalances[accounts.midenAccount];
+    else balance(units);
+    const { result } = await enter();
+    expect(result.current.funding).toBe(funding);
+    expect(result.current.canReview).toBe(false);
+    act(() => result.current.reviewTransfer());
+    expect(result.current.review).toBeUndefined();
+  });
+
+  function expireQuoteWithFreshBalance() {
+    // Both the quote and the original balance snapshot expire at the same instant.
+    jest.mocked(Date.now).mockReturnValue(now + 60_000);
+    balance('9000300', now + 60_000);
+  }
+
+  it.each(['deadline', 'balance'])('checks %s again on confirmation without waiting for a rerender', async reason => {
+    const { result } = await enter();
+    expect(result.current.canReview).toBe(true);
+    act(() => result.current.reviewTransfer());
+    if (reason === 'deadline') expireQuoteWithFreshBalance();
+    else balance('3000000');
+    jest.mocked(submitReviewedBridge).mockResolvedValue({ kind: 'rejected' });
+    await act(async () => result.current.submit());
+    expect(submitReviewedBridge).not.toHaveBeenCalled();
+    expect(result.current.review).toBeUndefined();
+  });
+
+  it('rejects provider-only quote validity and ignores a late quote after switching away and back', async () => {
+    let finish: () => void = () => {};
+    jest.mocked(quoteBridgeTransfer).mockImplementationOnce(
+      request =>
+        new Promise(resolve => {
+          finish = () => resolve(payout(request));
+        })
+    );
+    const { result } = await enter();
+    await act(async () => result.current.selectRoute(circleRoute('arc-testnet').id));
+    jest.mocked(quoteBridgeTransfer).mockImplementationOnce(async request => ({
+      ...payout(request),
+      validity: { kind: 'provider' }
+    }));
+    await act(async () => result.current.selectRoute(circleRoute('sepolia').id));
+    await act(async () => finish());
+    expect(result.current.canReview).toBe(false);
+    expect(result.current.quote?.validity.kind).not.toBe('time');
+  });
+
+  it('discards the prior quote and approval after unlocking the same ready account again', async () => {
+    const { result, rerender } = await enter();
+    const previousQuote = result.current.quote;
+    act(() => result.current.reviewTransfer());
+    expect(result.current.review).toBeDefined();
+    const staleSubmit = result.current.submit;
+    mockState.unlockId = 'session-two';
+    await act(async () => rerender());
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.quote).not.toBe(previousQuote);
+    expect(quoteBridgeTransfer).toHaveBeenCalledTimes(2);
+    await act(async () => staleSubmit());
+    expect(submitReviewedBridge).not.toHaveBeenCalled();
+    expect(result.current.canReview).toBe(true);
+  });
+
+  it('refuses to review a prior unlock’s quote even before a rerender', async () => {
+    const { result } = await enter();
+    expect(result.current.canReview).toBe(true);
+    mockState.unlockId = 'session-two';
+    act(() => result.current.reviewTransfer());
+    expect(result.current.review).toBeUndefined();
+  });
+
+  it('revokes a retained review action after the fee rises and returns to its original value', async () => {
+    const { result, rerender } = await enter('5');
+    expect(result.current.quote?.received).toBe('4.499999');
+    const staleReview = result.current.reviewTransfer;
+    mockFee = { ...mockFee, reserve: 301n };
+    await act(async () => rerender());
+    mockFee = { ...mockFee, reserve: 300n };
+    await act(async () => rerender());
+    act(() => staleReview());
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.canReview).toBe(true);
+  });
+
+  it('requires a new review after the submission owner rejects changed terms', async () => {
+    jest.mocked(submitReviewedBridge).mockResolvedValue({ kind: 'rejected' });
+    const { result } = await enter();
+    act(() => result.current.reviewTransfer());
+    const submit = result.current.submit;
+    jest.mocked(quoteBridgeTransfer).mockImplementationOnce(async request => ({
+      ...payout(request),
+      fee: '0.5',
+      received: '2.5'
+    }));
+    await act(async () => submit());
+    expect(result.current.quote?.received).toBe('2.5');
+    expect(result.current.review).toBeUndefined();
+    await act(async () => submit());
+    expect(submitReviewedBridge).toHaveBeenCalledTimes(1);
+    act(() => result.current.reviewTransfer());
+    expect(result.current.review?.quote?.fee).toBe('0.5');
+  });
+
+  it.each(['unlock', 'deadline'])(
+    'passes a synchronous %s veto through the wallet adapter to admission',
+    async change => {
+      const before = jest.fn();
+      const committed = jest.fn();
+      jest.mocked(initiateUsdcxBurn).mockImplementationOnce(async ({ checks }) => {
+        if (!checks?.assertSessionCurrent) throw new Error('Missing admission guard');
+        checks.assertSessionCurrent();
+        before();
+        await Promise.resolve();
+        if (change === 'unlock') mockState.unlockId = 'session-two';
+        else expireQuoteWithFreshBalance();
+        checks.assertSessionCurrent();
+        committed();
+        return 'row';
+      });
+      const { result } = await enter();
+      act(() => result.current.reviewTransfer());
+      await act(async () => result.current.submit());
+      expect(before).toHaveBeenCalledTimes(1);
+      expect(committed).not.toHaveBeenCalled();
+      expect(result.current.operationId).toBeUndefined();
+      expect(result.current.review).toBeUndefined();
+    }
+  );
+
+  it('clears expired consent without continuously requesting quotes and requires a fresh review after retry', async () => {
+    const { result, rerender } = await enter();
+    act(() => result.current.reviewTransfer());
+    expireQuoteWithFreshBalance();
+    await act(async () => rerender());
+    expect(result.current.review).toBeUndefined();
+    expect(result.current.quote).toBeNull();
+    expect(quoteBridgeTransfer).toHaveBeenCalledTimes(1);
+    jest.mocked(quoteBridgeTransfer).mockImplementationOnce(async request => ({
+      ...payout(request),
+      validity: { kind: 'time', expiresAt: now + 120000 }
+    }));
+    await act(async () => result.current.retryQuote());
+    expect(result.current.canReview).toBe(true);
+    expect(result.current.review).toBeUndefined();
+    await act(async () => result.current.submit());
+    expect(submitReviewedBridge).not.toHaveBeenCalled();
+  });
+
+  function renderWithdrawal(network: string) {
+    render(
+      <LocationProvider>
+        <CommandWorkbench route={{ kind: 'flow', action: 'bridge' }} container={null}>
+          <CommandBridge />
+        </CommandWorkbench>
+      </LocationProvider>,
+      { wrapper }
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'commandBridgeOut' }));
+    selectCommandBridgeRoute(circleRoute(network));
+    fireEvent.change(screen.getByRole('textbox', { name: 'commandBridgeExternalAccount' }), {
+      target: { value: accounts.evmAddress }
+    });
+    return screen.getByRole('textbox', { name: 'amount' });
+  }
+
+  it('discloses the mobile Guardian key restriction only on Sepolia through confirmation above 5 USDCx', async () => {
+    mockIsMobile = true;
+    mockState.currentAccount.type = WalletType.Guardian;
+    const input = renderWithdrawal('arc-testnet');
+    expect(screen.queryByText('usdcxSepoliaGuardianNotice')).not.toBeInTheDocument();
+    selectCommandBridgeRoute(circleRoute('sepolia'));
+    fireEvent.change(input, { target: { value: '6' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'reviewDetails' })).toBeEnabled());
+    expect(screen.getByText('usdcxSepoliaGuardianNotice')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'reviewDetails' }));
+    expect(screen.getByRole('button', { name: 'confirm' })).toBeEnabled();
+    expect(screen.getByText('usdcxSepoliaGuardianNotice')).toBeVisible();
+    expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+  });
+
+  it('explains a below-minimum amount before requesting a Circle quote', () => {
+    const input = renderWithdrawal('sepolia');
+    fireEvent.change(input, { target: { value: '2.83' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('usdcxBelowMinimumBurn');
+    expect(screen.getByRole('button', { name: 'reviewDetails' })).toBeDisabled();
+    expect(quoteBridgeTransfer).not.toHaveBeenCalled();
+  });
 });

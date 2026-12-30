@@ -4596,6 +4596,56 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     );
   });
 
+  const sepoliaCases = ['allowed', 'revoked', 'expired'] as const;
+  const mockSepoliaGate = (events: string[], outcome: (typeof sepoliaCases)[number], expireOn: 'enter' | 'recheck') => {
+    const deadline = Date.now() + 1000;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(deadline - 1);
+    G.chrome.runtime.sendMessage = jest.fn(async (m: { type?: string; action?: string; stage?: string }) => {
+      if (m.type === 'OFFSCREEN_STAGE_EVENT' && m.stage) events.push(m.stage);
+      if (m.type !== OFFSCREEN_SUBMIT_GATE) return undefined;
+      const action = m.action ?? 'enter';
+      events.push(action);
+      if (outcome === 'expired' && action === expireOn) clock.mockReturnValue(deadline);
+      return { ok: action !== 'recheck' || outcome !== 'revoked' };
+    });
+    return { deadline, clock };
+  };
+
+  it.each(sepoliaCases)('checks the Sepolia session and deadline on the single-key leaf (%s)', async outcome => {
+    await loadModule();
+    const events: string[] = [];
+    G.__off.clientNewTransaction.mockImplementation(
+      async (
+        _acct: string,
+        _bytes: Uint8Array,
+        _delegate: boolean,
+        onStage: (stage: string) => Promise<void>,
+        beforeSubmit: (() => void) & { recheck?: () => Promise<void> }
+      ) => {
+        await onStage('submitting');
+        events.push('acquired');
+        await beforeSubmit.recheck?.();
+        beforeSubmit();
+        events.push('submit');
+        return { serialize: () => new Uint8Array([88, 99]) };
+      }
+    );
+    // A positive recheck can return at the deadline. The final synchronous check must still veto.
+    const { deadline, clock } = mockSepoliaGate(events, outcome, 'recheck');
+    try {
+      const argsB64 = ['acct', new Uint8Array([1]), false, true, deadline].map(encodeArg);
+      const reply = await new Promise<unknown>(resolve =>
+        capturedListener!(callReq({ method: 'newTransaction', argsB64 }), {}, resolve)
+      );
+      const allowed = outcome === 'allowed';
+      expect(G.__off.clientNewTransaction).toHaveBeenCalledTimes(1);
+      expect(events).toEqual(['enter', 'acquired', 'recheck', ...(allowed ? ['submit'] : [])]);
+      expect(reply).toMatchObject({ ok: allowed });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('owned newTransaction waits for the authoritative gate before its one source submission', async () => {
     await loadModule();
     let open: (answer: unknown) => void = () => undefined;
@@ -6500,6 +6550,37 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
       } finally {
         nowSpy.mockRestore();
+      }
+    });
+
+    it.each(sepoliaCases)('rechecks Sepolia consent after the final Guardian tip read (%s)', async outcome => {
+      const { events } = await arrange([1_000], 1_000);
+      G.__off.readChainTip = jest.fn(async () => {
+        events.push('tip');
+        return 1_000;
+      });
+      const { deadline, clock } = mockSepoliaGate(events, outcome, 'enter');
+      try {
+        const args = ['mtst1qguardian', new Uint8Array([1]), false, null, null, false, null, deadline];
+        const argsB64 = args.map(encodeArg);
+        const reply = jest.fn();
+        capturedListener!(callReq({ method: 'guardianPipeline', submitGated: true, argsB64 }), {}, reply);
+        await waitForReply(reply);
+        const allowed = outcome === 'allowed';
+        expect(events).toEqual([
+          'executing',
+          'execute',
+          'proving',
+          'tip',
+          'enter',
+          'tip',
+          ...(outcome === 'expired' ? [] : ['recheck']),
+          allowed ? 'submit' : 'retract'
+        ]);
+        expect(reply.mock.calls[0][0]).toMatchObject(allowed ? { ok: true } : { ok: false, errorBeforeSubmit: true });
+        expect(G.__off.guardianSubmitProven).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      } finally {
+        clock.mockRestore();
       }
     });
 
