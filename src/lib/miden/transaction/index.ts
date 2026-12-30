@@ -2601,8 +2601,9 @@ function ownedBridgeStageStamp(
     // Replayed offscreen stages are observations; only the awaited native stamp/submit gate may permit a write.
     if (checkSource) await assertOwnedNativeBridgeSource(transaction);
     await stamp?.(stage, detail);
-    // Sepolia rechecks after opening via submitGate.recheck(); non-Sepolia reviewed bridges recheck here so a
-    // source change during the stamp write still vetoes submission and retires the crossing as pre-submit.
+    // Sepolia rechecks after opening via submitGate.recheck() (offscreen / single-key inline) or
+    // recheckBeforeSubmit inside runPipelineInner (Guardian inline); non-Sepolia reviewed bridges recheck here
+    // so a source change during the stamp write still vetoes submission and retires the crossing as pre-submit.
     if (checkSource && !isSepoliaBurn(transaction)) {
       try {
         await assertOwnedNativeBridgeSource(transaction);
@@ -3934,6 +3935,7 @@ const assertStillHoldingLock = (hold: WasmLockHold, where: string): void => {
  */
 type RunGuardianPipelineOptions = {
   burnApproval?: { assertCurrent: () => void; signer: RawSigner };
+  recheckBeforeSubmit?: () => Promise<void>;
   oneClickDeadline?: string;
   oneClickRequired?: boolean;
   onSubmitCallReached?: () => void;
@@ -3953,6 +3955,7 @@ const runGuardianPipeline = async (
   setStage: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>,
   {
     burnApproval,
+    recheckBeforeSubmit,
     oneClickDeadline,
     oneClickRequired = false,
     onSubmitCallReached,
@@ -4190,6 +4193,10 @@ const runGuardianPipeline = async (
     });
     try {
       if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
+      if (recheckBeforeSubmit) {
+        await recheckBeforeSubmit();
+        assertStillHoldingLock(hold, 'before submit');
+      }
       burnApproval?.assertCurrent();
       if (canarySubmitDeadline !== undefined && Date.now() >= canarySubmitDeadline)
         throw new Error('Wallet canary slot expired before submitting the order');
@@ -7013,7 +7020,12 @@ const generateGuardianTransaction = async (
         options: {
           oneClickDeadline,
           oneClickRequired,
-          ...(approval ? { burnApproval: { ...approval, signer: guardedSigner } } : {}),
+          ...(approval
+            ? {
+                burnApproval: { ...approval, signer: guardedSigner },
+                recheckBeforeSubmit: () => assertOwnedNativeBridgeSource(transaction)
+              }
+            : {}),
           testAuthorizationKind,
           shortfallContext: (() => {
             const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
