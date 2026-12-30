@@ -360,6 +360,46 @@ describe('owned native bridge scope on the existing single-key pipeline', () => 
     expect(txStore[0]?.stage).not.toBe('submitting');
   });
 
+  it('rechecks non-Sepolia reviewed bridges after stamping and retires the crossing if RPC changed mid-stamp', async () => {
+    const tx = ownedNativeBridgeRow();
+    txStore.push({ ...tx });
+    const repo = jest.requireMock('lib/miden/repo') as { transactions: { where: jest.Mock } };
+    const realWhereImpl = repo.transactions.where.getMockImplementation()!;
+    let mutatedDuringStamp = false;
+    repo.transactions.where.mockImplementation((query: { id: string }) => {
+      const inner = realWhereImpl(query) as {
+        modify: (fn: (row: Record<string, unknown>) => unknown) => Promise<unknown>;
+        first: () => Promise<unknown>;
+      };
+      return {
+        ...inner,
+        modify: async (fn: (row: Record<string, unknown>) => unknown) => {
+          const result = await inner.modify(fn);
+          if (!mutatedDuringStamp && txStore[0]?.stage === 'submitting') {
+            mutatedDuringStamp = true;
+            jest.mocked(getEffectiveRpcUrl).mockReturnValue('changed-during-stamp');
+          }
+          return result;
+        }
+      };
+    });
+    const sourceSubmit = jest.fn();
+    mockProxyNewTransaction.mockImplementationOnce(async (...args: unknown[]) => {
+      const gate = args[5];
+      if (typeof gate === 'function') await Reflect.apply(gate, undefined, []);
+      sourceSubmit();
+      return makeResult();
+    });
+    const caught = await generateTransaction(tx, signCallback, false, ownedProvider).catch((e: unknown) => e);
+    expect(caught).toBeInstanceOf(Error);
+    expect(mutatedDuringStamp).toBe(true);
+    expect(sourceSubmit).not.toHaveBeenCalled();
+    expect(txStore[0]?.mayHaveSubmitted).toBeUndefined();
+    expect(txStore[0]?.submitEvidence).toEqual([
+      expect.objectContaining({ source: 'stage', raisedFlag: true, preSubmitEnd: true })
+    ]);
+  });
+
   it.each([null, {}, { version: 2, owner: 'wallet' }])(
     'tagged malformed metadata is not legacy source permission case %#',
     async metadata => {

@@ -919,7 +919,7 @@ const offscreenSubmitGate = (
         try {
           await stamp('submitting', { evidence });
         } catch (error) {
-          if (settled) await retireBestEffort();
+          if (settled || hasErrorBeforeSubmit(error)) await retireBestEffort();
           throw error;
         }
         opened = true;
@@ -2590,9 +2590,19 @@ function ownedBridgeStageStamp(
   stamp?: ReturnType<typeof stageStampFor>
 ): ReturnType<typeof stageStampFor> {
   return async (stage, detail) => {
+    const checkSource = stage === 'submitting' && detail?.reliable !== false;
     // Replayed offscreen stages are observations; only the awaited native stamp/submit gate may permit a write.
-    if (stage === 'submitting' && detail?.reliable !== false) await assertOwnedNativeBridgeSource(transaction);
+    if (checkSource) await assertOwnedNativeBridgeSource(transaction);
     await stamp?.(stage, detail);
+    // Sepolia rechecks after opening via submitGate.recheck(); non-Sepolia reviewed bridges recheck here so a
+    // source change during the stamp write still vetoes submission and retires the crossing as pre-submit.
+    if (checkSource && !isSepoliaBurn(transaction)) {
+      try {
+        await assertOwnedNativeBridgeSource(transaction);
+      } catch (error) {
+        throw markErrorBeforeSubmit(error);
+      }
+    }
   };
 }
 
