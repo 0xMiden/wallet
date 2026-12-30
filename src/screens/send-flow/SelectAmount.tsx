@@ -197,6 +197,8 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
     { kind: 'token_scale', tokenScaleProducer: 'select_amount' }
   );
 
+  // Stacked on the swap page, the selector is the Deposit page's: 36px with a 24px logo and 15px text.
+  const compactSelector = embedded && !tokenAnchorRef;
   const tokenSelector = (
     <button
       ref={tokenAnchorRef}
@@ -209,7 +211,11 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
       }}
       className={clsx(
         'flex max-w-full items-center gap-1.5 cursor-pointer rounded-full bg-input-bg',
-        tokenAnchorRef ? 'px-3 py-2 hover:bg-fill-pressed' : 'py-1.5 pr-2.5 pl-1.5'
+        tokenAnchorRef
+          ? 'px-3 py-2 hover:bg-fill-pressed'
+          : compactSelector
+            ? 'h-9 pr-2.5 pl-1.5'
+            : 'py-1.5 pr-2.5 pl-1.5'
       )}
     >
       {token ? (
@@ -219,10 +225,20 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
       ) : embedded ? (
         <Avatar size={24} icon={<span className="text-sm font-bold">$</span>} color={PLACEHOLDER_BLUE} />
       ) : null}
-      <span className="min-w-0 truncate font-heading text-xl font-bold text-ink">
+      <span
+        className={clsx(
+          'min-w-0 truncate font-heading font-bold text-ink',
+          compactSelector ? 'text-[15px]' : 'text-xl'
+        )}
+      >
         {token ? (tokenLabel ?? token.name) : t('selectAToken')}
       </span>
-      <Icon name={IconName.ChevronDown} size="xs" className={accentClasses.text} fill="currentColor" />
+      <Icon
+        name={IconName.ChevronDown}
+        size="xs"
+        className={clsx(accentClasses.text, compactSelector && 'size-3.5!')}
+        fill="currentColor"
+      />
     </button>
   );
 

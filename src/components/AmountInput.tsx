@@ -604,7 +604,7 @@ export const AmountInput: React.FC<AmountInputProps> = ({
         <div
           data-tuck={groupLines ? 'selector' : undefined}
           className={
-            tucked ? 'absolute right-0 -top-2 max-w-3/5' : showDivider ? 'mt-4' : groupLines ? 'mt-4.5' : 'mt-2'
+            tucked ? 'absolute right-0 -top-1.5 max-w-3/5' : showDivider ? 'mt-4' : groupLines ? 'mt-3' : 'mt-2'
           }
         >
           {tokenSelector}

@@ -120,7 +120,8 @@ export const SelectTokenDrawer: React.FC<SelectTokenDrawerProps> = ({
           {t('sendTokenAvailabilityChecking')}
         </Notice>
       )}
-      <div className={anchorRef ? 'pt-2' : 'no-scrollbar min-h-0 overflow-y-auto pt-5'}>
+      {/* The rows' press highlight reaches 8px past them; without room for it the list slides sideways. */}
+      <div className={anchorRef ? 'pt-2' : 'no-scrollbar -mx-2 min-h-0 overflow-x-hidden overflow-y-auto px-2 pt-5'}>
         <div className="flex flex-col divide-y divide-rule-default">
           {balancesLoading ? (
             <AssetListItemSkeleton data-testid="send-token-skeleton" />

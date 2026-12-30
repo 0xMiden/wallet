@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.9 (TBD)
+## 1.19.10 (TBD)
 
 - [FEAT][all] Add a round Bread button, its logo in a thin coloured ring, beside the bottom navigation: a hold turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
 - [FEAT][all] Tap the Bread button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
@@ -27,6 +27,7 @@
 - [CHANGE][all] Show an Earn deposit and withdrawal the same way on their success and Activity pages: the token over the amount and its market, saying "You're earning on" only once the market confirms a deposit and "You withdrew" only once the money arrives, then the same rows, with the technical ones folded under More details.
 - [CHANGE][all] Show a deposit to an address the same way on its success and Activity pages: the token over the amount that arrived, with what you sent and from where under it, and the technical rows folded under More details.
 - [CHANGE][all] Show a deposit from a connected wallet the same way on its success and Activity pages, on every route: the token over the amount that arrives, with what you sent under it when a fee was taken, one list of rows with the technical ones folded, and the progress steps of a Circle deposit below them.
+- [CHANGE][all] Size the Swap token buttons as Deposit's and list its tokens with the ones you hold first, then A to Z, and stop the Swap and Send token lists from sliding sideways.
 
 ## 1.19.8 (TBD)
 

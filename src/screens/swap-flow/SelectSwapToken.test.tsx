@@ -230,6 +230,27 @@ describe('SelectSwapTokenDrawer', () => {
     expect(logo).not.toHaveAttribute('data-size');
   });
 
+  it('lists held tokens first, then A to Z, and keeps the order while the sheet is open', () => {
+    const symbols = () =>
+      screen.getAllByTestId(/^swap-token-/).map(row => row.dataset.testid?.replace('swap-token-', ''));
+    mockStoreState = { tokenPrices: { ETH: { price: 2 }, BTC: { price: 5 } }, tokenPricesStatus: 'ready' };
+    setTokens([IMIDEN, IUSDT, IETH, IBTC]);
+    setBalances([{ tokenId: 'fid-eth', metadata: { symbol: 'IETH', decimals: 8 }, balance: 1 }]);
+    const { rerender } = renderDrawer();
+    expect(symbols()).toEqual(['IETH', 'IBTC', 'IMIDEN', 'IUSDT']);
+
+    setBalances([
+      { tokenId: 'fid-eth', metadata: { symbol: 'IETH', decimals: 8 }, balance: 1 },
+      { tokenId: 'fid-btc', metadata: { symbol: 'IBTC', decimals: 8 }, balance: 1 }
+    ]);
+    const props = { onOpenChange: jest.fn(), onSelect: jest.fn() };
+    rerender(<SelectSwapTokenDrawer open {...props} />);
+    expect(symbols()).toEqual(['IETH', 'IBTC', 'IMIDEN', 'IUSDT']);
+    rerender(<SelectSwapTokenDrawer open={false} {...props} />);
+    rerender(<SelectSwapTokenDrawer open {...props} />);
+    expect(symbols()).toEqual(['IBTC', 'IETH', 'IMIDEN', 'IUSDT']);
+  });
+
   describe('balances', () => {
     it('passes the account public key and base metadata through to useAllBalances', () => {
       mockUseAccount.mockReturnValue({ publicKey: 'pk-999' });
