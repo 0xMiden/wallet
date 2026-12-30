@@ -463,6 +463,36 @@ describe('Sepolia burns with an unresolved submit', () => {
     expect(await read()).toEqual({ ...row, neverCommittedAt: NOW });
   });
 
+  it('refuses manual Retry on a reviewed Sepolia burn with neverCommittedAt and transactionId without erasing its verdict', async () => {
+    const row = burn({
+      status: ITransactionStatus.Failed,
+      transactionId: hex(2),
+      neverCommittedAt: NOW,
+      preSubmitKill: true,
+      submitEvidence: undefined,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork: 11155111,
+        bridgeOperation: {
+          version: 1,
+          owner: 'wallet',
+          operationId: 'op-sepolia',
+          revision: '1',
+          review: {},
+          sepoliaBurn: {
+            unlockId: 'unlock-1',
+            noteId: hex(1),
+            requestHash: hex(3),
+            expiresAt: NOW * 1000 - 1
+          }
+        }
+      }
+    });
+    await Repo.transactions.put(row);
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('withdrawalRecoveryUnavailable'));
+    expect(await read()).toEqual(row);
+  });
+
   it('returns uncertain Queued burns to passive reconciliation and selects the next transaction in the same lap', async () => {
     const stale = burn({ status: ITransactionStatus.Queued, requestBytes: new Uint8Array([9]) });
     const legacy = burn({

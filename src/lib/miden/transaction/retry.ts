@@ -718,9 +718,9 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
     if (evidenceKey(live.submitEvidence) !== plan.baseline) return 'evidence-changed';
     // A crossing flag may arrive during the node reads without changing the evidence array.
     refuseUncertainSepoliaRetry(live);
-    // A legacy burn can be reconciled, but cannot start again without a new review. Requeue would
+    // A Sepolia burn can be reconciled, but cannot start again without a new review. Requeue would
     // erase its definitive verdict or pre-submit stop, making the old request look uncertain again.
-    if (isSepoliaBurn(live) && !bridgeOperationOf(live)?.sepoliaBurn)
+    if (isSepoliaBurn(live))
       throw retryRefusal(new Error(getMessage('withdrawalRecoveryUnavailable')), 'not_retryable');
     let decision: ReturnType<typeof claimFeeDecisions>[number] | undefined;
     if (live.type === 'consume' && feeContext !== undefined) {
