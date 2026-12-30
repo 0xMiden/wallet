@@ -93,8 +93,8 @@ export const proposeRebased = async (
   // Persist the new hash beside those exact bytes before mutating the caller's in-memory copies.
   const nextRequestHash = binding ? bridgeRequestHash(rebased.requestBytes) : undefined;
   // The proposal exists by now: a failure here never means none was made.
-  const updated = await withProposalStep('rebased_request_persist', () =>
-    Repo.transactions.where({ id: transaction.id }).modify(t => {
+  await withProposalStep('rebased_request_persist', async () => {
+    const updated = await Repo.transactions.where({ id: transaction.id }).modify(t => {
       if (binding) {
         const operation = bridgeOperationOf(t);
         if (
@@ -113,9 +113,9 @@ export const proposeRebased = async (
       }
       t.requestBytes = rebased.requestBytes;
       if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
-    })
-  );
-  if (binding && updated !== 1) throw new Error('Bridge operation identity changed');
+    });
+    if (binding && updated !== 1) throw new Error('Bridge operation identity changed');
+  });
   if (binding) binding.requestHash = nextRequestHash!;
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);

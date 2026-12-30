@@ -1,6 +1,7 @@
 import { bridgeRequestHash } from 'lib/bridge/operation';
 import type { ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 
 import type { MultisigService } from './index';
 import { OUTGOING_SPEND_TYPES, proposeRebased, shortfallTargetOf } from './rebased-proposal';
@@ -113,9 +114,9 @@ describe('proposeRebased Sepolia burn binding persistence', () => {
         return 1;
       })
     } as never);
-    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom')).rejects.toThrow(
-      'Bridge operation identity changed'
-    );
+    const mismatchErr = await proposeRebased(makeService(), tx, initialBytes, 'custom').catch((err: unknown) => err);
+    expect(mismatchErr).toEqual(new Error('Bridge operation identity changed'));
+    expect(snapshotCrashDiagnostics(mismatchErr)).toMatchObject({ proposalStep: 'rebased_request_persist' });
     expect(stored.requestBytes).toBe(initialBytes);
     expect(stored.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
     expect(tx.requestBytes).toBe(initialBytes);
@@ -136,9 +137,9 @@ describe('proposeRebased Sepolia burn binding persistence', () => {
     jest.mocked(Repo.transactions.where).mockReturnValue({
       modify: jest.fn(async () => 0)
     } as never);
-    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom')).rejects.toThrow(
-      'Bridge operation identity changed'
-    );
+    const zeroRowErr = await proposeRebased(makeService(), tx, initialBytes, 'custom').catch((err: unknown) => err);
+    expect(zeroRowErr).toEqual(new Error('Bridge operation identity changed'));
+    expect(snapshotCrashDiagnostics(zeroRowErr)).toMatchObject({ proposalStep: 'rebased_request_persist' });
     expect(tx.requestBytes).toBe(initialBytes);
     expect(tx.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(initialHash);
 
@@ -153,9 +154,10 @@ describe('proposeRebased Sepolia burn binding persistence', () => {
         return 1;
       })
     } as never);
-    await expect(proposeRebased(makeService(), tx, initialBytes, 'custom')).rejects.toThrow(
-      'Bridge operation identity changed'
-    );
+    const replacedErr = await proposeRebased(makeService(), tx, initialBytes, 'custom').catch((err: unknown) => err);
+    expect(replacedErr).toEqual(new Error('Bridge operation identity changed'));
+    expect(snapshotCrashDiagnostics(replacedErr)).toMatchObject({ proposalStep: 'rebased_request_persist' });
+    expect(stored.requestBytes).toBe(replacedBytes);
     expect(stored.requestBytes).toBe(replacedBytes);
     expect(stored.extraInputs?.bridgeOperation?.sepoliaBurn?.requestHash).toBe(replacedHash);
     expect(tx.requestBytes).toBe(initialBytes);
