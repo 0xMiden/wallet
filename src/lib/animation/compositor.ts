@@ -64,8 +64,10 @@ export function releaseEffect(animation: Animation): void {
   }
 }
 
-/** Detaches `animation`'s KeyframeEffect once it finishes or cancels. */
+/** Detaches `animation`'s KeyframeEffect once it finishes or cancels, unless its fill mode holds the end state. */
 export function releaseEffectWhenDone(animation: Animation): Animation {
+  const fill = animation.effect?.getTiming?.().fill;
+  if (fill === 'forwards' || fill === 'both') return animation;
   if (typeof animation.addEventListener === 'function' && typeof animation.removeEventListener === 'function') {
     const release = () => {
       animation.removeEventListener('finish', release);

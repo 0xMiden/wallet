@@ -144,10 +144,13 @@ export function joinDots(passcode: HTMLElement): (() => void) | null {
   });
   const joining = dots.map((dot, index) => play(dot, springs.morphExpand, middle, frames[index] ?? (() => ({}))));
   const breath = trackAnimation(
-    row.animate(
-      [{ transform: 'scale(1)' }, { transform: `scale(${JOIN.breath})` }, { transform: 'scale(1)' }],
-      { duration: JOIN.breathMs, delay: durations.slow * 1000, iterations: Infinity, easing: 'ease-in-out' }
-    )
+    row.animate([{ transform: 'scale(1)' }, { transform: `scale(${JOIN.breath})` }, { transform: 'scale(1)' }], {
+      duration: JOIN.breathMs,
+      delay: durations.slow * 1000,
+      iterations: Infinity,
+      easing: 'ease-in-out'
+    }),
+    row
   );
   return () => {
     activeAnimations.delete(row);
