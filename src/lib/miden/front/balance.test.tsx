@@ -1561,6 +1561,72 @@ describe('extension balance read failures and retries', () => {
     expect(currentView?.balanceRefreshFailed).toBe(false);
   });
 
+  it('keeps connectivity-derived balanceRefreshFailed true during an extension retry over fresh landed rows', async () => {
+    const { tagBalanceSnapshot } =
+      jest.requireActual<typeof import('lib/miden/balance-snapshot')>('lib/miden/balance-snapshot');
+    const { getEffectiveNetworkName, getEffectiveRpcUrl } = jest.requireActual<
+      typeof import('lib/miden-chain/effective-endpoints')
+    >('lib/miden-chain/effective-endpoints');
+    const now = Date.now();
+    const landedRows = [
+      {
+        tokenId: 'token',
+        tokenSlug: 'TOK',
+        metadata: { name: 'Token', symbol: 'TOK', decimals: 8 },
+        balance: 3,
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ];
+    tagBalanceSnapshot(
+      landedRows,
+      {
+        network: getEffectiveNetworkName(),
+        effectiveNetwork: getEffectiveNetworkName(),
+        rpcUrl: getEffectiveRpcUrl(),
+        accountNonce: '1',
+        capturedAt: now
+      },
+      address
+    );
+    useWalletStore.setState({
+      hasCompletedInitialSync: true,
+      isSyncing: false,
+      balancesLoading: { [address]: false },
+      balancesLastFetched: { [address]: now },
+      balances: { [address]: landedRows }
+    });
+    let resolveSync!: (value: { type: WalletMessageType }) => void;
+    requestSpy.mockImplementationOnce(() => new Promise(resolve => (resolveSync = resolve)));
+    jest.mocked(fetchFromStorage).mockResolvedValueOnce(connectivitySnapshot({ node: true }));
+    await mount();
+
+    expect(currentView?.readFailed).toBe(false);
+    expect(currentView?.balanceRefreshFailed).toBe(true);
+
+    let retryPromise!: Promise<unknown>;
+    await act(async () => {
+      retryPromise = currentView!.mutate();
+      await Promise.resolve();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+    expect(currentView?.balanceRefreshFailed).toBe(true);
+
+    await act(async () => {
+      resolveSync({ type: WalletMessageType.SyncResponse });
+      await retryPromise;
+    });
+    // Still stale and outage still active during the 3s poll window.
+    expect(currentView?.balanceReadInFlight).toBe(true);
+    expect(currentView?.balanceRefreshFailed).toBe(true);
+
+    const onChange = jest.mocked(onStorageChanged).mock.calls[0]?.[1] as ((value: unknown) => void) | undefined;
+    await act(async () => {
+      onChange?.(connectivitySnapshot());
+    });
+    expect(currentView?.balanceRefreshFailed).toBe(false);
+  });
+
   it('pauses extension mutate and timeout reads while storage is unavailable and resumes on recovery', async () => {
     useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false, storageUnavailable: true });
     try {

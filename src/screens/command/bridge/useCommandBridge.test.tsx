@@ -1521,6 +1521,7 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     jest.mocked(quoteBridgeTransfer).mockClear();
 
     mockBalanceRefreshFailed = true;
+    mockBalanceReadInFlight = true;
     await act(async () => {
       rerender();
     });
@@ -1528,6 +1529,7 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     expect(result.current.canReview).toBe(false);
     expect(quoteBridgeTransfer).not.toHaveBeenCalled();
 
+    mockBalanceReadInFlight = false;
     mockBalanceRefreshFailed = false;
     mockBalanceReadFailed = true;
     await act(async () => {
@@ -1535,6 +1537,17 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     });
     expect(result.current.funding).toBe('unknown');
     expect(result.current.canReview).toBe(false);
+    cleanup();
+
+    mockBalanceReadFailed = false;
+    mockBalanceRefreshFailed = true;
+    mockBalanceReadInFlight = true;
+    const input = renderWithdrawal('sepolia');
+    fireEvent.change(input, { target: { value: '6' } });
+    const retryBtn = screen.getByTestId('command-bridge-balance-retry');
+    expect(retryBtn).toBeVisible();
+    expect(retryBtn).toBeDisabled();
+    cleanup();
   });
 
   it('keeps funding unknown without showing tokenDetailBalanceUnavailable while initial balances load', async () => {

@@ -137,11 +137,9 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   // Consider loading if: explicitly loading OR never fetched yet
   const balancesLoading = balancesLoadingMap[address] ?? balancesLastFetched === 0;
   const connectivityOutage = Boolean(connectivitySnapshot?.network.active || connectivitySnapshot?.node.active);
-  const connectivityFailed = extension && !readStatus.extensionRetryActive && !hasLandedBalances && connectivityOutage;
+  const connectivityFailed = extension && !hasLandedBalances && connectivityOutage;
   const readFailed = balanceReadFailed || readStatus.readFailed || connectivityFailed;
-  const balanceRefreshFailed =
-    balanceRefreshFailedFromStore ||
-    (extension && hasLandedBalances && !readStatus.extensionRetryActive && connectivityOutage);
+  const balanceRefreshFailed = balanceRefreshFailedFromStore || (extension && hasLandedBalances && connectivityOutage);
   const balanceReadInFlight = balanceReadInFlightFromStore || readStatus.balanceReadInFlight;
 
   useEffect(() => {
