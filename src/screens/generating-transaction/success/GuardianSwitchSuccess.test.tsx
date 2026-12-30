@@ -233,6 +233,8 @@ describe('GuardianSwitchSuccess', () => {
     // without a single test noticing.
     render(<GuardianSwitchSuccess transaction={switchGuardianTx()} onDoneClick={() => {}} />);
 
+    expect(screen.getByTestId('guardian-switch-mark')).toBeInTheDocument();
+    expect(mockLayoutProps?.hero).toMatchObject({ props: { large: true } });
     expect(body()).toHaveTextContent('guardianSwitchSuccessInfoTitle');
 
     const bullets = body().querySelectorAll('li');

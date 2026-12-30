@@ -211,7 +211,14 @@ function NavActivityHarness() {
     <div data-testid="activity-page" className="flex h-full min-h-0 flex-col bg-app-bg text-ink">
       <TabRootHeader
         title={t('activity')}
-        search={{ open: searchOpen, value: search, onChange: setSearch, placeholder: t('searchByNameOrSymbol') }}
+        search={{
+          open: searchOpen,
+          value: search,
+          onChange: setSearch,
+          onToggle: () => setSearchOpen(o => !o),
+          toggleLabel: t('activitySearch'),
+          placeholder: t('searchByNameOrSymbol')
+        }}
         actions={
           <>
             <TabHeaderAction

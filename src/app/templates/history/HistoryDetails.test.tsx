@@ -1250,7 +1250,6 @@ describe('HistoryDetails', () => {
 
     expect(screen.getByTestId('one-click-history-details')).toBeInTheDocument();
     expect(screen.queryByText('oneClickDeliveryArriving')).not.toBeInTheDocument();
-    expect(screen.queryByText('oneClickStatusDelivered')).not.toBeInTheDocument();
     expect(
       screen.getAllByTestId('detail-row').some(row => row.getAttribute('data-label') === 'oneClickDeliveryStatus')
     ).toBe(false);

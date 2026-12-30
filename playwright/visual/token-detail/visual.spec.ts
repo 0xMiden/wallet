@@ -248,6 +248,11 @@ test('shows mainnet profit and loss as a gain, a loss and an honest unknown', as
     loss: ['-$513.58 (-14.26%)'],
     incomplete: ['Not known']
   };
+  const hintCopy: Record<'gain' | 'loss' | 'incomplete', string> = {
+    gain: 'USD value when tokens arrived',
+    loss: 'USD value when tokens arrived',
+    incomplete: "This balance may differ from this device's recorded activity"
+  };
   for (const state of ['gain', 'loss', 'incomplete'] as const) {
     const query = [`pnl=${state}`, 'sidePanel'];
     if (project.endsWith('dark')) query.push('dark');
@@ -261,9 +266,7 @@ test('shows mainnet profit and loss as a gain, a loss and an honest unknown', as
     await page.getByTestId('token-detail-pnl-hint').click();
     const hint = page.getByRole('tooltip');
     await expect(hint).toContainText('USD value when tokens arrived');
-    if (state === 'incomplete') {
-      await expect(hint).toContainText("This balance may differ from this device's recorded activity");
-    }
+    await expect(hint).toContainText(hintCopy[state]);
     await page.keyboard.press('Escape');
     await expect(hint).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
