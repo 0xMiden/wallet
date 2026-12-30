@@ -3058,5 +3058,24 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
     const restored = await renderPage();
     expect(restored.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
     act(() => restored.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        neverCommittedAt: 1_700_000_010,
+        error: TRANSACTION_NEVER_COMMITTED_ERROR
+      }),
+      loaded: true
+    };
+    const neverCommitted = await renderPage();
+    expect(
+      Array.from(neverCommitted.container.querySelectorAll('button')).find(button =>
+        button.textContent?.includes('retry')
+      )
+    ).toBeUndefined();
+    expect(neverCommitted.container.textContent).not.toContain(TRANSACTION_NEVER_COMMITTED_ERROR);
+    expect(neverCommitted.container.textContent).toContain('Start a new withdrawal');
+    expect(neverCommitted.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => neverCommitted.root.unmount());
   });
 });

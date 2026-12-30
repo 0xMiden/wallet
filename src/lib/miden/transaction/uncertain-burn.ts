@@ -6,7 +6,9 @@ import {
   isOutcomeUnconfirmed,
   isSubmitOutcomeUnknown,
   PROOF_FRESHNESS_UNKNOWN_ERROR,
-  STALE_PROOF_ERROR
+  SEPOLIA_NEVER_COMMITTED_ERROR,
+  STALE_PROOF_ERROR,
+  TRANSACTION_NEVER_COMMITTED_ERROR
 } from './constants';
 import { isUnresolvedEntry } from './verdict-rules';
 import { ITransaction, ITransactionStatus } from '../db/types';
@@ -46,3 +48,17 @@ export const isDefinitivelyUnretryableSepoliaBurn = (tx: ITransaction | undefine
   isSepoliaBurn(tx) &&
   (tx.neverCommittedAt !== undefined ||
     (!hasPendingBridgeSubmit(tx) && !isOutcomeUnconfirmed(tx) && (!isSubmitOutcomeUnknown(tx) || endedUnsent(tx))));
+
+/** True for a Failed Sepolia burn whose footer should show `withdrawalRecoveryUnavailable`. */
+export const needsWithdrawalRecoveryNotice = (tx: ITransaction | undefined): boolean =>
+  tx !== undefined &&
+  tx.status === ITransactionStatus.Failed &&
+  tx.neverCommittedAt === undefined &&
+  !tx.restoredFromBackup &&
+  isDefinitivelyUnretryableSepoliaBurn(tx);
+
+/** Avoid contradictory "safe to retry" copy on stored Sepolia burns already proven never-committed. */
+export const displayTransactionError = (tx: ITransaction): string | undefined =>
+  tx.neverCommittedAt !== undefined && tx.error === TRANSACTION_NEVER_COMMITTED_ERROR && isSepoliaBurn(tx)
+    ? SEPOLIA_NEVER_COMMITTED_ERROR
+    : tx.error;

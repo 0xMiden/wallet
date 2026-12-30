@@ -6279,6 +6279,29 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.getByTestId('withdrawal-recovery-unavailable')).toHaveTextContent('withdrawalRecoveryUnavailable');
   });
 
+  it('replaces contradictory never-committed copy and hides withdrawalRecoveryUnavailable for a Sepolia burn with neverCommittedAt', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'sending',
+      initiatedAt: 100,
+      processingStartedAt: 110,
+      neverCommittedAt: 120,
+      error: TRANSACTION_NEVER_COMMITTED_ERROR,
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('retry')).toBeNull();
+    expect(screen.queryByText(TRANSACTION_NEVER_COMMITTED_ERROR)).toBeNull();
+    expect(screen.getByTestId('history-failure-reason')).toHaveTextContent('Start a new withdrawal');
+    expect(screen.queryByTestId('withdrawal-recovery-unavailable')).toBeNull();
+  });
+
   it('updates the action from source Retry to saved delivery Retry and then removes it while progressing', async () => {
     mockMaxNetworkFee = '0.3 MIDEN';
     setMockRow(earnWithdrawTx({ phase: 'failed' }));

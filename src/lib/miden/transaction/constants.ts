@@ -309,6 +309,10 @@ export const TRANSACTION_RETRY_UNSAFE_ERROR =
 export const TRANSACTION_NEVER_COMMITTED_ERROR =
   'The network confirmed this transaction never went through, so nothing moved. It is safe to retry.';
 
+/** Never-committed copy for a Sepolia burn, which cannot be retried without a fresh review. */
+export const SEPOLIA_NEVER_COMMITTED_ERROR =
+  'The network confirmed this withdrawal never went through, so nothing moved. Start a new withdrawal if you still want to send it.';
+
 /**
  * Retry could not ask the node whether a note the row's saved request creates is already on chain, so it replays
  * nothing. A replay needs that node too, so a later Retry can ask again.
