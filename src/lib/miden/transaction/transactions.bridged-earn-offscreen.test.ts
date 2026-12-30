@@ -390,7 +390,12 @@ describe('owned native bridge scope on the existing single-key pipeline', () => 
       sourceSubmit();
       return makeResult();
     });
-    const caught = await generateTransaction(tx, signCallback, false, ownedProvider).catch((e: unknown) => e);
+    let caught: unknown;
+    try {
+      caught = await generateTransaction(tx, signCallback, false, ownedProvider).catch((e: unknown) => e);
+    } finally {
+      repo.transactions.where.mockImplementation(realWhereImpl);
+    }
     expect(caught).toBeInstanceOf(Error);
     expect(mutatedDuringStamp).toBe(true);
     expect(sourceSubmit).not.toHaveBeenCalled();
