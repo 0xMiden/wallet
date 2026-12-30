@@ -1223,6 +1223,21 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     expect(result.current.review).toBeUndefined();
   });
 
+  it('keeps networkFeeBudget and quote stable when rerendered with a fresh equivalent fee reserve', async () => {
+    const { result, rerender } = await enter();
+    const initialBudget = result.current.networkFeeBudget;
+    const initialQuote = result.current.quote;
+    expect(initialBudget).toBeDefined();
+    expect(initialQuote).not.toBeNull();
+    expect(quoteBridgeTransfer).toHaveBeenCalledTimes(1);
+    mockFee = { ...mockFee };
+    await act(async () => rerender());
+    expect(result.current.networkFeeBudget).toBe(initialBudget);
+    expect(result.current.quote).toBe(initialQuote);
+    expect(quoteBridgeTransfer).toHaveBeenCalledTimes(1);
+    expect(result.current.canReview).toBe(true);
+  });
+
   it('revokes a retained review action after the fee rises and returns to its original value', async () => {
     const { result, rerender } = await enter('5');
     expect(result.current.quote?.received).toBe('4.499999');

@@ -48,15 +48,32 @@ export function useSepoliaBurnReview({
   const [revision, retry] = useState(0);
   const funding = enabled && budget && units ? sepoliaFundingStatus(midenAccount, units, budget) : undefined;
   const funded = funding === 'funded';
+  const budgetFaucetId = budget?.faucetId;
+  const budgetMaxAmount = budget?.maxAmount;
+  const budgetScope = budget?.scope;
   const terms = useMemo(() => {
-    if (!funded || !ready || !budget || !units || !isAddress(evmAddress)) return;
+    if (
+      !funded ||
+      !ready ||
+      budgetFaucetId === undefined ||
+      budgetMaxAmount === undefined ||
+      budgetScope === undefined ||
+      !units ||
+      !isAddress(evmAddress)
+    )
+      return;
     const route = deriveBridgeRoutes(snapshot).find(
       item =>
         isSepoliaRoute(item) && item.source.kind === 'miden' && sameWalletAccountId(item.source.faucetId, faucetId)
     );
     if (!route) return;
     return {
-      context: { route, amount, accounts: { midenAccount, evmAddress }, networkFeeBudget: budget },
+      context: {
+        route,
+        amount,
+        accounts: { midenAccount, evmAddress },
+        networkFeeBudget: { faucetId: budgetFaucetId, maxAmount: budgetMaxAmount, scope: budgetScope }
+      },
       rpcUrl,
       search,
       revision,
@@ -65,7 +82,9 @@ export function useSepoliaBurnReview({
     };
   }, [
     amount,
-    budget,
+    budgetFaucetId,
+    budgetMaxAmount,
+    budgetScope,
     evmAddress,
     faucetId,
     funded,

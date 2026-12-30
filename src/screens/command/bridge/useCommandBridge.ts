@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useAppKitNetwork, useDisconnect } from '@reown/appkit/react';
 import { isAddress } from 'viem';
@@ -159,15 +159,18 @@ export function useCommandBridge() {
       : undefined
   );
   const nativeMetadata = resolveDisplayMetadata(nativeFaucetId ?? undefined, metadata, nativeFaucetId);
-  const measuredFeeBudget =
-    isCircleSend &&
-    hasKnownScale(nativeMetadata) &&
-    burnFee.status === 'measured' &&
-    burnFee.reserve !== undefined &&
-    burnFee.faucetId &&
-    burnFee.scope
-      ? { faucetId: burnFee.faucetId, maxAmount: burnFee.reserve.toString(), scope: burnFee.scope }
-      : undefined;
+  const nativeScaleKnown = hasKnownScale(nativeMetadata);
+  const feeFaucetId = burnFee.status === 'measured' ? burnFee.faucetId : undefined;
+  const feeMaxAmount =
+    burnFee.status === 'measured' && burnFee.reserve !== undefined ? burnFee.reserve.toString() : undefined;
+  const feeScope = burnFee.status === 'measured' ? burnFee.scope : undefined;
+  const measuredFeeBudget = useMemo(
+    () =>
+      isCircleSend && nativeScaleKnown && feeFaucetId && feeMaxAmount !== undefined && feeScope
+        ? { faucetId: feeFaucetId, maxAmount: feeMaxAmount, scope: feeScope }
+        : undefined,
+    [isCircleSend, nativeScaleKnown, feeFaucetId, feeMaxAmount, feeScope]
+  );
   const networkFeeBudget =
     measuredFeeBudget && isCurrentUsdcxFeeBudget(measuredFeeBudget) ? measuredFeeBudget : undefined;
   // Only the selected, catalog-derived native Circle send has a feeChain.

@@ -2339,6 +2339,33 @@ describe('USDCx burn review', () => {
       expect(initiateUsdcxBurn).not.toHaveBeenCalled();
     });
 
+    it('keeps the Sepolia quote active across rerenders with a fresh equivalent fee reserve', async () => {
+      const pending = deferred<TransferQuote>();
+      let capturedSignal: AbortSignal | undefined;
+      let capturedRequest: QuoteRequest | undefined;
+      quote.mockImplementationOnce((request, signal) => {
+        capturedRequest = request;
+        capturedSignal = signal;
+        return pending.promise;
+      });
+      const view = render(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(1);
+      mockBurnFeeReserve = { ...REVIEWED_BURN_FEE };
+      view.rerender(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(1);
+      expect(capturedSignal?.aborted).toBe(false);
+      await act(async () => pending.resolve(priced(capturedRequest!)));
+      await flush();
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+      mockBurnFeeReserve = { ...REVIEWED_BURN_FEE };
+      view.rerender(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    });
+
     it.each(['fee', 'expiry'])('vetoes a change in %s during spending admission', async change => {
       jest.useFakeTimers();
       try {
