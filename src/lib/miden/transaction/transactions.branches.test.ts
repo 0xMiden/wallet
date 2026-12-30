@@ -2375,7 +2375,14 @@ describe('generateTransactionsLoop error paths', () => {
     let syncResolved = false;
     mockSyncState.mockImplementationOnce(async () => {
       syncResolved = true;
-      txStore[0]!.extraInputs.bridgeOperation.revision = 'rev-2';
+      const current = txStore[0]!;
+      txStore[0] = {
+        ...current,
+        extraInputs: {
+          ...current.extraInputs,
+          bridgeOperation: { ...current.extraInputs.bridgeOperation, revision: 'rev-2' }
+        }
+      };
     });
     txStore.push(makeSepoliaBurnRow('tx-sepolia-post-sync-veto'));
 
@@ -2384,6 +2391,7 @@ describe('generateTransactionsLoop error paths', () => {
       expect(result).toBe(false);
       expect(syncResolved).toBe(true);
       expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
+      expect(txStore[0]!.error).toContain('Bridge operation identity changed');
       expect(txStore[0]!.lastDeferral).not.toBe('preflight_sync_failed');
       expect(txStore[0]!.nextEligibleAt).toBeUndefined();
     } finally {
@@ -2419,24 +2427,19 @@ describe('generateTransactionsLoop error paths', () => {
       jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
     sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
     bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
-    const sdk = require('../sdk/miden-client');
-    const origLock = sdk.withWasmClientLock;
-    let callCount = 0;
-    sdk.withWasmClientLock = jest.fn(async (fn: any) => {
-      callCount++;
-      if (callCount >= 2) throw new Error('executeTransaction failed: vault is null');
-      return fn();
-    });
+    mockSyncState.mockRejectedValueOnce(
+      Object.assign(new Error('executeTransaction failed: vault is null'), { reason: 'locked' })
+    );
     txStore.push(makeSepoliaBurnRow('tx-sepolia-locked'));
 
     try {
       const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
       expect(result).toBe(false);
       expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
+      expect(txStore[0]!.error).toContain('vault is null');
       expect(txStore[0]!.lastDeferral).not.toBe('wallet_locked');
       expect(txStore[0]!.nextEligibleAt).toBeUndefined();
     } finally {
-      sdk.withWasmClientLock = origLock;
       sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
       bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
     }
