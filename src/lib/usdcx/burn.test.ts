@@ -356,4 +356,21 @@ describe('initiateUsdcxBurn', () => {
     );
     expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
   });
+
+  it('deduplicates concurrent readUsdcxMinimumBurn calls into one RPC proof read', async () => {
+    let resolveProof!: (value: ReturnType<typeof proof>) => void;
+    mockGetAccountProof.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveProof = resolve;
+        })
+    );
+    const first = readUsdcxMinimumBurn({ requireProof: true });
+    const second = readUsdcxMinimumBurn({ requireProof: true });
+    await Promise.resolve();
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+    resolveProof(proof(3_000_000n));
+    await expect(Promise.all([first, second])).resolves.toEqual([3_000_000n, 3_000_000n]);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+  });
 });

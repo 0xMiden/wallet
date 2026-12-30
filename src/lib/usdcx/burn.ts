@@ -41,6 +41,7 @@ import { assertWasmHoldCurrent, withWasmClientLock } from 'lib/miden/sdk/miden-c
 import { soleOwnOutputNoteId } from 'lib/miden/sdk/own-output-request';
 import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
 import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
+import { getRpcEndpoint } from 'lib/miden-chain/constants';
 import { getNativeAssetId, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -71,6 +72,64 @@ import {
 const ARBITRUM_CIRCLE_DOMAIN = 3;
 const BASE_CIRCLE_DOMAIN = 6;
 
+const pendingMinimumReads = new Map<
+  string,
+  { promise: Promise<bigint | undefined>; controller: AbortController; waiters: number }
+>();
+
+function readOnChainMinimumBurn(faucetId: string, signal?: AbortSignal): Promise<bigint | undefined> {
+  const key = `${getRpcEndpoint()}:${faucetId}`;
+  let entry = pendingMinimumReads.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const promise = withRpcTimeout(
+      () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(faucetId))),
+      'usdcx minimum burn',
+      { signal: controller.signal }
+    ).then(proof => proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt());
+    entry = { promise, controller, waiters: 0 };
+    pendingMinimumReads.set(key, entry);
+    const active = entry;
+    promise.then(
+      () => {
+        if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
+      },
+      () => {
+        if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
+      }
+    );
+  }
+  const active = entry;
+  active.waiters += 1;
+  return new Promise<bigint | undefined>((resolve, reject) => {
+    let done = false;
+    const finish = (cb: () => void) => {
+      if (done) return;
+      done = true;
+      signal?.removeEventListener('abort', onAbort);
+      active.waiters -= 1;
+      cb();
+    };
+    const onAbort = () =>
+      finish(() => {
+        if (active.waiters === 0) {
+          if (pendingMinimumReads.get(key) === active) pendingMinimumReads.delete(key);
+          active.controller.abort(signal?.reason);
+        }
+        reject(signal?.reason);
+      });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    active.promise.then(
+      value => finish(() => resolve(value)),
+      err => finish(() => reject(err))
+    );
+  });
+}
+
 /**
  * Read the faucet minimum from its account proof. Review can display the wallet minimum during a failed read.
  */
@@ -81,15 +140,7 @@ export async function readUsdcxMinimumBurn({
   signal?.throwIfAborted();
   let onChain: bigint | undefined;
   try {
-    const proof = await withRpcTimeout(
-      () => {
-        signal?.throwIfAborted();
-        return readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(requireUsdcxFaucetId())));
-      },
-      'usdcx minimum burn',
-      { signal }
-    );
-    onChain = proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
+    onChain = await readOnChainMinimumBurn(requireUsdcxFaucetId(), signal);
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
     console.warn('USDCx minimum burn read failed');
@@ -271,7 +322,8 @@ export async function initiateUsdcxBurn(args: {
           faucetId,
           midenAccount: senderPublicKey,
           evmAddress: destinationAddress,
-          destination
+          destination,
+          signal
         }),
         signal
       );
