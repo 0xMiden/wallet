@@ -98,9 +98,10 @@ export function useCommandBridge() {
   const staleReviewError = useRef(false);
   // Admission vetoes new UI intent without revoking the original drive's live consent.
   const admittedRowId = useRef<string>();
-  const invalidate = useCallback(() => {
+  const invalidate = useCallback((preserveStaleError = false) => {
     generation.current++;
     consent.current = undefined;
+    if (!preserveStaleError) staleReviewError.current = false;
     setReview(undefined);
     setQuoteFailure(undefined);
     setError(false);
@@ -220,7 +221,7 @@ export function useCommandBridge() {
       // Keep the admitted review as readonly facts while revoking any unspent fresh permission.
       generation.current++;
       consent.current = undefined;
-    } else invalidate();
+    } else invalidate(true);
     setQuote(null);
   }
   const change = (next: Partial<CommandDrafts['bridge']>) => {
@@ -342,12 +343,16 @@ export function useCommandBridge() {
     staleReviewError.current = false;
     setError(true);
   }, [revision]);
-  const refreshQuote = useCallback(() => {
-    autoReviewPending.current = false;
-    invalidate();
-    setQuote(null);
-    setRevision(value => value + 1);
-  }, [invalidate]);
+  const refreshQuote = useCallback(
+    (preserveStaleError = false) => {
+      autoReviewPending.current = false;
+      if (preserveStaleError) staleReviewError.current = true;
+      invalidate(preserveStaleError);
+      setQuote(null);
+      setRevision(value => value + 1);
+    },
+    [invalidate]
+  );
   const expired = sepolia && quoteDeadline !== undefined && quoteDeadline <= Date.now();
   useEffect(() => {
     if (!expired || operationId || pending.current) return;
@@ -386,8 +391,7 @@ export function useCommandBridge() {
         !current.current.networkFeeBudget ||
         !hasSepoliaFunds(current.current.accounts.midenAccount, gross, current.current.networkFeeBudget))
     ) {
-      staleReviewError.current = true;
-      refreshQuote();
+      refreshQuote(true);
       setError(true);
       return;
     }
@@ -499,8 +503,7 @@ export function useCommandBridge() {
       try {
         assertReviewedBridge(captured, getContext(), Date.now());
       } catch {
-        staleReviewError.current = true;
-        refreshQuote();
+        refreshQuote(true);
         setError(true);
         return;
       }
@@ -540,8 +543,7 @@ export function useCommandBridge() {
           generation.current++;
           consent.current = undefined;
         } else if (sepolia) {
-          staleReviewError.current = true;
-          refreshQuote();
+          refreshQuote(true);
         } else invalidate();
         setError(true);
       }

@@ -1477,4 +1477,15 @@ describe('Command Bridge native Circle withdrawals to Sepolia', () => {
     expect(result.current.error).toBe(false);
     expect(submitReviewedBridge).not.toHaveBeenCalled();
   });
+
+  it('clears staleReviewError when a user reset runs before the revision effect commits', async () => {
+    const { result } = await enter();
+    act(() => result.current.reviewTransfer());
+    mockState.unlockId = 'session-two';
+    await act(async () => {
+      await result.current.submit();
+      result.current.setDirection('in');
+    });
+    expect(result.current.error).toBe(false);
+  });
 });
