@@ -5966,9 +5966,43 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
       await p;
     }
     expect(answers).toEqual([
-      expect.objectContaining({ ok: false }),
-      expect.objectContaining({ ok: false, error: expect.stringContaining('IndexedDB closed') })
+      expect.objectContaining({ ok: false, reason: 'already_settled' }),
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining('IndexedDB closed'),
+        reason: 'record_failed'
+      })
     ]);
+
+    const { markSubmitGateRecordFailure } = await import('lib/telemetry/offscreen-guardian-diagnostics');
+    const taggedErr = new Error('row unmarked');
+    markSubmitGateRecordFailure(taggedErr, 'retain_row_unmarked');
+    let taggedAnswer: unknown;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => {
+      taggedAnswer = await handleOffscreenSubmitGate(gateReq(env.op_id));
+      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const taggedP = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      jest.fn(async () => {
+        throw taggedErr;
+      })
+    );
+    await flush();
+    fireReady();
+    await taggedP;
+    expect(taggedAnswer).toEqual(
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining('row unmarked'),
+        reason: 'retain_row_unmarked'
+      })
+    );
   });
 
   it('refuses an op that is no longer in flight, and never asks its gate', async () => {
@@ -5991,9 +6025,11 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     await flush();
     fireReady();
     await p;
-    expect(await handleOffscreenSubmitGate(gateReq(opId))).toEqual(expect.objectContaining({ ok: false }));
+    expect(await handleOffscreenSubmitGate(gateReq(opId))).toEqual(
+      expect.objectContaining({ ok: false, reason: 'not_awaiting_submit' })
+    );
     expect(await handleOffscreenSubmitGate(gateReq('never-dispatched'))).toEqual(
-      expect.objectContaining({ ok: false })
+      expect.objectContaining({ ok: false, reason: 'not_awaiting_submit' })
     );
     expect(submitGate).not.toHaveBeenCalled();
   });
@@ -6050,10 +6086,15 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     expect(retract).toHaveBeenCalledTimes(3);
     expect(answers).toEqual([
       { ok: true },
-      expect.objectContaining({ ok: false, error: expect.stringContaining('already settled') }),
       expect.objectContaining({
         ok: false,
-        error: expect.stringContaining('could not retract its submit: Error: IndexedDB failed')
+        error: expect.stringContaining('already settled'),
+        reason: 'already_settled'
+      }),
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining('could not retract its submit: Error: IndexedDB failed'),
+        reason: 'record_failed'
       })
     ]);
   });
@@ -6105,7 +6146,11 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     resolveRetract(true);
     const resolveRetractPending = await retractPending;
     expect(resolveRetractPending).toEqual(
-      expect.objectContaining({ ok: false, error: expect.stringContaining('ended while retracting its submit') })
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining('ended while retracting its submit'),
+        reason: 'op_ended_during_record'
+      })
     );
   });
 
@@ -6179,7 +6224,11 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     expect(trackedSettled).toBe(false);
     releaseFailClosed();
     expect(await recordPending).toEqual(
-      expect.objectContaining({ ok: false, error: expect.stringContaining('ended while recording its submit') })
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining('ended while recording its submit'),
+        reason: 'op_ended_during_record'
+      })
     );
     await tracked[0];
     expect(trackedSettled).toBe(true);
@@ -6211,7 +6260,11 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     await p;
     expect(submitGate).not.toHaveBeenCalled();
     expect(answer).toEqual(
-      expect.objectContaining({ ok: false, error: expect.stringContaining('does not support retracting') })
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining('does not support retracting'),
+        reason: 'retract_unsupported'
+      })
     );
   });
 });
@@ -8132,7 +8185,8 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       offscreenGuardianSubstep: 'execute_request',
       offscreenGuardianPass: 'initial',
       offscreenGuardianErrorClass: 'offscreen_sign_failed',
-      offscreenGuardianSignReason: 'internal'
+      offscreenGuardianSignReason: 'internal',
+      offscreenGuardianSubmitGateReason: 'none'
     };
 
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({

@@ -3267,7 +3267,8 @@ describe('kernel-program subcause diagnostics', () => {
       offscreenGuardianSubstep: 'submit_gate',
       offscreenGuardianPass: 'initial',
       offscreenGuardianErrorClass: 'submit_gate_refused',
-      offscreenGuardianSignReason: 'none'
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'crossing_write_failed'
     } as const;
 
     jest.mocked(captureCrash).mockClear();

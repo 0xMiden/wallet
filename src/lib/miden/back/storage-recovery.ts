@@ -5,6 +5,7 @@ import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import type { WalletAccount, WalletStorageRecoveryResult } from 'lib/shared/types';
+import { markSubmitGateRecordFailure } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import {
   reportWalletStorageRecoveryFailed,
   type WalletStorageRecoveryCause,
@@ -173,17 +174,37 @@ function serializeCapturedTransfer(priorRaw: string | undefined, row: ITransacti
 }
 
 export async function retainWalletTransfer(id: string): Promise<void> {
-  return withUnlocked(async ({ vault }) => {
-    const rpc = getEffectiveRpcUrl();
-    const assertCurrent = () => {
-      if (store.getState().vault !== vault || getEffectiveRpcUrl() !== rpc) throw new WalletStorageUnavailableError();
-    };
-    await vault.storageJournal.retain(async data => {
-      const [row, limits] = await Promise.all([Repo.transactions.get(id), Repo.spendingLimits.toArray()]);
-      if (!row || row.mayHaveSubmitted !== true) throw new WalletStorageUnavailableError();
-      return { ...data, limits, transfers: { ...data.transfers, [id]: Repo.serializeRecoveryTransfer(row) } };
-    }, assertCurrent);
-  });
+  let entered = false;
+  try {
+    return await withUnlocked(async ({ vault }) => {
+      entered = true;
+      const rpc = getEffectiveRpcUrl();
+      const assertCurrent = () => {
+        if (store.getState().vault !== vault || getEffectiveRpcUrl() !== rpc) {
+          const err = new WalletStorageUnavailableError();
+          markSubmitGateRecordFailure(err, 'storage_unavailable');
+          throw err;
+        }
+      };
+      try {
+        await vault.storageJournal.retain(async data => {
+          const [row, limits] = await Promise.all([Repo.transactions.get(id), Repo.spendingLimits.toArray()]);
+          if (!row || row.mayHaveSubmitted !== true) {
+            const err = new WalletStorageUnavailableError();
+            markSubmitGateRecordFailure(err, 'retain_row_unmarked');
+            throw err;
+          }
+          return { ...data, limits, transfers: { ...data.transfers, [id]: Repo.serializeRecoveryTransfer(row) } };
+        }, assertCurrent);
+      } catch (err) {
+        markSubmitGateRecordFailure(err, 'retain_failed');
+        throw err;
+      }
+    });
+  } catch (err) {
+    if (!entered) markSubmitGateRecordFailure(err, 'wallet_locked');
+    throw err;
+  }
 }
 
 export async function retainSpendingLimits(): Promise<void> {

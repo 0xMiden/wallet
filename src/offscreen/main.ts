@@ -163,6 +163,7 @@ import {
   markSubmitGateRefusal,
   snapshotOffscreenGuardian,
   toOffscreenSignFailureReason,
+  toOffscreenSubmitGateFailureReason,
   type OffscreenGuardianPass,
   type OffscreenGuardianSignFailureReason,
   type OffscreenGuardianSubstep
@@ -594,7 +595,10 @@ async function sendSubmitGate(request: OffscreenSubmitGateRequest, refusalLabel:
   const resp = (await chrome.runtime.sendMessage(request)) as OffscreenSubmitGateResponse | undefined;
   if (resp?.ok !== true) {
     const err = new Error(`${refusalLabel}: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
-    markSubmitGateRefusal(err);
+    markSubmitGateRefusal(
+      err,
+      !resp ? 'no_response' : toOffscreenSubmitGateFailureReason(safeOwnDiagnosticData(resp, 'reason'))
+    );
     throw err;
   }
 }
@@ -603,7 +607,7 @@ async function passSubmitGate(context: DispatchContext, evidence?: SubmitEvidenc
   const { op_id } = context;
   if (!op_id || context.settled || context.gateClosed) {
     const err = new Error('offscreen submit gate: no live op to submit for');
-    markSubmitGateRefusal(err);
+    markSubmitGateRefusal(err, 'offscreen_inactive');
     throw err;
   }
   await sendSubmitGate(
@@ -621,7 +625,7 @@ async function retractSubmitGate(context: DispatchContext): Promise<void> {
   const { op_id } = context;
   if (!op_id || context.settled || context.gateClosed) {
     const err = new Error('offscreen submit gate retract: no live op to retract');
-    markSubmitGateRefusal(err);
+    markSubmitGateRefusal(err, 'offscreen_inactive');
     throw err;
   }
   await sendSubmitGate(
@@ -2148,7 +2152,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
                 offscreenGuardianSubstep: 'unobserved',
                 offscreenGuardianPass: 'unavailable',
                 offscreenGuardianErrorClass: 'error',
-                offscreenGuardianSignReason: 'none'
+                offscreenGuardianSignReason: 'none',
+                offscreenGuardianSubmitGateReason: 'none'
               }
             : undefined
       });

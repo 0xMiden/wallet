@@ -8211,7 +8211,8 @@ describe('offscreen/main — WASM lock recovery hook', () => {
             offscreenGuardianSubstep: 'execute_request',
             offscreenGuardianPass: 'initial',
             offscreenGuardianErrorClass: 'error',
-            offscreenGuardianSignReason: 'locked'
+            offscreenGuardianSignReason: 'locked',
+            offscreenGuardianSubmitGateReason: 'none'
           }
         });
       } finally {
@@ -9169,7 +9170,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'execute_request',
           offscreenGuardianPass: 'initial',
           offscreenGuardianErrorClass: 'type_error',
-          offscreenGuardianSignReason: 'none'
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'none'
         }
       });
 
@@ -9203,7 +9205,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'execute_request',
           offscreenGuardianPass: 'initial',
           offscreenGuardianErrorClass: 'error',
-          offscreenGuardianSignReason: 'internal'
+          offscreenGuardianSignReason: 'internal',
+          offscreenGuardianSubmitGateReason: 'none'
         }
       });
 
@@ -9222,7 +9225,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'execute_request',
           offscreenGuardianPass: 'initial',
           offscreenGuardianErrorClass: 'offscreen_sign_failed',
-          offscreenGuardianSignReason: 'internal'
+          offscreenGuardianSignReason: 'internal',
+          offscreenGuardianSubmitGateReason: 'none'
         }
       });
 
@@ -9236,7 +9240,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'execute_request',
           offscreenGuardianPass: 'initial',
           offscreenGuardianErrorClass: 'ignored_input_notes_fee_unknown',
-          offscreenGuardianSignReason: 'none'
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'none'
         }
       });
 
@@ -9258,17 +9263,109 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'submit_gate',
           offscreenGuardianPass: 'initial',
           offscreenGuardianErrorClass: 'submit_gate_refused',
-          offscreenGuardianSignReason: 'none'
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'other'
         }
       });
+
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SUBMIT_GATE) {
+          return { ok: false, error: 'row unmarked mtst1qsecret', reason: 'retain_row_unmarked' };
+        }
+        return undefined;
+      });
+      const gateSpecificReply = await dispatchAndAwait('op-guardian-gate-specific');
+      expect(gateSpecificReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'retain_row_unmarked'
+        }
+      });
+
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SUBMIT_GATE) {
+          return { ok: false, error: 'unknown mtst1qsecret', reason: 'private-canary' };
+        }
+        return undefined;
+      });
+      const gateUnknownReply = await dispatchAndAwait('op-guardian-gate-unknown-reason');
+      expect(gateUnknownReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'other'
+        }
+      });
+
+      G.chrome.runtime.sendMessage = jest.fn(async () => undefined);
+      const gateNoRespReply = await dispatchAndAwait('op-guardian-gate-no-response');
+      expect(gateNoRespReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'no_response'
+        }
+      });
+
+      G.chrome.runtime.sendMessage = jest.fn(async (msg: { type?: string }) => {
+        if (msg?.type === OFFSCREEN_SUBMIT_GATE) {
+          return {
+            ok: false,
+            error: 'hostile',
+            get reason() {
+              throw new Error('getter boom');
+            }
+          };
+        }
+        return undefined;
+      });
+      const gateHostileReply = await dispatchAndAwait('op-guardian-gate-hostile-reason');
+      expect(gateHostileReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'other'
+        }
+      });
+
+      const gateInactiveReply = await dispatchAndAwait('');
+      expect(gateInactiveReply).toMatchObject({
+        ok: false,
+        errorOffscreenGuardian: {
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'offscreen_inactive'
+        }
+      });
+
       const serializedDiagnostics = JSON.stringify([
         typeReply.errorOffscreenGuardian,
         wrappedSignReply.errorOffscreenGuardian,
         directSignReply.errorOffscreenGuardian,
         feeReply.errorOffscreenGuardian,
-        gateReply.errorOffscreenGuardian
+        gateReply.errorOffscreenGuardian,
+        gateSpecificReply.errorOffscreenGuardian,
+        gateUnknownReply.errorOffscreenGuardian,
+        gateNoRespReply.errorOffscreenGuardian,
+        gateHostileReply.errorOffscreenGuardian,
+        gateInactiveReply.errorOffscreenGuardian
       ]);
-      for (const secret of ['mtst1qsecret', '0xdeadbeef', '0xabcdef', '42000', '12345']) {
+      for (const secret of ['mtst1qsecret', '0xdeadbeef', '0xabcdef', '42000', '12345', 'private-canary']) {
         expect(serializedDiagnostics).not.toContain(secret);
       }
 
@@ -9296,7 +9393,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
             offscreenGuardianSubstep: 'execute_request',
             offscreenGuardianPass: 'initial',
             offscreenGuardianErrorClass: expectedClass,
-            offscreenGuardianSignReason: 'none'
+            offscreenGuardianSignReason: 'none',
+            offscreenGuardianSubmitGateReason: 'none'
           }
         });
         expect(JSON.stringify(primitiveReply.errorOffscreenGuardian)).not.toContain('mtst1qsecret');
@@ -9330,7 +9428,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'unobserved',
           offscreenGuardianPass: 'unavailable',
           offscreenGuardianErrorClass: 'string',
-          offscreenGuardianSignReason: 'none'
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'none'
         }
       });
 
@@ -9359,7 +9458,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'execute_request',
           offscreenGuardianPass: 'initial',
           offscreenGuardianErrorClass: 'error',
-          offscreenGuardianSignReason: 'no_response'
+          offscreenGuardianSignReason: 'no_response',
+          offscreenGuardianSubmitGateReason: 'none'
         }
       });
 
@@ -9374,7 +9474,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           offscreenGuardianSubstep: 'unobserved',
           offscreenGuardianPass: 'unavailable',
           offscreenGuardianErrorClass: 'error',
-          offscreenGuardianSignReason: 'none'
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'none'
         }
       });
     } finally {

@@ -194,13 +194,21 @@ const noteDetailsFile = { noteType: () => 'NoteDetails', noteId: () => undefined
 let captureWalletAccounts: typeof import('./storage-recovery').captureWalletAccounts;
 let rebuildWalletStorage: typeof import('./storage-recovery').rebuildWalletStorage;
 let retainWalletNotes: typeof import('./storage-recovery').retainWalletNotes;
+let retainWalletTransfer: typeof import('./storage-recovery').retainWalletTransfer;
+let readSubmitGateRecordFailureReason: typeof import('lib/telemetry/offscreen-guardian-diagnostics').readSubmitGateRecordFailureReason;
 let storageHealth: typeof import('../storage-health');
 let recoveryOps: typeof import('../sdk/storage-recovery-ops');
 
 beforeAll(() => {
   // Jest's setup imports the real repo and storage health before this suite installs its storage mocks.
   jest.isolateModules(() => {
-    ({ captureWalletAccounts, rebuildWalletStorage, retainWalletNotes } = require('./storage-recovery'));
+    ({
+      captureWalletAccounts,
+      rebuildWalletStorage,
+      retainWalletNotes,
+      retainWalletTransfer
+    } = require('./storage-recovery'));
+    ({ readSubmitGateRecordFailureReason } = require('lib/telemetry/offscreen-guardian-diagnostics'));
     storageHealth = require('../storage-health');
     recoveryOps = require('../sdk/storage-recovery-ops');
   });
@@ -2677,5 +2685,71 @@ describe('Guardian signing key fallback and recovery cause diagnostics', () => {
     mockGuardianGetState.mockRejectedValueOnce(nanStatus);
     await expect(rebuildWalletStorage()).rejects.toBe(nanStatus);
     expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('account_fetch', false, 'guardian_network');
+  });
+});
+
+describe('retainWalletTransfer submit-gate failure tags', () => {
+  it('tags withUnlocked throws as wallet_locked and rethrows the original error', async () => {
+    const lockedErr = Object.assign(new Error('Wallet is locked'), { reason: 'locked' });
+    mockWithUnlockedError = lockedErr;
+    try {
+      await expect(retainWalletTransfer('tx-locked')).rejects.toBe(lockedErr);
+      expect(readSubmitGateRecordFailureReason(lockedErr)).toBe('wallet_locked');
+    } finally {
+      mockWithUnlockedError = undefined;
+    }
+  });
+
+  it('tags missing or unmarked rows as retain_row_unmarked', async () => {
+    mockGetTransaction.mockResolvedValueOnce(undefined);
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    const missingErr = await retainWalletTransfer('tx-missing').catch((e: unknown) => e);
+    expect(missingErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+    expect(readSubmitGateRecordFailureReason(missingErr)).toBe('retain_row_unmarked');
+
+    mockGetTransaction.mockResolvedValueOnce({ id: 'tx-unmarked', mayHaveSubmitted: false } as ITransaction);
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    const unmarkedErr = await retainWalletTransfer('tx-unmarked').catch((e: unknown) => e);
+    expect(unmarkedErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+    expect(readSubmitGateRecordFailureReason(unmarkedErr)).toBe('retain_row_unmarked');
+  });
+
+  it('tags assertCurrent throws as storage_unavailable and preserves inner tags when wrapped', async () => {
+    const origVault = mockSession.vault;
+    mockJournal.retain.mockImplementationOnce(async (_update: unknown, assertCurrent: () => void) => {
+      mockSession.vault = { ...origVault };
+      assertCurrent();
+    });
+    try {
+      const staleErr = await retainWalletTransfer('tx-stale').catch((e: unknown) => e);
+      expect(staleErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+      expect(readSubmitGateRecordFailureReason(staleErr)).toBe('storage_unavailable');
+    } finally {
+      mockSession.vault = origVault;
+    }
+
+    mockGetTransaction.mockResolvedValueOnce(undefined);
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) => {
+      try {
+        await update({ accounts: [], notes: [], transfers: {}, limits: [] });
+      } catch (inner) {
+        throw new Error('journal wrapper', { cause: inner });
+      }
+    });
+    const wrappedErr = await retainWalletTransfer('tx-wrapped').catch((e: unknown) => e);
+    expect(wrappedErr).toBeInstanceOf(Error);
+    expect((wrappedErr as Error).message).toBe('journal wrapper');
+    expect(readSubmitGateRecordFailureReason(wrappedErr)).toBe('retain_row_unmarked');
+  });
+
+  it('tags other retain throws as retain_failed and rethrows the original error', async () => {
+    const retainErr = new Error('quota exceeded');
+    mockJournal.retain.mockRejectedValueOnce(retainErr);
+    await expect(retainWalletTransfer('tx-retain-err')).rejects.toBe(retainErr);
+    expect(readSubmitGateRecordFailureReason(retainErr)).toBe('retain_failed');
   });
 });

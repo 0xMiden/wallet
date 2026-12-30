@@ -15,7 +15,10 @@
 // into either bundle and the zero-runtime-dependency rule still holds.
 
 import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
-import type { OffscreenGuardianDiagnostics } from 'lib/telemetry/offscreen-guardian-diagnostics';
+import type {
+  OffscreenGuardianDiagnostics,
+  OffscreenGuardianSubmitGateFailureReason
+} from 'lib/telemetry/offscreen-guardian-diagnostics';
 import type {
   ProofFreshnessUnknownDiagnostics,
   StaleProofDiagnostics
@@ -357,7 +360,9 @@ export interface OffscreenSubmitGateRequest {
 }
 
 /** SW → offscreen submit gate answer: submit only on `ok: true`. */
-export type OffscreenSubmitGateResponse = { ok: true } | { ok: false; error: string };
+export type OffscreenSubmitGateResponse =
+  | { ok: true }
+  | { ok: false; error: string; reason?: OffscreenGuardianSubmitGateFailureReason };
 
 /**
  * offscreen → SW execution-start signal (issue #260 flip-prep #3). Posted from

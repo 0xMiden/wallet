@@ -4287,10 +4287,11 @@ it('sends only closed offscreen guardian diagnostics through the Sentry envelope
     `Offscreen call 'guardianPipeline' failed: account ${rawAccount} digest ${rawHex} amount ${rawAmount}`
   );
   annotateOffscreenGuardian(offscreenError, {
-    offscreenGuardianSubstep: 'execute_request',
+    offscreenGuardianSubstep: 'submit_gate',
     offscreenGuardianPass: 'reexecution',
-    offscreenGuardianErrorClass: 'offscreen_sign_failed',
-    offscreenGuardianSignReason: 'internal'
+    offscreenGuardianErrorClass: 'submit_gate_refused',
+    offscreenGuardianSignReason: 'none',
+    offscreenGuardianSubmitGateReason: 'retain_row_unmarked'
   });
 
   reportTransactionFailure({
@@ -4307,10 +4308,11 @@ it('sends only closed offscreen guardian diagnostics through the Sentry envelope
   if (!event) throw new Error('Expected one Sentry event');
   expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
     expect.objectContaining({
-      offscreenGuardianSubstep: 'execute_request',
+      offscreenGuardianSubstep: 'submit_gate',
       offscreenGuardianPass: 'reexecution',
-      offscreenGuardianErrorClass: 'offscreen_sign_failed',
-      offscreenGuardianSignReason: 'internal'
+      offscreenGuardianErrorClass: 'submit_gate_refused',
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'retain_row_unmarked'
     })
   );
   expect(wireText()).not.toContain(rawAccount);
