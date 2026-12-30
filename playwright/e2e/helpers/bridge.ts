@@ -971,25 +971,31 @@ export async function bridgeOutUsdcx(wallet: Wallet, opts: BridgeOutUsdcxOptions
   await expect(maximumFee.locator(':scope > div:first-child')).toContainText(opts.nativeSymbol);
   await expect(page.getByTestId('usdcx-burn-notice')).toHaveText(notice);
   await waitForReviewSubmitEnabled(page, REVIEW_READY_TIMEOUT_MS);
-  if (payoutChain.chainId === ETHEREUM_SEPOLIA_PAYOUT.chainId) {
-    await expect
-      .poll(
-        async () => {
-          const [fee, net] = await Promise.all(
-            ['usdcx-payout-fee', 'usdcx-payout-net'].map(id =>
-              payoutRowValue(page, id).filter({ visible: true }).textContent({ timeout: step })
-            )
-          );
-          return matchesSepoliaReviewPayout(opts.amount, fee ?? null, net ?? null);
-        },
-        { timeout: step, message: 'the ready Sepolia fee and net sum to the gross withdrawal' }
-      )
-      .toBe(true);
-  } else {
-    await expect(payoutRowValue(page, 'usdcx-payout-fee'), "the review says Circle's fee varies").toHaveText(
-      payout.fee
-    );
-  }
+  const isSepolia = payoutChain.chainId === ETHEREUM_SEPOLIA_PAYOUT.chainId;
+  await expect
+    .poll(
+      async () => {
+        const fee = await payoutRowValue(page, 'usdcx-payout-fee')
+          .filter({ visible: true })
+          .textContent({ timeout: step });
+        if (!isSepolia) {
+          return fee?.replace(/\s+/g, ' ').trim() === payout.fee ? 'ok' : `fee=${JSON.stringify(fee)}`;
+        }
+        const net = await payoutRowValue(page, 'usdcx-payout-net')
+          .filter({ visible: true })
+          .textContent({ timeout: step });
+        return matchesSepoliaReviewPayout(opts.amount, fee ?? null, net ?? null)
+          ? 'ok'
+          : `fee=${JSON.stringify(fee)}, net=${JSON.stringify(net)}`;
+      },
+      {
+        timeout: step,
+        message: isSepolia
+          ? 'the ready Sepolia fee and net sum to the gross withdrawal'
+          : "the review says Circle's fee varies"
+      }
+    )
+    .toBe('ok');
   await page.screenshot({ path: path.join(opts.screenshotDir, 'usdcx-review-light.png') });
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.screenshot({ path: path.join(opts.screenshotDir, 'usdcx-review-dark.png') });
