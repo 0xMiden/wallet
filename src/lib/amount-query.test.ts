@@ -5,6 +5,8 @@ describe('amountFromQuery', () => {
     ['?amount=10', '10'],
     ['?to=abc&amount=0.5', '0.5'],
     ['?amount=-1', ''],
+    ['?amount=+10', ''],
+    ['?amount=10+', ''],
     ['?amount=1e9', ''],
     ['?amount=1.2.3', ''],
     ['?amount=', ''],

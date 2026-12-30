@@ -44,17 +44,18 @@ const EarnDepositAmount: FC<EarnDepositAmountProps> = ({ vaultId }) => {
   const drafts = useOptionalCommandDrafts();
   const saved = drafts?.readDraft('earn');
   const { search } = useLocation();
+  const queryAmount = amountFromQuery(search);
   const [input, setInput] = useState(() => ({
     vaultId,
-    amount: saved?.mode === 'deposit' && saved.subjectId === vaultId ? saved.amount : amountFromQuery(search)
+    amount: saved?.mode === 'deposit' && saved.subjectId === vaultId ? saved.amount : queryAmount
   }));
   const amount = drafts
     ? saved?.mode === 'deposit' && saved.subjectId === vaultId
       ? saved.amount
-      : ''
+      : queryAmount
     : input.vaultId === vaultId
       ? input.amount
-      : '';
+      : queryAmount;
   const setAmount = (value: string) => {
     setInput({ vaultId, amount: value });
     drafts?.writeDraft('earn', { mode: 'deposit', subjectId: vaultId, amount: value });

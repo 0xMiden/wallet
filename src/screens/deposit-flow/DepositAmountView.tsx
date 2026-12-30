@@ -118,6 +118,8 @@ export interface DepositAmountViewProps {
 /** A total that the rolling figure can draw: plain digits, not "<0.000001" or a dash. */
 const PLAIN_AMOUNT = /^\d+(?:\.\d+)?$/;
 
+const APPROX_PREFIX = '≈ ';
+
 /** The "You receive" figure. Memoized: its digits are measured on each render, so it draws only when its value changes. */
 const ReceivedTotal = React.memo<{
   text: string;
@@ -125,13 +127,13 @@ const ReceivedTotal = React.memo<{
   logoFaucetId: string | undefined;
   estimated?: boolean;
 }>(({ text, symbol, logoFaucetId, estimated = false }) => {
-  const displayText = estimated ? `≈ ${text}` : text;
+  const displayText = estimated ? `${APPROX_PREFIX}${text}` : text;
   return (
     <span className={cn('inline-flex items-center gap-2', text.length > LONG_TOTAL_CHARS && s.TOT_VALUE_LONG)}>
       <TokenLogo faucetId={logoFaucetId} size="sm" className="shrink-0" />
       {PLAIN_AMOUNT.test(text) && (
         <span aria-hidden="true" className="inline-flex items-center gap-[0.25em]">
-          {estimated && '≈ '}
+          {estimated && APPROX_PREFIX}
           <AnimatedAmountText value={text} group={null} caret={null} />
           {symbol}
         </span>
