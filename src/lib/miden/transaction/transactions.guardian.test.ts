@@ -997,6 +997,58 @@ describe('owned native bridge scope on the existing Guardian pipeline', () => {
     expect(client.transactions.submitProven).not.toHaveBeenCalled();
   });
 
+  it('a post-stamp scope change on an inline non-Sepolia reviewed bridge retires the crossing before onPreSubmitFailure', async () => {
+    const { transaction, service, client, provider } = arrange();
+    const repo = jest.requireMock('lib/miden/repo') as { transactions: { where: jest.Mock } };
+    const realWhere = repo.transactions.where.getMockImplementation()!;
+    const order: string[] = [];
+    let switchedOnSubmitting = false;
+    service.abandonCandidate.mockImplementation(async () => {
+      order.push('abandon');
+    });
+    repo.transactions.where.mockImplementation((query: { id: string }) => {
+      const handle = realWhere(query) as {
+        modify: (fn: (row: Record<string, unknown>) => unknown) => Promise<void>;
+      };
+      return {
+        ...handle,
+        modify: async (fn: (row: Record<string, unknown>) => unknown) => {
+          const live = txStore.find(row => row.id === query.id);
+          const probe = live ? structuredClone(live) : {};
+          fn(probe);
+          if (
+            Array.isArray(probe.submitEvidence) &&
+            probe.submitEvidence.some((entry: { preSubmitEnd?: boolean }) => entry.preSubmitEnd === true)
+          ) {
+            order.push('retire');
+          }
+          await handle.modify(fn);
+          const current = txStore.find(row => row.id === query.id);
+          if (!switchedOnSubmitting && current?.stage === 'submitting') {
+            switchedOnSubmitting = true;
+            jest.mocked(getEffectiveRpcUrl).mockReturnValue('different-rpc');
+          }
+        }
+      };
+    });
+    try {
+      await generateTransaction(
+        transaction,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        provider
+      );
+    } finally {
+      repo.transactions.where.mockImplementation(realWhere);
+    }
+    expect(switchedOnSubmitting).toBe(true);
+    expect(client.transactions.submitProven).not.toHaveBeenCalled();
+    expect(order[0]).toBe('retire');
+    expect(order).toContain('abandon');
+    const stored = txStore.find(row => row.id === transaction.id)!;
+    expect(stored.submitEvidence).toEqual(expect.arrayContaining([expect.objectContaining({ preSubmitEnd: true })]));
+  });
+
   it('a scope change while proving cannot cross the final Guardian submit boundary', async () => {
     const { transaction, client, provider } = arrange();
     client.transactions.prove.mockImplementation(async () => {

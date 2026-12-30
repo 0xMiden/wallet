@@ -1277,13 +1277,19 @@ export const resolveExpiredInProgressBlocker = async (
  */
 export const cancelStaleQueuedTransactions = async (
   onQueuedSnapshot?: (rows: readonly QueueAdmissionMember[]) => void,
-  loopIdleReason: QueueLoopIdleReason = peekQueueLoopIdleReason()
+  loopIdleReason: QueueLoopIdleReason = peekQueueLoopIdleReason(),
+  onUncertainBurn?: (row: ITransaction) => Promise<void>
 ): Promise<void> => {
   const queued = await readTransactionIndexChunks(
     Repo.transactions,
     statusIndexSpecs([ITransactionStatus.Queued]),
     () => true
   );
+  if (onUncertainBurn) {
+    for (const tx of queued) {
+      if (queuedUncertainBurn(tx)) await onUncertainBurn(tx);
+    }
+  }
   const nowMs = Date.now();
   const nowSec = Math.floor(nowMs / 1000);
   const stale = queued.filter(

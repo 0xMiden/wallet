@@ -526,6 +526,8 @@ describe('Sepolia burns with an unresolved submit', () => {
     const storage = { get: async () => ({}), set: async () => {}, remove: async () => {} };
     await reconcileUnconfirmedTransactions({ storage, createReads: async () => LANDED });
     expect(await read()).toMatchObject({ ...identity, status: ITransactionStatus.Completed });
+    // Legacy rows without provable submitEvidence stay Unconfirmed for manual status checks.
+    expect((await Repo.transactions.get(legacy.id))?.status).toBe(ITransactionStatus.Unconfirmed);
     expect(await Repo.transactions.count()).toBe(3);
     expect(sign).not.toHaveBeenCalled();
     expect(signWord).not.toHaveBeenCalled();

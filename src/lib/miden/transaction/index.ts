@@ -2558,7 +2558,8 @@ async function assertOwnedNativeBridgeSource(transaction: ITransaction, stored?:
 }
 
 // Earlier Retry writes could put an unresolved withdrawal back in Queued. Preserve all original evidence and
-// hand it back to the reconciler without letting a stale queue snapshot overwrite a landing or a node verdict.
+// return it to Unconfirmed so a stale queue snapshot cannot overwrite a landing or node verdict; rows with provable
+// submitEvidence are reconciled passively, while legacy unprovable rows stay Unconfirmed for manual status checks.
 async function restoreUnconfirmedBurn(id: string): Promise<void> {
   await Repo.transactions.where({ id }).modify(row => {
     if (!queuedUncertainBurn(row)) return false;
@@ -2585,6 +2586,12 @@ async function mayStartOwnedNativeBridge(transaction: ITransaction): Promise<boo
   return true;
 }
 
+const postStampBridgeVetoes = new WeakSet<object>();
+
+function isPostStampBridgeVeto(error: unknown): boolean {
+  return error !== null && typeof error === 'object' && postStampBridgeVetoes.has(error);
+}
+
 function ownedBridgeStageStamp(
   transaction: ITransaction,
   stamp?: ReturnType<typeof stageStampFor>
@@ -2600,6 +2607,7 @@ function ownedBridgeStageStamp(
       try {
         await assertOwnedNativeBridgeSource(transaction);
       } catch (error) {
+        if (error !== null && typeof error === 'object') postStampBridgeVetoes.add(error);
         throw markErrorBeforeSubmit(error);
       }
     }
@@ -4414,7 +4422,11 @@ const runInlineGuardianLeaf = async ({
       !inlineSubmitCallReached && (inlineSubmittingStageStarted || inlineLockEvicted || confirmedPreSubmitKill);
     if (inlineSubmitNotReached) {
       let preSubmitCleanlyRetired = !submittingStampInFlight;
-      if (preSubmitCleanlyRetired && submittingStampCompleted && !submittingRetracted) {
+      if (
+        preSubmitCleanlyRetired &&
+        (submittingStampCompleted || isPostStampBridgeVeto(error)) &&
+        !submittingRetracted
+      ) {
         if (attemptId === undefined) {
           preSubmitCleanlyRetired = false;
         } else {
@@ -7407,19 +7419,15 @@ export const generateTransactionsLoop = async (
 ): Promise<boolean | 'requeued' | void> => {
   const canFinalizeSignatureSwitch = guardianProvider.finalizeSignatureSwitch !== undefined;
   await cancelStuckTransactions('tx_loop');
-  const preQueued = await readTransactionIndexChunks(
-    Repo.transactions,
-    statusIndexSpecs([ITransactionStatus.Queued]),
-    () => true
-  );
-  for (const row of preQueued) {
-    if (queuedUncertainBurn(row)) await restoreUnconfirmedBurn(row.id);
-  }
   let admissionMembers: readonly QueueAdmissionMember[] = [];
-  await cancelStaleQueuedTransactions(rows => {
-    admissionMembers = rows;
-    pruneQueueAdmission(rows);
-  }, priorLoopIdleReason);
+  await cancelStaleQueuedTransactions(
+    rows => {
+      admissionMembers = rows;
+      pruneQueueAdmission(rows);
+    },
+    priorLoopIdleReason,
+    row => restoreUnconfirmedBurn(row.id)
+  );
 
   // Import any notes needed for queued transactions.
   //
