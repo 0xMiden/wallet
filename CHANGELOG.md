@@ -2,6 +2,7 @@
 
 ## 1.19.9 (TBD)
 
+- [FIX][mobile] Release finished and cancelled Web Animations `KeyframeEffect` objects in `compositor.ts` so repeated tab switches no longer leak `WebKit malloc` memory on iOS and trigger WKWebView termination and re-unlock.
 - [FIX][all] Attach closed-enum `swapSettleKind` diagnostics on committed `swap_settlement` consume failures, `claimElsewhereExit` and `claimElsewhereNoteState` diagnostics when `settleClaimMadeElsewhere` returns `false`, and classify `request_note_consumed` under `proposalCreateFamily` without changing recovery behavior or sending note identifiers, order identifiers, or raw error text.
 
 - [FIX][all] Attach closed-enum diagnostics (`bridgeRelayError`, `bridgeReceiveFailureOrigin`, `bridgeSourceNetwork`) on inbound bridge failure settlement reports and (`bridgeDepositNoticeStep`, `bridgeDepositNoticeRoute`, `bridgeDepositNoticeReason`) on pre-submit `raw_bridge_deposit_failed` deposit notices without sending raw text, addresses, hashes, amounts, arbitrary chain IDs, quotes, or identifiers.
