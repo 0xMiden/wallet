@@ -1921,6 +1921,7 @@ describe('generateTransactionsLoop error paths', () => {
         accountId: 'guardian-acc'
       });
 
+      const startMs = Date.now();
       const outcome = await safeGenerateTransactionsLoop(dummySign, true, stubGuardianProvider);
       expect(outcome).toBe('requeued');
       const row = txStore.find(t => t.id === 'tx-uncertain-burn-race')!;
@@ -1935,13 +1936,14 @@ describe('generateTransactionsLoop error paths', () => {
       });
       row.initiatedAt = longAgo;
       let raced = false;
+      const modifyResults: unknown[] = [];
       repo.transactions.where.mockImplementation((query: { id?: string }) => {
         const handle = realWhere(query);
         return {
           ...handle,
           first: async () => {
             const seen = await handle.first();
-            if (!raced && query.id === 'tx-uncertain-burn-race') {
+            if (!raced && query.id === 'tx-uncertain-burn-race' && Date.now() >= startMs + 31 * 60 * 1000) {
               raced = true;
               row.type = 'bridged-send';
               row.extraInputs = { provider: 'usdcx', destinationNetwork: 11155111 };
@@ -1949,6 +1951,16 @@ describe('generateTransactionsLoop error paths', () => {
               return { ...seen, type: 'send', submitEvidence: undefined };
             }
             return seen;
+          },
+          modify: async (fn: (dbTx: Record<string, unknown>) => unknown) => {
+            let declined = false;
+            const res = await handle.modify((dbTx: Record<string, unknown>) => {
+              const out = fn(dbTx);
+              if (out === false) declined = true;
+              return out;
+            });
+            modifyResults.push(declined ? false : res);
+            return res;
           }
         };
       });
@@ -1956,6 +1968,14 @@ describe('generateTransactionsLoop error paths', () => {
       await jest.advanceTimersByTimeAsync(32 * 60 * 1000);
 
       expect(raced).toBe(true);
+      expect(modifyResults).toContain(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('another driver had already taken it'));
+      expect(row.status).toBe(ITransactionStatus.Queued);
+      expect(row.error).toBeUndefined();
+      expect(row.submitEvidence).toEqual(evidence);
+      expect(row.completedAt).toBe(444444);
+
+      await jest.advanceTimersByTimeAsync(32 * 60 * 1000);
       expect(row.status).toBe(ITransactionStatus.Unconfirmed);
       expect(row.error).toBeUndefined();
       expect(row.submitEvidence).toEqual(evidence);
