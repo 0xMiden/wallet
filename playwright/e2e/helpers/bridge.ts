@@ -939,9 +939,7 @@ export async function reviewPayoutProblem(
   }
   const net = await readVisibleText('usdcx-payout-net');
   if (net === undefined) return `fee=${JSON.stringify(fee)}, net=missing`;
-  return matchesSepoliaReviewPayout(amount, fee, net)
-    ? 'ok'
-    : `fee=${JSON.stringify(fee)}, net=${JSON.stringify(net)}`;
+  return matchesSepoliaReviewPayout(amount, fee, net) ? 'ok' : `fee=${JSON.stringify(fee)}, net=${JSON.stringify(net)}`;
 }
 
 /**
