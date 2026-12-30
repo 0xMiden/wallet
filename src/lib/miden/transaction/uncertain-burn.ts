@@ -12,7 +12,10 @@ import { isUnresolvedEntry } from './verdict-rules';
 import { ITransaction, ITransactionStatus } from '../db/types';
 
 export const endedUnsent = (tx: ITransaction): boolean =>
-  (tx.error === STALE_PROOF_ERROR || tx.error === PROOF_FRESHNESS_UNKNOWN_ERROR || tx.preSubmitKill === true) &&
+  (tx.error === STALE_PROOF_ERROR ||
+    tx.error === PROOF_FRESHNESS_UNKNOWN_ERROR ||
+    tx.preSubmitKill === true ||
+    tx.preSubmitStop === true) &&
   !(tx.submitEvidence ?? []).some(isUnresolvedEntry);
 
 const legacySepoliaRetry = (row: ITransaction): boolean =>

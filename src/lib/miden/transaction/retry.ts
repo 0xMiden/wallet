@@ -753,6 +753,7 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       dbTx.processingStartedAt = undefined;
       dbTx.attemptId = undefined;
       dbTx.preSubmitKill = undefined;
+      dbTx.preSubmitStop = undefined;
       delete dbTx.failureDiagnostics;
       dbTx.completedAt = undefined;
       dbTx.stage = undefined;

@@ -570,6 +570,25 @@ describe('requeueFailedTransaction - ambiguous post-submit failures are not repl
     };
     expect(isDefinitivelyUnretryableSepoliaBurn({ ...sepolia, neverCommittedAt: 1 } as never)).toBe(true);
     expect(isDefinitivelyUnretryableSepoliaBurn({ ...sepolia, preSubmitKill: true } as never)).toBe(true);
+    expect(
+      isDefinitivelyUnretryableSepoliaBurn({ ...sepolia, processingStartedAt: 100, preSubmitStop: true } as never)
+    ).toBe(true);
+    expect(
+      isDefinitivelyUnretryableSepoliaBurn({
+        ...sepolia,
+        processingStartedAt: 100,
+        preSubmitStop: true,
+        submitEvidence: [{ attemptId: 'a1', capturedAt: 100, source: 'stage', preSubmitEnd: true }]
+      } as never)
+    ).toBe(true);
+    expect(
+      isDefinitivelyUnretryableSepoliaBurn({
+        ...sepolia,
+        processingStartedAt: 100,
+        preSubmitStop: true,
+        submitEvidence: [{ attemptId: 'a1', capturedAt: 100, source: 'stage' }]
+      } as never)
+    ).toBe(false);
     expect(isDefinitivelyUnretryableSepoliaBurn({ ...sepolia, mayHaveSubmitted: true } as never)).toBe(false);
   });
 

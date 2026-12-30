@@ -1646,6 +1646,8 @@ export interface ITransaction {
   submitEvidence?: ISubmitEvidence[];
   /** True when the row failed on a confirmed pre-submit pipeline kill (#2325). */
   preSubmitKill?: true;
+  /** True when a Sepolia burn failed provably before submit without a pipeline kill. */
+  preSubmitStop?: true;
   /** Unix seconds at which the node proved no recorded attempt can ever commit: the safe-to-retry marker (#1081). */
   neverCommittedAt?: number;
   /** The attempt in flight: written with `processingStartedAt` at pickup and cleared wherever it is (#1081). */

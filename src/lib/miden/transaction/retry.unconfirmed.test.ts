@@ -452,6 +452,19 @@ describe('Sepolia burns with an unresolved submit', () => {
     expect(await read()).toEqual({ ...row, neverCommittedAt: NOW });
   });
 
+  it('refuses a non-kill pre-submit stopped Sepolia burn with withdrawalRecoveryUnavailable instead of unsafe_retry', async () => {
+    const row = burn({
+      status: ITransactionStatus.Failed,
+      processingStartedAt: NOW - 10,
+      requestBytes: new Uint8Array([9]),
+      preSubmitStop: true,
+      submitEvidence: [{ attemptId: 'a1', capturedAt: NOW - 10, source: 'stage', preSubmitEnd: true }]
+    });
+    await Repo.transactions.put(row);
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('withdrawalRecoveryUnavailable'));
+    expect(await read()).toEqual(row);
+  });
+
   it('respects a negative verdict recorded during the transaction id lookup', async () => {
     const row = burn({ status: ITransactionStatus.Failed, transactionId: hex(2), submitEvidence: undefined });
     await Repo.transactions.put(row);

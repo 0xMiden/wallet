@@ -3485,7 +3485,11 @@ const generateTransactionWithProvider = async (
             transaction.type === 'earn-deposit'
               ? await requireEarnDepositRequestBytes(transaction)
               : requireBridgedSendRecordedRequest(transaction);
-          await assertOwnedNativeBridgeSource(transaction);
+          try {
+            await assertOwnedNativeBridgeSource(transaction);
+          } catch (error) {
+            throw markErrorBeforeSubmit(error);
+          }
           await requireBridgeSubmitClaim(transaction);
           // A BACKSTOP here, not a fix. This switch is the non-guardian leaf (guardian accounts
           // returned at the top of `generateTransaction`), and for a basic wallet miden-client
@@ -3498,9 +3502,14 @@ const generateTransactionWithProvider = async (
           // An earn deposit and an Epoch bridge stay unstamped: their callers need a terminal answer (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
           if (isReviewedNativeBridge(transaction)) {
-            const approval = isSepoliaBurn(transaction)
-              ? (await import('./sepolia-approval')).sepoliaApproval(transaction)
-              : undefined;
+            let approval: ReturnType<typeof import('./sepolia-approval').sepoliaApproval>;
+            if (isSepoliaBurn(transaction)) {
+              try {
+                approval = (await import('./sepolia-approval')).sepoliaApproval(transaction);
+              } catch (error) {
+                throw markErrorBeforeSubmit(error);
+              }
+            }
             const stamp = ownedBridgeStageStamp(transaction, stageStampFor(transaction.id, attempt));
             const submitGate = offscreenSubmitGate(stamp, {
               reviewedBurn: approval ? transaction : undefined,
@@ -4463,6 +4472,8 @@ const runInlineGuardianLeaf = async ({
       }
       if (preSubmitCleanlyRetired && isKilledPipeline(error)) {
         markKilledBeforeSubmit(error);
+      } else if (preSubmitCleanlyRetired && !isKilledPipeline(error)) {
+        throw markErrorBeforeSubmit(error);
       }
     }
     throw error;
@@ -6033,7 +6044,11 @@ const generateGuardianTransaction = async (
       break;
     }
     case 'bridged-send': {
-      await assertOwnedNativeBridgeSource(transaction);
+      try {
+        await assertOwnedNativeBridgeSource(transaction);
+      } catch (error) {
+        throw markErrorBeforeSubmit(error);
+      }
       const bridgeTx = transaction as BridgedSendTransaction;
       const bridgeProvider = bridgeTx.extraInputs?.provider;
       // The recorded request and its one note, before the service load, which can reach the guardian. The note id
@@ -7107,6 +7122,8 @@ const generateGuardianTransaction = async (
       markInsideSubmitLeaf(error);
     } else if (isKilledPipeline(error) && (gateShut || (!submitLeafEntered && isConfirmedKill(error)))) {
       markKilledBeforeSubmit(error);
+    } else if (isSepoliaBurn(transaction) && !isKilledPipeline(error) && (preSubmitConfirmed || !submitLeafEntered)) {
+      markErrorBeforeSubmit(error);
     }
     // Kept for the node's verdict on a row that can await one (#1081): after a kill, whose pipeline may still submit,
     // or once this attempt may have crossed its submit, abandoning would retract a co-signature the chain may be about

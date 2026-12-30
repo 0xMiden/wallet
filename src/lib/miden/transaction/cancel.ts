@@ -1,6 +1,7 @@
 import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
 
 import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
+import { isSepoliaBurn } from 'lib/bridge/operation';
 import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isGuardianWriteDiscardedError } from 'lib/miden/guardian/direct-switch';
@@ -109,7 +110,7 @@ import {
   type QueueAdmissionMember
 } from './queue-admission-diagnostics';
 import { attemptSubmitCrossing, hiddenShareBucket, submitApproach } from './submit-approach-diagnostics';
-import { queuedUncertainBurn } from './uncertain-burn';
+import { hasPendingBridgeSubmit, queuedUncertainBurn } from './uncertain-burn';
 import { canAwaitVerdict, crossedCandidateNonce, isNoteHoldingRow, upsertEvidenceEntry } from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
 import {
@@ -121,7 +122,9 @@ import { ConsumeTransaction, hasLeftQueue, ITransaction, ITransactionStatus, Tra
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
 import {
+  hasErrorBeforeSubmit,
   indefiniteSubmitTransactionId,
+  isApplyAfterSubmitError,
   isIndefiniteSubmitOutcomeError,
   isKilledBeforeSubmit,
   isKilledPipeline,
@@ -382,6 +385,13 @@ export const cancelTransaction = async (
   const nodeDiscarded = isGuardianWriteDiscardedError(error);
   const effectRefused = error instanceof ProposalEffectRefusedError;
   const preSubmitKill = isKilledBeforeSubmit(error);
+  const preSubmitStop =
+    !isKilledPipeline(error) &&
+    !isApplyAfterSubmitError(error) &&
+    !isIndefiniteSubmitOutcomeError(error) &&
+    !isGuardianExecutionInDoubt(error) &&
+    !(error instanceof GuardianExecutionFailedError && !error.rolledBack) &&
+    hasErrorBeforeSubmit(error);
   let applied = false;
   let racedTerminal = false;
   let attemptRefused = false;
@@ -413,6 +423,8 @@ export const cancelTransaction = async (
     if (effectRefused) dbTx.proposalEffectRefused = true;
     // Confirmed pre-submit kills are retryable without user acknowledgement (#2325).
     if (preSubmitKill) dbTx.preSubmitKill = true;
+    // Confirmed non-kill pre-submit stops on Sepolia burns let UI hide dead Retry without altering non-Sepolia requeues.
+    if (preSubmitStop && isSepoliaBurn(dbTx) && !hasPendingBridgeSubmit(dbTx)) dbTx.preSubmitStop = true;
     // Copied from the row this write is committing, not from the `existing` read
     // above it, so a submit stamp that lands between that read and this write is
     // seen by the notice below (#1250).
