@@ -33,8 +33,11 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Counts sessions, so a late callback of an ended one is ignored.
     private var session = 0
     private var listening = false
-    /// The start that may still listen. A cancel while iOS asks for permission withdraws it.
+    /// Tracks whether `AVAudioSession.setActive(true)` succeeded, even if engine startup fails before `listening`.
+    private var sessionActive = false
+    /// The start that may still listen. A cancel, backgrounding, or newer start withdraws it.
     private var pendingStart: UUID?
+    private var pendingCall: CAPPluginCall?
 
     public override func load() {
         NotificationCenter.default.addObserver(
@@ -51,24 +54,30 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let ticket = UUID()
-        DispatchQueue.main.async { self.pendingStart = ticket }
-        SFSpeechRecognizer.requestAuthorization { status in
-            guard status == .authorized else {
-                call.reject("Speech recognition is not allowed", "DENIED")
-                return
-            }
-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+        DispatchQueue.main.async {
+            self.withdrawPendingStart()
+            self.tearDown()
+            self.pendingStart = ticket
+            self.pendingCall = call
+            SFSpeechRecognizer.requestAuthorization { status in
                 DispatchQueue.main.async {
-                    guard granted else {
-                        call.reject("The microphone is not allowed", "DENIED")
+                    guard self.pendingStart == ticket else { return }
+                    guard status == .authorized else {
+                        self.clearPendingStart()
+                        call.reject("Speech recognition is not allowed", "DENIED")
                         return
                     }
-                    guard self.pendingStart == ticket else {
-                        call.reject("Listening was cancelled", "CANCELLED")
-                        return
+                    AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                        DispatchQueue.main.async {
+                            guard self.pendingStart == ticket else { return }
+                            self.clearPendingStart()
+                            guard granted else {
+                                call.reject("The microphone is not allowed", "DENIED")
+                                return
+                            }
+                            self.listen(with: recognizer, call: call)
+                        }
                     }
-                    self.pendingStart = nil
-                    self.listen(with: recognizer, call: call)
                 }
             }
         }
@@ -76,6 +85,7 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            self.withdrawPendingStart()
             self.finish()
             call.resolve()
         }
@@ -83,14 +93,28 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func cancel(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            self.pendingStart = nil
+            self.withdrawPendingStart()
             self.tearDown()
             call.resolve()
         }
     }
 
     @objc private func appLeftScreen() {
-        finish()
+        DispatchQueue.main.async {
+            self.withdrawPendingStart()
+            self.finish()
+        }
+    }
+
+    private func clearPendingStart() {
+        pendingStart = nil
+        pendingCall = nil
+    }
+
+    private func withdrawPendingStart() {
+        let superseded = pendingCall
+        clearPendingStart()
+        superseded?.reject("Listening was cancelled", "CANCELLED")
     }
 
     /// The user's own regional voice of the app's language when they have one (en-IN rather than en-US).
@@ -124,6 +148,7 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.record, mode: .measurement, options: .duckOthers)
             try audio.setActive(true, options: .notifyOthersOnDeactivation)
+            sessionActive = true
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
             // A tap on an input with no format (no microphone attached) traps instead of throwing.
@@ -181,8 +206,9 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
     private func tearDown() {
         timer?.invalidate()
         timer = nil
-        let wasRunning = listening || engine.isRunning
+        let shouldDeactivate = listening || engine.isRunning || sessionActive
         listening = false
+        sessionActive = false
         transcript = ""
         if engine.isRunning { engine.stop() }
         if request != nil { engine.inputNode.removeTap(onBus: 0) }
@@ -190,7 +216,7 @@ public class SpeechInputPlugin: CAPPlugin, CAPBridgedPlugin {
         request = nil
         task?.cancel()
         task = nil
-        if wasRunning {
+        if shouldDeactivate {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
