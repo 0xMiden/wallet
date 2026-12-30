@@ -320,6 +320,22 @@ jest.mock('lib/store', () => ({
   })
 }));
 
+jest.mock('./sepolia-approval', () => {
+  const actual = jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval');
+  return {
+    ...actual,
+    assertQueuedSepoliaCurrent: jest.fn(actual.assertQueuedSepoliaCurrent)
+  };
+});
+
+jest.mock('lib/bridge/operation', () => {
+  const actual = jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation');
+  return {
+    ...actual,
+    assertBridgeOperationCurrent: jest.fn(actual.assertBridgeOperationCurrent)
+  };
+});
+
 jest.mock('lib/shared/helpers', () => ({
   u8ToB64: (u8: Uint8Array) => Buffer.from(u8).toString('base64')
 }));
@@ -2314,6 +2330,116 @@ describe('generateTransactionsLoop error paths', () => {
     expect(txStore.filter(t => t.status === ITransactionStatus.GeneratingTransaction)).toEqual([]);
 
     sdk.withWasmClientLock = origLock;
+  });
+
+  const makeSepoliaBurnRow = (id: string) => ({
+    id,
+    type: 'bridged-send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: Math.floor(Date.now() / 1000),
+    accountId: 'acc-1',
+    faucetId: 'faucet-usdcx',
+    amount: '1000000',
+    requestBytes: new Uint8Array([1, 2, 3]),
+    approvedOutputNoteIds: ['0xnote-1'],
+    extraInputs: {
+      provider: 'usdcx',
+      destinationNetwork: 11155111,
+      usdcxBurn: { sourceNetwork: 'testnet', destinationDomain: 0, noteId: '0xnote-1' },
+      bridgeOperation: {
+        owner: 'wallet',
+        version: 1,
+        operationId: `op-${id}`,
+        revision: 'rev-1',
+        walletScope: { network: 'testnet', rpcUrl: 'https://rpc.testnet.example' },
+        review: {},
+        sepoliaBurn: {
+          unlockId: 'unlock-1',
+          noteId: '0xnote-1',
+          requestHash: 'hash-1',
+          expiresAt: Date.now() + 60_000
+        }
+      }
+    }
+  });
+
+  it('fails a Sepolia burn immediately without preflight_sync_failed requeue when post-sync assertOwnedNativeBridgeSource vetoes', async () => {
+    const sepoliaApproval = require('./sepolia-approval');
+    const bridgeOperation = require('lib/bridge/operation');
+    const actualAssertQueued =
+      jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').assertQueuedSepoliaCurrent;
+    const actualAssertCurrent =
+      jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
+    sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+    bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+    let syncResolved = false;
+    mockSyncState.mockImplementationOnce(async () => {
+      syncResolved = true;
+      txStore[0]!.extraInputs.bridgeOperation.revision = 'rev-2';
+    });
+    txStore.push(makeSepoliaBurnRow('tx-sepolia-post-sync-veto'));
+
+    try {
+      const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(result).toBe(false);
+      expect(syncResolved).toBe(true);
+      expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
+      expect(txStore[0]!.lastDeferral).not.toBe('preflight_sync_failed');
+      expect(txStore[0]!.nextEligibleAt).toBeUndefined();
+    } finally {
+      sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
+      bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
+    }
+  });
+
+  it('requeues a transaction with preflight_sync_failed when syncUnderBoundedLock itself rejects', async () => {
+    mockSyncState.mockRejectedValueOnce(new Error('node unavailable'));
+    txStore.push({
+      id: 'tx-sync-rejected',
+      type: 'send',
+      status: ITransactionStatus.Queued,
+      initiatedAt: Math.floor(Date.now() / 1000),
+      accountId: 'acc-1'
+    });
+
+    const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+    expect(result).toBe(false);
+    expect(txStore[0]!.status).toBe(ITransactionStatus.Queued);
+    expect(txStore[0]!.stage).toBe('syncing');
+    expect(txStore[0]!.lastDeferral).toBe('preflight_sync_failed');
+    expect(txStore[0]!.nextEligibleAt).toBeGreaterThan(Math.floor(Date.now() / 1000));
+  });
+
+  it('fails a locked Sepolia burn immediately without wallet_locked requeue', async () => {
+    const sepoliaApproval = require('./sepolia-approval');
+    const bridgeOperation = require('lib/bridge/operation');
+    const actualAssertQueued =
+      jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').assertQueuedSepoliaCurrent;
+    const actualAssertCurrent =
+      jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
+    sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+    bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+    const sdk = require('../sdk/miden-client');
+    const origLock = sdk.withWasmClientLock;
+    let callCount = 0;
+    sdk.withWasmClientLock = jest.fn(async (fn: any) => {
+      callCount++;
+      if (callCount >= 2) throw new Error('executeTransaction failed: vault is null');
+      return fn();
+    });
+    txStore.push(makeSepoliaBurnRow('tx-sepolia-locked'));
+
+    try {
+      const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(result).toBe(false);
+      expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
+      expect(txStore[0]!.lastDeferral).not.toBe('wallet_locked');
+      expect(txStore[0]!.nextEligibleAt).toBeUndefined();
+    } finally {
+      sdk.withWasmClientLock = origLock;
+      sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
+      bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
+    }
   });
 
   it('does NOT requeue a lock-recovery eviction that lands alongside a stale locked auth reason (#775)', async () => {

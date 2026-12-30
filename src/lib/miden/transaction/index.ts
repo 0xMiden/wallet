@@ -2796,6 +2796,9 @@ export const generateTransaction = async (
   }
 };
 
+// Tracks whether `syncUnderBoundedLock()` itself threw for the current `generateTransaction` call.
+const preflightSyncThrewByAttempt = new WeakMap<Transaction, boolean>();
+
 const generateTransactionWithProvider = async (
   transaction: Transaction,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
@@ -2810,11 +2813,13 @@ const generateTransactionWithProvider = async (
   const syncingStartedAt = Date.now();
   await setTransactionStage(transaction.id, 'syncing');
   await rememberPreflightSync(transaction, 'entered').catch(() => undefined);
+  preflightSyncThrewByAttempt.delete(transaction);
   try {
     await syncUnderBoundedLock();
   } catch (error) {
     annotateClaimElsewhereDiagnostics(error, undefined);
     await rememberPreflightSync(transaction, 'threw', classifyPreflightSyncError(error)).catch(() => undefined);
+    preflightSyncThrewByAttempt.set(transaction, true);
     throw error;
   }
   await rememberPreflightSync(transaction, 'returned').catch(() => undefined);
@@ -7513,11 +7518,15 @@ export const generateTransactionsLoop = async (
   beginAttemptInThisRealm(nextTransaction.id);
   // Held through the catch arm too: its writes are how a failure reaches the row.
   const endBackgroundExecution = beginBackgroundExecution();
+  preflightSyncThrewByAttempt.delete(nextTransaction);
   try {
     await generateTransaction(nextTransaction, signCallback, useWorker, guardianProvider);
+    preflightSyncThrewByAttempt.delete(nextTransaction);
     // After the row's completion and outside every hold, so the vault it reads already holds this transaction.
     await recordPositionEvents(nextTransaction.id);
   } catch (e) {
+    const preflightSyncThrew = preflightSyncThrewByAttempt.get(nextTransaction) === true;
+    preflightSyncThrewByAttempt.delete(nextTransaction);
     logger.warning('Failed to generate transaction', e);
     // A throw after the leaf resolved is a landed row (PR #2183). It is settled before the pre-send sync, locked and kill
     // arms below, each of which would requeue or fail a write the node already holds, and a Failed row's Retry would
@@ -7581,8 +7590,12 @@ export const generateTransactionsLoop = async (
     // MAX_QUEUED_AGE budget on ~60 lock-held syncs and then reports the generic expiry instead of
     // the node's own answer. `notes.ts` already carves the same predicate out of its transient set
     // for the same reason, after a permanent 400 burned ~288 retries there.
+    // Only requeue when `syncUnderBoundedLock()` itself threw before returning; post-sync
+    // `assertOwnedNativeBridgeSource` and pickup-time validation refusals can share
+    // `status === Queued && stage === 'syncing'` and must fail immediately.
     const currentRow = await Repo.transactions.where({ id: nextTransaction.id }).first();
     if (
+      preflightSyncThrew &&
       !isRunningPipelineKill(e) &&
       !carriesIndefiniteSubmitOutcome(e) &&
       !isLockedError(e) &&
@@ -7605,7 +7618,8 @@ export const generateTransactionsLoop = async (
       return false;
     }
 
-    if (!abandoned && isLockedError(e)) {
+    // Exclude Sepolia burns: unlock rotates `unlockId`, invalidating the burn's review.
+    if (!abandoned && !isSepoliaBurn(nextTransaction) && isLockedError(e)) {
       logger.warning('Wallet locked during tx generation; requeueing tx for retry after unlock');
       // Genuinely RE-QUEUE it. `generateTransaction` already advanced the row to
       // `GeneratingTransaction` (before any signing), and that status is exactly

@@ -275,6 +275,22 @@ jest.mock('./custom-effects', () => ({
     mockAssertCustomEffectsApproved(...args)
 }));
 
+jest.mock('./sepolia-approval', () => {
+  const actual = jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval');
+  return {
+    ...actual,
+    assertQueuedSepoliaCurrent: jest.fn(actual.assertQueuedSepoliaCurrent)
+  };
+});
+
+jest.mock('lib/bridge/operation', () => {
+  const actual = jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation');
+  return {
+    ...actual,
+    assertBridgeOperationCurrent: jest.fn(actual.assertBridgeOperationCurrent)
+  };
+});
+
 jest.mock('lib/settings/constants', () => ({}));
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>(
@@ -11453,6 +11469,94 @@ describe('generateTransaction - Guardian routing', () => {
       expect(requeued.stage).toBe('syncing');
       expect(requeued.guardianBusy).toBeUndefined();
       expect(requeued.lastDeferral).toBe('preflight_sync_failed');
+    });
+
+    it('fails a Sepolia burn when post-sync source validation vetoes or the wallet locks without requeueing', async () => {
+      const sepoliaApproval = require('./sepolia-approval');
+      const bridgeOperation = require('lib/bridge/operation');
+      const actualAssertQueued =
+        jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').assertQueuedSepoliaCurrent;
+      const actualAssertCurrent =
+        jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
+      sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+      bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+      const makeSepoliaRow = (id: string) => ({
+        type: 'bridged-send' as const,
+        faucetId: 'faucet-usdcx',
+        amount: '1000000',
+        requestBytes: new Uint8Array([1, 2, 3]),
+        approvedOutputNoteIds: ['0xnote-1'],
+        extraInputs: {
+          provider: 'usdcx',
+          destinationNetwork: 11155111,
+          usdcxBurn: { sourceNetwork: 'testnet', destinationDomain: 0, noteId: '0xnote-1' },
+          bridgeOperation: {
+            owner: 'wallet',
+            version: 1,
+            operationId: `op-${id}`,
+            revision: 'rev-1',
+            walletScope: { network: 'testnet', rpcUrl: 'https://rpc.testnet.example' },
+            review: {},
+            sepoliaBurn: {
+              unlockId: 'unlock-1',
+              noteId: '0xnote-1',
+              requestHash: 'hash-1',
+              expiresAt: Date.now() + 60_000
+            }
+          }
+        }
+      });
+
+      try {
+        const vetoId = 'sepolia-post-sync-veto';
+        queueRow(vetoId, makeSepoliaRow(vetoId) as never);
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => {
+            const current = stored(vetoId) as unknown as {
+              extraInputs: { bridgeOperation: { revision: string } };
+            };
+            current.extraInputs.bridgeOperation.revision = 'rev-2';
+          }),
+          client: makeClientApi(makeResult())
+        });
+
+        await generateTransactionsLoop(
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+
+        const vetoed = stored(vetoId);
+        expect(vetoed.status).toBe(ITransactionStatus.Failed);
+        expect(vetoed.lastDeferral).not.toBe('preflight_sync_failed');
+        expect(vetoed.nextEligibleAt).toBeUndefined();
+
+        txStore.length = 0;
+        const lockedId = 'sepolia-locked';
+        queueRow(lockedId, makeSepoliaRow(lockedId) as never);
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => {
+            throw Object.assign(new Error('Wallet is locked'), { reason: 'locked' });
+          }),
+          client: makeClientApi(makeResult())
+        });
+
+        await generateTransactionsLoop(
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+
+        const lockedRow = stored(lockedId);
+        expect(lockedRow.status).toBe(ITransactionStatus.Failed);
+        expect(lockedRow.lastDeferral).not.toBe('wallet_locked');
+        expect(lockedRow.nextEligibleAt).toBeUndefined();
+      } finally {
+        sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
+        bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
+      }
     });
 
     it('a rotation waits out its 409 in process, is never gated, and leaves its candidate for the next proposal', async () => {
