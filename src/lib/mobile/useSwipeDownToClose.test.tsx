@@ -247,4 +247,50 @@ describe('swipe down to close', () => {
     release('step', [0, 300]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('settles a caught card when a second touch aborts before axis lock', async () => {
+    render(<Stack />);
+    drag('body', [0, 120]);
+    release('body', [0, 120]);
+    const page = screen.getByTestId('body');
+    fireEvent.touchStart(page, { touches: [touch(page, 100, 100)] });
+    // Second finger arrives before moving past AXIS_LOCK_PX.
+    fireEvent.touchStart(page, { touches: [touch(page, 100, 100), { identifier: 2, target: page, clientX: 150, clientY: 150 }] });
+    await waitFor(() => expect(styleOf('page').transform).toBe(''), { timeout: 2000 });
+    expect(document.body).not.toHaveAttribute('data-page-card');
+  });
+
+  it('keeps closing locked until a refused close finishes returning', async () => {
+    const animate = jest.fn(() => ({ finished: new Promise<void>(() => {}), cancel: jest.fn() }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
+    // Use real instant close fallback so we test wait/refusal locking via lift count.
+    Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    render(<Stack />);
+    swipe('body', [0, 300]);
+    expect(back).toHaveBeenCalledTimes(1);
+    // Refused close is waiting; a new drag must not hijack or corrupt the card.
+    drag('body', [0, 200]);
+    expect(styleOf('page').transform).toBe('translateY(860px)');
+    await waitFor(() => expect(styleOf('page').transform).toBe(''), { timeout: 2000 });
+    expect(document.body).not.toHaveAttribute('data-page-card');
+  });
+
+  it('invokes the latest onClose handler updated mid-drag', () => {
+    const first = jest.fn();
+    const second = jest.fn();
+    const { rerender } = render(
+      <Stack>
+        <Own onClose={first} />
+      </Stack>
+    );
+    drag('body', [0, 300]);
+    rerender(
+      <Stack>
+        <Own onClose={second} />
+      </Stack>
+    );
+    release('body', [0, 300]);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
 });

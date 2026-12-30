@@ -24,6 +24,7 @@ interface SwipeDownClose {
 
 interface SwipeTarget {
   close: SwipeDownClose;
+  resolveClose: () => SwipeDownClose;
   lift: () => LiftedPage | null;
 }
 
@@ -83,10 +84,19 @@ function useSwipeDown(active: boolean, find: (target: Element) => SwipeTarget | 
       // A second finger mid-drag would make the page jump to it: keep following the first.
       if (dragging || closing) return;
       forget();
-      if (event.touches.length !== 1 || !touch || !(event.target instanceof Element)) return;
-      if (touch.clientX <= EDGE_SWIPE_START_PX) return;
+      if (event.touches.length !== 1 || !touch || !(event.target instanceof Element)) {
+        if (lifted) settleBack();
+        return;
+      }
+      if (touch.clientX <= EDGE_SWIPE_START_PX) {
+        if (lifted) settleBack();
+        return;
+      }
       const target = findRef.current(event.target);
-      if (!target?.close.enabled) return;
+      if (!target?.close.enabled) {
+        if (lifted) settleBack();
+        return;
+      }
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, target };
       if (lifted) {
         caughtAt = lifted.hold();
@@ -139,16 +149,20 @@ function useSwipeDown(active: boolean, find: (target: Element) => SwipeTarget | 
         settleBack(velocity);
         return;
       }
+      const currentClose = from.target.resolveClose();
       if (!card) {
-        from.target.close.onClose();
+        currentClose.onClose();
         return;
       }
       closing = true;
       card.settle('away', velocity, () => {
-        // From here the card looks after itself: this page may unmount as it closes.
-        lifted = null;
-        closing = false;
-        card.close(from.target.close.onClose);
+        // Keep `lifted` and `closing` locked until the close succeeds or its refused bounce-back completes.
+        card.close(from.target.resolveClose().onClose, () => {
+          if (lifted === card) {
+            lifted = null;
+            closing = false;
+          }
+        });
       });
     };
 
@@ -188,9 +202,14 @@ export function usePageSwipeDown(enabled: boolean): (own: OwnClose) => () => voi
   useSwipeDown(enabled && active, target => {
     const page = pageLayerOf(target);
     if (!page || touchIsTaken(target, page)) return null;
-    const own = owns.current[owns.current.length - 1]?.current;
-    const close = own ?? { onClose: goBack, enabled: !pageTakesBack(), returnsHome: false };
-    return { close, lift: () => liftPage(page, close.returnsHome) };
+    const resolveClose = (): SwipeDownClose =>
+      owns.current[owns.current.length - 1]?.current ?? {
+        onClose: goBack,
+        enabled: !pageTakesBack(),
+        returnsHome: false
+      };
+    const close = resolveClose();
+    return { close, resolveClose, lift: () => liftPage(page, close.returnsHome) };
   });
   return useCallback(own => {
     owns.current.push(own);
@@ -222,6 +241,7 @@ export function useStepSwipeDown(ref: RefObject<HTMLElement | null>, onClose: ((
     const step = ref.current;
     const page = step?.closest<HTMLElement>('[data-home-page]');
     if (!onClose || !step?.contains(target) || !page || touchIsTaken(target, page)) return null;
-    return { close: { onClose, enabled: true, returnsHome: true }, lift: () => liftStep(page) };
+    const close: SwipeDownClose = { onClose, enabled: true, returnsHome: true };
+    return { close, resolveClose: () => close, lift: () => liftStep(page) };
   });
 }

@@ -40,7 +40,7 @@ export interface LiftedPage {
   /** Put everything back as it was: the page stays. */
   drop: () => void;
   /** Run the close with the page off screen, and bring the page back if it was refused. */
-  close: (onClose: () => void) => void;
+  close: (onClose: () => void, onDone?: () => void) => void;
 }
 
 let flagOwner = 0;
@@ -216,7 +216,7 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
       return at;
     },
     drop,
-    close: onClose => {
+    close: (onClose, onDone) => {
       beforeClose?.();
       onClose();
       const deadline = performance.now() + CLOSE_WAIT_MS;
@@ -229,8 +229,13 @@ function makeCard({ card, dim, home, restore, left, beforeClose, afterClose }: C
             undoCard();
             afterClose();
           }
+          onDone?.();
         } else if (performance.now() < deadline) requestAnimationFrame(watch);
-        else settle('rest', 0, drop);
+        else
+          settle('rest', 0, () => {
+            drop();
+            onDone?.();
+          });
       };
       watch();
     }
