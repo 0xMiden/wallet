@@ -5318,4 +5318,39 @@ describe('patchLoadedActivityStatus', () => {
     const loaded = patchLoadedActivityStatus(initial, 'scope', ids, new Map([[row.id, row]]));
     expect(loaded.entries[0]?.oneClickTracking).toBe(tracking);
   });
+
+  it('uses displayTransactionError for never-committed Sepolia burns in both initial mapping and status patching', async () => {
+    const { SEPOLIA_NEVER_COMMITTED_ERROR } = jest.requireActual<typeof import('lib/miden/transaction/constants')>(
+      'lib/miden/transaction/constants'
+    );
+    const row = {
+      id: 'sepolia-never-committed-history',
+      accountId: '0xme',
+      type: 'bridged-send',
+      status: ITransactionStatus.Failed,
+      initiatedAt: 1000,
+      completedAt: 1000,
+      neverCommittedAt: 1010,
+      error: TRANSACTION_NEVER_COMMITTED_ERROR,
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as ITransaction;
+    mockGetCompletedTransactions.mockResolvedValueOnce([row]);
+    mockGetUncompletedTransactions.mockResolvedValue([]);
+    await renderHistory({ numItems: 5, fullHistory: true });
+    const mapped = (mockHistoryViewProps.entries as IHistoryEntry[]).find(e => e.txId === row.id);
+    expect(mapped?.errorMessage).toBe(SEPOLIA_NEVER_COMMITTED_ERROR);
+
+    const ids = new Set([row.id]);
+    const initial = {
+      key: 'scope',
+      entries: [{ key: `completed-${row.id}`, txId: row.id } as IHistoryEntry],
+      rawIds: new Set<string>(),
+      cursor: null,
+      cursorInitialized: true,
+      hasMore: false
+    };
+    const patched = patchLoadedActivityStatus(initial, 'scope', ids, new Map([[row.id, row]]));
+    expect(patched.entries[0]?.errorMessage).toBe(SEPOLIA_NEVER_COMMITTED_ERROR);
+  });
 });
