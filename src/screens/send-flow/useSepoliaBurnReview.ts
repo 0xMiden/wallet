@@ -111,7 +111,15 @@ export function useSepoliaBurnReview({
   const [answer, setAnswer] = useState<{
     terms: NonNullable<typeof terms>;
     operation?: BridgeOperationInput;
-    refusal?: { key: 'usdcxBelowMinimumBurn' | 'usdcxBurnMinimumUnavailable'; values?: Record<string, string> };
+    refusal?: {
+      key:
+        | 'usdcxBelowMinimumBurn'
+        | 'usdcxBurnMinimumUnavailable'
+        | 'usdcxInvalidAmount'
+        | 'usdcxInvalidDestination'
+        | 'usdcxUnsupportedFaucet';
+      values?: Record<string, string>;
+    };
   }>();
   useEffect(() => {
     if (!terms) return;
