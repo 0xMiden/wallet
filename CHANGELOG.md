@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.10 (TBD)
+
+- [FIX][extension] Attach a closed-enum `offscreenGuardianSubmitGateReason` diagnostic on offscreen `guardianPipeline` `submit_gate_refused` failures without changing submit-gate behavior, error messages, or sending raw error text or identifiers.
+
 ## 1.19.9 (2026-12-30)
 
 - [FIX][mobile] Release finished and cancelled Web Animations `KeyframeEffect` objects in `compositor.ts` so repeated tab switches no longer leak `WebKit malloc` memory on iOS and trigger WKWebView termination and re-unlock.

@@ -138,6 +138,10 @@ import {
   type DiagnosticStepOutcome
 } from 'lib/telemetry/diagnostic-log';
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
+import {
+  markSubmitGateRecordFailure,
+  type OffscreenGuardianSubmitGateFailureReason
+} from 'lib/telemetry/offscreen-guardian-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
 import {
   annotateStateConflictReport,
@@ -819,16 +823,34 @@ const stageStampFor =
     // row terminal without stopping the pipeline. The crossing is recorded per attempt with the evidence the leaf
     // read (#1081). Without an attempt (see the Guardian leaf) only the flag can be recorded.
     if (stage === 'submitting') {
+      const tagIfReliable = (err: unknown, reason: OffscreenGuardianSubmitGateFailureReason) => {
+        if (detail?.reliable !== false) markSubmitGateRecordFailure(err, reason);
+      };
       try {
         const { assertWalletStorageAvailable } = await import('../storage-health');
-        await assertWalletStorageAvailable();
-        await (attempt === undefined
-          ? markMayHaveSubmitted(txId)
-          : recordSubmitCrossing(txId, detail?.evidence, attempt));
+        try {
+          await assertWalletStorageAvailable();
+        } catch (err) {
+          tagIfReliable(err, 'storage_unavailable');
+          throw err;
+        }
+        try {
+          await (attempt === undefined
+            ? markMayHaveSubmitted(txId)
+            : recordSubmitCrossing(txId, detail?.evidence, attempt));
+        } catch (err) {
+          tagIfReliable(err, 'crossing_write_failed');
+          throw err;
+        }
         if (detail?.reliable !== false) {
           const { retainWalletTransfer } = await import('../back/storage-recovery');
           await retainWalletTransfer(txId);
-          await assertWalletStorageAvailable();
+          try {
+            await assertWalletStorageAvailable();
+          } catch (err) {
+            markSubmitGateRecordFailure(err, 'storage_unavailable');
+            throw err;
+          }
         }
       } catch (err) {
         // A reliable stamp is written in this realm before its submit call, so failing it keeps the write off the

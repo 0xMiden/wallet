@@ -114,6 +114,7 @@ import {
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
   annotateOffscreenGuardian,
+  readSubmitGateRecordFailureReason,
   validateOffscreenGuardianDiagnostics
 } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import {
@@ -1283,13 +1284,15 @@ export async function handleOffscreenSignRequest(
 export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest): Promise<OffscreenSubmitGateResponse> {
   const { op_id } = msg;
   const gate = opSubmitGates.get(op_id);
-  if (!inFlight.has(op_id) || gate === undefined) return { ok: false, error: `op ${op_id} is not awaiting a submit` };
+  if (!inFlight.has(op_id) || gate === undefined) {
+    return { ok: false, error: `op ${op_id} is not awaiting a submit`, reason: 'not_awaiting_submit' };
+  }
   let run: () => Promise<boolean>;
   let verb: 'retract' | 'record';
   if (msg.action === 'retract') {
     const retract = gate.retract;
     if (retract === undefined) {
-      return { ok: false, error: `op ${op_id} does not support retracting its submit` };
+      return { ok: false, error: `op ${op_id} does not support retracting its submit`, reason: 'retract_unsupported' };
     }
     run = () => retract();
     verb = 'retract';
@@ -1299,13 +1302,23 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
   }
   const task = (async (): Promise<OffscreenSubmitGateResponse> => {
     try {
-      if (!(await run())) return { ok: false, error: `op ${op_id} has already settled` };
+      if (!(await run())) {
+        return { ok: false, error: `op ${op_id} has already settled`, reason: 'already_settled' };
+      }
     } catch (err) {
-      return { ok: false, error: `op ${op_id} could not ${verb} its submit: ${String(err)}` };
+      return {
+        ok: false,
+        error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
+        reason: verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other'
+      };
     }
     if (inFlight.has(op_id)) return { ok: true };
     if (verb === 'record') await gate.failClosed?.();
-    return { ok: false, error: `op ${op_id} ended while ${verb}ing its submit` };
+    return {
+      ok: false,
+      error: `op ${op_id} ended while ${verb}ing its submit`,
+      reason: verb === 'record' ? 'op_ended_during_record' : 'other'
+    };
   })();
   gate.track?.(task);
   return task;

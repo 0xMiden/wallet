@@ -2,14 +2,19 @@ import {
   OFFSCREEN_GUARDIAN_ERROR_CLASSES,
   OFFSCREEN_GUARDIAN_PASSES,
   OFFSCREEN_GUARDIAN_SIGN_REASONS,
+  OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS,
   OFFSCREEN_GUARDIAN_SUBSTEPS,
   annotateOffscreenGuardian,
   buildOffscreenGuardianDiagnostics,
   classifyOffscreenGuardianErrorClass,
   markOffscreenSignFailure,
+  markSubmitGateRecordFailure,
   markSubmitGateRefusal,
+  readOffscreenSubmitGateReason,
+  readSubmitGateRecordFailureReason,
   snapshotOffscreenGuardian,
   toOffscreenSignFailureReason,
+  toOffscreenSubmitGateFailureReason,
   validateOffscreenGuardianDiagnostics
 } from './offscreen-guardian-diagnostics';
 
@@ -19,7 +24,8 @@ describe('offscreen guardian diagnostics', () => {
       offscreenGuardianSubstep: 'execute_request',
       offscreenGuardianPass: 'initial',
       offscreenGuardianErrorClass: 'offscreen_sign_failed',
-      offscreenGuardianSignReason: 'internal'
+      offscreenGuardianSignReason: 'internal',
+      offscreenGuardianSubmitGateReason: 'none'
     } as const;
     const error = new Error('mtst1qprivate0000000000 0xabcdef1234567890 amount=4200');
     annotateOffscreenGuardian(error, payload);
@@ -37,6 +43,21 @@ describe('offscreen guardian diagnostics', () => {
       { ...payload, offscreenGuardianSignReason: 'vault_closed' },
       { ...payload, offscreenGuardianSubstep: 'prove_local' },
       { ...payload, offscreenGuardianSignReason: 'none' },
+      { ...payload, offscreenGuardianSubmitGateReason: 'already_settled' },
+      {
+        ...payload,
+        offscreenGuardianSubstep: 'submit_gate',
+        offscreenGuardianErrorClass: 'submit_gate_refused',
+        offscreenGuardianSignReason: 'none',
+        offscreenGuardianSubmitGateReason: 'none'
+      },
+      {
+        ...payload,
+        offscreenGuardianSubstep: 'submit_gate',
+        offscreenGuardianErrorClass: 'submit_gate_refused',
+        offscreenGuardianSignReason: 'none',
+        offscreenGuardianSubmitGateReason: 'private-canary'
+      },
       new Proxy(
         {},
         {
@@ -67,30 +88,35 @@ describe('offscreen guardian diagnostics', () => {
             offscreenGuardianSubstep: substep,
             offscreenGuardianPass: pass,
             offscreenGuardianErrorClass: 'error',
-            offscreenGuardianSignReason: 'none'
+            offscreenGuardianSignReason: 'none',
+            offscreenGuardianSubmitGateReason: 'none'
           })
         ).toEqual({
           offscreenGuardianSubstep: substep,
           offscreenGuardianPass: pass,
           offscreenGuardianErrorClass: 'error',
-          offscreenGuardianSignReason: 'none'
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: 'none'
         });
       }
     }
     for (const errorClass of OFFSCREEN_GUARDIAN_ERROR_CLASSES) {
       const signReason = errorClass === 'offscreen_sign_failed' ? 'locked' : 'none';
+      const submitGateReason = errorClass === 'submit_gate_refused' ? 'already_settled' : 'none';
       expect(
         validateOffscreenGuardianDiagnostics({
           offscreenGuardianSubstep: 'execute_request',
           offscreenGuardianPass: 'initial',
           offscreenGuardianErrorClass: errorClass,
-          offscreenGuardianSignReason: signReason
+          offscreenGuardianSignReason: signReason,
+          offscreenGuardianSubmitGateReason: submitGateReason
         })
       ).toEqual({
         offscreenGuardianSubstep: 'execute_request',
         offscreenGuardianPass: 'initial',
         offscreenGuardianErrorClass: errorClass,
-        offscreenGuardianSignReason: signReason
+        offscreenGuardianSignReason: signReason,
+        offscreenGuardianSubmitGateReason: submitGateReason
       });
     }
     for (const reason of OFFSCREEN_GUARDIAN_SIGN_REASONS) {
@@ -99,7 +125,19 @@ describe('offscreen guardian diagnostics', () => {
           offscreenGuardianSubstep: 'execute_request',
           offscreenGuardianPass: 'reexecution',
           offscreenGuardianErrorClass: reason === 'none' ? 'error' : 'offscreen_sign_failed',
-          offscreenGuardianSignReason: reason
+          offscreenGuardianSignReason: reason,
+          offscreenGuardianSubmitGateReason: 'none'
+        })
+      ).toBeDefined();
+    }
+    for (const reason of OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS) {
+      expect(
+        validateOffscreenGuardianDiagnostics({
+          offscreenGuardianSubstep: 'submit_gate',
+          offscreenGuardianPass: 'initial',
+          offscreenGuardianErrorClass: reason === 'none' ? 'error' : 'submit_gate_refused',
+          offscreenGuardianSignReason: 'none',
+          offscreenGuardianSubmitGateReason: reason
         })
       ).toBeDefined();
     }
@@ -146,7 +184,8 @@ describe('offscreen guardian diagnostics', () => {
       offscreenGuardianSubstep: 'execute_request',
       offscreenGuardianPass: 'initial',
       offscreenGuardianErrorClass: 'error',
-      offscreenGuardianSignReason: 'none'
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'none'
     });
     markOffscreenSignFailure(signErr, toOffscreenSignFailureReason('unknown_reason'));
     expect(classifyOffscreenGuardianErrorClass(signErr)).toBe('offscreen_sign_failed');
@@ -154,13 +193,15 @@ describe('offscreen guardian diagnostics', () => {
       offscreenGuardianSubstep: 'execute_request',
       offscreenGuardianPass: 'initial',
       offscreenGuardianErrorClass: 'offscreen_sign_failed',
-      offscreenGuardianSignReason: 'other'
+      offscreenGuardianSignReason: 'other',
+      offscreenGuardianSubmitGateReason: 'none'
     });
     expect(buildOffscreenGuardianDiagnostics(signErr, 'prove_local', 'initial')).toEqual({
       offscreenGuardianSubstep: 'prove_local',
       offscreenGuardianPass: 'initial',
       offscreenGuardianErrorClass: 'error',
-      offscreenGuardianSignReason: 'none'
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'none'
     });
 
     const sdkWrapped = new Error(`wrapper ${poisonedText}`);
@@ -168,12 +209,78 @@ describe('offscreen guardian diagnostics', () => {
       offscreenGuardianSubstep: 'execute_request',
       offscreenGuardianPass: 'reexecution',
       offscreenGuardianErrorClass: 'error',
-      offscreenGuardianSignReason: 'rejected'
+      offscreenGuardianSignReason: 'rejected',
+      offscreenGuardianSubmitGateReason: 'none'
     });
 
     const gateErr = new Error(poisonedText);
     expect(classifyOffscreenGuardianErrorClass(gateErr)).toBe('error');
+    expect(readOffscreenSubmitGateReason(gateErr)).toBe('none');
+    expect(readOffscreenSubmitGateReason('primitive')).toBe('none');
     markSubmitGateRefusal(gateErr);
     expect(classifyOffscreenGuardianErrorClass(gateErr)).toBe('submit_gate_refused');
+    expect(readOffscreenSubmitGateReason(gateErr)).toBe('other');
+    expect(buildOffscreenGuardianDiagnostics(gateErr, 'submit_gate', 'initial')).toEqual({
+      offscreenGuardianSubstep: 'submit_gate',
+      offscreenGuardianPass: 'initial',
+      offscreenGuardianErrorClass: 'submit_gate_refused',
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'other'
+    });
+
+    const specificGateErr = new Error(poisonedText);
+    markSubmitGateRefusal(specificGateErr, toOffscreenSubmitGateFailureReason('retain_row_unmarked'));
+    expect(buildOffscreenGuardianDiagnostics(specificGateErr, 'submit_gate', 'reexecution')).toEqual({
+      offscreenGuardianSubstep: 'submit_gate',
+      offscreenGuardianPass: 'reexecution',
+      offscreenGuardianErrorClass: 'submit_gate_refused',
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'retain_row_unmarked'
+    });
+    markSubmitGateRefusal(specificGateErr, toOffscreenSubmitGateFailureReason('none'));
+    expect(readOffscreenSubmitGateReason(specificGateErr)).toBe('other');
+    expect(toOffscreenSubmitGateFailureReason('unknown_reason')).toBe('other');
+    expect(() => markSubmitGateRefusal(null, 'no_response')).not.toThrow();
+  });
+
+  it('tracks submit-gate record failure reasons safely across causes without overwriting inner tags', () => {
+    expect(readSubmitGateRecordFailureReason(undefined)).toBe('record_failed');
+    expect(readSubmitGateRecordFailureReason('plain string')).toBe('record_failed');
+    expect(readSubmitGateRecordFailureReason(new Error('untagged'))).toBe('record_failed');
+
+    const inner = new Error('inner');
+    markSubmitGateRecordFailure(inner, 'retain_row_unmarked');
+    const outer = new Error('outer', { cause: inner });
+    markSubmitGateRecordFailure(outer, 'retain_failed');
+    expect(readSubmitGateRecordFailureReason(inner)).toBe('retain_row_unmarked');
+    expect(readSubmitGateRecordFailureReason(outer)).toBe('retain_row_unmarked');
+
+    const cycleA: { cause?: unknown } = {};
+    const cycleB: { cause?: unknown } = { cause: cycleA };
+    cycleA.cause = cycleB;
+    expect(readSubmitGateRecordFailureReason(cycleA)).toBe('record_failed');
+    markSubmitGateRecordFailure(cycleA, 'wallet_locked');
+    expect(readSubmitGateRecordFailureReason(cycleB)).toBe('wallet_locked');
+
+    const hostile = Object.defineProperty({}, 'cause', {
+      get() {
+        throw new Error('hostile cause');
+      }
+    });
+    expect(readSubmitGateRecordFailureReason(hostile)).toBe('record_failed');
+    expect(() => markSubmitGateRecordFailure(null, 'crossing_write_failed')).not.toThrow();
+
+    const deepTail = {};
+    markSubmitGateRecordFailure(deepTail, 'wallet_locked');
+    let withinDepth: { cause?: unknown } = deepTail;
+    for (let i = 0; i < 15; i++) withinDepth = { cause: withinDepth };
+    expect(readSubmitGateRecordFailureReason(withinDepth)).toBe('wallet_locked');
+    const pastDepth: { cause?: unknown } = { cause: withinDepth };
+    expect(readSubmitGateRecordFailureReason(pastDepth)).toBe('record_failed');
+
+    const taggedRoot = new Error('root');
+    markSubmitGateRecordFailure(taggedRoot, 'storage_unavailable');
+    markSubmitGateRecordFailure(taggedRoot, 'retain_failed');
+    expect(readSubmitGateRecordFailureReason(taggedRoot)).toBe('storage_unavailable');
   });
 });
