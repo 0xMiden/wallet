@@ -101,8 +101,7 @@ export const NearIntentsDepositDetails: FC<NearIntentsDepositDetailsProps> = ({
   const stage = depositStage(tracking, expired);
   const reason = tracking.error ?? swap?.refundReason;
   // Payment instructions could prompt a duplicate or late deposit, so a payment on its way or an expired one shows none.
-  const foldsAddress =
-    stage !== 'waiting' && !expired && phase !== 'expired' && !nearIntentsDepositHasKnownPayment(tracking);
+  const foldsAddress = stage !== 'waiting' && stage !== 'moving' && !expired && phase !== 'expired';
 
   const amountRow = (
     label: string,

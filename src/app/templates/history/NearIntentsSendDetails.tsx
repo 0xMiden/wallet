@@ -7,7 +7,7 @@ import { DetailRow } from 'components/ui/DetailCard';
 import type { Status } from 'components/ui/StatusBadge';
 import { IOneClickTrackingData } from 'lib/miden/db/types';
 import { getExplorerAccountUrl } from 'lib/miden-chain/constants';
-import { nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
+import { isNearIntentsDepositWaitingPhase } from 'lib/one-click/expiry';
 import { depositExactText } from 'screens/deposit-flow/parts';
 import {
   nearIntentsDeliveredText,
@@ -115,7 +115,7 @@ export const NearIntentsSendDetails: FC<NearIntentsSendDetailsProps> = ({
   const route = bridgeRoute(t, 'near-intents');
   // The minimum or the refund has its place in the rows until it arrived, so a receipt's note stays in view.
   const routeInRows = !pairHero && deliveredText !== undefined;
-  const showsDepositAddress = !nearIntentsDepositHasKnownPayment(tracking);
+  const showsDepositAddress = isNearIntentsDepositWaitingPhase(tracking.phase) && !tracking.originTransactionHash;
 
   /** A row of an amount of the token the send took from Miden. */
   const originRow = (label: string, value: string | undefined, formatting?: 'exact') => {
