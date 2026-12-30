@@ -105,4 +105,14 @@ describe('FloatingActionMenu with something else on its tap', () => {
     fireEvent.click(screen.getByTestId('quick-action-send'));
     expect(onSend).toHaveBeenCalledTimes(1);
   });
+
+  it('clears visibility hidden left on action slots when reopening', () => {
+    holdButton();
+    const icon = screen.getByTestId('quick-action-send').querySelector<HTMLElement>('[data-slot="icon"]');
+    if (!icon) throw new Error('missing icon slot');
+    icon.style.visibility = 'hidden';
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    holdButton();
+    expect(icon.style.visibility).toBe('');
+  });
 });

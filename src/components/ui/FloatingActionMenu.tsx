@@ -122,6 +122,9 @@ export const FloatingActionMenu: FC<FloatingActionMenuProps> = ({
   const { press } = useTabBarMotion();
 
   const openMenu = () => {
+    listRef.current?.querySelectorAll<HTMLElement>('[data-slot]').forEach(el => {
+      el.style.removeProperty('visibility');
+    });
     setDrawnByMenu(true);
     setOpen(true);
   };
