@@ -4449,6 +4449,7 @@ const runInlineGuardianLeaf = async ({
             onSubmittingStageRetracted?.();
           } catch {
             preSubmitCleanlyRetired = false;
+            if (isPostStampBridgeVeto(error)) onSubmittingStageRecorded?.();
           }
         }
       }
@@ -7075,7 +7076,7 @@ const generateGuardianTransaction = async (
     // finish before `gateShut` or `markKilledBeforeSubmit` takes effect (#2325).
     const rawGateShut = offscreenDispatched && !submitGate.opened();
     const preSubmitConfirmed =
-      hasErrorBeforeSubmit(error) ||
+      (hasErrorBeforeSubmit(error) && (offscreenDispatched || !isPostStampBridgeVeto(error))) ||
       rawGateShut ||
       inlineSubmitNotReached ||
       isKilledBeforeSubmit(error) ||
@@ -7122,7 +7123,7 @@ const generateGuardianTransaction = async (
       !inlineSubmitNotReached &&
       !isKilledBeforeSubmit(error) &&
       (isKilledPipeline(error) ||
-        (submitStageRecorded && !hasErrorBeforeSubmit(error)) ||
+        (submitStageRecorded && (!hasErrorBeforeSubmit(error) || isPostStampBridgeVeto(error))) ||
         (offscreenDispatched && !hasErrorBeforeSubmit(error)));
     if (keptForVerdict) {
       // Recorded plain with its proposal's stamps and this attempt's id: the next proposal's settlement gate waits on
