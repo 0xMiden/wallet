@@ -153,6 +153,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices 
         items={filters.map(chip => ({ ...chip, 'data-testid': `markets-spot-filter-${chip.id}` }))}
         value={filter}
         onChange={selectFilter}
+        size="lg"
         // The row runs to the screen's edges, so the last filter scrolls in from under it, as on Activity.
         className={isCommand ? undefined : '-mx-4 px-4'}
       />
