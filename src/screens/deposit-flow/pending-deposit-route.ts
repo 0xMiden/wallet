@@ -9,9 +9,17 @@ export const DEPOSIT_SCREEN_PATH = '/bridge/deposit';
 /** The route parameter that names the pending deposit the deposit screen opens on. */
 export const PENDING_DEPOSIT_PARAM = 'pending';
 
+/** The route parameter that requests a fresh deposit flow even when `/bridge/deposit` is retained under a slide page. */
+export const NEW_DEPOSIT_PARAM = 'new';
+
 /** The deposit screen, opened on the pending deposit `id`. */
 export function pendingDepositPath(id: string): string {
   return `${DEPOSIT_SCREEN_PATH}?${PENDING_DEPOSIT_PARAM}=${encodeURIComponent(id)}`;
+}
+
+/** The deposit screen, explicitly requesting a fresh deposit form. */
+export function newDepositPath(): string {
+  return `${DEPOSIT_SCREEN_PATH}?${NEW_DEPOSIT_PARAM}=1`;
 }
 
 /** The route prefix of the deposit page of a NEAR Intents tracking row (`/receive/near-intents/:rowId`). */

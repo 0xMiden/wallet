@@ -214,7 +214,7 @@ describe('RecoverLockedFundsLock', () => {
       expect(screen.queryByTestId('recover-funds-return-home')).not.toBeInTheDocument();
       expect(screen.getByTestId('recover-funds-return-to-list')).toBeInTheDocument();
       fireEvent.click(screen.getByTestId('recover-funds-new-deposit'));
-      expect(mockNavigate).toHaveBeenCalledWith('/bridge/deposit', HistoryAction.Replace);
+      expect(mockNavigate).toHaveBeenCalledWith('/bridge/deposit?new=1', HistoryAction.Replace);
     });
 
     it('promises no new deposit when the Deposit page cannot use the address', async () => {

@@ -46,7 +46,7 @@ import { getChain } from 'lib/walletconnect/config';
 import { useEvmWalletConnection } from 'lib/walletconnect/useEvmWalletConnection';
 import { useEvmWalletPicker } from 'lib/walletconnect/useEvmWalletPicker';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
-import { DEPOSIT_SCREEN_PATH } from 'screens/deposit-flow/pending-deposit-route';
+import { newDepositPath } from 'screens/deposit-flow/pending-deposit-route';
 
 import { parseLockRoute, RECOVER_FUNDS_PATH, type RoutedLock } from './recover-funds-paths';
 
@@ -303,7 +303,7 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
             <Button
               variant={ButtonVariant.Primary}
               title={t('recoverFundsRelayNewDeposit')}
-              onClick={() => navigate(DEPOSIT_SCREEN_PATH, HistoryAction.Replace)}
+              onClick={() => navigate(newDepositPath(), HistoryAction.Replace)}
               data-testid="recover-funds-new-deposit"
               className="w-full max-w-none"
             />
