@@ -2135,8 +2135,8 @@
     "englishSource": "Proof generated"
   },
   "transactionStepVerifyingWindow": {
-    "message": "Verifying network window",
-    "englishSource": "(untranslated)"
+    "message": "Ağ penceresini doğrulama",
+    "englishSource": "Verifying network window"
   },
   "transactionStepSubmitting": {
     "message": "Gönderme",

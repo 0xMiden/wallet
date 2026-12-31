@@ -423,6 +423,7 @@
   "transactionStepGuardianApproved": "Guardian 已审核",
   "transactionStepSignedLocally": "已在此设备上签名",
   "transactionStepProofGenerated": "已生成证明",
+  "transactionStepVerifyingWindow": "验证网络窗口",
   "transactionStepSubmitting": "提交",
   "transactionStepSyncingGuardian": "与 Guardian 同步",
   "transactionStepDeliveringNote": "交付给收件人",

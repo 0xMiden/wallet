@@ -2135,8 +2135,8 @@
     "englishSource": "Proof generated"
   },
   "transactionStepVerifyingWindow": {
-    "message": "Verifying network window",
-    "englishSource": "(untranslated)"
+    "message": "네트워크 창 확인",
+    "englishSource": "Verifying network window"
   },
   "transactionStepSubmitting": {
     "message": "제출",
