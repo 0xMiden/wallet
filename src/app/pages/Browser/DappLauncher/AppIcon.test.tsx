@@ -402,4 +402,26 @@ describe('AppIcon', () => {
     expect(tiles[0]).toHaveStyle({ backgroundColor: 'rgb(12, 34, 56)' });
     expect(tiles[1]).toHaveStyle({ backgroundColor: 'rgb(12, 34, 56)' });
   });
+
+  it('keys img by icon URL so stale load or error events cannot poison a new URL', () => {
+    const { getImageData } = mockCanvasPixel([12, 34, 56, 255]);
+    const { container, rerender } = render(
+      <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/one.png" />
+    );
+    const firstImg = container.querySelector('img')!;
+    setNaturalSize(firstImg, 64, 64);
+
+    rerender(
+      <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/two.png" />
+    );
+    const secondImg = container.querySelector('img')!;
+    expect(secondImg).not.toBe(firstImg);
+    expect(firstImg).not.toBeInTheDocument();
+
+    fireEvent.load(firstImg);
+    fireEvent.error(firstImg);
+    expect(getImageData).not.toHaveBeenCalled();
+    expect(slot(container)?.style.backgroundColor).toBe('');
+    expect(slot(container)).not.toHaveAttribute('data-letter');
+  });
 });

@@ -194,6 +194,7 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
             />
           )}
           <img
+            key={icon}
             src={icon}
             alt=""
             crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
