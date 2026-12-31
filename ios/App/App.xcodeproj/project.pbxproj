@@ -40,6 +40,7 @@
 		D2C9955761B9860A9A67F100 /* UsdcxWithdrawalHttpPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C9955761B9860A9A67F101 /* UsdcxWithdrawalHttpPlugin.swift */; };
 		A1C4E9D207F1B3A65D2E8420 /* HighRefreshRatePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4E9D207F1B3A65D2E8421 /* HighRefreshRatePlugin.swift */; };
 		B7D3A91E5C2F4A8B6E1D0C40 /* AmountKeyboardBarPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D3A91E5C2F4A8B6E1D0C41 /* AmountKeyboardBarPlugin.swift */; };
+		5BEEC41E07F1B3A65D2E8430 /* SpeechInputPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BEEC41E07F1B3A65D2E8431 /* SpeechInputPlugin.swift */; };
 		A1C4E9D207F1B3A65D2E8430 /* BackgroundExecutionPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */; };
 		B7EAD0C0FFEE000000000001 /* BreadConnectOpenerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */; };
 		A1B2C3D4E5F6000000000001 /* MessengerSharePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000002 /* MessengerSharePlugin.swift */; };
@@ -137,6 +138,7 @@
 		D2C9955761B9860A9A67F101 /* UsdcxWithdrawalHttpPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UsdcxWithdrawalHttpPlugin.swift; sourceTree = "<group>"; };
 		A1C4E9D207F1B3A65D2E8421 /* HighRefreshRatePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HighRefreshRatePlugin.swift; sourceTree = "<group>"; };
 		B7D3A91E5C2F4A8B6E1D0C41 /* AmountKeyboardBarPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AmountKeyboardBarPlugin.swift; sourceTree = "<group>"; };
+		5BEEC41E07F1B3A65D2E8431 /* SpeechInputPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpeechInputPlugin.swift; sourceTree = "<group>"; };
 		A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BackgroundExecutionPlugin.swift; sourceTree = "<group>"; };
 		B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BreadConnectOpenerPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000002 /* MessengerSharePlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessengerSharePlugin.swift; sourceTree = "<group>"; };
@@ -271,6 +273,7 @@
 				A1C4E9D207F1B3A65D2E8421 /* HighRefreshRatePlugin.swift */,
 				B7D3A91E5C2F4A8B6E1D0C41 /* AmountKeyboardBarPlugin.swift */,
 				A1C4E9D207F1B3A65D2E8431 /* BackgroundExecutionPlugin.swift */,
+				5BEEC41E07F1B3A65D2E8431 /* SpeechInputPlugin.swift */,
 				B7EAD0C0FFEE000000000002 /* BreadConnectOpenerPlugin.swift */,
 				A1B2C3D4E5F6000000000002 /* MessengerSharePlugin.swift */,
 				B9EA00000000000000000002 /* RedPacketBridgePlugin.swift */,
@@ -519,6 +522,7 @@
 				A1C4E9D207F1B3A65D2E8420 /* HighRefreshRatePlugin.swift in Sources */,
 				B7D3A91E5C2F4A8B6E1D0C40 /* AmountKeyboardBarPlugin.swift in Sources */,
 				A1C4E9D207F1B3A65D2E8430 /* BackgroundExecutionPlugin.swift in Sources */,
+				5BEEC41E07F1B3A65D2E8430 /* SpeechInputPlugin.swift in Sources */,
 				B7EAD0C0FFEE000000000001 /* BreadConnectOpenerPlugin.swift in Sources */,
 				A1B2C3D4E5F6000000000001 /* MessengerSharePlugin.swift in Sources */,
 				A81900000000000000000001 /* WalletPaymentsPlugin.swift in Sources */,

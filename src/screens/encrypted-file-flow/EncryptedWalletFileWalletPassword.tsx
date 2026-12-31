@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -6,13 +6,13 @@ import { useTranslation } from 'react-i18next';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
-import { PasscodeEntry } from 'components/PasscodeEntry';
 import { ProtectorProbeErrorNotice } from 'components/ProtectorProbeErrorNotice';
 import { CheckboxConsent } from 'components/ui/Checkbox';
 import { IconButton } from 'components/ui/IconButton';
 import { Notice } from 'components/ui/Notice';
 import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
 import { TextField, TextFieldElement } from 'components/ui/TextField';
+import { WalletUnlockAuthSheet } from 'components/WalletUnlockAuthSheet';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { isExcludedFromWalletFile } from 'lib/miden/backup-file';
 import { useLocalStorage, useMidenContext } from 'lib/miden/front';
@@ -74,6 +74,8 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
   // so the guard, the loading spinner, and PasscodeEntry's auto-submit all work.
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [passcodeOpen, setPasscodeOpen] = useState(false);
+  const unlockAttemptRef = useRef(0);
   const { hasHardwareProtector, probeFailed, retrying, retry } = useHardwareProtector();
   const [attempt, setAttempt] = useLocalStorage<number>('TridentSharedStorageKey.PasswordAttempts', 1);
   const [timelock, setTimeLock] = useLocalStorage<number>('TridentSharedStorageKey.TimeLock', 0);
@@ -89,6 +91,7 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
   const onSubmit = useCallback(
     async (passcode?: string) => {
       if (isSubmitting) return;
+      const currentAttempt = ++unlockAttemptRef.current;
       setIsSubmitting(true);
 
       clearErrors('password');
@@ -97,12 +100,19 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
           await new Promise(res => setTimeout(res, Math.random() * 2000 + 1000));
         // A hardware wallet is asked once, when the export reads the vault key.
         if (!hasHardwareProtector) await unlock((passcode ?? walletPassword)!);
+        if (unlockAttemptRef.current !== currentAttempt) return;
 
         setAttempt(1);
+        setPasscodeOpen(false);
         onGoNext();
       } catch (err: any) {
+        // Always record failed attempts and lockout even if the sheet closed mid-unlock.
         if (!hasHardwareProtector) {
-          if (attempt >= LAST_ATTEMPT) setTimeLock(Date.now());
+          if (attempt >= LAST_ATTEMPT) {
+            setTimeLock(Date.now());
+            // The page says how long the wait is.
+            if (unlockAttemptRef.current === currentAttempt) setPasscodeOpen(false);
+          }
           setAttempt(attempt + 1);
           setTimeleft(getTimeLeft(Date.now(), LOCK_TIME * Math.floor((attempt + 1) / 3)));
         }
@@ -111,6 +121,7 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
 
         // Human delay.
         await new Promise(res => setTimeout(res, 300));
+        if (unlockAttemptRef.current !== currentAttempt) return;
         setError('password', { type: SUBMIT_ERROR_TYPE, message: err.message });
         setIsSubmitting(false);
       }
@@ -129,9 +140,13 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
     ]
   );
 
+  // Non-hardware mobile wallets are protected by the 6-digit onboarding passcode, so they unlock with the numpad, in
+  // the wallet's unlock sheet; extension/desktop use a typed password.
+  const usePasscodeEntry = isMobile() && hasHardwareProtector === false;
+
   const continueEnabled = hasHardwareProtector
     ? !!confirmed && !isSubmitting
-    : !isDisabled && !!confirmed && !!walletPassword && !isSubmitting;
+    : !isDisabled && !!confirmed && (usePasscodeEntry || !!walletPassword) && !isSubmitting;
 
   const handleEnterKey = useCallback(
     (e: React.KeyboardEvent<TextFieldElement>) => {
@@ -143,11 +158,6 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
     },
     [onSubmit, continueEnabled]
   );
-
-  // Non-hardware mobile wallets are protected by the 6-digit onboarding
-  // passcode, so unlock with the numpad (auto-submits once six digits are
-  // entered); extension/desktop use a typed password.
-  const usePasscodeEntry = isMobile() && hasHardwareProtector === false;
 
   // Still this step's frame, so the flow's title and back stay: it draws the flow's only header.
   if (probeFailed) {
@@ -173,22 +183,31 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
       // This is what focuses the title under a host that does not.
       focusTitleOnMount={isMobile() || hasHardwareProtector}
       footer={
-        usePasscodeEntry ? undefined : (
-          <Button
-            className="flex-1 max-w-none"
-            variant={ButtonVariant.Primary}
-            data-testid="encrypted-file-wallet-password-submit"
-            title={t('continue')}
-            disabled={!continueEnabled}
-            onClick={() => onSubmit()}
-            isLoading={isSubmitting}
-          />
-        )
+        <Button
+          className="flex-1 max-w-none"
+          variant={ButtonVariant.Primary}
+          data-testid="encrypted-file-wallet-password-submit"
+          title={t('continue')}
+          disabled={!continueEnabled}
+          onClick={() => {
+            if (!usePasscodeEntry) {
+              onSubmit();
+              return;
+            }
+            clearErrors('password');
+            setPasscodeOpen(true);
+          }}
+          isLoading={isSubmitting && !usePasscodeEntry}
+        />
       }
     >
       <SubPageSection
         description={t(
-          hasHardwareProtector ? 'encryptedWalletFileDescriptionExportAuth' : 'encryptedWalletFileDescription'
+          hasHardwareProtector
+            ? 'encryptedWalletFileDescriptionExportAuth'
+            : usePasscodeEntry
+              ? 'encryptedWalletFilePasscodeNeeded'
+              : 'encryptedWalletFileDescription'
         )}
       >
         {!hasHardwareProtector && !usePasscodeEntry && (
@@ -257,17 +276,25 @@ const EncryptedWalletFileWalletPassword: React.FC<EncryptedWalletFileWalletPassw
       )}
 
       {usePasscodeEntry && (
-        <PasscodeEntry
-          onSubmit={code => onSubmit(code)}
-          onChange={value => {
-            onPasswordChange(value);
-            clearErrors('password');
+        <WalletUnlockAuthSheet
+          open={passcodeOpen}
+          onOpenChange={nextOpen => {
+            if (!nextOpen && passcodeOpen) {
+              unlockAttemptRef.current += 1;
+              setIsSubmitting(false);
+            }
+            setPasscodeOpen(nextOpen);
           }}
+          title={t('enterYourPasscode')}
+          submitting={isSubmitting}
           error={errors.password?.message ?? null}
           errorId="raw_encrypted_file_unlock_failed"
-          disabled={isDisabled || !confirmed}
-          isSubmitting={isSubmitting}
-          className="mt-auto pb-2"
+          onConfirm={({ credential = '' }) => {
+            // The export at the end of the flow reads the passcode from here.
+            onPasswordChange(credential);
+            return onSubmit(credential);
+          }}
+          screenKey="encrypted-file-passcode"
         />
       )}
     </SubPageLayout>

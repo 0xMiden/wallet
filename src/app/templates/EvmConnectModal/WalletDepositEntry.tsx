@@ -15,6 +15,7 @@ import { Notice } from 'components/ui/Notice';
 import { getTestNetworkNameKey } from 'lib/miden-chain/effective-endpoints';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import type { NearIntentsConfig } from 'lib/one-click/types';
 import type { WalletAccount } from 'lib/shared/types';
 import { useBridgeInAvailability } from 'lib/usdcx/use-bridge-in-availability';
@@ -111,6 +112,8 @@ export const WalletDepositEntry: React.FC<WalletDepositEntryProps> = ({
   // Only the walkthrough registers it: the NEAR Intents view and the deposit form register their own back.
   const walkthroughShown = walletAddress === null && !(view === 'near' && nearConfig !== null);
   useRegisterCommandFlowBack(walkthroughShown ? onClose : undefined);
+  // A swipe down does what the walkthrough's X does.
+  useSwipeDownToClose({ onClose: onExit, enabled: walkthroughShown, returnsHome: true });
 
   const openNearView = useCallback(() => setView('near'), []);
   const closeNearView = useCallback(() => setView('wallet'), []);
@@ -186,7 +189,7 @@ export const WalletDepositEntry: React.FC<WalletDepositEntryProps> = ({
     <div className="flex h-full min-h-0 flex-col bg-app-bg text-ink">
       <NetworkModeBanner />
       <FlowLayout
-        title={t('bridgeInTitle')}
+        title={t('homeDeposit')}
         onClose={onExit}
         footer={
           <div className="flex w-full flex-col gap-2.5">

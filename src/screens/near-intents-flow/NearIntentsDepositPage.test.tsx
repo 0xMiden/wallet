@@ -12,7 +12,10 @@ import { NEAR_TEST_DEADLINE, NEAR_TEST_DEPOSIT_ADDRESS, nearRowFixture, nearTrac
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, params?: Record<string, string>) => (params ? `${key}:${JSON.stringify(params)}` : key)
-  })
+  }),
+  Trans: ({ i18nKey, values }: { i18nKey: string; values: Record<string, string> }) => (
+    <>{`${i18nKey}:${JSON.stringify(values)}`}</>
+  )
 }));
 jest.mock('lib/telemetry/use-user-visible-error', () => ({ useUserVisibleError: jest.fn() }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
@@ -337,10 +340,15 @@ describe('NearIntentsDepositPage after the address', () => {
     showRow({ phase: 'delivered', amount: '45950000' });
     renderPage();
     expect(screen.getByTestId('deposit-success')).toBeInTheDocument();
-    expect(screen.getByTestId('deposit-success-received')).toHaveTextContent('45.95 USDCx');
-    expect(screen.getByTestId('deposit-success-facts')).toHaveTextContent('Ethereum');
-    // The shared receipt shows a funded-minus-received row only for amounts in one token: this page gives none.
-    expect(screen.queryByTestId('deposit-success-fee')).not.toBeInTheDocument();
+    // It leads with what arrived, and names what was sent for it once, under it.
+    expect(screen.getByRole('heading', { name: /45\.95 USDCx/ })).toHaveTextContent('youDeposited');
+    expect(screen.getByTestId('success-summary')).toHaveTextContent('depositYouSentFrom');
+    const facts = screen.getByTestId('deposit-success-facts');
+    expect(facts).toHaveTextContent('confirmed');
+    expect(facts).toHaveTextContent('oneClickNetworkEthereum');
+    expect(facts).toHaveTextContent('bridgeRouteNearIntents');
+    expect(facts).not.toHaveTextContent('received');
+    expect(screen.queryByTestId('history-more-details')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('deposit-success-done'));
     expect(mockNavigate).toHaveBeenLastCalledWith('/');
     fireEvent.click(screen.getByTestId('deposit-success-again'));

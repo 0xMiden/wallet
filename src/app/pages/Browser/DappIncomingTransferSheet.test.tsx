@@ -53,6 +53,8 @@ jest.mock('lib/ui/drawer', () => ({
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
 }));
 jest.mock('lib/animation', () => ({
+  durations: { fast: 0, normal: 0 },
+  easings: {},
   springs: { standard: {}, settle: {} },
   useMotion: () => ({ duration: 0 }),
   usePreset: () => ({ initial: {}, animate: {}, exit: {}, transition: {} }),

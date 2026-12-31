@@ -68,6 +68,8 @@ test.describe('Token Detail and Activity Navigation', () => {
         await expect(exactBalance).toBeVisible();
         await expect(exactBalance).toHaveText(/1,?000(?:\.00)?/);
 
+        const infoToggle = walletA.page.getByTestId('token-detail-info-fold-toggle');
+        if ((await infoToggle.getAttribute('aria-expanded')) === 'false') await infoToggle.click();
         await walletA.page.getByTestId('token-detail-contract-toggle').click();
         await expect(walletA.page.getByTestId('token-detail-full-faucet-id')).toHaveText(tokenId);
       },

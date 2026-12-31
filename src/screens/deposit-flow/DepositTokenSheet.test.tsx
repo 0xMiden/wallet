@@ -38,6 +38,9 @@ const props = (overrides: Partial<DepositTokenSheetProps> = {}): DepositTokenShe
   ...overrides
 });
 
+// jsdom has no scrollIntoView, which the network pills call to keep the chosen one on screen.
+Element.prototype.scrollIntoView = jest.fn();
+
 afterEach(() => {
   cleanup();
   jest.clearAllMocks();
@@ -48,7 +51,7 @@ describe('DepositTokenSheet', () => {
     render(<DepositTokenSheet {...props()} />);
 
     expect(screen.getByRole('heading', { name: 'selectAToken' })).toBeInTheDocument();
-    expect(screen.getByTestId('deposit-token-network-ethereum')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('deposit-token-network-ethereum')).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByTestId('deposit-token-list')).toHaveTextContent('depositFlowTokenGroupInBread');
     expect(screen.getByTestId('deposit-token-1:ETH')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('deposit-token-1:USDC')).toHaveTextContent('depositFlowTokenArrivesAs {"token":"USDCx"}');
@@ -60,7 +63,7 @@ describe('DepositTokenSheet', () => {
     render(<DepositTokenSheet {...props({ onSelect })} />);
 
     fireEvent.click(screen.getByTestId('deposit-token-network-base'));
-    expect(screen.getByTestId('deposit-token-network-base')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('deposit-token-network-base')).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByTestId('deposit-token-8453:USDC'));
     expect(onSelect).toHaveBeenCalledWith('8453:USDC');
   });
@@ -96,7 +99,7 @@ describe('DepositTokenSheet', () => {
     rerender(<DepositTokenSheet {...props({ open: false })} />);
     rerender(<DepositTokenSheet {...props()} />);
     expect(screen.getByTestId('deposit-token-search')).toHaveValue('');
-    expect(screen.getByTestId('deposit-token-network-ethereum')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('deposit-token-network-ethereum')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('offers no connect-wallet action', () => {

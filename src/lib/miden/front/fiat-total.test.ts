@@ -30,6 +30,13 @@ describe('valuedBalanceTotal', () => {
     expect(total).toEqual({ totalFiat: 1000, previousFiat: 1000, holdsAnything: true, valuedAnything: true });
   });
 
+  it('sums in decimals, so a total shown rounded down keeps its last cent', () => {
+    const prices: TokenPrices = { ETH: { ...PRICES.ETH!, price: 100 } };
+    expect(
+      valuedBalanceTotal([row('a', 'ETH', 4.35), row('b', 'ETH', 0.1), row('c', 'ETH', 0.2)], prices).totalFiat
+    ).toBe(465);
+  });
+
   it('reports a held but unvalued account', () => {
     expect(valuedBalanceTotal([row('b', 'ZZZ', 10)], PRICES)).toEqual({
       totalFiat: 0,

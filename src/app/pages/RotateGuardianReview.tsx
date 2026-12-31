@@ -29,6 +29,7 @@ import { useMidenContext } from 'lib/miden/front';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { isGuardianRotationInProgress } from 'lib/miden/guardian/rotation-in-progress';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { isExtension, isIOS, isMobile } from 'lib/platform';
 import {
   isDelegateProofEnabled,
@@ -349,6 +350,7 @@ const RotateGuardianReview: FC = () => {
     handleBack();
     return true;
   }, [authStep, handleAuthBack, handleBack]);
+  useSwipeDownToClose({ onClose: handleBack, enabled: !authStep });
 
   if (authStep) {
     return (

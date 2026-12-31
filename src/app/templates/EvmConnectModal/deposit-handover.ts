@@ -1,10 +1,10 @@
 /**
  * The contract between the relay deposit screen (`EvmBridgeDepositScreen` with a relay source), the NEAR Intents
  * deposit flow (`NearDepositFlow`) and the flow that holds both (`DepositFlow`). Each screen keeps its own state; a
- * hand-over passes the selection (the pair and the typed amount) and, from a route sheet, the route that was picked.
+ * hand-over passes the selection (the pair and the typed amount) and, from the list of routes, the route that was picked.
  */
 import type { DepositTokenOption } from 'screens/deposit-flow/DepositTokenSheet';
-import type { DepositNetworkDisplay } from 'screens/deposit-flow/types';
+import type { DepositAmountValue, DepositNetworkDisplay } from 'screens/deposit-flow/types';
 
 import type { DepositToken } from './deposit-token';
 import type { RelayRoute } from './relay-deposit-record';
@@ -18,6 +18,8 @@ export interface RelayOpeningForm {
   amount: string;
   /** The route to open on. Absent: the token's own route. */
   route?: RelayRoute;
+  /** What the list of routes said arrives, to show until the relay screen has its own quote. */
+  received?: DepositAmountValue;
 }
 
 /** The steps of the relay screen's deposit-address flow. */
@@ -44,8 +46,10 @@ export interface RelayHandover {
   pairId: string;
   /** The typed amount, decimal text. */
   amount: string;
-  /** The relay route that the user picked in the route sheet. Absent: the pair's own route. */
+  /** The relay route that the user picked in the list of routes. Absent: the pair's own route. */
   route?: RelayRoute;
+  /** What that list said arrives with the route. */
+  received?: DepositAmountValue;
 }
 
 /** The token sheet of the relay screen: the rows that `rows` gives, else the relay's own. */

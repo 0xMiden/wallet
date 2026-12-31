@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { requestOneClickQuote } from 'lib/one-click/client';
 import { persistNearIntentsDeposit } from 'lib/one-click/tracking';
@@ -18,7 +18,6 @@ import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 import type { DepositAmountViewProps } from 'screens/deposit-flow/DepositAmountView';
 import type { DepositReviewViewProps } from 'screens/deposit-flow/DepositReviewView';
-import type { DepositRouteSheetProps } from 'screens/deposit-flow/DepositRouteSheet';
 import type { DepositTokenSheetProps } from 'screens/deposit-flow/DepositTokenSheet';
 import { PREVIEW_DEBOUNCE_MS } from 'screens/near-intents-flow/usePolledPreview';
 import { WalletType } from 'screens/onboarding/types';
@@ -122,7 +121,6 @@ jest.mock('screens/near-intents-flow/useNearIntentsQuote', () => ({
 let amountProps: DepositAmountViewProps | undefined;
 let reviewProps: DepositReviewViewProps | undefined;
 let tokenSheetProps: DepositTokenSheetProps | undefined;
-let routeSheetProps: DepositRouteSheetProps | undefined;
 jest.mock('screens/deposit-flow/DepositAmountView', () => ({
   DepositAmountView: (props: DepositAmountViewProps) => {
     amountProps = props;
@@ -135,9 +133,6 @@ jest.mock('screens/deposit-flow/DepositAmountView', () => ({
         </button>
         <button type="button" onClick={props.onSelectToken}>
           token
-        </button>
-        <button type="button" onClick={props.onChangeRoute}>
-          route
         </button>
       </div>
     );
@@ -159,12 +154,6 @@ jest.mock('screens/deposit-flow/DepositReviewView', () => ({
 jest.mock('screens/deposit-flow/DepositTokenSheet', () => ({
   DepositTokenSheet: (props: DepositTokenSheetProps) => {
     tokenSheetProps = props;
-    return null;
-  }
-}));
-jest.mock('screens/deposit-flow/DepositRouteSheet', () => ({
-  DepositRouteSheet: (props: DepositRouteSheetProps) => {
-    routeSheetProps = props;
     return null;
   }
 }));
@@ -360,7 +349,6 @@ beforeEach(() => {
   amountProps = undefined;
   reviewProps = undefined;
   tokenSheetProps = undefined;
-  routeSheetProps = undefined;
   jest.mocked(requestOneClickQuote).mockReset();
   jest.mocked(persistNearIntentsDeposit).mockReset();
   jest.mocked(navigate).mockReset();
@@ -387,7 +375,7 @@ describe('NearDepositFlow amount step', () => {
       receivedToken: { symbol: 'wSOL', logoFaucetId: 'wsol' },
       network: SOLANA,
       routeName: 'depositFlowNearRoute',
-      routeCount: 1,
+      routes: [expect.objectContaining({ id: 'near-intents', selected: true })],
       arrivesIn: 'depositFlowNearArrives',
       networkGas: 'depositFlowNearGasIncluded',
       received: { amount: 196_000_000n, decimals: 8 },
@@ -425,7 +413,7 @@ describe('NearDepositFlow amount step', () => {
     rerender(<NearDepositFlow {...flowProps} pairs={relayPairs} />);
 
     expect(lastQuoteInput()).toMatchObject({ amount: '2', route: { chain: { id: 'eth' } } });
-    expect(amountProps?.routeCount).toBe(3);
+    expect(amountProps?.routes).toHaveLength(3);
   });
 
   it('draws nothing when no pair has a NEAR Intents route', () => {
@@ -467,7 +455,8 @@ describe('NearDepositFlow amount step', () => {
         error: Object.assign(new Error('none'), { code: 'no_liquidity' })
       };
       rerender(<NearDepositFlow {...props()} />);
-      expect(screen.getByTestId('near-deposit-quote-failed')).toHaveTextContent('nearIntentsNoLiquidity');
+      expect(screen.getByTestId('near-deposit-quote-failed')).toHaveTextContent('depositFlowRouteUnavailableAmount');
+      expect(amountProps?.routes[0]?.unavailable).toBe(true);
     } finally {
       jest.useRealTimers();
     }
@@ -565,7 +554,7 @@ describe('NearDepositFlow refund address', () => {
       fireEvent.click(screen.getByTestId('near-deposit-refund-paste'));
     });
     expect(screen.getByTestId('near-deposit-refund')).toHaveValue(SOL_REFUND);
-    expect(screen.queryByTestId('near-deposit-refund-paste')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('near-deposit-refund-paste')).not.toBeInTheDocument());
   });
 
   it('keeps the field as it is when the clipboard has no text or cannot be read', async () => {
@@ -886,32 +875,59 @@ describe('NearDepositFlow hand-over', () => {
       amountUnits: 2_000_000n
     };
     render(<NearDepositFlow {...props({ initialPairId: '1:CIRCLE_USDC', onRelay })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'route' }));
 
-    expect(amountProps?.routeCount).toBe(3);
-    expect(routeSheetProps?.open).toBe(true);
-    expect(
-      routeSheetProps?.routes.map(option => [option.id, option.best, option.fastest, option.selected, option.fee])
-    ).toEqual([
-      // Only NEAR Intents has a quote here, so only its row has an amount and a fee; the relay rows follow it.
-      ['near-intents', true, false, true, { kind: 'amount', value: { amount: 40_000_000n, decimals: 6 } }],
-      ['usdcx', false, false, false, undefined],
-      ['epoch', false, true, false, undefined]
+    // Only NEAR Intents has a quote here, so only its row has an amount; the relay rows follow it.
+    expect(amountProps?.routes.map(option => [option.id, option.selected, option.received])).toEqual([
+      ['near-intents', true, { amount: 1_960_000n, decimals: 6 }],
+      ['usdcx', false, undefined],
+      ['epoch', false, undefined]
     ]);
-    expect(routeSheetProps?.routes.map(option => [option.id, option.received, option.less])).toEqual([
-      ['near-intents', { amount: 1_960_000n, decimals: 6 }, undefined],
-      ['usdcx', undefined, undefined],
-      ['epoch', undefined, undefined]
-    ]);
-    expect(routeSheetProps).toMatchObject({ receivedSymbol: 'USDCx', feeSymbol: 'USDC' });
+    expect(amountProps?.routePicked).toBe(false);
 
-    act(() => routeSheetProps?.onSelect('near-intents'));
+    act(() => amountProps?.onSelectRoute('near-intents'));
     expect(onRelay).not.toHaveBeenCalled();
-    act(() => routeSheetProps?.onSelect('epoch'));
+    act(() => amountProps?.onSelectRoute('epoch'));
     expect(onRelay).toHaveBeenCalledWith({ pairId: '1:CIRCLE_USDC', amount: '2', route: 'epoch' });
   });
 
-  it('gives a relay route no amount and no fee in the route sheet, Agglayer too', () => {
+  it('shows what the relay screen knew when its list picked NEAR Intents, for that amount only', () => {
+    const onRelay = jest.fn();
+    const evmQuote = quote(RELAY);
+    const shown = { ...evmQuote, quote: { ...evmQuote.quote, amountOut: '1960000' } };
+    const relayReceived = { amount: 1_970_000n, decimals: 6 };
+    const picked = {
+      relayRoutes: [
+        { id: 'usdcx', name: 'Circle', arrivesIn: '', received: relayReceived, selected: true },
+        { id: 'epoch', name: 'Epoch', arrivesIn: '', unavailable: true, selected: false }
+      ],
+      quote: shown
+    };
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 2_000_000n };
+    render(<NearDepositFlow {...props({ initialPairId: '1:CIRCLE_USDC', initialAmount: '2', picked, onRelay })} />);
+
+    expect(amountProps?.routePicked).toBe(true);
+    // The numbers of the list, with no jump to 0.00; Review still waits for a quote of this flow.
+    expect(amountProps?.received).toEqual({ amount: 1_960_000n, decimals: 6 });
+    expect(amountProps?.isValidAmount).toBe(false);
+    expect(amountProps?.routes.map(option => [option.id, option.received, option.unavailable])).toEqual([
+      ['usdcx', relayReceived, undefined],
+      ['near-intents', { amount: 1_960_000n, decimals: 6 }, false],
+      ['epoch', undefined, true]
+    ]);
+    act(() => amountProps?.onSelectRoute('usdcx'));
+    expect(onRelay).toHaveBeenLastCalledWith({
+      pairId: '1:CIRCLE_USDC',
+      amount: '2',
+      route: 'usdcx',
+      received: relayReceived
+    });
+
+    act(() => amountProps?.onAmountChange('3'));
+    expect(amountProps?.received).toBeUndefined();
+    expect(amountProps?.routes.every(option => option.received === undefined && !option.unavailable)).toBe(true);
+  });
+
+  it('gives a relay route no amount in the list of routes, Agglayer too', () => {
     const pairs: DepositPairs = {
       ...PAIRS,
       pairs: PAIRS.pairs.map(pair =>
@@ -923,10 +939,9 @@ describe('NearDepositFlow hand-over', () => {
     // An amount is typed and NEAR Intents has no quote yet: the flow knows the numbers of no route.
     mockQuote = { loading: true, request: request(RELAY), amountUnits: 2_000_000n };
     render(<NearDepositFlow {...props({ pairs, initialPairId: '1:CIRCLE_USDC' })} />);
-    const agglayer = routeSheetProps?.routes.find(option => option.id === 'agglayer');
+    const agglayer = amountProps?.routes.find(option => option.id === 'agglayer');
     expect(agglayer).toBeDefined();
     expect(agglayer?.received).toBeUndefined();
-    expect(agglayer?.fee).toBeUndefined();
   });
 
   it('never uses the destination token price for a cross-asset deposit and rejects nominal or stale quotes', () => {

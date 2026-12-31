@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 
 import { Button as LegacyPathButton, ButtonVariant as LegacyPathButtonVariant } from 'components/Button';
 import { presets, reducedMotionTransition, springs } from 'lib/animation';
@@ -33,7 +33,8 @@ jest.mock('framer-motion', () => {
           data-transition={JSON.stringify(transition ?? null)}
           {...rest}
         />
-      ))
+      )),
+      span: ({ initial: _initial, animate: _animate, transition: _transition, ...rest }: any) => <span {...rest} />
     }
   };
 });
@@ -259,6 +260,24 @@ describe('Button', () => {
       render(<Button isLoading />);
 
       expect(screen.getByRole('button')).toHaveClass('pointer-events-none');
+    });
+
+    it('keeps both in place while the label comes back, then holds the label alone', () => {
+      jest.useFakeTimers();
+      const { rerender } = render(<Button isLoading title="Send" />);
+      rerender(<Button title="Send" />);
+      expect(screen.getByTestId('loader')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Send' })).not.toHaveClass('pointer-events-none');
+      act(() => jest.advanceTimersByTime(300));
+      expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
+      jest.useRealTimers();
+    });
+
+    it('swaps at once under reduced motion', () => {
+      mockReduceMotion = true;
+      const { rerender } = render(<Button isLoading title="Send" />);
+      rerender(<Button title="Send" />);
+      expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
     });
 
     it('shows no spinner when not loading', () => {

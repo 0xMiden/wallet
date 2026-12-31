@@ -571,10 +571,10 @@ describe('BridgeClaimSection', () => {
       it('shows Received and Circle fee from the recorded payout', () => {
         renderSection({ entry: burnRow({ payout }), sentAmount: 5_000_000n });
         // Each amount is led by its token's logo, so the value is its own text node beside the label.
-        expect(screen.getByText('t:usdcxPayoutReceived')).toHaveTextContent(
+        expect(screen.getByText(/usdcxPayoutReceived/)).toHaveTextContent(
           't:usdcxPayoutReceivedt:usdcxPayoutAmount|2.43'
         );
-        expect(screen.getByText('t:usdcxCircleFee')).toHaveTextContent('t:usdcxCircleFeet:usdcxPayoutAmount|2.57');
+        expect(screen.getByText(/usdcxCircleFee/)).toHaveTextContent('t:usdcxCircleFeet:usdcxPayoutAmount|2.57');
       });
 
       it('shows Confirmed when Circle provides a hash and no amount', () => {
@@ -598,10 +598,20 @@ describe('BridgeClaimSection', () => {
 
       it('shows no fee row when the paid amount is not below the sent amount', () => {
         renderSection({ entry: burnRow({ payout }), sentAmount: 2_436_500n });
-        expect(screen.getByText('t:usdcxPayoutReceived')).toHaveTextContent(
+        expect(screen.getByText(/usdcxPayoutReceived/)).toHaveTextContent(
           't:usdcxPayoutReceivedt:usdcxPayoutAmount|2.43'
         );
         expect(screen.queryByText(/usdcxCircleFee/)).not.toBeInTheDocument();
+      });
+
+      it('draws no rows, and nothing at all for a paid burn, on a page that has its own rows', () => {
+        const { container, rerender } = render(
+          <BridgeClaimSection entry={burnRow({ payout })} restoredFromBackup={false} actionsOnly />
+        );
+        expect(container.firstElementChild).toBeEmptyDOMElement();
+        rerender(<BridgeClaimSection entry={burnRow({})} restoredFromBackup={false} actionsOnly />);
+        expect(screen.getByText('t:usdcxCircleWithdrawalNotice')).toBeInTheDocument();
+        expect(screen.queryByText('t:bridgeDetails')).not.toBeInTheDocument();
       });
 
       it('links the recorded payout transaction', () => {

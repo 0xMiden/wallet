@@ -30,6 +30,10 @@ const SLATE_ICON_BG = TRANSACTION_COLORS.bridge;
  */
 export const isGuardianOp = (txType: IHistoryEntry['txType']): boolean => STRUCTURAL_GUARDIAN_TYPES.includes(txType);
 
+/** A transaction a connected app asked for. Its persisted icon is DEFAULT too, though nothing says money arrived. */
+export const isAppTransaction = (entry: IHistoryEntry): boolean =>
+  entry.txType === 'execute' && (entry.transactionIcon ?? 'DEFAULT') === 'DEFAULT';
+
 /**
  * An earn row renders as failed (red cross + red accent) when the tx hard-failed, a
  * withdraw phase failed, or a deposit's lending leg settled `failed`. Routing the
@@ -79,7 +83,8 @@ export const getTransactionIconBackgroundColor = (entry: IHistoryEntry): string 
   // A Guardian op's persisted icon is DEFAULT, which the switch below would paint
   // the green of money arriving, on a page where nothing moved. It takes the slate
   // its activity row is painted with.
-  if (isGuardianOp(entry.txType)) return SLATE_ICON_BG;
+  // So does a transaction an app asked for.
+  if (isGuardianOp(entry.txType) || isAppTransaction(entry)) return SLATE_ICON_BG;
 
   // Earn rows keep the Earn accent across states; any failed earn leg goes red.
   if (entry.txType === 'earn-deposit' || entry.txType === 'earn-withdraw') {
@@ -195,6 +200,17 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
         style={{ backgroundColor: SLATE_ICON_BG }}
       >
         <Icon name={IconName.Key} size={size === 'lg' ? 'lg' : 'sm'} fill="currentColor" className="text-pure-white" />
+      </div>
+    );
+  }
+
+  if (isAppTransaction(entry)) {
+    return (
+      <div
+        className={`${config.container} rounded-full flex items-center justify-center`}
+        style={{ backgroundColor: SLATE_ICON_BG }}
+      >
+        <Icon name={IconName.Apps} size={size === 'lg' ? 'lg' : 'sm'} fill="currentColor" className="text-pure-white" />
       </div>
     );
   }

@@ -48,7 +48,7 @@ const EarnPositions: FC = () => {
           size="compact"
           icon={IconName.Earn}
           title={t('earnNoActivePositionsTitle')}
-          description={t('earnNoActivePositionsBody')}
+          description={t('earnPositionsEmptyBody')}
           data-testid="earn-positions-empty"
         />
       ) : (

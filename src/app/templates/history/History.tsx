@@ -87,10 +87,10 @@ type HistoryProps = {
   /** Passed to `HistoryView`: a filter's own empty state. */
   emptyState?: React.ReactNode;
   /**
-   * `caption`: each day is a small grey caption ("Monday, October 5") rather than the bold date and
-   * coloured weekday, for a list that already sits under its own section heading (Token Detail).
+   * `row`: one outlined card of rows, each with its own date, for the short list under a section heading
+   * of its own (Token Detail).
    */
-  dateStyle?: 'header' | 'caption';
+  dateStyle?: 'header' | 'row';
   /** The claims a card stands for; the consume row each would repeat is hidden. */
   pendingItems?: PendingActivityItem[];
   /** The cards drawn in the timeline, when fewer than `pendingItems` (a search); defaults to `pendingItems`. */
@@ -305,7 +305,9 @@ const History = memo<HistoryProps>(
     const [isLoading, setIsLoading] = useState(false);
     // Rows and their raw continuation cursor share a scope. Reset them during
     // layout so a page from the previous account or token cannot be rendered.
-    const [scopedRest, setScopedRest] = useSafeState<ScopedEntries>(NO_SCOPED_ENTRIES);
+    // Plain state: `useSafeState` drops a write made before its mount effect, and on a warm cache (Home reads the
+    // same key) the layout effect below records the only head page there will be in this list's first commit.
+    const [scopedRest, setScopedRest] = useState<ScopedEntries>(NO_SCOPED_ENTRIES);
     const scopedRestRef = useRef(scopedRest);
     scopedRestRef.current = scopedRest;
     const activeRest = scopedRest.key === safeStateKey ? scopedRest : { ...NO_SCOPED_ENTRIES, key: safeStateKey };

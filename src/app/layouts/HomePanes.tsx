@@ -3,6 +3,7 @@ import React, { FC, memo, ReactNode, useEffect, useLayoutEffect, useMemo, useRef
 import { useReducedMotion } from 'framer-motion';
 
 import CommandLauncher from 'app/layouts/CommandLauncher';
+import { useHomeBeneath } from 'app/layouts/home-beneath';
 import { PageActiveContext, usePageActive, useTabShownAgain } from 'app/layouts/page-active';
 import Earn from 'app/pages/Earn';
 import Explore from 'app/pages/Explore';
@@ -113,7 +114,12 @@ const Pane = memo(function Pane({ id, active, inert, node }: PaneProps) {
 });
 
 const HomePanes: FC = () => {
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const homeBeneath = useHomeBeneath();
+  const wasHomeBeneath = useRef(false);
+  const parentActive = usePageActive();
+  // A page over this layer is being swiped down to Home, so Overview is what it uncovers.
+  const pathname = homeBeneath && !parentActive ? '/' : location.pathname;
   const rootRef = useRef<HTMLDivElement>(null);
   const shieldRef = useRef<HTMLDivElement>(null);
   const reduceMotion = useReducedMotion();
@@ -135,8 +141,7 @@ const HomePanes: FC = () => {
   const shownAgain = useTabShownAgain();
   const activeIdx = onHome ? routeIdx : lastHomeIdxRef.current;
   // Every page stays mounted, so only the selected one, on a shown and uncovered tab, is on screen;
-  // the others pause their display-only work as a hidden tab's pages do.
-  const parentActive = usePageActive();
+  // the others pause their display-only work as a hidden tab's pages do. `parentActive` is the tab's own.
 
   // The pane last placed or switched to, and the pages it was placed among.
   const targetRef = useRef<{ index: number; pages: HomePage[] } | null>(null);
@@ -154,6 +159,18 @@ const HomePanes: FC = () => {
     if (!focusedPage || focusedPage.getAttribute('data-home-page') === selectedPageId) return;
     focused.blur();
   }, [selectedPageId]);
+
+  // A step of the shown page is being swiped down to Home: Overview is drawn under that page until it closes or
+  // comes back. The close itself places Overview (below).
+  const underStep = homeBeneath && parentActive;
+  useLayoutEffect(() => {
+    const overview = rootRef.current?.querySelector<HTMLElement>(':scope > [data-home-page="overview"]');
+    if (!underStep || !overview) return undefined;
+    show(overview);
+    return () => {
+      if (targetRef.current?.index !== 0) hide(overview);
+    };
+  }, [underStep]);
 
   // Runs after the panes' own layout effects, so the leaving pane is already inert.
   useLayoutEffect(() => {
@@ -177,8 +194,16 @@ const HomePanes: FC = () => {
 
     // The first placement and a new pages list place the page; a tab shown again swaps, which is
     // what a tab change does. `shownAgain` and `reduceMotion` are read, not triggers: the commit that
-    // shows the pane again also raises `onHome`, which runs this effect.
-    if (!placed || placed.pages !== pages || shownAgain || reduceMotion || typeof root.animate !== 'function') {
+    // shows the pane again also raises `onHome`, which runs this effect. A swipe down has already moved the pages.
+    const swiped = homeBeneath || wasHomeBeneath.current;
+    if (
+      !placed ||
+      placed.pages !== pages ||
+      shownAgain ||
+      swiped ||
+      reduceMotion ||
+      typeof root.animate !== 'function'
+    ) {
       place(activeIdx);
       return;
     }
@@ -277,8 +302,11 @@ const HomePanes: FC = () => {
       enter.onfinish = done;
       enter.oncancel = done;
     } else done();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- shownAgain and reduceMotion are read, not triggers (above)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- shownAgain, homeBeneath and reduceMotion are read, not triggers (above)
   }, [activeIdx, onHome, pages]);
+  useLayoutEffect(() => {
+    wasHomeBeneath.current = homeBeneath;
+  }, [homeBeneath]);
 
   useEffect(() => {
     // Captured now: the ref is already detached when an unmount's cleanup runs.

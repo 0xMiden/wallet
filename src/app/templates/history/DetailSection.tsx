@@ -17,7 +17,7 @@ export const DetailSection: FC<{
 }> = ({ title, children, className, plain = true, showTitle = false }) => (
   <section>
     {title && (
-      <SectionHeader size="md" className={plain && !showTitle ? 'sr-only' : undefined}>
+      <SectionHeader size="md" className={plain ? (showTitle ? 'px-0 pt-4' : 'sr-only') : undefined}>
         {title}
       </SectionHeader>
     )}

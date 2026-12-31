@@ -148,6 +148,8 @@ jest.mock('react-i18next', () => ({
 // The Home pages are E2E territory; a marker div is enough to assert they
 // mount (vs. `children`) when the action bar is showing.
 const homePanesRenders = { count: 0 };
+// Covered by its own component; it needs Radix, springs and the bridge config.
+jest.mock('app/templates/QuickActions', () => ({ QuickActions: () => null }));
 jest.mock('app/layouts/HomePanes', () => ({
   __esModule: true,
   default: () => {

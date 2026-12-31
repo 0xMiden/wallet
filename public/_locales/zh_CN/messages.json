@@ -283,28 +283,6 @@
     "message": "生成存款地址",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "资金已发送至 NEAR Intents。向 $network$ 的转账仍在进行中。请在“活动”中查看其状态。",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents 通过 $network$ 完成了支付。",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "收款人将获得（预估）",
-    "englishSource": "Recipient gets (estimate)"
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "交割状态",
     "englishSource": "Delivery status"
@@ -348,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "收件人收到",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "在$network$浏览器中查看",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "此转账不支持此路径。您可以选择其他可用路径继续操作。此界面尚未提交任何交易。",
@@ -839,15 +808,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "查看全部",
     "englishSource": "See all"
@@ -875,6 +835,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "价值",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD 可用",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "价格图表",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "过去一小时",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "过去一天",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "过去一周",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "过去一个月",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "年初至今",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "更新余额",
@@ -1091,15 +1088,15 @@
   },
   "earnMetricTotalEarned": {
     "message": "应得总额",
-    "englishSource": "Total Earned"
+    "englishSource": "Total earned"
   },
   "earnMetricDailyAvg": {
     "message": "日均",
-    "englishSource": "Daily Avg"
+    "englishSource": "Daily avg"
   },
   "earnMetricTimeActive": {
     "message": "活跃时间",
-    "englishSource": "Time Active"
+    "englishSource": "Time active"
   },
   "earnMetricStarted": {
     "message": "已开始",
@@ -1147,7 +1144,7 @@
   },
   "earnWithdrawAmount": {
     "message": "提现金额",
-    "englishSource": "Withdraw Amount"
+    "englishSource": "Withdraw amount"
   },
   "earnWithdrawalLabel": {
     "message": "提现",
@@ -1223,7 +1220,7 @@
   },
   "earnDepositAmountTitle": {
     "message": "存款金额",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnOpenPosition": {
     "message": "持仓",
@@ -1353,11 +1350,11 @@
   },
   "earnTotalDeposited": {
     "message": "存款总额",
-    "englishSource": "Total Deposited"
+    "englishSource": "Total deposited"
   },
   "earnEstimatedRewards": {
     "message": "预计奖励",
-    "englishSource": "Estimated Rewards"
+    "englishSource": "Estimated rewards"
   },
   "earnPositionsTitle": {
     "message": "我的持仓",
@@ -1402,11 +1399,11 @@
   },
   "earnDepositAmountLabel": {
     "message": "存款金额",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnSeeAll": {
     "message": "查看全部",
-    "englishSource": "See All"
+    "englishSource": "See all"
   },
   "earnNoActivePositionsTitle": {
     "message": "无持仓",
@@ -1416,9 +1413,13 @@
     "message": "将资金存入下方的金库，即可开始赚取奖励。",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "将资金存入金库，即可开始赚取奖励。",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "可用保险库",
-    "englishSource": "Available Vaults"
+    "englishSource": "Available vaults"
   },
   "earnApyLabel": {
     "message": "APY",
@@ -1453,7 +1454,7 @@
   },
   "earnCurrentPositionsTitle": {
     "message": "当前持仓",
-    "englishSource": "Current Positions"
+    "englishSource": "Current positions"
   },
   "advanced": {
     "message": "高级",
@@ -1469,7 +1470,7 @@
   },
   "createAccount": {
     "message": "创建账户",
-    "englishSource": "Create Account"
+    "englishSource": "Create account"
   },
   "me": {
     "message": "我",
@@ -1595,7 +1596,7 @@
   },
   "badgeFirstDeposit": {
     "message": "首次充值",
-    "englishSource": "First Deposit"
+    "englishSource": "First deposit"
   },
   "badgeFirstDepositDescription": {
     "message": "添加资金并等待资金变为可用。",
@@ -1603,7 +1604,7 @@
   },
   "badgeFirstReceive": {
     "message": "首次收款",
-    "englishSource": "First Receive"
+    "englishSource": "First receive"
   },
   "badgeFirstReceiveDescription": {
     "message": "接受并领取发送到此账户的转账。",
@@ -1611,7 +1612,7 @@
   },
   "badgeFirstSend": {
     "message": "首次转账",
-    "englishSource": "First Send"
+    "englishSource": "First send"
   },
   "badgeFirstSendDescription": {
     "message": "确认一笔 Miden 转出交易。",
@@ -1619,7 +1620,7 @@
   },
   "badgeFirstSwap": {
     "message": "首次兑换",
-    "englishSource": "First Swap"
+    "englishSource": "First swap"
   },
   "badgeFirstSwapDescription": {
     "message": "完成兑换并收到可用资金。",
@@ -1627,7 +1628,7 @@
   },
   "badgeRecoveryChecked": {
     "message": "已验证恢复备份",
-    "englishSource": "Recovery Checked"
+    "englishSource": "Recovery checked"
   },
   "badgeRecoveryCheckedDescription": {
     "message": "验证此账户的恢复备份。",
@@ -1635,7 +1636,7 @@
   },
   "badgeMiniappExplorer": {
     "message": "迷你应用探索者",
-    "englishSource": "Miniapp Explorer"
+    "englishSource": "Miniapp explorer"
   },
   "badgeMiniappExplorerDescription": {
     "message": "完成一次受支持的迷你应用体验。",
@@ -1673,11 +1674,11 @@
   },
   "cardColor": {
     "message": "卡片颜色",
-    "englishSource": "Card Color"
+    "englishSource": "Card color"
   },
   "cardDesign": {
     "message": "卡片设计",
-    "englishSource": "Card Design"
+    "englishSource": "Card design"
   },
   "cardDesignBlank": {
     "message": "纯色",
@@ -2028,7 +2029,7 @@
   },
   "resetExtension": {
     "message": "重置扩展程序",
-    "englishSource": "Reset Extension"
+    "englishSource": "Reset extension"
   },
   "resetExtensionConfirmation": {
     "message": "您确定要重置“Bread”吗？\n这样一来，您的所有数据都将被删除。",
@@ -2056,7 +2057,7 @@
   },
   "editAccountName": {
     "message": "编辑账户名称",
-    "englishSource": "Edit Account Name"
+    "englishSource": "Edit account name"
   },
   "delegate": {
     "message": "代表",
@@ -2100,11 +2101,11 @@
   },
   "fastTransaction": {
     "message": "交易速度",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "generatingTransaction": {
     "message": "生成交易",
-    "englishSource": "Generating Transaction"
+    "englishSource": "Generating transaction"
   },
   "generatingTransactionDescription": {
     "message": "根据网络流量情况，此过程可能需要片刻时间。您可以关闭此窗口——完成后我们会通知您。",
@@ -2116,11 +2117,11 @@
   },
   "transactionTitleSend": {
     "message": "发送付款",
-    "englishSource": "Sending Payment"
+    "englishSource": "Sending payment"
   },
   "transactionTitleSwap": {
     "message": "生成互换",
-    "englishSource": "Generating Swap"
+    "englishSource": "Generating swap"
   },
   "transactionStepGuardianApproved": {
     "message": "Guardian 已审核",
@@ -2358,9 +2359,139 @@
     "message": "您已发送",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "您已更换",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "您已添加",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "您已移除",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "您已更新",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "您已批准",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "设备密钥",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "安全设置",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "应用交易",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "正在发送",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "发送失败",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "您的资金未移动",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "您已跨链",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "正在赚取收益",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "您已存入",
+    "englishSource": "You deposited"
+  },
+  "depositYouSentFrom": {
+    "message": "您已从 $network$ 发送 <b>$amount$</b>",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "bridging": {
+    "message": "正在桥接",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "您已向 $network$ 发送 <b>$amount$</b>",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "发送金额",
+    "englishSource": "Amount sent"
+  },
+  "depositSendFrom": {
+    "message": "请从 $network$ 发送 <b>$amount$</b>",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "earnInMarket": {
+    "message": "在 $market$",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "youWithdrew": {
+    "message": "您已提现",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "正在提现",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "来自 $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "提现金额",
+    "englishSource": "Withdrawn"
+  },
+  "earnDepositTransaction": {
+    "message": "存入交易",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "至 $network$",
@@ -2386,7 +2517,7 @@
   },
   "privateKey": {
     "message": "私钥",
-    "englishSource": "Private Key"
+    "englishSource": "Private key"
   },
   "mnemonic": {
     "message": "助记符",
@@ -2506,11 +2637,11 @@
   },
   "revealPrivateKey": {
     "message": "显示私钥",
-    "englishSource": "Reveal Private Key"
+    "englishSource": "Reveal private key"
   },
   "advancedSettings": {
     "message": "高级设置",
-    "englishSource": "Advanced Settings"
+    "englishSource": "Advanced settings"
   },
   "resync": {
     "message": "重新同步",
@@ -2550,11 +2681,11 @@
   },
   "privacyPolicy": {
     "message": "隐私政策",
-    "englishSource": "Privacy Policy"
+    "englishSource": "Privacy policy"
   },
   "termsOfService": {
     "message": "服务条款",
-    "englishSource": "Terms of Service"
+    "englishSource": "Terms of service"
   },
   "support": {
     "message": "支持",
@@ -2566,11 +2697,11 @@
   },
   "termsOfUse": {
     "message": "使用条款",
-    "englishSource": "Terms of Use"
+    "englishSource": "Terms of use"
   },
   "recoveryPhrase": {
     "message": "恢复短语",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "viewThisInPrivatePlace": {
     "message": "请在私密场所查看此内容",
@@ -2590,11 +2721,11 @@
   },
   "hideRecoveryPhrase": {
     "message": "隐藏恢复短语",
-    "englishSource": "Hide Recovery Phrase"
+    "englishSource": "Hide recovery phrase"
   },
   "dAppsInteraction": {
     "message": "DApps 交互",
-    "englishSource": "DApps Interaction"
+    "englishSource": "DApps interaction"
   },
   "none": {
     "message": "无",
@@ -2669,7 +2800,7 @@
   },
   "termsOfUsage": {
     "message": "使用条款",
-    "englishSource": "Terms of Usage"
+    "englishSource": "Terms of usage"
   },
   "file": {
     "message": "文件",
@@ -2677,7 +2808,7 @@
   },
   "filePassword": {
     "message": "文件密码",
-    "englishSource": "File Password"
+    "englishSource": "File password"
   },
   "create": {
     "message": "创建",
@@ -2707,6 +2838,35 @@
     "message": "您目前没有交易记录。",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "没有待处理的交易",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "暂无转账",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "暂无兑换",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "Earn 中暂无记录",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "这里暂无内容",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "没有与“$query$”匹配的内容",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "删除",
     "englishSource": "Remove"
@@ -2721,7 +2881,7 @@
   },
   "seedPhrase": {
     "message": "恢复短语",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "keepSeedPhraseSecret": {
     "message": "请保密。",
@@ -2836,7 +2996,7 @@
   },
   "delegateProofSettings": {
     "message": "代表证明生成",
-    "englishSource": "Delegate Proof Generation"
+    "englishSource": "Delegate proof generation"
   },
   "delegateProofSettingsDescription": {
     "message": "默认开启。开启时，钱包会将交易详情发送至远程服务以生成证明。关闭时，钱包会在您的设备上本地验证交易，但桥接提现和“赚取”存款除外，这些操作仍会尝试使用该远程服务。如果该服务不可用，则可进行本地验证。",
@@ -2931,7 +3091,7 @@
   },
   "addressBook": {
     "message": "通讯录",
-    "englishSource": "Address Book"
+    "englishSource": "Address book"
   },
   "paste": {
     "message": "粘贴",
@@ -2975,7 +3135,7 @@
   },
   "selectAmount": {
     "message": "选择金额",
-    "englishSource": "Select Amount"
+    "englishSource": "Select amount"
   },
   "enterAmount": {
     "message": "输入金额",
@@ -3021,7 +3181,7 @@
   },
   "reviewDetails": {
     "message": "评论详情",
-    "englishSource": "Review Details"
+    "englishSource": "Review details"
   },
   "swap": {
     "message": "交换",
@@ -3037,19 +3197,19 @@
   },
   "reviewSwap": {
     "message": "评论交换",
-    "englishSource": "Review Swap"
+    "englishSource": "Review swap"
   },
   "youPay": {
     "message": "您支付",
-    "englishSource": "You Pay"
+    "englishSource": "You pay"
   },
   "youReceive": {
     "message": "您将收到",
-    "englishSource": "You Receive"
+    "englishSource": "You receive"
   },
   "youSend": {
     "message": "您发送",
-    "englishSource": "You Send"
+    "englishSource": "You send"
   },
   "youAreSending": {
     "message": "您正在发送",
@@ -3284,7 +3444,7 @@
   },
   "expirationDate": {
     "message": "有效期",
-    "englishSource": "Expiration Date"
+    "englishSource": "Expiration date"
   },
   "recallEstimated": {
     "message": "估计",
@@ -3335,7 +3495,7 @@
   },
   "addContact": {
     "message": "添加联系人",
-    "englishSource": "Add Contact"
+    "englishSource": "Add contact"
   },
   "contactNamePlaceholder": {
     "message": "这是谁？",
@@ -3368,7 +3528,7 @@
   },
   "currentContacts": {
     "message": "当前联系人",
-    "englishSource": "Current Contacts"
+    "englishSource": "Current contacts"
   },
   "searchContacts": {
     "message": "搜索",
@@ -4053,7 +4213,7 @@
   },
   "selectTheDefaultTransactionType": {
     "message": "选择默认交易类型",
-    "englishSource": "Select the Default Transaction Type"
+    "englishSource": "Select the default transaction type"
   },
   "popular": {
     "message": "热门",
@@ -4449,7 +4609,7 @@
   },
   "additionalDownloads": {
     "message": "其他下载",
-    "englishSource": "Additional Downloads"
+    "englishSource": "Additional downloads"
   },
   "600megabytes": {
     "message": "600+兆字节",
@@ -4457,7 +4617,7 @@
   },
   "transactionSpeed": {
     "message": "交易速度",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "transactionSpeedMins": {
     "message": "1-10分钟",
@@ -4465,7 +4625,7 @@
   },
   "maximumPrivacy": {
     "message": "最高隐私保护",
-    "englishSource": "Maximum Privacy"
+    "englishSource": "Maximum privacy"
   },
   "vpnLevelPrivacy": {
     "message": "VPN级别的隐私保护",
@@ -4485,11 +4645,11 @@
   },
   "delegateTransactions": {
     "message": "委托\n交易",
-    "englishSource": "Delegate\nTransactions"
+    "englishSource": "Delegate\ntransactions"
   },
   "generateTransactionsLocally": {
     "message": "生成交易\n本地",
-    "englishSource": "Generate Transactions\nLocally"
+    "englishSource": "Generate transactions\nlocally"
   },
   "resetRequired": {
     "message": "需要重置钱包",
@@ -4521,7 +4681,7 @@
   },
   "biometricUnlockRequired": {
     "message": "需要生物识别解锁",
-    "englishSource": "Biometric Unlock Required"
+    "englishSource": "Biometric unlock required"
   },
   "biometricUnlockRequiredDescription": {
     "message": "此钱包仅支持生物识别认证。请使用 Face ID、Touch ID 或设备密码解锁。若要在其他设备上访问您的钱包，请使用 12 个单词的恢复短语。",
@@ -4529,7 +4689,7 @@
   },
   "resetWallet": {
     "message": "重置钱包",
-    "englishSource": "Reset Wallet"
+    "englishSource": "Reset wallet"
   },
   "signOut": {
     "message": "退出",
@@ -4541,7 +4701,7 @@
   },
   "encryptedWalletFile": {
     "message": "加密钱包文件",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "guardianBadge": {
     "message": "Guardian",
@@ -4549,7 +4709,7 @@
   },
   "guardianSettings": {
     "message": "Guardian 设置",
-    "englishSource": "Guardian Settings"
+    "englishSource": "Guardian settings"
   },
   "currentLabel": {
     "message": "当前",
@@ -4557,7 +4717,7 @@
   },
   "newGuardianEndpoint": {
     "message": "新的 Guardian 端点",
-    "englishSource": "New Guardian Endpoint"
+    "englishSource": "New Guardian endpoint"
   },
   "guardianEndpointUnchanged": {
     "message": "这已经就是您当前的 Guardian。",
@@ -4625,7 +4785,7 @@
   },
   "signatureSchemeChecking": {
     "message": "检查您的钱包密钥……",
-    "englishSource": "Checking your Wallet keys…"
+    "englishSource": "Checking your wallet keys…"
   },
   "signatureSchemeGuardianRequired": {
     "message": "符合条件的Guardian账户可在同一地址进行切换操作。",
@@ -5212,15 +5372,19 @@
   },
   "encryptedWalletFileDescription": {
     "message": "请输入密码以访问您的加密钱包文件。",
-    "englishSource": "Enter your password to access your Encrypted Wallet File."
+    "englishSource": "Enter your password to access your encrypted wallet file."
   },
   "encryptedWalletFileDescriptionHardware": {
     "message": "请使用密码解锁，以访问您的加密钱包文件。",
-    "englishSource": "Unlock with your passcode to access your Encrypted Wallet File."
+    "englishSource": "Unlock with your passcode to access your encrypted wallet file."
+  },
+  "encryptedWalletFilePasscodeNeeded": {
+    "message": "继续操作需要您的密码。",
+    "englishSource": "You will need your passcode to continue."
   },
   "encryptedWalletFileConfirmation": {
     "message": "我不会将我的加密钱包文件分享给任何人，包括Bread。",
-    "englishSource": "I will not share my Encrypted Wallet File with anyone, including Bread."
+    "englishSource": "I will not share my encrypted wallet file with anyone, including Bread."
   },
   "encryptedWalletFileGuardianTitle": {
     "message": "$accountNames$的账户状态在此文件中",
@@ -5233,7 +5397,7 @@
   },
   "encryptedWalletFileGuardianDesc": {
     "message": "该文件包含您的助记词以及您的Guardian运营商通常为您保存的账户状态，因此任何拥有该文件及其密码的人都可以读取这两者。该文件不包含日常密钥：恢复后，钱包会通过您的Guardian运营商替换该密钥，或者您可以使用已保存的日常密钥对（设置 → 密钥 → 显示私钥）。 该文件是一个快照：在进行收发操作后，请保存一个新文件，因为旧文件无法恢复其保存之后发生的情况。",
-    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal Private Key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
+    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal private key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
   },
   "hotKeyRotationImportBusy": {
     "message": "轮转仍在进行中。请等待其完成，然后重试。",
@@ -5254,7 +5418,7 @@
   },
   "encryptedWalletFileExcludedDesc": {
     "message": "Guardian 使用私钥导入的账户无法从钱包文件中恢复，且从该文件恢复的钱包也无法添加这些账户。这些账户将作为独立的钱包恢复，通过“导入私钥”功能并配置其 Miden 日常私钥和 EVM 私钥进行设置。请妥善保管这些私钥：在“设置”→“密钥”→“显示私钥”中选中相应账户后，方可查看这些私钥。",
-    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal Private Key with that account selected."
+    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal private key with that account selected."
   },
   "enterPasswordToEncrypt": {
     "message": "请输入密码以对您的钱包文件进行加密。",
@@ -5321,8 +5485,8 @@
     "englishSource": "New recipient"
   },
   "networkFee": {
-    "message": "Network Fee",
-    "englishSource": "Network Fee"
+    "message": "Network fee",
+    "englishSource": "Network fee"
   },
   "sendFee": {
     "message": "手续费",
@@ -5382,7 +5546,7 @@
   },
   "encryptedWalletFileExportFailedTitle": {
     "message": "导出失败",
-    "englishSource": "Export Failed"
+    "englishSource": "Export failed"
   },
   "encryptedWalletFileExportFailedDesc": {
     "message": "无法创建您的钱包文件，因此未保存任何内容。请尝试再次导出。",
@@ -5399,7 +5563,7 @@
   },
   "encryptedWalletFileNotSavedTitle": {
     "message": "尚未保存",
-    "englishSource": "Not Saved Yet"
+    "englishSource": "Not saved yet"
   },
   "encryptedWalletFileNotSavedDesc": {
     "message": "您的钱包文件已准备就绪，但您在选择保存位置之前就关闭了共享表单。",
@@ -5407,11 +5571,11 @@
   },
   "encryptedWalletFileSaveAgain": {
     "message": "选择保存位置",
-    "englishSource": "Choose Where to Save"
+    "englishSource": "Choose where to save"
   },
   "encryptedWalletFileExportedTitle1": {
     "message": "加密钱包文件",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "encryptedWalletFileExportedTitle2": {
     "message": "已导出！",
@@ -5431,11 +5595,11 @@
   },
   "saveEncryptedWalletFile": {
     "message": "保存加密的钱包文件",
-    "englishSource": "Save Encrypted Wallet File"
+    "englishSource": "Save encrypted wallet file"
   },
   "permissionLabel": {
     "message": "隐私数据权限",
-    "englishSource": "Private Data Permission"
+    "englishSource": "Private data permission"
   },
   "confirmPrivateDataPermissionDescription": {
     "message": "这将使该网站无需再次请求即可持续访问您的账户数据。您可随时在“设置”→“已授权的 DApp”中撤销此授权。",
@@ -5463,11 +5627,11 @@
   },
   "privateDataAccessAuto": {
     "message": "私有数据访问：自动",
-    "englishSource": "Private Data Access: Automatic"
+    "englishSource": "Private data access: Automatic"
   },
   "privateDataAccessUponRequest": {
     "message": "私人数据访问：应要求提供",
-    "englishSource": "Private Data Access: Upon Request"
+    "englishSource": "Private data access: Upon request"
   },
   "accessWillBeGranted": {
     "message": "将授予以下数据的访问权限",
@@ -5479,11 +5643,11 @@
   },
   "transactionCompleted": {
     "message": "交易已完成",
-    "englishSource": "Transaction Completed"
+    "englishSource": "Transaction completed"
   },
   "transactionFailed": {
     "message": "交易失败",
-    "englishSource": "Transaction Failed"
+    "englishSource": "Transaction failed"
   },
   "doNotCloseWindowNavigateHome": {
     "message": "在生成交易之前，请勿关闭此窗口",
@@ -5511,7 +5675,7 @@
   },
   "paymentSent": {
     "message": "付款已发送！",
-    "englishSource": "Payment Sent!"
+    "englishSource": "Payment sent!"
   },
   "bridgeWithdrawalSuccessful": {
     "message": "提现成功",
@@ -5529,21 +5693,13 @@
     "message": "来源：Agglayer",
     "englishSource": "Via Agglayer"
   },
-  "bridgeRouteViaOneClick": {
-    "message": "通过 1Click",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "快",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "慢",
-    "englishSource": "Slow"
+  "bridgeRouteViaCircle": {
+    "message": "来源：Circle",
+    "englishSource": "Via Circle"
   },
   "swapOrderCreated": {
     "message": "掉期订单已创建！",
-    "englishSource": "Swap Order Created!"
+    "englishSource": "Swap order created!"
   },
   "swapReviewHeadline": {
     "message": "将 $offer$ 兑换为约 $request$",
@@ -5559,7 +5715,7 @@
   },
   "swapReviewHeadlinePrivate": {
     "message": "将 $offer$ 私密兑换为约 $request$",
-    "englishSource": "Swap Privately $offer$ for about $request$",
+    "englishSource": "Swap privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -5589,14 +5745,29 @@
     "message": "兑换订单已创建",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "约 $amount$",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "您已兑换",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "兑换订单",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "已支付",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "提供",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "请求",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "成交前为预估金额",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "成交中",
@@ -5614,17 +5785,13 @@
     "message": "通常约 30 秒内成交。",
     "englishSource": "It usually fills in about 30 seconds."
   },
-  "youreEarning": {
-    "message": "您正在赚取收益！",
-    "englishSource": "You're Earning!"
-  },
   "viewInActivities": {
     "message": "在“活动”中查看",
     "englishSource": "View in Activities"
   },
   "viewDetails": {
     "message": "查看详情",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "chooseRecoveryMethod": {
     "message": "设置账户恢复",
@@ -5810,7 +5977,7 @@
   },
   "inProgress": {
     "message": "进行中",
-    "englishSource": "In Progress"
+    "englishSource": "In progress"
   },
   "you": {
     "message": "你",
@@ -5826,7 +5993,7 @@
   },
   "downloadPrivateNoteData": {
     "message": "下载Note的私人数据",
-    "englishSource": "Download Private Note Data"
+    "englishSource": "Download private note data"
   },
   "failedToParseSigningPayload": {
     "message": "无法解析签名有效载荷",
@@ -6007,11 +6174,11 @@
   },
   "signArbitraryPayload": {
     "message": "对“任意有效载荷”进行签名吗？",
-    "englishSource": "Sign the Arbitrary payload?"
+    "englishSource": "Sign the arbitrary payload?"
   },
   "signBlindCommitment": {
     "message": "签署《盲人承诺书》？",
-    "englishSource": "Sign the Blind commitment?"
+    "englishSource": "Sign the blind commitment?"
   },
   "signMessageTitle": {
     "message": "消息签名请求",
@@ -6044,7 +6211,7 @@
   },
   "requestPrivateNotes": {
     "message": "申请私人 Notes",
-    "englishSource": "Request Private Notes"
+    "englishSource": "Request private notes"
   },
   "requestsPrivateNotes": {
     "message": "请求私有notes",
@@ -6052,7 +6219,7 @@
   },
   "confirmSignature": {
     "message": "确认签名",
-    "englishSource": "Confirm Signature"
+    "englishSource": "Confirm signature"
   },
   "requestsYourSignature": {
     "message": "请您签名",
@@ -6078,7 +6245,7 @@
   },
   "requestAssets": {
     "message": "请求资源",
-    "englishSource": "Request Assets"
+    "englishSource": "Request assets"
   },
   "requestsAssets": {
     "message": "请求资源",
@@ -6086,7 +6253,7 @@
   },
   "requestImportPrivateNote": {
     "message": "请求导入私有Note",
-    "englishSource": "Request Import Private Note"
+    "englishSource": "Request import private note"
   },
   "importPrivateNote": {
     "message": "导入私有类note",
@@ -6094,7 +6261,7 @@
   },
   "requestConsumableNotes": {
     "message": "申请耗材 Notes",
-    "englishSource": "Request Consumable Notes"
+    "englishSource": "Request consumable notes"
   },
   "requestsConsumableNotes": {
     "message": "申请耗材 notes",
@@ -6194,7 +6361,7 @@
   },
   "sendPayment": {
     "message": "发送付款",
-    "englishSource": "Send Payment"
+    "englishSource": "Send payment"
   },
   "pendingAssetsCount": {
     "message": "资产",
@@ -6213,16 +6380,16 @@
     "englishSource": "Get tokens"
   },
   "midenFaucet": {
-    "message": "Miden Faucet",
-    "englishSource": "Miden Faucet"
+    "message": "Miden faucet",
+    "englishSource": "Miden faucet"
   },
   "accountPublicKey": {
     "message": "账户公钥",
-    "englishSource": "Account Public Key"
+    "englishSource": "Account public key"
   },
   "editMidenFaucetId": {
     "message": "编辑 Miden Faucet ID",
-    "englishSource": "Edit Miden Faucet ID"
+    "englishSource": "Edit Miden faucet ID"
   },
   "faucetId": {
     "message": "Faucet ID",
@@ -6230,11 +6397,11 @@
   },
   "faucetIdOffered": {
     "message": "提供的 Faucet ID",
-    "englishSource": "Offered Faucet ID"
+    "englishSource": "Offered faucet ID"
   },
   "faucetIdRequested": {
     "message": "请求的 Faucet ID",
-    "englishSource": "Requested Faucet ID"
+    "englishSource": "Requested faucet ID"
   },
   "faucetIds": {
     "message": "Faucet IDs",
@@ -6242,7 +6409,7 @@
   },
   "setNewFaucetId": {
     "message": "设置新的Faucet ID",
-    "englishSource": "Set new Faucet ID"
+    "englishSource": "Set new faucet ID"
   },
   "setNewFaucetIdDescription": {
     "message": "输入“miden”的ID：faucet",
@@ -6250,15 +6417,15 @@
   },
   "addAccount": {
     "message": "添加账户",
-    "englishSource": "Add Account"
+    "englishSource": "Add account"
   },
   "addAccountComingSoon": {
     "message": "添加账户（即将推出）",
-    "englishSource": "Add Account (Coming Soon)"
+    "englishSource": "Add account (coming soon)"
   },
   "faucetIdUpdated": {
     "message": "Faucet ID 已更新",
-    "englishSource": "Faucet ID Updated"
+    "englishSource": "Faucet ID updated"
   },
   "connectivityNetworkTitle": {
     "message": "您似乎处于离线状态",
@@ -6400,7 +6567,7 @@
   },
   "dappBrowser": {
     "message": "DApp 浏览器",
-    "englishSource": "DApp Browser"
+    "englishSource": "DApp browser"
   },
   "go": {
     "message": "去",
@@ -6714,11 +6881,11 @@
   },
   "continueWithPassword": {
     "message": "继续输入密码",
-    "englishSource": "Continue with Password"
+    "englishSource": "Continue with password"
   },
   "tryBiometricAgain": {
     "message": "请重新尝试生物识别",
-    "englishSource": "Try Biometric Again"
+    "englishSource": "Try biometric again"
   },
   "fingerprint": {
     "message": "指纹",
@@ -6786,7 +6953,7 @@
   },
   "hapticFeedback": {
     "message": "触觉反馈",
-    "englishSource": "Haptic Feedback"
+    "englishSource": "Haptic feedback"
   },
   "noteReceivedTitle": {
     "message": "您有一笔待接收的转账",
@@ -6839,7 +7006,7 @@
   },
   "faucetRequest": {
     "message": "Faucet 请求",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "activityGroupsUnavailable": {
     "message": "Groups could not be displayed",
@@ -6850,8 +7017,8 @@
     "englishSource": "Try again or return to List to view your activity."
   },
   "activityReturnToList": {
-    "message": "Return to List",
-    "englishSource": "Return to List"
+    "message": "Return to list",
+    "englishSource": "Return to list"
   },
   "activity": {
     "message": "活动",
@@ -6867,7 +7034,7 @@
   },
   "permissionUponRequest": {
     "message": "应要求",
-    "englishSource": "Upon Request"
+    "englishSource": "Upon request"
   },
   "permissionAutomatic": {
     "message": "自动",
@@ -6891,7 +7058,7 @@
   },
   "transferDetails": {
     "message": "转账详情",
-    "englishSource": "Transfer Details"
+    "englishSource": "Transfer details"
   },
   "advancedDetails": {
     "message": "详细信息",
@@ -6915,7 +7082,7 @@
   },
   "enterAddress": {
     "message": "输入地址",
-    "englishSource": "Enter Address"
+    "englishSource": "Enter address"
   },
   "testnet": {
     "message": "测试网",
@@ -6929,10 +7096,6 @@
     "message": "金额无效",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "代币价格",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "代币信息",
     "englishSource": "Token info"
@@ -6940,10 +7103,6 @@
   "tokenDetailPnlTitle": {
     "message": "盈亏",
     "englishSource": "Profit and loss"
-  },
-  "tokenDetailPnlUnrealized": {
-    "message": "未实现",
-    "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
     "message": "到账价值",
@@ -6953,20 +7112,8 @@
     "message": "到账时的平均价值",
     "englishSource": "Average value at arrival"
   },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ 每 $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
-  },
   "tokenDetailPnlPercent": {
-    "message": "$percent$",
+    "message": "$percent$%",
     "englishSource": "$percent$%",
     "placeholders": {
       "percent": {
@@ -7045,7 +7192,7 @@
   },
   "orderTracking": {
     "message": "订单跟踪",
-    "englishSource": "Order Tracking"
+    "englishSource": "Order tracking"
   },
   "orderStatus": {
     "message": "状态",
@@ -7315,7 +7462,7 @@
   },
   "faucetRequestTitle": {
     "message": "Faucet 请求",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "share": {
     "message": "分享",
@@ -7441,7 +7588,7 @@
   },
   "confirmDeposit": {
     "message": "确认存款",
-    "englishSource": "Confirm Deposit"
+    "englishSource": "Confirm deposit"
   },
   "bridgeDepositProcessing": {
     "message": "确认桥接存款",
@@ -7513,10 +7660,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "桥接已启动！",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "源交易已确认。当跨链转账完成后，您的资金将显示在 Miden 上。",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."
@@ -7558,7 +7701,7 @@
   },
   "claimAsset": {
     "message": "申领资产",
-    "englishSource": "Claim Asset"
+    "englishSource": "Claim asset"
   },
   "claimAssetSubmitted": {
     "message": "索取请求已提交——资金已存入关联的 EVM 钱包。",
@@ -7837,7 +7980,7 @@
   },
   "receivingTx": {
     "message": "接收 Tx",
-    "englishSource": "Receiving Tx"
+    "englishSource": "Receiving tx"
   },
   "preparing": {
     "message": "正在建立连接……",
@@ -7912,14 +8055,6 @@
     "message": "持仓人",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "存款详情",
-    "englishSource": "Deposit details"
-  },
-  "earnWithdrawDetailsTitle": {
-    "message": "提现详情",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "存款意向",
     "englishSource": "Deposit intent"
@@ -7948,17 +8083,13 @@
     "message": "交付",
     "englishSource": "Delivering"
   },
-  "withdrawalStarted": {
-    "message": "提现已启动！",
-    "englishSource": "Withdrawal Started!"
-  },
   "withdrawalStartedDescription": {
     "message": "您的资金正在通过桥接转回 Miden。请在“活动”中跟踪转账进度。",
     "englishSource": "Your funds are being bridged back to Miden. Track delivery in Activity."
   },
   "withdrawalProcessing": {
     "message": "处理提现",
-    "englishSource": "Processing Withdrawal"
+    "englishSource": "Processing withdrawal"
   },
   "withdrawalProcessingDescription": {
     "message": "对无Gas费的提现意向进行签名并提交至Epoch。这通常只需几秒钟。",
@@ -7966,19 +8097,19 @@
   },
   "withdrawalFailed": {
     "message": "提现失败",
-    "englishSource": "Withdrawal Failed"
+    "englishSource": "Withdrawal failed"
   },
   "transactionComplete": {
     "message": "交易完成！",
-    "englishSource": "Transaction Complete!"
+    "englishSource": "Transaction complete!"
   },
   "totalPaid": {
     "message": "已支付总额",
-    "englishSource": "Total Paid"
+    "englishSource": "Total paid"
   },
   "totalConsumed": {
     "message": "接受总额",
-    "englishSource": "Total Accepted"
+    "englishSource": "Total accepted"
   },
   "notesConsumed": {
     "message": "转账 ID",
@@ -7990,7 +8121,7 @@
   },
   "noteTypeLabel": {
     "message": "Note 类型",
-    "englishSource": "Note Type"
+    "englishSource": "Note type"
   },
   "sourceTx": {
     "message": "交易 ID",
@@ -7998,7 +8129,7 @@
   },
   "developerSettingsTitle": {
     "message": "开发者设置",
-    "englishSource": "Developer Settings"
+    "englishSource": "Developer settings"
   },
   "developerSettingsWarningTitle": {
     "message": "面向高级用户",
@@ -8069,8 +8200,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "未加引号的代币价值设为 1 美元（仅限测试网）",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "将无报价代币按 1 美元估值",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "仅限测试网",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "正在检查……",
@@ -8321,7 +8456,7 @@
   },
   "activityAcceptTransfer": {
     "message": "接受转账",
-    "englishSource": "Accept Transfer"
+    "englishSource": "Accept transfer"
   },
   "activityDateUnavailable": {
     "message": "日期不可用",
@@ -8365,7 +8500,7 @@
   },
   "acceptAll": {
     "message": "全部接受",
-    "englishSource": "Accept All"
+    "englishSource": "Accept all"
   },
   "networkNoticeBody": {
     "message": "本环境仅用于测试。您在此持有的所有资产均为测试代币，不具备任何货币价值。",
@@ -8644,7 +8779,7 @@
   },
   "pendingNotesPromptAction": {
     "message": "立即查看",
-    "englishSource": "See Now"
+    "englishSource": "See now"
   },
   "updateNotificationTitle": {
     "message": "Update available",
@@ -8924,7 +9059,7 @@
   },
   "earnTitle": {
     "message": "您的收益",
-    "englishSource": "Your Earnings"
+    "englishSource": "Your earnings"
   },
   "moreInfoAbout": {
     "message": "关于$label$的更多信息",
@@ -9203,6 +9338,10 @@
     "message": "首次确认已完成。您的钱包会要求您再次确认——请保持此屏幕打开。",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
   },
+  "moreDetails": {
+    "message": "更多详情",
+    "englishSource": "More details"
+  },
   "advancedOptions": {
     "message": "高级选项",
     "englishSource": "Advanced options"
@@ -9373,7 +9512,7 @@
   },
   "bridgeRankBestPrice": {
     "message": "最佳价格",
-    "englishSource": "Best Price"
+    "englishSource": "Best price"
   },
   "bridgeRankBestValue": {
     "message": "最佳价值",
@@ -9796,10 +9935,6 @@
     "message": "提现手续费",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "存款说明",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "请通过所选网络发送下方所示的确切金额。只有当转账到达存入地址后，兑换才会开始。",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9903,10 +10038,6 @@
   "oneClickDeliveryStatus": {
     "message": "钱包交付",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "已存入钱包",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "到达 Miden 钱包",
@@ -10013,6 +10144,15 @@
   "nearIntentsRefundAddress": {
     "message": "退款地址",
     "englishSource": "Refund address"
+  },
+  "depositFlowRefundPlaceholder": {
+    "message": "$chain$ 退款地址",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
   },
   "nearIntentsRefundPlaceholder": {
     "message": "您的 $chain$ 地址",
@@ -10423,6 +10563,89 @@
     "message": "推荐尝试的游戏",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "快捷操作",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread 来帮忙",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "你想用你的钱做什么？",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "随便怎么问都行。",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "给 Bread 发消息",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "说话",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "正在听…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "停止聆听",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "请在“设置”中允许麦克风和语音识别，以便与 Bread 对话。",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "没听清。请再说一次，或直接输入。",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "现在无法回答，请稍后再试。",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "没明白，请换个说法。",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "将 $amount$ $from$ 兑换为 $to$",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "这周我的钱表现如何？",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "这个月我转出了多少？",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "计划如下，请逐步打开。",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "输入名称或粘贴地址。",
+    "englishSource": "Type a name or paste an address."
+  },
+  "quickActionsHoldHint": {
+    "message": "长按打开快捷操作",
+    "englishSource": "Hold for quick actions"
+  },
   "arcadeQuickActions": {
     "message": "Arcade 快捷键",
     "englishSource": "Arcade shortcuts"
@@ -10674,19 +10897,19 @@
   },
   "epochAwaitingReturn": {
     "message": "等待返还",
-    "englishSource": "Awaiting Return"
+    "englishSource": "Awaiting return"
   },
   "epochReadyToClaim": {
     "message": "准备申领",
-    "englishSource": "Ready to Claim"
+    "englishSource": "Ready to claim"
   },
   "epochReturningFunds": {
     "message": "退还资金",
-    "englishSource": "Returning Funds"
+    "englishSource": "Returning funds"
   },
   "epochFundsReturned": {
     "message": "资金退回",
-    "englishSource": "Funds Returned"
+    "englishSource": "Funds returned"
   },
   "epochReturnWaiting": {
     "message": "您的资金仍保留在 Miden 上。您可以在区块 $block$ 之后提取这些资金。",
@@ -11788,10 +12011,6 @@
     "message": "已入金减去已收款",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "变更",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "到达",
     "englishSource": "Arrives in"
@@ -11958,36 +12177,6 @@
   "depositFlowChooseRoute": {
     "message": "选择路径",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "$fee$手续费",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "无手续费",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "收到的最多",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "最快",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$减去",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "已收到存款。点击完成。",
@@ -12341,7 +12530,7 @@
   },
   "transactionTitleRegisterName": {
     "message": "名称注册",
-    "englishSource": "Registering Name"
+    "englishSource": "Registering name"
   },
   "historyRegisteredName": {
     "message": "注册网址：$name$",
@@ -12584,7 +12773,7 @@
     "englishSource": "Agglayer"
   },
   "depositFlowRouteEpoch": {
-    "message": "纪元",
+    "message": "Epoch",
     "englishSource": "Epoch"
   },
   "depositFlowRouteCircle": {
@@ -12647,6 +12836,36 @@
   "depositFlowArrivesEpoch": {
     "message": "约 2 分钟",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "约 2 分钟",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "约 1 分钟",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "不支持该金额",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "$route$不支持该金额。请选择其他路径。",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "$route$不支持该金额。请尝试其他金额。",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "该桥接尚未启动",
@@ -12752,7 +12971,7 @@
   },
   "perpsOnboardingContinue": {
     "message": "开始交易",
-    "englishSource": "Start Trading"
+    "englishSource": "Start trading"
   },
   "perpsCloseOnlyTitle": {
     "message": "仅平仓安全模式",
@@ -12764,11 +12983,11 @@
   },
   "perpsTotalEquity": {
     "message": "账户总权益",
-    "englishSource": "Total Equity"
+    "englishSource": "Total equity"
   },
   "perpsMarginUsed": {
     "message": "已用保证金",
-    "englishSource": "Margin Used"
+    "englishSource": "Margin used"
   },
   "perpsWithdrawable": {
     "message": "可提现金额",
@@ -12792,15 +13011,15 @@
   },
   "perpsOpenPositions": {
     "message": "当前持仓",
-    "englishSource": "Open Positions"
+    "englishSource": "Open positions"
   },
   "perpsOpenOrders": {
     "message": "当前挂单",
-    "englishSource": "Open Orders"
+    "englishSource": "Open orders"
   },
   "perpsOpenOrdersCount": {
     "message": "$count$ 个挂单",
-    "englishSource": "$count$ Open Orders",
+    "englishSource": "$count$ open orders",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -12821,7 +13040,7 @@
   },
   "perpsReduceOnlyTag": {
     "message": "只减仓",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsMarkets": {
     "message": "市场",
@@ -12878,7 +13097,7 @@
   },
   "perpsSettingsTitle": {
     "message": "永续设置",
-    "englishSource": "Perps Settings"
+    "englishSource": "Perps settings"
   },
   "perpsSettingsButton": {
     "message": "永续设置",
@@ -12886,7 +13105,7 @@
   },
   "perpsProModeLabel": {
     "message": "专业模式",
-    "englishSource": "Pro Mode"
+    "englishSource": "Pro mode"
   },
   "perpsProModeDescription": {
     "message": "显示 K 线图、L2 盘口深度、限价/止损单与 TIF 选项。",
@@ -12894,11 +13113,11 @@
   },
   "perpsSlippageLabel": {
     "message": "默认最大滑点",
-    "englishSource": "Default Max Slippage"
+    "englishSource": "Default max slippage"
   },
   "perpsBuilderFeeLabel": {
     "message": "钱包构建者费率",
-    "englishSource": "Wallet Builder Fee"
+    "englishSource": "Wallet builder fee"
   },
   "perpsBuilderFeeValue": {
     "message": "$bps$ bps",
@@ -12911,7 +13130,7 @@
   },
   "perpsRecoveryLinkTitle": {
     "message": "地址恢复",
-    "englishSource": "Address Recovery"
+    "englishSource": "Address recovery"
   },
   "perpsRecoveryLinkSubtitle": {
     "message": "扫描确定性派生交易地址的既有资产。",
@@ -12919,7 +13138,7 @@
   },
   "perpsTradingAddressTitle": {
     "message": "交易地址",
-    "englishSource": "Trading Addresses"
+    "englishSource": "Trading addresses"
   },
   "perpsSwitchAddressLabel": {
     "message": "切换交易地址",
@@ -12927,7 +13146,7 @@
   },
   "perpsDefaultAddressName": {
     "message": "交易地址 #$num$",
-    "englishSource": "Trading Address #$num$",
+    "englishSource": "Trading address #$num$",
     "placeholders": {
       "num": {
         "content": "$1"
@@ -12956,7 +13175,7 @@
   },
   "perpsCreateAddress": {
     "message": "创建新地址",
-    "englishSource": "Create New Address"
+    "englishSource": "Create new address"
   },
   "perpsCreateAddressCapReached": {
     "message": "已有连续 5 个未充值地址，请先充值后再创建。",
@@ -12964,7 +13183,7 @@
   },
   "perpsCreateWarningTitle": {
     "message": "HyperCore $1.00 激活费用",
-    "englishSource": "HyperCore $1.00 Activation Fee"
+    "englishSource": "HyperCore $1.00 activation fee"
   },
   "perpsCreateWarningBody": {
     "message": "新地址可保持链上仓位去关联，但首次充值时 HyperCore 会扣除 $1.00 USDC。已激活地址无初始化费用。",
@@ -13061,7 +13280,7 @@
   },
   "perps24hChange": {
     "message": "24h 涨跌",
-    "englishSource": "24h Change"
+    "englishSource": "24h change"
   },
   "perpsFundingRate": {
     "message": "资金费率/时",
@@ -13069,7 +13288,7 @@
   },
   "perpsOpenInterest": {
     "message": "未平仓量",
-    "englishSource": "Open Interest"
+    "englishSource": "Open interest"
   },
   "perpsChartTab": {
     "message": "图表",
@@ -13077,7 +13296,7 @@
   },
   "perpsOrderBookTab": {
     "message": "盘口深度",
-    "englishSource": "Order Book"
+    "englishSource": "Order book"
   },
   "perpsPriceColumn": {
     "message": "价格",
@@ -13168,11 +13387,11 @@
   },
   "perpsOrderTypeStopMarket": {
     "message": "止损市价",
-    "englishSource": "Stop Mkt"
+    "englishSource": "Stop mkt"
   },
   "perpsOrderTypeStopLimit": {
     "message": "止损限价",
-    "englishSource": "Stop Lmt"
+    "englishSource": "Stop lmt"
   },
   "perpsMarginCross": {
     "message": "全仓",
@@ -13229,15 +13448,15 @@
   },
   "perpsReduceOnlyLabel": {
     "message": "只减仓",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsTpLabel": {
     "message": "止盈（可选）",
-    "englishSource": "Take Profit (optional)"
+    "englishSource": "Take profit (optional)"
   },
   "perpsSlLabel": {
     "message": "止损（可选）",
-    "englishSource": "Stop Loss (optional)"
+    "englishSource": "Stop loss (optional)"
   },
   "perpsPricePlaceholder": {
     "message": "0.00",
@@ -13369,11 +13588,11 @@
   },
   "perpsSwipeLong": {
     "message": "滑动做多",
-    "englishSource": "Swipe to Long"
+    "englishSource": "Swipe to long"
   },
   "perpsSwipeShort": {
     "message": "滑动做空",
-    "englishSource": "Swipe to Short"
+    "englishSource": "Swipe to short"
   },
   "perpsSwipeSubmitting": {
     "message": "提交委托中…",
@@ -13389,7 +13608,7 @@
   },
   "perpsQuickFundTitle": {
     "message": "充值交易地址",
-    "englishSource": "Fund Trading Address"
+    "englishSource": "Fund trading address"
   },
   "perpsFundingRailNear": {
     "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
@@ -13480,7 +13699,7 @@
   },
   "perpsClosePositionCta": {
     "message": "平仓",
-    "englishSource": "Close Position"
+    "englishSource": "Close position"
   },
   "perpsReversePositionCta": {
     "message": "反手",
@@ -13529,7 +13748,7 @@
   },
   "perpsMarginDrawerTitle": {
     "message": "调整保证金 ($coin$)",
-    "englishSource": "Adjust Margin ($coin$)",
+    "englishSource": "Adjust margin ($coin$)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13550,11 +13769,11 @@
   },
   "perpsMarginConfirmCta": {
     "message": "更新保证金",
-    "englishSource": "Update Margin"
+    "englishSource": "Update margin"
   },
   "perpsReverseDrawerTitle": {
     "message": "反手 $coin$ 仓位",
-    "englishSource": "Reverse $coin$ Position",
+    "englishSource": "Reverse $coin$ position",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13601,7 +13820,7 @@
   },
   "perpsShareModalTitle": {
     "message": "分享仓位盈亏",
-    "englishSource": "Share Position PnL"
+    "englishSource": "Share position PnL"
   },
   "perpsShareShowDollarLabel": {
     "message": "显示 $ 盈亏金额",
@@ -13613,7 +13832,7 @@
   },
   "perpsShareCopyCta": {
     "message": "复制图片",
-    "englishSource": "Copy Image"
+    "englishSource": "Copy image"
   },
   "perpsShareCopied": {
     "message": "已复制",
@@ -13633,7 +13852,7 @@
   },
   "perpsDepositConfirmCta": {
     "message": "提交充值",
-    "englishSource": "Submit Deposit"
+    "englishSource": "Submit deposit"
   },
   "perpsDepositSubmitted": {
     "message": "充值已提交",
@@ -13710,7 +13929,7 @@
   },
   "perpsHistoryTitle": {
     "message": "永续记录",
-    "englishSource": "Perps History"
+    "englishSource": "Perps history"
   },
   "perpsHistoryTabFills": {
     "message": "成交",
@@ -13752,7 +13971,7 @@
   },
   "perpsRecoveryTitle": {
     "message": "交易地址恢复",
-    "englishSource": "Trading Address Recovery"
+    "englishSource": "Trading address recovery"
   },
   "perpsRecoveryDescription": {
     "message": "按间隔上限 5 扫描确定性派生地址在 HyperCore 的余额与激活状态。",
@@ -13760,7 +13979,7 @@
   },
   "perpsRecoveryRunScan": {
     "message": "运行扫描",
-    "englishSource": "Run Gap-Limit Scan"
+    "englishSource": "Run gap-limit scan"
   },
   "perpsRecoveryScanNext": {
     "message": "继续扫描 10 个",
@@ -14017,7 +14236,7 @@
   },
   "predictionsCloseOnlyBadge": {
     "message": "仅平仓",
-    "englishSource": "Close-Only"
+    "englishSource": "Close-only"
   },
   "predictionsCloseOnlyBannerBody": {
     "message": "您所在地区已暂停新入金和买入。您可随时卖出持仓并提取 USDC。",
@@ -14176,7 +14395,7 @@
   },
   "predictionsFundingRailCctp": {
     "message": "Arbitrum USDC 跨链桥",
-    "englishSource": "Arbitrum USDC Bridge"
+    "englishSource": "Arbitrum USDC bridge"
   },
   "predictionsFundingRailLabel": {
     "message": "资金通道",
@@ -15147,7 +15366,7 @@
   },
   "perpsOpenOrdersCountOne": {
     "message": "1 个挂单",
-    "englishSource": "1 Open Order"
+    "englishSource": "1 open order"
   },
   "marketsSearchAllVenues": {
     "message": "搜索全部市场 ($count$)",
@@ -15181,7 +15400,7 @@
   },
   "redPacketsClaimCta": {
     "message": "领取红包",
-    "englishSource": "Claim Link"
+    "englishSource": "Claim link"
   },
   "redPacketsClaimFailed": {
     "message": "领取红包失败",
@@ -15213,7 +15432,7 @@
   },
   "redPacketsCreateSubmit": {
     "message": "创建并分享红包",
-    "englishSource": "Create & Share Red Packet"
+    "englishSource": "Create & share Red Packet"
   },
   "redPacketsCreateTitle": {
     "message": "新建红包",
@@ -15223,9 +15442,17 @@
     "message": "暂无已领取的红包",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "您领取的红包会显示在这里。",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "暂无已发送的红包",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "您发送的红包会显示在这里。",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "该红包中的所有礼物已被领完。",
@@ -15403,7 +15630,7 @@
   },
   "redPacketsReclaimLockedUntil": {
     "message": "锁定至区块 #$block$（约 $duration$）",
-    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "englishSource": "Locked until block #$block$ (~$duration$)",
     "placeholders": {
       "block": {
         "content": "$1"
@@ -15431,7 +15658,7 @@
   },
   "redPacketsSealedGiftFallback": {
     "message": "密封 Miden 礼物",
-    "englishSource": "Sealed Miden Gift"
+    "englishSource": "Sealed Miden gift"
   },
   "redPacketsSealedOnboardingHint": {
     "message": "创建或导入钱包即可打开礼物 — 它会一直在此等您。",
@@ -15483,7 +15710,7 @@
   },
   "redPacketsSendIMessageLink": {
     "message": "在信息中发送链接",
-    "englishSource": "Send Link in Messages"
+    "englishSource": "Send link in Messages"
   },
   "redPacketsIMessageCardReady": {
     "message": "卡片已准备好。在信息中打开对话，轻点 +，再选择 Bread Red Packet。选中礼物即可添加到草稿。",
@@ -15503,7 +15730,7 @@
   },
   "redPacketsShareCopy": {
     "message": "复制链接",
-    "englishSource": "Copy Link"
+    "englishSource": "Copy link"
   },
   "redPacketsShareFailed": {
     "message": "无法打开分享目标",
@@ -15523,7 +15750,7 @@
   },
   "redPacketsShareQr": {
     "message": "二维码",
-    "englishSource": "QR Code"
+    "englishSource": "QR code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
@@ -15563,11 +15790,11 @@
   },
   "redPacketsSplitEqual": {
     "message": "均分金额",
-    "englishSource": "Equal Split"
+    "englishSource": "Equal split"
   },
   "redPacketsSplitLucky": {
     "message": "拼手气随机",
-    "englishSource": "Lucky Random"
+    "englishSource": "Lucky random"
   },
   "redPacketsSplitModeLabel": {
     "message": "金额分配方式",
@@ -15583,7 +15810,7 @@
   },
   "redPacketsTapToUnwrap": {
     "message": "轻触拆开红包",
-    "englishSource": "Tap to Unwrap Envelope"
+    "englishSource": "Tap to unwrap envelope"
   },
   "redPacketsTitle": {
     "message": "红包",
@@ -15599,7 +15826,7 @@
   },
   "redPacketsUnwrappedBadge": {
     "message": "红包已拆开",
-    "englishSource": "Envelope Unwrapped"
+    "englishSource": "Envelope unwrapped"
   },
   "alertsActionAddMargin": {
     "message": "追加保证金",
@@ -15607,7 +15834,7 @@
   },
   "alertsActionReview": {
     "message": "查看详情",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "alertsActionTrade": {
     "message": "交易",
@@ -15615,15 +15842,15 @@
   },
   "alertsActionViewMarket": {
     "message": "查看市场",
-    "englishSource": "View Market"
+    "englishSource": "View market"
   },
   "alertsAddRuleCta": {
     "message": "添加提醒",
-    "englishSource": "Add Alert"
+    "englishSource": "Add alert"
   },
   "alertsBellMutedAria": {
     "message": "提醒（已静音）",
-    "englishSource": "Alerts (Muted)"
+    "englishSource": "Alerts (muted)"
   },
   "alertsBellUnreadAria": {
     "message": "提醒（$count$ 条未读）",
@@ -15636,7 +15863,7 @@
   },
   "alertsBridgeSettlementRuleTitle": {
     "message": "跨链转账结算更新",
-    "englishSource": "Bridge Settlement Update"
+    "englishSource": "Bridge settlement update"
   },
   "alertsBurnerWatchDesc": {
     "message": "应用关闭时仍可监控未平仓的永续合约和预测市场仓位。",
@@ -15644,11 +15871,11 @@
   },
   "alertsBurnerWatchTitle": {
     "message": "监控交易账户",
-    "englishSource": "Watch Trading Accounts"
+    "englishSource": "Watch trading accounts"
   },
   "alertsCategoriesSectionTitle": {
     "message": "提醒类别",
-    "englishSource": "Alert Categories"
+    "englishSource": "Alert categories"
   },
   "alertsCategoryPerps": {
     "message": "永续",
@@ -15676,19 +15903,19 @@
   },
   "alertsCreateCta": {
     "message": "创建提醒",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCreateRuleCta": {
     "message": "创建提醒",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCrossMarginCloseCta": {
     "message": "减仓或平仓",
-    "englishSource": "Reduce or Close Position"
+    "englishSource": "Reduce or close position"
   },
   "alertsCrossMarginDepositCta": {
     "message": "存入抵押品",
-    "englishSource": "Deposit Collateral"
+    "englishSource": "Deposit collateral"
   },
   "alertsCrossMarginRescueBody": {
     "message": "您的 $coin$-USD 仓位使用全仓保证金，共享账户抵押品。请补充抵押品或减少敞口。",
@@ -15701,11 +15928,11 @@
   },
   "alertsCrossMarginRescueNoticeTitle": {
     "message": "全仓保证金保护",
-    "englishSource": "Cross-Margin Protection"
+    "englishSource": "Cross-margin protection"
   },
   "alertsCrossMarginRescueTitle": {
     "message": "$coin$-USD 保证金补救措施",
-    "englishSource": "$coin$-USD Margin Rescue",
+    "englishSource": "$coin$-USD margin rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15714,7 +15941,7 @@
   },
   "alertsCrossMarginTpSlCta": {
     "message": "编辑止盈／止损",
-    "englishSource": "Edit Take Profit / Stop Loss"
+    "englishSource": "Edit take profit / stop loss"
   },
   "alertsCurrentOddsLabel": {
     "message": "当前 $side$ 的概率",
@@ -15780,7 +16007,7 @@
   },
   "alertsEnableOsNotifications": {
     "message": "启用通知",
-    "englishSource": "Enable Notifications"
+    "englishSource": "Enable notifications"
   },
   "alertsExistingForTarget": {
     "message": "此资产的提醒",
@@ -15808,7 +16035,7 @@
   },
   "alertsFocusMuteLabel": {
     "message": "专注静音",
-    "englishSource": "Focus Mute"
+    "englishSource": "Focus mute"
   },
   "alertsFocusMutedBannerBody": {
     "message": "提醒声音和横幅通知已暂停。",
@@ -15816,7 +16043,7 @@
   },
   "alertsFocusMutedBannerTitle": {
     "message": "专注静音已开启",
-    "englishSource": "Focus Mute active"
+    "englishSource": "Focus mute active"
   },
   "alertsFocusOff": {
     "message": "关闭",
@@ -15865,7 +16092,7 @@
   },
   "alertsMasterToggleTitle": {
     "message": "启用提醒",
-    "englishSource": "Enable Alerts"
+    "englishSource": "Enable alerts"
   },
   "alertsMismatchBody": {
     "message": "此通知是为 $account$ 触发的。请切换账户以查看完整详情。",
@@ -15887,11 +16114,11 @@
   },
   "alertsModePctMove": {
     "message": "24 小时涨跌幅",
-    "englishSource": "24h % Move"
+    "englishSource": "24h % move"
   },
   "alertsModePriceTarget": {
     "message": "目标价格",
-    "englishSource": "Price Target"
+    "englishSource": "Price target"
   },
   "alertsNoteTagWakeupDesc": {
     "message": "保护隐私的入账 Note 唤醒通知（14 位前缀）。",
@@ -15899,11 +16126,11 @@
   },
   "alertsNoteTagWakeupTitle": {
     "message": "Note 唤醒推送",
-    "englishSource": "Note Wakeup Push"
+    "englishSource": "Note wakeup push"
   },
   "alertsNoteWakeupRuleTitle": {
     "message": "入账 Note 唤醒通知",
-    "englishSource": "Incoming Note Wakeup"
+    "englishSource": "Incoming note wakeup"
   },
   "alertsOsPermissionLabel": {
     "message": "系统权限",
@@ -15974,7 +16201,7 @@
   },
   "alertsPermissionDeniedTitle": {
     "message": "系统通知已被阻止",
-    "englishSource": "OS Notifications Blocked"
+    "englishSource": "OS notifications blocked"
   },
   "alertsPermissionPrimerBody": {
     "message": "允许系统通知后，即使 Bread 已最小化或设备已锁定，也能向您发送提醒。",
@@ -15990,7 +16217,7 @@
   },
   "alertsPerpsFillsRuleTitle": {
     "message": "永续合约订单成交",
-    "englishSource": "Perps Order Fills"
+    "englishSource": "Perps order fills"
   },
   "alertsPickAssetEmpty": {
     "message": "未找到匹配的代币或市场。",
@@ -16002,19 +16229,19 @@
   },
   "alertsPickAssetTitle": {
     "message": "选择资产",
-    "englishSource": "Choose Asset"
+    "englishSource": "Choose asset"
   },
   "alertsPredictionFillsRuleTitle": {
     "message": "预测市场订单成交",
-    "englishSource": "Prediction Order Fills"
+    "englishSource": "Prediction order fills"
   },
   "alertsPredictionSettlementRuleTitle": {
     "message": "预测市场结算",
-    "englishSource": "Prediction Settlements"
+    "englishSource": "Prediction settlements"
   },
   "alertsPreviewLockscreenBadge": {
     "message": "锁屏预览",
-    "englishSource": "Lockscreen Preview"
+    "englishSource": "Lockscreen preview"
   },
   "alertsPreviewRedactedBody": {
     "message": "打开 Bread 私下查看详情。",
@@ -16050,7 +16277,7 @@
   },
   "alertsPrivacyRichTitle": {
     "message": "详细预览",
-    "englishSource": "Rich Preview"
+    "englishSource": "Rich preview"
   },
   "alertsPrivacySectionSubtitle": {
     "message": "设置设备锁定时提醒的显示方式",
@@ -16058,7 +16285,7 @@
   },
   "alertsPrivacySectionTitle": {
     "message": "锁屏隐私",
-    "englishSource": "Lockscreen Privacy"
+    "englishSource": "Lockscreen privacy"
   },
   "alertsQuickTitleOdds": {
     "message": "$side$ 达到目标时提醒",
@@ -16071,7 +16298,7 @@
   },
   "alertsQuickTitlePrice": {
     "message": "$asset$ 价格提醒",
-    "englishSource": "$asset$ Price Alert",
+    "englishSource": "$asset$ price alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -16084,7 +16311,7 @@
   },
   "alertsQuietAllowUrgentTitle": {
     "message": "允许紧急提醒",
-    "englishSource": "Allow Urgent Alerts"
+    "englishSource": "Allow urgent alerts"
   },
   "alertsQuietEndLabel": {
     "message": "结束",
@@ -16092,7 +16319,7 @@
   },
   "alertsQuietHoursSectionTitle": {
     "message": "免打扰时段",
-    "englishSource": "Quiet Hours"
+    "englishSource": "Quiet hours"
   },
   "alertsQuietHoursToggleDesc": {
     "message": "在设定时段内将非紧急提醒静音。",
@@ -16100,7 +16327,7 @@
   },
   "alertsQuietHoursToggleTitle": {
     "message": "启用免打扰时段",
-    "englishSource": "Enable Quiet Hours"
+    "englishSource": "Enable quiet hours"
   },
   "alertsQuietStartLabel": {
     "message": "开始",
@@ -16116,7 +16343,7 @@
   },
   "alertsRemotePushSectionTitle": {
     "message": "后台推送通知",
-    "englishSource": "Background Push Relay"
+    "englishSource": "Background push relay"
   },
   "alertsRemotePushToggleDesc": {
     "message": "同步价格规则，并接收端到端加密的唤醒推送。",
@@ -16124,7 +16351,7 @@
   },
   "alertsRemotePushToggleTitle": {
     "message": "启用端到端加密推送",
-    "englishSource": "Enable E2EE Push Notifications"
+    "englishSource": "Enable E2EE push notifications"
   },
   "alertsRemotePushUnavailableDesc": {
     "message": "此版本未配置推送服务。本地提醒仍可使用。",
@@ -16136,7 +16363,7 @@
   },
   "alertsRepeatLabel": {
     "message": "重复提醒",
-    "englishSource": "Repeat Alert"
+    "englishSource": "Repeat alert"
   },
   "alertsResumeAlerts": {
     "message": "恢复",
@@ -16156,7 +16383,7 @@
   },
   "alertsRuleSavedTitle": {
     "message": "提醒已创建",
-    "englishSource": "Alert Created"
+    "englishSource": "Alert created"
   },
   "alertsRulesEmptyDesc": {
     "message": "可为任意代币、永续合约市场或预测结果设置目标。",
@@ -16172,7 +16399,7 @@
   },
   "alertsSendTestCta": {
     "message": "发送测试通知",
-    "englishSource": "Send Test Notification"
+    "englishSource": "Send test notification"
   },
   "alertsSettingsTitle": {
     "message": "通知",
@@ -16212,7 +16439,7 @@
   },
   "alertsSwitchAccount": {
     "message": "切换账户",
-    "englishSource": "Switch Account"
+    "englishSource": "Switch account"
   },
   "alertsTabInbox": {
     "message": "收件箱",
@@ -16348,7 +16575,7 @@
   },
   "alertsClearConfirmCta": {
     "message": "清空收件箱",
-    "englishSource": "Clear Inbox"
+    "englishSource": "Clear inbox"
   },
   "alertsClearConfirmTitle": {
     "message": "清除所有提醒？",
@@ -16560,7 +16787,7 @@
   },
   "alertsEnginePredictionsBatchFillTitle": {
     "message": "$count$ 笔预测市场订单已成交",
-    "englishSource": "$count$ Prediction orders filled",
+    "englishSource": "$count$ prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -16726,7 +16953,7 @@
   },
   "alertsSaveChangesCta": {
     "message": "保存更改",
-    "englishSource": "Save Changes"
+    "englishSource": "Save changes"
   },
   "alertsTestPushAccepted": {
     "message": "推送服务提供方已接受测试提醒。",
@@ -17034,7 +17261,7 @@
   },
   "rewardsQuestCtaBridge": {
     "message": "存入 / 跨链",
-    "englishSource": "Deposit / Bridge"
+    "englishSource": "Deposit / bridge"
   },
   "rewardsQuestCtaEarn": {
     "message": "打开 Earn",
@@ -17042,11 +17269,11 @@
   },
   "rewardsQuestCtaExplore": {
     "message": "查看奖励",
-    "englishSource": "View Rewards"
+    "englishSource": "View rewards"
   },
   "rewardsQuestCtaName": {
     "message": "注册名称",
-    "englishSource": "Claim Name"
+    "englishSource": "Claim name"
   },
   "rewardsQuestCtaPerps": {
     "message": "交易 Perps",
@@ -17391,7 +17618,7 @@
   },
   "rewardsRecapTitle": {
     "message": "第 $number$ 赛季回顾",
-    "englishSource": "Season $number$ Recap",
+    "englishSource": "Season $number$ recap",
     "placeholders": {
       "number": {
         "content": "$1"
@@ -17847,7 +18074,7 @@
   },
   "rewardsTierUpTitle": {
     "message": "已解锁$tier$等级",
-    "englishSource": "$tier$ Tier Unlocked",
+    "englishSource": "$tier$ tier unlocked",
     "placeholders": {
       "tier": {
         "content": "$1"
@@ -17962,7 +18189,7 @@
   },
   "marketDepositSuccessTitle": {
     "message": "充值完成！",
-    "englishSource": "Deposit Complete!"
+    "englishSource": "Deposit complete!"
   },
   "marketDepositAvailableDescription": {
     "message": "您的资金现已在 Hyperliquid 上可用。",
@@ -17970,7 +18197,7 @@
   },
   "marketDepositFailedTitle": {
     "message": "充值失败",
-    "englishSource": "Deposit Failed"
+    "englishSource": "Deposit failed"
   },
   "marketDepositStartNew": {
     "message": "发起新的充值",
@@ -18251,11 +18478,11 @@
   },
   "shieldBurnAndRetire": {
     "message": "回收并停用",
-    "englishSource": "Burn & Retire"
+    "englishSource": "Burn & retire"
   },
   "shieldBurnSweepButton": {
     "message": "清空并撤回",
-    "englishSource": "Burn & Sweep"
+    "englishSource": "Burn & sweep"
   },
   "shieldBurnSweepSubtitle": {
     "message": "将 $site$ ($address$) 资产撤回至隐私 Miden",
@@ -18271,7 +18498,7 @@
   },
   "shieldBurnSweepTitle": {
     "message": "清空并撤回至 Miden",
-    "englishSource": "Burn & Sweep to Miden"
+    "englishSource": "Burn & sweep to Miden"
   },
   "shieldBurnerActive": {
     "message": "活跃",
@@ -18279,7 +18506,7 @@
   },
   "shieldBurnerAddressLabel": {
     "message": "EVM 地址",
-    "englishSource": "EVM Address"
+    "englishSource": "EVM address"
   },
   "shieldBurnerEpochLabel": {
     "message": "身份槽位",
@@ -18405,7 +18632,7 @@
   },
   "shieldFundFirstButton": {
     "message": "先充值",
-    "englishSource": "Fund First"
+    "englishSource": "Fund first"
   },
   "shieldFundGaslessNote": {
     "message": "已启用无 Gas 中继：EVM 手续费将从 Burner 的 USDC 扣除，无需原生 ETH。",
@@ -18425,7 +18652,7 @@
   },
   "shieldFundSubmit": {
     "message": "充值 Burner",
-    "englishSource": "Fund Burner"
+    "englishSource": "Fund burner"
   },
   "shieldFundSubmitted": {
     "message": "已向 Miden Transit 提交充值",
@@ -18481,7 +18708,7 @@
   },
   "shieldModeOneShot": {
     "message": "单次模式",
-    "englishSource": "One-Shot"
+    "englishSource": "One-shot"
   },
   "shieldModeSticky": {
     "message": "持久模式",
@@ -18552,7 +18779,7 @@
   },
   "shieldRecoveryScanButton": {
     "message": "开始扫描",
-    "englishSource": "Scan Recovery"
+    "englishSource": "Scan recovery"
   },
   "shieldRecoveryScanFailed": {
     "message": "无法扫描派生槽位，请检查 RPC 连接后重试。",
@@ -18560,7 +18787,7 @@
   },
   "shieldRecoveryScanMore": {
     "message": "扫描下 $count$ 个",
-    "englishSource": "Scan Next $count$",
+    "englishSource": "Scan next $count$",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -18597,7 +18824,7 @@
   },
   "shieldRevokeAndFund": {
     "message": "撤销并充值",
-    "englishSource": "Revoke & Fund"
+    "englishSource": "Revoke & fund"
   },
   "shieldRotateButton": {
     "message": "轮换",
@@ -18657,7 +18884,7 @@
   },
   "shieldSweepAndRotate": {
     "message": "清空并轮换",
-    "englishSource": "Sweep & Rotate"
+    "englishSource": "Sweep & rotate"
   },
   "shieldSweepIlliquidBlocked": {
     "message": "停用前请先转出 NFT/LP 资产或勾选归档确认。",
@@ -18726,7 +18953,7 @@
   },
   "shieldZonePublicLabel": {
     "message": "公共 Burner",
-    "englishSource": "Public Burner"
+    "englishSource": "Public burner"
   },
   "shieldZonePublicShort": {
     "message": "公共",

@@ -723,7 +723,7 @@ async function settle(
   await wallet.navigateTo('/history?filter=pending&view=list');
   const accept = wallet.page
     .locator(`[data-pending-note-id="${payback.noteId}"]`)
-    .getByRole('button', { name: /^Accept Transfer$/ });
+    .getByRole('button', { name: /^Accept transfer$/ });
   await expect(accept).toBeVisible({ timeout: phaseTimeout(60_000) });
   await expect(accept).toBeEnabled({ timeout: phaseTimeout(60_000) });
   claimStage = 'claim-arm';

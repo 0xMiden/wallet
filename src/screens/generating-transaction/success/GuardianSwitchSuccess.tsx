@@ -3,8 +3,8 @@ import React, { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { guardianEndpointDisplayName } from 'app/hooks/useCurrentGuardianEndpoint';
-import { ReactComponent as GuardianSwitchArt } from 'app/icons/guardian-switch-success.svg';
 import { Icon, IconName } from 'app/icons/v2';
+import { GuardianSwitchMark } from 'app/templates/history/GuardianSwitchMark';
 import { Alert, AlertVariant } from 'components/Alert';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
@@ -24,8 +24,8 @@ const isSwitchGuardianExtraInputs = (value: unknown): value is ISwitchGuardianEx
   typeof value.newGuardianEndpoint === 'string';
 
 /**
- * Success receipt for a completed switch-guardian transaction: robot + shield
- * hero, then a short "what changes now" primer instead of amount/receipt rows
+ * Success receipt for a completed switch-guardian transaction: the Guardian
+ * with a switch badge, then a short "what changes now" primer instead of amount/receipt rows
  * (a rotation moves no funds). "View in Activities" sits above "Done" per the
  * design reference.
  */
@@ -101,7 +101,7 @@ export const GuardianSwitchSuccess: FC<TransactionSuccessProps> = ({ transaction
     <TransactionSuccessLayout
       headerTitle=""
       accent={accentForTransactionType(transaction?.type)}
-      hero={<GuardianSwitchArt className="-mt-4 h-40 w-auto" aria-hidden="true" />}
+      hero={<GuardianSwitchMark large />}
       title={t(commitUnconfirmed ? 'guardianSwitchUnconfirmedHeading' : 'guardianSwitchSuccessTitle')}
       primaryAction={{ label: t('done'), onClick: onDoneClick, variant: ButtonVariant.Primary }}
       secondaryAction={{

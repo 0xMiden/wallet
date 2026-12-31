@@ -24,12 +24,18 @@ const cardVariants = cva('rounded-2xl text-left', {
       fill: 'bg-fill',
       // On `page` with a hairline edge: Activity's rows and pending transfers.
       outline: outlineSurfaceClassName,
-      // On `page`, glossy with an outline and a soft drop, shrinking a little when pressed: Home's Deposit
-      // and Withdraw.
+      // On `page`, glossy with an outline and a soft drop, shrinking a little when pressed: the Arcade.
       chunky: [
         'bg-page bg-[image:var(--ds-chunky-gloss)] shadow-chunky transition-[box-shadow,background-color] duration-150 ease-hover',
         'active:shadow-chunky-pressed',
         'disabled:active:shadow-chunky'
+      ],
+      // White on a 2px ledge, moving down onto it when pressed, like the Unlock button: Home's Deposit and
+      // Withdraw, and Receive's actions. `relative` keeps the balance card's drop under it.
+      ledge: [
+        'relative bg-page border-[1.5px] border-ledge-edge shadow-ledge',
+        'active:translate-y-0.5 active:shadow-ledge-pressed',
+        'disabled:active:translate-y-0 disabled:active:shadow-ledge'
       ]
     },
     padding: {
@@ -55,6 +61,11 @@ const cardVariants = cva('rounded-2xl text-left', {
       surface: 'chunky',
       pressable: true,
       class: 'transition-[box-shadow,background-color] duration-150 ease-hover hover:bg-page active:bg-page'
+    },
+    {
+      surface: 'ledge',
+      pressable: true,
+      class: 'transition-[translate,box-shadow] duration-150 ease-hover hover:bg-page active:bg-page'
     }
   ],
   defaultVariants: { surface: 'fill', padding: 'tile', pressable: false }
@@ -137,8 +148,10 @@ export interface CardButtonProps extends Omit<
   FramerConflictingHandlers
 > {
   /**
-   * `fill` (default), `outline`: a hairline edge on `page` (Earn's position cards and vault rows), or
-   * `chunky`: a key that stands on a solid edge and sinks onto it when pressed (Home's Deposit and Withdraw).
+   * `fill` (default), `outline`: a hairline edge on `page` (Earn's position cards and vault rows),
+   * `chunky`: a glossy key with a soft drop (the Arcade), or
+   * `ledge`: a white key that stands on a solid ledge and sinks onto it when pressed (Home's Deposit and Withdraw,
+   * Receive's actions).
    */
   surface?: CardSurface;
   padding?: CardPadding;
@@ -167,7 +180,7 @@ export const CardButton = React.forwardRef<HTMLButtonElement, CardButtonProps>(f
       className={cn(
         cardVariants({ surface, padding, pressable: true }),
         FOCUSABLE_CLASSES,
-        surface === 'chunky' && 'disabled:hover:bg-page disabled:active:bg-page',
+        (surface === 'chunky' || surface === 'ledge') && 'disabled:hover:bg-page disabled:active:bg-page',
         className
       )}
       {...props}

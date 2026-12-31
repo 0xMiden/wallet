@@ -18,6 +18,9 @@ jest.mock('lib/markets/kline-cache-read', () => ({
   useCachedSpotSparklines: jest.fn(() => undefined)
 }));
 
+// jsdom has no layout, so it has no `scrollIntoView`; the filter row calls it to keep the picked filter in view.
+Element.prototype.scrollIntoView = jest.fn();
+
 const ROWS: SpotMarketRow[] = [
   {
     kind: 'spot',

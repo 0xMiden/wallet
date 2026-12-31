@@ -5,26 +5,36 @@ import { useTranslation } from 'react-i18next';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { IconName } from 'app/icons/v2';
 import { usePageMountedByReturn, usePageRevealedByLayer } from 'app/layouts/page-active';
+import HashChip from 'app/templates/HashChip';
+import {
+  EarnDetails,
+  EarnTokenLogo,
+  earnWithdrawEyebrowKey,
+  earnWithdrawRoute
+} from 'app/templates/history/EarnDetails';
+import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
 import { earnWithdrawAmountFields, formatMoneyAmount } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { TokenValue } from 'components/TokenValue';
 import { EmptyState } from 'components/ui/EmptyState';
 import { Hero } from 'components/ui/Hero';
 import { Spinner } from 'components/ui/Spinner';
 import { StatusBadge } from 'components/ui/StatusBadge';
-import { marketUidChainId } from 'lib/epoch/market-uid';
+import { earnRowChain } from 'lib/epoch/market-uid';
 import { IEarnWithdrawExtraInputs } from 'lib/miden/db/types';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { cn } from 'lib/ui/util';
+import { evmExplorerUrl } from 'lib/walletconnect/config';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
-import { networkName } from 'screens/earn-flow/earn-mapping';
 import { TransactionHeroIcon } from 'screens/generating-transaction/components';
-import { ReceiptRows, TransactionSuccessLayout } from 'screens/generating-transaction/success/TransactionSuccessLayout';
-import { TransactionSummaryBadge } from 'screens/generating-transaction/TransactionSummaryBadge';
+import { TransactionSuccessLayout } from 'screens/generating-transaction/success/TransactionSuccessLayout';
+import { earnMarketLabel, TransactionSummaryBadge } from 'screens/generating-transaction/TransactionSummaryBadge';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
 import { EarnPageLayout } from './EarnPageLayout';
@@ -44,9 +54,10 @@ interface EarnWithdrawStatusProps {
  * (there is NO Miden-side transaction: the withdraw is a gasless EVM intent
  * sign, so the prove/submit step screen would be theatre). Observes the
  * tracking row: spinner while the intent is being signed/submitted, a failure
- * state on phase `failed`, and the "Withdrawal Started!" success layout once
- * the Epoch intent is accepted (nonce recorded). Delivery keeps tracking in
- * Activity (Redeeming → Delivering → Received).
+ * state on phase `failed`, and the success layout of its Activity page once the
+ * Epoch intent is accepted (nonce recorded). It keeps following the row
+ * (Redeeming → Delivering → Received) and says "You withdrew" only once the
+ * money reached Miden.
  */
 export const EarnWithdrawStatus: React.FC<EarnWithdrawStatusProps> = ({ txId }) => {
   const { t } = useTranslation();
@@ -75,6 +86,7 @@ export const EarnWithdrawStatus: React.FC<EarnWithdrawStatusProps> = ({ txId }) 
   // is mounted and reads again when this row is received or fails, and a page that mounts later reads at once.
   const assetsMetadata = useWalletStore(state => state.assetsMetadata);
   const nativeFaucetId = useMidenFaucetId();
+  const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const onDone = () => navigate('/');
 
   if (!readFailed && (!loaded || (!row && !command)))
@@ -94,8 +106,6 @@ export const EarnWithdrawStatus: React.FC<EarnWithdrawStatusProps> = ({ txId }) 
     );
 
   const inputs: IEarnWithdrawExtraInputs = row.extraInputs;
-  const sourceChainId = typeof inputs.marketUid === 'string' ? marketUidChainId(inputs.marketUid) : undefined;
-  const sourceNetwork = sourceChainId === undefined ? t('network') : networkName(String(sourceChainId));
   const failed = inputs.phase === 'failed';
   const prepared = inputs.submissionState === 'prepared';
   const submitted =
@@ -104,24 +114,35 @@ export const EarnWithdrawStatus: React.FC<EarnWithdrawStatusProps> = ({ txId }) 
     inputs.phase === 'delivering' ||
     inputs.phase === 'received';
   const amountLabel = `${formatMoneyAmount(inputs.sourceAmount, 'receives', inputs.sourceSymbol)} ${inputs.sourceSymbol}`;
-  // Once received, the arrow points at what was credited, as the Activity row shows it. Until the
-  // delivered faucet's scale is known it stays on the network: the row's output symbol is the
-  // bridged source token, so it cannot name what arrived.
+  // Once received, the hero shows what was credited, as the Activity row does. Until the delivered
+  // faucet's scale is known it keeps the withdrawn side: the row's output symbol is the bridged
+  // source token, so it cannot name what arrived.
   const delivered = resolveDisplayMetadata(row.faucetId, assetsMetadata, nativeFaucetId);
   const credited =
     inputs.phase === 'received' && row.amount !== undefined && hasKnownScale(delivered)
       ? earnWithdrawAmountFields(inputs, row.amount, delivered)
       : undefined;
-  const destinationLabel = credited
+  const creditedLabel = credited
     ? [credited.amount, credited.token].filter(part => part !== undefined).join(' ')
-    : 'Miden';
+    : undefined;
 
   if (submitted && !failed) {
+    const received = inputs.phase === 'received';
+    const eyebrow = t(earnWithdrawEyebrowKey(inputs.phase));
+    const market = inputs.marketUid ? (earnMarketLabel(bridgeConfig, inputs.marketUid) ?? inputs.marketUid) : undefined;
     return (
       <TransactionSuccessLayout
         headerTitle={t('success')}
-        title={t('withdrawalStarted')}
-        footerDescription={t('withdrawalStartedDescription')}
+        title={eyebrow}
+        summary={{
+          visual: <EarnTokenLogo faucetId={row.faucetId} />,
+          eyebrow,
+          amount: creditedLabel ?? amountLabel,
+          caption: market && (
+            <p className="max-w-full truncate text-body-sm font-bold text-muted">{t('earnFromMarket', { market })}</p>
+          )
+        }}
+        footerDescription={received ? undefined : t('withdrawalStartedDescription')}
         commandFooter
         accent={accentForTransactionType('earn-withdraw')}
         primaryAction={{ label: t('done'), onClick: onDone }}
@@ -132,38 +153,25 @@ export const EarnWithdrawStatus: React.FC<EarnWithdrawStatusProps> = ({ txId }) 
         }}
         onClose={onDone}
       >
-        <TransactionSummaryBadge
-          lhs={amountLabel}
-          rhs={destinationLabel}
-          fillForArrow={EARN_ARROW_FILL}
-          className="mt-4 face-heading"
-        />
-        <ReceiptRows
-          face="heading"
-          className="mt-4"
-          rows={[
+        <div className="w-full">
+          <EarnDetails
+            status={<StatusBadge status={inputs.phase} size="md" live data-testid="earn-withdraw-status-badge" />}
+            timestamp={row.completedAt ?? row.initiatedAt}
+            market={market}
+            marketUid={inputs.marketUid}
+            withdrawn={creditedLabel && <TokenValue faucetId={undefined}>{amountLabel}</TokenValue>}
             // The source chain is the market's own, read from the row's market uid, never a fixed network.
-            { label: t('route'), value: `${sourceNetwork} → Miden` },
-            {
-              label: t('status'),
-              // A status word is a `StatusBadge`, never a bare line of text: the closed set
-              // already carries these three and picks each one's tone and label.
-              value: (
-                <StatusBadge
-                  status={
-                    inputs.phase === 'received'
-                      ? 'received'
-                      : inputs.phase === 'delivering'
-                        ? 'delivering'
-                        : 'redeeming'
-                  }
-                  live
-                  data-testid="earn-withdraw-status-badge"
+            route={earnWithdrawRoute(inputs.marketUid)}
+            transactionId={
+              inputs.evmTxHash && (
+                <ExternalLinkValue
+                  displayValue={<HashChip hash={inputs.evmTxHash} trimHash className="ml-2" />}
+                  href={evmExplorerUrl(earnRowChain(inputs.marketUid), 'tx', inputs.evmTxHash)}
                 />
               )
             }
-          ]}
-        />
+          />
+        </div>
       </TransactionSuccessLayout>
     );
   }

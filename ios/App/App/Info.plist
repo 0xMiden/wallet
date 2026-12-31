@@ -43,6 +43,10 @@
 	<string>Bread uses Face ID to securely unlock your wallet without entering your password.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Bread uses the camera to scan QR codes for receiving wallet addresses.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Bread uses the microphone to hear what you ask the helper to do.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Bread turns what you say into text so you can ask the helper by voice. When on-device recognition is unavailable for your language, iOS may send audio to Apple's speech recognition servers.</string>
 	<key>ReownKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>UIApplicationSceneManifest</key>

@@ -34,6 +34,10 @@ export interface PasscodeScreenProps {
    * changes on a clock rather than on a state change, so the live region stays quiet between.
    */
   announcement?: string;
+  /** The screen's root, for the opening animations (`lib/animation/wallet-opening.ts`). */
+  screenRef?: React.Ref<HTMLDivElement>;
+  /** A picture over the title (unlock's load-screen art). Left out on a screen too short to hold it. */
+  art?: string;
   /** A text action centred under the keypad (unlock's "Forgot passcode?"). */
   action?: React.ReactNode;
   /** `centre` (default): prompt and keypad sit as one group above centre. `top`: the title starts under the header, as an onboarding step's does. */
@@ -66,6 +70,8 @@ export const PasscodeScreen: React.FC<PasscodeScreenProps> = ({
   disabled,
   biometricDisabled,
   announcement,
+  screenRef,
+  art,
   action,
   align = 'centre',
   titleClassName = 'text-title-tab text-ink',
@@ -79,7 +85,7 @@ export const PasscodeScreen: React.FC<PasscodeScreenProps> = ({
   );
 
   return (
-    <div className="bg-page h-full overflow-y-auto select-none" data-testid={dataTestId}>
+    <div ref={screenRef} className="bg-page h-full overflow-y-auto select-none" data-testid={dataTestId}>
       <div
         className={cn(
           'min-h-full flex flex-col items-center px-4',
@@ -99,16 +105,32 @@ export const PasscodeScreen: React.FC<PasscodeScreenProps> = ({
           <div className="flex-[1] min-h-6" data-testid="passcode-top-space" />
         )}
         <div className="flex flex-col items-center w-full shrink-0" data-testid="passcode-header">
-          <h1 className={cn(titleClassName, 'text-center')}>{title}</h1>
+          {art && (
+            <img
+              src={art}
+              alt=""
+              draggable={false}
+              data-passcode-art=""
+              className="mb-3.5 h-30 w-auto [@media(max-height:830px)]:h-22 [@media(max-height:760px)]:hidden"
+            />
+          )}
+          <h1 data-passcode-text="" className={cn(titleClassName, 'text-center')}>
+            {title}
+          </h1>
           {/* The live region announces `announcement` when there is one and `message` otherwise. A
             caller whose message ticks (the lockout countdown) passes a static announcement, and the
             ticking text renders beside the region, hidden from assistive tech, so it is seen but
             not re-read every second. */}
-          <p role="status" aria-live="polite" className={announcement === undefined ? messageClass : 'sr-only'}>
+          <p
+            role="status"
+            aria-live="polite"
+            data-passcode-text=""
+            className={announcement === undefined ? messageClass : 'sr-only'}
+          >
             {announcement ?? message}
           </p>
           {announcement !== undefined && (
-            <p aria-hidden="true" className={messageClass} data-testid="passcode-message">
+            <p aria-hidden="true" data-passcode-text="" className={messageClass} data-testid="passcode-message">
               {message}
             </p>
           )}
@@ -124,7 +146,7 @@ export const PasscodeScreen: React.FC<PasscodeScreenProps> = ({
             biometricDisabled={biometricDisabled}
           />
           {action && (
-            <div className="mt-4 flex justify-center" data-testid="passcode-screen-action">
+            <div data-passcode-key="" className="mt-4 flex justify-center" data-testid="passcode-screen-action">
               {action}
             </div>
           )}

@@ -211,23 +211,21 @@ function NavActivityHarness() {
     <div data-testid="activity-page" className="flex h-full min-h-0 flex-col bg-app-bg text-ink">
       <TabRootHeader
         title={t('activity')}
-        search={{ open: searchOpen, value: search, onChange: setSearch, placeholder: t('searchByNameOrSymbol') }}
+        search={{
+          open: searchOpen,
+          value: search,
+          onChange: setSearch,
+          onToggle: () => setSearchOpen(o => !o),
+          toggleLabel: t('activitySearch'),
+          placeholder: t('searchByNameOrSymbol')
+        }}
         actions={
-          <>
-            <TabHeaderAction
-              label={t('activitySearch')}
-              icon={IconName.Search}
-              active={searchOpen}
-              onClick={() => setSearchOpen(o => !o)}
-              data-testid="activity-search-toggle"
-            />
-            <TabHeaderAction
-              label={t('activityViewOptions')}
-              icon={IconName.List}
-              onClick={() => undefined}
-              data-testid="activity-view-button"
-            />
-          </>
+          <TabHeaderAction
+            label={t('activityViewOptions')}
+            icon={IconName.List}
+            onClick={() => undefined}
+            data-testid="activity-view-button"
+          />
         }
         filter={{
           items: [

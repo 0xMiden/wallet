@@ -1,10 +1,14 @@
-import React, { FC, ReactNode, createContext, useContext, useEffect, useRef } from 'react';
+import React, { FC, ReactNode, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
-import { IconName } from 'app/icons/v2';
-import { durations, easings, useMotion } from 'lib/animation';
+import { Icon, IconName } from 'app/icons/v2';
+import { colorTransitionClass, durations, easings, springs, useMotion } from 'lib/animation';
+import { playKeyframes, springKeyframes } from 'lib/animation/compositor';
+import { hapticLight } from 'lib/mobile/haptics';
+import { isMobile } from 'lib/platform';
+import { cn } from 'lib/ui/util';
 
 import { IconButton } from './IconButton';
 import { SearchInput } from './SearchInput';
@@ -20,13 +24,19 @@ export interface TabHeaderProps {
   /** Extra action buttons rendered on the right of the title. */
   actions?: ReactNode;
   /**
-   * In-header search. While `open`, the field takes the title's place in the
-   * same row, so the page below keeps its position.
+   * In-header search, its button included: the button opens into the field, which takes the title's
+   * place in the same row, so the page below keeps its position.
    */
   search?: {
     open: boolean;
     value: string;
     onChange: (value: string) => void;
+    /** The button opens the search, and as the field's ✕ closes it. */
+    onToggle: () => void;
+    /** The button's accessible name, the same open or closed: `aria-pressed` says which. */
+    toggleLabel: string;
+    /** Test id of the button. */
+    toggleTestId?: string;
     placeholder: string;
     /** Enter / the keyboard's go key, e.g. to open a typed URL. */
     onSubmit?: () => void;
@@ -50,43 +60,64 @@ type TabHeaderSearch = NonNullable<TabHeaderProps['search']>;
 const TabHeaderSearchContext = createContext<TabHeaderSearch | undefined>(undefined);
 
 /**
- * The search opening out of its button. The field does not move: it sits in the title's slot and
- * the title, on the page's own colour, slides off to the left over it, so the field is uncovered
- * from the right, where the search action is. Closing slides the title back across it.
+ * The search button opening into the field, and folding back into the button. One pill does both: at rest only its
+ * left 44px show, which is the button, and opening slides it left across the slot, its glyph with it. So the
+ * magnifier the user tapped is the field's own, and nothing is drawn twice.
  *
- * The field must stay put because it takes focus the moment it mounts: a focused field that starts
- * off to one side makes the browser scroll its container to reach it, and the row jumps mid-motion.
- * So the only thing that travels is the title, on `transform` alone, given as a whole string so
- * framer hands it to the compositor: opening search also raises the keyboard and reflows the page.
+ * Only the pill travels, on `transform` alone (compositor work: opening search also raises the keyboard and reflows
+ * the page). The input sits still where it ends up, because it takes focus on the way: a focused field that
+ * is off to one side makes the browser scroll its container to reach it, and the row jumps mid-motion.
  */
-const searchReveal = {
-  /** The title in place, and slid clear of the slot. */
-  titleShown: 'translateX(0%)',
-  titleAway: 'translateX(-100%)',
-  /** The app's soft-out for entering content, under 300ms. */
-  openSeconds: durations.normal,
-  /** Leaving is quicker than arriving. */
-  closeSeconds: durations.fast,
-  ease: easings.easeOutCubic
+const searchPill = {
+  /** The pill stops 22px (half the button) short of the slot's right edge, where the rounded cap begins. */
+  closed: 'translateX(calc(100% - 22px))',
+  open: 'translateX(0px)',
+  /** The title gives way a little to the left as it fades. */
+  titleAway: 'translateX(-12px)',
+  titleShown: 'translateX(0px)'
 } as const;
 
 const TabHeaderSearchField: FC = () => {
   const search = useContext(TabHeaderSearchContext);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Raising a phone's keyboard holds the page still for its first frames, which swallowed most of the pill's way
+  // across. There the field takes focus as it finishes arriving; with a keyboard at hand it takes it at once, so
+  // nothing typed is lost.
+  const [arrived, setArrived] = useState(() => !isMobile());
+  const fadeIn = useMotion({ duration: durations.fast, delay: durations.exit, ease: easings.easeOutCubic });
+  const fadeOut = useMotion({ duration: durations.exit, ease: easings.easeOutCubic });
   if (!search) return null;
   return (
-    <SearchInput
-      size="sm"
-      className="w-full"
-      focusRing={false}
-      value={search.value}
-      onChange={search.onChange}
-      placeholder={search.placeholder}
-      onSubmit={search.onSubmit}
-      onEscape={search.onEscape}
-      inputMode={search.inputMode}
-      data-testid={search['data-testid']}
-      autoFocus
-    />
+    <motion.div
+      data-testid="tab-header-search"
+      className="absolute inset-y-0 left-0 right-11"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: fadeOut }}
+      transition={fadeIn}
+      onAnimationComplete={() => {
+        // The fade of a search closed again before it opened ends here too.
+        if (arrived || !search.open) return;
+        inputRef.current?.focus();
+        setArrived(true);
+      }}
+    >
+      <SearchInput
+        bare
+        focusRing={false}
+        // The hint gives way to the caret on focus, so it is not shown for the moment before.
+        className={arrived ? undefined : '[&_input]:placeholder:text-transparent'}
+        inputRef={inputRef}
+        value={search.value}
+        onChange={search.onChange}
+        placeholder={search.placeholder}
+        onSubmit={search.onSubmit}
+        onEscape={search.onEscape}
+        inputMode={search.inputMode}
+        data-testid={search['data-testid']}
+        autoFocus={arrived}
+      />
+    </motion.div>
   );
 };
 
@@ -96,8 +127,7 @@ const TabHeaderSearchField: FC = () => {
  * raised bubble means "selected" now that the segmented control fills it with the accent tint, and a
  * plain action must not claim it.
  *
- * `active` fills the circle with the accent and turns the glyph white (the search icon while
- * search is open) and sets `aria-pressed`, so this action always reads as a toggle rather than a
+ * `active` fills the circle with the accent and turns the glyph white (an action whose menu is open) and sets `aria-pressed`, so this action always reads as a toggle rather than a
  * one-shot button. 44px inside the 56px row, so it can never set the row's height.
  */
 export const TabHeaderAction = React.forwardRef<
@@ -135,8 +165,7 @@ export const TabHeaderAction = React.forwardRef<
  * does not move as tabs change. The title itself stays 28px.
  *
  * That 56px is fixed and has NO vertical padding for a child to argue with: the row's height is
- * the only thing that sets the row's height. Both branches of the swap are the same 36px box — the
- * title's line box, and the search field at `sm` — so opening search cannot move the rule, the
+ * the only thing that sets the row's height. The title and the search share one 44px slot, so opening search cannot move the rule, the
  * filter row or anything under them by a pixel, whatever the field is later restyled to.
  *
  * The settings gear that used to live here is gone — Settings is a primary
@@ -159,10 +188,37 @@ export const TabHeader: FC<TabHeaderProps> = ({
     if (focusTitleOnMount) titleRef.current?.focus();
   }, [focusTitleOnMount]);
 
-  // The title slides clear of the field and back (`searchReveal`). Each transition collapses to
-  // an instant swap under reduced motion, which `useMotion` does once, here.
-  const revealOpen = useMotion({ duration: searchReveal.openSeconds, ease: searchReveal.ease });
-  const revealClose = useMotion({ duration: searchReveal.closeSeconds, ease: searchReveal.ease });
+  // Each transition collapses to an instant swap under reduced motion, which `useMotion` does once, here.
+  const slide = useMotion(springs.settle);
+  const fadeIn = useMotion({ duration: durations.fast, delay: durations.exit, ease: easings.easeOutCubic });
+  const fadeOut = useMotion({ duration: durations.exit, ease: easings.easeOutCubic });
+  const pillRef = useRef<HTMLDivElement>(null);
+  const slideRef = useRef(slide);
+  slideRef.current = slide;
+  // Played on the compositor, from wherever the pill is drawn: the keyboard comes up before the spring has settled,
+  // and a pill moved from the main thread stopped short until it was up.
+  useLayoutEffect(() => {
+    const pill = pillRef.current;
+    if (!pill) return;
+    const rest = searchOpen ? searchPill.open : searchPill.closed;
+    const from = pill.getBoundingClientRect().left;
+    playKeyframes(pill, null, 0, { transform: rest });
+    const distance = from - pill.getBoundingClientRect().left;
+    // On mount it is simply put in its place.
+    if (!pill.dataset.placed) {
+      pill.dataset.placed = 'true';
+      return;
+    }
+    const flight = springKeyframes(
+      slideRef.current,
+      distance,
+      0,
+      offset => ({ transform: `${rest} translateX(${offset}px)` }),
+      'px'
+    );
+    if (flight) playKeyframes(pill, flight.keyframes, flight.duration, { transform: rest });
+  }, [searchOpen]);
+  const pillColors = searchOpen ? 'border-hairline bg-page' : 'border-transparent bg-fill';
 
   return (
     <header className="shrink-0 px-4 flex h-14 items-center justify-between gap-3">
@@ -176,40 +232,78 @@ export const TabHeader: FC<TabHeaderProps> = ({
         />
       )}
       <TabHeaderSearchContext.Provider value={search}>
-        {/* One 36px slot for both, so the swap is height-neutral. Clipped sideways only (`clip`, which
-            cannot be scrolled, unlike `hidden`): the title leaves through its left edge, and the
-            field's clear button keeps its full height. */}
-        <div className="relative h-9 min-w-0 flex-1 overflow-x-clip">
-          <AnimatePresence initial={false}>
-            {searchOpen && search && (
-              <motion.div
-                key="search"
-                data-testid="tab-header-search"
-                className="absolute inset-0"
-                // In place from its first frame, under the title. It only fades on the way out,
-                // while the title slides back over it.
-                initial={{ opacity: 1 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0, transition: revealClose }}
-              >
-                <TabHeaderSearchField />
-              </motion.div>
-            )}
-          </AnimatePresence>
+        {/* One 44px slot for both, so the swap is height-neutral. */}
+        <div className="relative h-11 min-w-0 flex-1">
           <motion.h1
             ref={titleRef}
             tabIndex={focusTitleOnMount ? -1 : undefined}
             data-testid="tab-header-title"
-            // On the page's colour, so it covers the field as it crosses it.
-            className="absolute inset-0 truncate bg-app-bg text-title-tab text-ink outline-none"
+            className={cn(
+              'absolute inset-y-1 left-0 truncate text-title-tab text-ink outline-none',
+              search ? 'right-14' : 'right-0'
+            )}
             initial={false}
-            animate={{ transform: searchOpen ? searchReveal.titleAway : searchReveal.titleShown }}
-            transition={searchOpen ? revealOpen : revealClose}
-            // Slid out of view, the title is not there for assistive tech either.
+            animate={{
+              opacity: searchOpen ? 0 : 1,
+              transform: searchOpen ? searchPill.titleAway : searchPill.titleShown
+            }}
+            transition={{ ...slide, opacity: searchOpen ? fadeOut : fadeIn }}
+            // Out of view, the title is not there for assistive tech either.
             aria-hidden={searchOpen || undefined}
           >
             {title}
           </motion.h1>
+          {search && (
+            <>
+              {/* Clipped to the field's own shape (`clip`, which cannot be scrolled, unlike `hidden`), so the part of
+                  the pill still past the slot's edge is cut to the same round end. */}
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-clip rounded-full">
+                <div
+                  className={cn(
+                    'absolute inset-y-0 right-0 w-5.5 rounded-r-full border border-l-0',
+                    colorTransitionClass,
+                    pillColors
+                  )}
+                />
+                <div
+                  ref={pillRef}
+                  data-testid="tab-header-search-pill"
+                  className={cn(
+                    'absolute inset-y-0 left-0 right-5.5 rounded-l-full border border-r-0',
+                    colorTransitionClass,
+                    pillColors,
+                    searchOpen ? 'text-muted' : 'text-ink'
+                  )}
+                >
+                  <span className="absolute inset-y-0 left-0 flex w-10.75 items-center justify-center">
+                    <Icon name={IconName.Search} size="md" fill="currentColor" />
+                  </span>
+                </div>
+              </div>
+              <AnimatePresence initial={false}>{searchOpen && <TabHeaderSearchField key="search" />}</AnimatePresence>
+              <button
+                type="button"
+                aria-label={search.toggleLabel}
+                aria-pressed={searchOpen}
+                data-testid={search.toggleTestId}
+                onClick={() => {
+                  hapticLight();
+                  search.onToggle();
+                }}
+                className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-full text-muted outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              >
+                <motion.span
+                  aria-hidden="true"
+                  className="flex"
+                  initial={false}
+                  animate={searchOpen ? { opacity: 1, rotate: 0 } : { opacity: 0, rotate: -45 }}
+                  transition={{ ...slide, opacity: searchOpen ? fadeIn : fadeOut }}
+                >
+                  <Icon name={IconName.Close} size="sm" fill="currentColor" />
+                </motion.span>
+              </button>
+            </>
+          )}
         </div>
       </TabHeaderSearchContext.Provider>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}

@@ -30,8 +30,9 @@ jest.mock('framer-motion', () => {
       {
         get: (_target: unknown, tag: string) =>
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          react.forwardRef(({ children, initial, animate, exit, transition, ...rest }: any, ref: unknown) =>
-            react.createElement(tag, { ...rest, ref }, children)
+          react.forwardRef(
+            ({ children, initial, animate, exit, transition, onAnimationComplete, ...rest }: any, ref: unknown) =>
+              react.createElement(tag, { ...rest, ref }, children)
           )
       }
     ),
@@ -47,11 +48,12 @@ function Explore({ onSubmit }: { onSubmit: (query: string) => void }) {
   return (
     <TabHeader
       title="Explore"
-      actions={<button onClick={() => setOpen(true)}>search</button>}
       search={{
         open,
         value: query,
         onChange: setQuery,
+        onToggle: () => setOpen(true),
+        toggleLabel: 'search',
         placeholder: 'Search',
         onSubmit: () => onSubmit(query),
         'data-testid': 'hero-search'
@@ -65,7 +67,7 @@ describe('TabHeader search behind a stale AnimatePresence copy', () => {
     const onSubmit = jest.fn();
     render(<Explore onSubmit={onSubmit} />);
 
-    fireEvent.click(screen.getByText('search'));
+    fireEvent.click(screen.getByRole('button', { name: 'search' }));
     const field = screen.getByTestId('hero-search');
     fireEvent.change(field, { target: { value: URL_TYPED } });
 

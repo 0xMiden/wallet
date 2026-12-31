@@ -66,6 +66,18 @@ describe('PasscodeScreen', () => {
     expect(screen.getByTestId('passcode-keypad-dock')).toHaveClass('[@media(max-height:720px)]:pt-8');
   });
 
+  it('draws the art over the title only when given one, and leaves it out on a screen too short for it', () => {
+    const { container, unmount } = renderScreen();
+    expect(container.querySelector('img')).toBeNull();
+    unmount();
+
+    renderScreen({ art: '/art.webp' });
+    const art = screen.getByTestId('passcode-header').firstElementChild;
+    expect(art).toHaveAttribute('src', '/art.webp');
+    expect(art).toHaveAttribute('alt', '');
+    expect(art).toHaveClass('h-30', '[@media(max-height:760px)]:hidden');
+  });
+
   it('puts the root test id on the page', () => {
     renderScreen();
 

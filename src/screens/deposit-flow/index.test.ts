@@ -13,7 +13,7 @@ describe('deposit-flow barrel', () => {
         'DepositProcessingView',
         'DepositQrSheet',
         'DepositReviewView',
-        'DepositRouteSheet',
+        'DepositRoutePicker',
         'DepositSuccessView',
         'DepositTokenSheet',
         'HIGH_FEE_SHARE',
