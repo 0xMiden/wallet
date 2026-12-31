@@ -13,11 +13,11 @@ import * as Repo from 'lib/miden/repo';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { classifySwapSettleKind } from 'lib/telemetry/claim-elsewhere-diagnostics';
+import { annotateSpentElsewhereActor, type SpentElsewhereActor } from 'lib/telemetry/crash-diagnostics';
 import {
   annotateProofWaitAvailability,
   type ProofWaitAvailability
 } from 'lib/telemetry/proof-wait-availability-diagnostics';
-import { annotateSpentElsewhereActor, type SpentElsewhereActor } from 'lib/telemetry/spent-elsewhere-diagnostics';
 import { reportTransactionFailure, type TransactionFailure } from 'lib/telemetry/transaction-failure';
 
 import { settleLandedClaimPacketConsume } from './claim-packet-settlement';

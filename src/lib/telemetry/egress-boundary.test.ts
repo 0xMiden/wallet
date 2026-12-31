@@ -44,7 +44,7 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
-import { annotateCrash } from './crash-diagnostics';
+import { annotateCrash, annotateSpentElsewhereActor } from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
 import { containsSeedMaterial } from './redact';
 import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diagnostics';
@@ -52,7 +52,6 @@ import { beginFlow, classifyError } from './report-flow';
 import { __resetRunForTest } from './run';
 import { WIRE_KEYS } from './serialize';
 import { sendEvent } from './sink';
-import { annotateSpentElsewhereActor } from './spent-elsewhere-diagnostics';
 import {
   _resetStorageRecoveryTelemetryForTest,
   reportWalletStorageRecoveryFailed,

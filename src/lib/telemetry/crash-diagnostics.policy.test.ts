@@ -53,6 +53,7 @@ import {
   PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
+  SPENT_ELSEWHERE_ACTORS,
   STORAGE_OPERATIONS,
   STORAGE_OWNERS
 } from './crash-diagnostics';
@@ -120,7 +121,6 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
-import { SPENT_ELSEWHERE_ACTORS } from './spent-elsewhere-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,

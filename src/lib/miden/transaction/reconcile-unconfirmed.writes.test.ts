@@ -3,7 +3,7 @@ import { NoteScript, NoteType, TransactionRequest } from '@miden-sdk/miden-sdk/l
 
 import * as Repo from 'lib/miden/repo';
 import { NoteTypeEnum } from 'lib/miden/types';
-import { snapshotSpentElsewhereActor } from 'lib/telemetry/spent-elsewhere-diagnostics';
+import { snapshotSpentElsewhereActor } from 'lib/telemetry/crash-diagnostics';
 
 import { SEPOLIA_NEVER_COMMITTED_ERROR, TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
 import { RowJudgement } from './reconcile-judge';

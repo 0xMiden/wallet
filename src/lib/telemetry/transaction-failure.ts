@@ -50,8 +50,10 @@ import { captureCrash } from './crash';
 import {
   annotateCrash,
   annotateEarnAction,
+  annotateSpentElsewhereActor,
   errorChain,
   snapshotCrashDiagnostics,
+  snapshotSpentElsewhereActor,
   type EarnAction
 } from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
@@ -77,7 +79,6 @@ import type {
   ReapStartRelation,
   ReapTrigger
 } from './reap-start-diagnostics';
-import { annotateSpentElsewhereActor, snapshotSpentElsewhereActor } from './spent-elsewhere-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   annotateStateConflictReport,
@@ -1366,7 +1367,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     annotateCrash(report, inherited);
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
-    if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'spent_elsewhere')
+    if (
+      type === 'consume' &&
+      point === 'node_verdict' &&
+      reason === 'never_committed' &&
+      reportedNeverCommittedRule === 'spent_elsewhere'
+    )
       annotateSpentElsewhereActor(report, snapshotSpentElsewhereActor(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
     if (type === 'consume' && outcome === 'failed') {

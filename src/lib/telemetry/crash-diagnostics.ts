@@ -71,7 +71,6 @@ import {
   snapshotPurchaseBuild,
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
-import { snapshotSpentElsewhereActor, type SpentElsewhereActor } from './spent-elsewhere-diagnostics';
 import {
   snapshotStateConflictReport,
   TX_GUARDIAN_ACTIONS,
@@ -225,6 +224,16 @@ export type EarnAction = (typeof EARN_ACTIONS)[number];
 
 const earnActionStore = rootDiagnosticStore<EarnAction>(value => EARN_ACTIONS.find(action => action === value));
 export const annotateEarnAction = earnActionStore.annotate;
+
+/** Closed actor distinguishing Guardian canonical history from external/unlisted spends on `spent_elsewhere` verdicts. */
+export const SPENT_ELSEWHERE_ACTORS = ['self_canonical_history', 'external_or_unlisted', 'read_failed'] as const;
+export type SpentElsewhereActor = (typeof SPENT_ELSEWHERE_ACTORS)[number];
+
+const spentElsewhereActorStore = rootDiagnosticStore<SpentElsewhereActor>(value =>
+  SPENT_ELSEWHERE_ACTORS.find(member => member === value)
+);
+export const annotateSpentElsewhereActor = spentElsewhereActorStore.annotate;
+export const snapshotSpentElsewhereActor = spentElsewhereActorStore.snapshot;
 
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */
 export const COMPLETION_STEPS = ['result_read', 'row_read', 'result_serialize', 'status_write'] as const;

@@ -1,6 +1,10 @@
 import { captureCrash } from './crash';
-import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
-import { annotateSpentElsewhereActor, SPENT_ELSEWHERE_ACTORS } from './spent-elsewhere-diagnostics';
+import {
+  annotateCrash,
+  annotateSpentElsewhereActor,
+  snapshotCrashDiagnostics,
+  SPENT_ELSEWHERE_ACTORS
+} from './crash-diagnostics';
 import { reportTransactionFailure, type TransactionFailure } from './transaction-failure';
 
 jest.mock('./crash', () => ({ captureCrash: jest.fn() }));
@@ -23,27 +27,25 @@ const reported = () => jest.mocked(captureCrash).mock.calls[0]?.[0];
 
 beforeEach(() => jest.clearAllMocks());
 
-it.each(SPENT_ELSEWHERE_ACTORS)(
-  'transfers only trusted input-root %s without changing the closed message or grouping',
-  actor => {
-    const failure = input();
-    reportTransactionFailure(failure);
-    const original = reported();
-    jest.clearAllMocks();
+it.each(SPENT_ELSEWHERE_ACTORS)('transfers only trusted input-root %s without changing the closed message', actor => {
+  const failure = input();
+  reportTransactionFailure(failure);
+  const original = reported();
+  jest.clearAllMocks();
 
-    annotateSpentElsewhereActor(failure, actor);
-    reportTransactionFailure(failure);
+  annotateSpentElsewhereActor(failure, actor);
+  reportTransactionFailure(failure);
 
-    expect(captureCrash).toHaveBeenCalledTimes(1);
-    expect(reported()).toMatchObject({ message: original instanceof Error ? original.message : undefined });
-    expect(snapshotCrashDiagnostics(reported())).toHaveProperty('spentElsewhereActor', actor);
-    const message = reported() instanceof Error ? (reported() as Error).message : '';
-    expect(message).not.toContain('spentElsewhereActor');
-    expect(message).not.toContain(actor);
-  }
-);
+  expect(captureCrash).toHaveBeenCalledTimes(1);
+  expect(reported()).toMatchObject({ message: original instanceof Error ? original.message : undefined });
+  expect(snapshotCrashDiagnostics(reported())).toHaveProperty('spentElsewhereActor', actor);
+  const message = reported() instanceof Error ? (reported() as Error).message : '';
+  expect(message).not.toContain('spentElsewhereActor');
+  expect(message).not.toContain(actor);
+});
 
 it.each<Partial<TransactionFailure>>([
+  { type: 'send' },
   { point: undefined },
   { point: 'pipeline' },
   { point: 'guardian_node_verdict' },
