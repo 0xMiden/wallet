@@ -2374,6 +2374,22 @@ const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
   }
 };
 
+const isCrossedOrInDoubtClaimPacketError = (error: unknown): boolean =>
+  isApplyAfterSubmitError(error) ||
+  isKilledPipeline(error) ||
+  isRunningPipelineKill(error) ||
+  isIndefiniteSubmitOutcomeError(error) ||
+  isGuardianExecutionInDoubt(error) ||
+  (error instanceof GuardianExecutionFailedError && !error.rolledBack);
+
+const attemptHasCrossedOrKeptCandidate = (
+  row: Pick<ITransaction, 'submitEvidence'> | undefined,
+  attemptId: string | undefined
+): boolean =>
+  attemptId !== undefined &&
+  (attemptMayHaveCrossed(row, attemptId) ||
+    row?.submitEvidence?.some(entry => entry.attemptId === attemptId && entry.candidateKept === true) === true);
+
 const runWithClaimPacketSlotRetry = async <T>(
   transaction: ITransaction,
   initialSlots: readonly IConsumeClaimPacketLink[],
@@ -2391,11 +2407,19 @@ const runWithClaimPacketSlotRetry = async <T>(
       onAttemptError?.();
       if (
         !isReclaim &&
-        !isApplyAfterSubmitError(err) &&
-        !isKilledPipeline(err) &&
-        !isRunningPipelineKill(err) &&
+        transaction.attemptId !== undefined &&
+        !isCrossedOrInDoubtClaimPacketError(err) &&
         isNoteAlreadySpentOrNullifiedError(err)
       ) {
+        let currentRow: ITransaction | undefined;
+        try {
+          currentRow = await Repo.transactions.where({ id: transaction.id }).first();
+        } catch {
+          throw err;
+        }
+        if (attemptHasCrossedOrKeptCandidate(currentRow, transaction.attemptId)) {
+          throw err;
+        }
         const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
         if (nextCandidate) {
           nextCandidate.secretWordBytes32.fill(0);
@@ -2410,6 +2434,7 @@ const runWithClaimPacketSlotRetry = async <T>(
                   row.status !== ITransactionStatus.GeneratingTransaction ||
                   transaction.attemptId === undefined ||
                   row.attemptId !== transaction.attemptId ||
+                  attemptHasCrossedOrKeptCandidate(row, transaction.attemptId) ||
                   row.extraInputs?.claimPacketClaim?.noteId !== attemptSlots[0]?.noteId
                 ) {
                   return false;

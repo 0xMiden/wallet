@@ -2,6 +2,7 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] Stop retrying fallback group Red Packet claim slots on the same attempt after a prior slot crosses submit or keeps a Guardian candidate, preventing stage rewind to creating-proposal and follow-on Guardian backpressure failures.
 - [FIX][all] Circle withdrawals from Miden Testnet to Ethereum Sepolia require at least 3 USDCx. Review shows the estimated Circle fee and recipient amount and requires fresh approval if the terms change or expire. On iOS and Android, the wallet warns before confirmation that native plugin-backed Guardian keys cannot sign these withdrawals at any amount. Software keys remain supported.
 - [FEAT][all] Add a round Bread button, its logo in a thin coloured ring, beside the bottom navigation: a hold turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
 - [FEAT][all] Tap the Bread button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
