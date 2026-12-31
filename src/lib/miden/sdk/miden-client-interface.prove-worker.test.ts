@@ -278,21 +278,13 @@ describe('a trap is not a prover failure', () => {
 });
 
 describe('remoteProver transport deadline (#473)', () => {
-  afterEach(() => {
-    jest.dontMock('lib/platform');
-  });
-
-  it.each<[string, boolean, number]>([
-    ['on mobile it uses DELEGATED_PROVE_TIMEOUT_MS', true, DELEGATED_PROVE_TIMEOUT_MS],
-    ['on the extension and desktop it uses DELEGATED_PROVE_TIMEOUT_MS', false, DELEGATED_PROVE_TIMEOUT_MS]
-  ])('%s', async (_platform, mobile, deadlineMs) => {
-    jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => mobile }));
+  it('uses DELEGATED_PROVE_TIMEOUT_MS', async () => {
     const newRemoteProver = jest.fn(() => 'remote');
     installMocks(buildHarness(), { proverUrl: 'https://prover.example', newRemoteProver });
     const { remoteProver } = await import('./miden-client-interface');
 
     expect(remoteProver()).toBe('remote');
-    expect(newRemoteProver).toHaveBeenCalledWith('https://prover.example', BigInt(deadlineMs));
+    expect(newRemoteProver).toHaveBeenCalledWith('https://prover.example', BigInt(DELEGATED_PROVE_TIMEOUT_MS));
   });
 });
 

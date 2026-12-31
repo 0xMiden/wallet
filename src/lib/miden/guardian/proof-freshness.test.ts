@@ -661,7 +661,7 @@ describe('withFreshProof', () => {
     });
 
     it.each([
-      ['runs every re-execution while each one fits', 50_000, 1 + MAX_PROOF_REEXECUTIONS],
+      ['runs every re-execution while each one fits', 49_000, 1 + MAX_PROOF_REEXECUTIONS],
       ['stops before a pass it cannot fit', 60_000, 2],
       ['stops at once when one more pass cannot fit', 90_000, 1]
     ])('%s', async (_label, passMs, executions) => {
@@ -672,7 +672,7 @@ describe('withFreshProof', () => {
     });
 
     it.each([
-      ['runs every re-execution while each one fits', 90_000, 1 + MAX_PROOF_REEXECUTIONS],
+      ['runs every re-execution while each one fits', 85_000, 1 + MAX_PROOF_REEXECUTIONS],
       ['stops before a pass it cannot fit', 100_000, 2]
     ])('inline: %s, short of the watchdog', async (_label, passMs, executions) => {
       const run = slowPasses(passMs, INLINE_PROOF_BUDGET_MS);

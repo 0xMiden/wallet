@@ -29,21 +29,6 @@ export const MAX_PROOF_REEXECUTIONS = 2;
 export const MAINNET_PROOF_WINDOW_MS = 48_000;
 
 /**
- * Running time one attempt's passes may reach in the extension's offscreen document, 20 s short of its 180 s write
- * deadline. A kill reads as an unknown outcome on a transaction nothing sent, so a re-execution starts only if, at the
- * last pass's pace, it ends inside this. That covers a 30 s wait on a silent remote prover, its fallback and
- * subsequent local passes.
- */
-export const OFFSCREEN_PROOF_BUDGET_MS = 160_000;
-
-/**
- * The same bound for the inline leaf on mobile and desktop, where no write deadline runs. What watches that hold is
- * its normal watchdog ledger, and an eviction reads as the same unknown outcome, so this stops 20 s short of that
- * ledger. Local proves count here though the ledger pauses for them, which can only stop an attempt sooner.
- */
-export const INLINE_PROOF_BUDGET_MS = WASM_LOCK_WATCHDOG_MS - 20_000;
-
-/**
  * How long a leaf waits to learn the tip, which it does while holding the WASM lock, before it stops without submitting.
  * Sized to cover two 4 s per-attempt RPC timeouts (`CHAIN_TIP_RPC_TIMEOUT_MS`) plus the retry backoff below.
  */
@@ -51,6 +36,28 @@ export const CHAIN_TIP_READ_TIMEOUT_MS = 9_000;
 
 /** Short bounded delay before retrying a failed chain-tip read so transient resets do not burn attempt 2 immediately. */
 export const CHAIN_TIP_RETRY_DELAY_MS = 250;
+
+/** Headroom reserved after both chain-tip reads for `submitGate.commit()`, `submit()`, and `applyAfterSubmit()`. */
+const POST_PROOF_SUBMIT_HEADROOM_MS = 14_000;
+
+/** Total post-proof reserve: pre-gate and post-gate chain-tip reads plus submit headroom (32 s). */
+const POST_PROOF_RESERVE_MS = 2 * CHAIN_TIP_READ_TIMEOUT_MS + POST_PROOF_SUBMIT_HEADROOM_MS;
+
+/**
+ * Running time one attempt's passes may reach in the extension's offscreen document, 32 s short of its 180 s write
+ * deadline so both pre-gate and post-gate 9 s tip reads leave 14 s for `submitGate.commit()`, `submit()`, and
+ * `applyAfterSubmit()`. A kill reads as an unknown outcome on a transaction nothing sent, so a re-execution starts only
+ * if, at the last pass's pace, it ends inside this. That covers a 30 s wait on a silent remote prover, its fallback and
+ * subsequent local passes.
+ */
+export const OFFSCREEN_PROOF_BUDGET_MS = 180_000 - POST_PROOF_RESERVE_MS;
+
+/**
+ * The same bound for the inline leaf on mobile and desktop, where no write deadline runs. What watches that hold is
+ * its normal watchdog ledger, and an eviction reads as the same unknown outcome, so this stops 32 s short of that
+ * ledger. Local proves count here though the ledger pauses for them, which can only stop an attempt sooner.
+ */
+export const INLINE_PROOF_BUDGET_MS = WASM_LOCK_WATCHDOG_MS - POST_PROOF_RESERVE_MS;
 
 /** Every execution an attempt was allowed ended past its submit window. Nothing was sent (#2060). */
 export class StaleProofError extends Error {
