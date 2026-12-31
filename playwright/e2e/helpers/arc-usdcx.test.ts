@@ -877,14 +877,11 @@ describe('payout chains (usdcx-constants.ts)', () => {
   it('refuses a chain Send does not offer, and a burn its payout fee allowance takes whole, which Send refuses', () => {
     const reads = { rpcUrls: [], logChunk: () => L2_LOG_CHUNK };
     expect(() => payoutChainFor(1, reads)).toThrow('chain 1 is not a Send destination');
-    // An explicit 1 USDCx amount does not clear Ethereum's 1.5 USDC allowance.
-    expect(() => payoutChainFor(11155111, { ...reads, burnUnits: 1_000_000n })).toThrow(
-      'a 1 USDCx burn to Sepolia does not exceed its 1.5 USDC payout fee allowance, so the Send flow refuses it'
+    // An explicit amount below 3 USDCx is refused by Testnet Sepolia's gross minimum.
+    expect(() => payoutChainFor(11155111, { ...reads, burnUnits: 2_999_999n })).toThrow(
+      'a 2.999999 USDCx burn to Sepolia is below the 3 USDCx minimum, so the Send flow refuses it'
     );
-    expect(() => payoutChainFor(11155111, { ...reads, burnUnits: 1_500_000n })).toThrow(
-      'a 1.5 USDCx burn to Sepolia does not exceed its 1.5 USDC payout fee allowance'
-    );
-    expect(payoutChainFor(11155111, { ...reads, burnUnits: 1_500_001n }).burnUnits).toBe(1_500_001n);
+    expect(payoutChainFor(11155111, { ...reads, burnUnits: 3_000_000n }).burnUnits).toBe(3_000_000n);
     expect(() => payoutChainFor(84532, { ...reads, burnUnits: 100_000n })).toThrow(
       'a 0.1 USDCx burn to Base Sepolia does not exceed its 0.1 USDC payout fee allowance'
     );

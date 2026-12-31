@@ -1,4 +1,5 @@
 import type { IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
+import { isSepoliaRoute, parseUsdcxAmount, sepoliaQuoteDeadline } from 'lib/usdcx/withdrawal';
 
 import { isBridgeRouteAvailable } from './provider';
 import { isQuoteReviewable, type TransferQuote } from './quote';
@@ -72,4 +73,5 @@ export function assertReviewedBridge(review: ReviewedTransfer, current: BridgeRe
   ) {
     throw new Error('Bridge quote requires a new review');
   }
+  if (isSepoliaRoute(route)) sepoliaQuoteDeadline(quote, parseUsdcxAmount(amount), now);
 }

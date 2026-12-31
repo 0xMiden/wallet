@@ -1,4 +1,5 @@
 import { createStore, createEvent } from 'effector';
+import { v4 as uuid } from 'uuid';
 
 import { PublicError } from 'lib/miden/back/defaults';
 import { Vault } from 'lib/miden/back/vault';
@@ -15,6 +16,7 @@ export interface UnlockedStoreState extends StoreState {
 }
 
 export function toFront({
+  unlockId,
   status,
   accounts,
   networks,
@@ -24,6 +26,7 @@ export function toFront({
   seedPhraseStatus
 }: StoreState): WalletState {
   return {
+    ...(unlockId ? { unlockId } : {}),
     status,
     accounts,
     networks,
@@ -76,6 +79,7 @@ export const store = createStore<StoreState>({
   .on(inited, (state, vaultExist) => ({
     ...state,
     inited: true,
+    unlockId: undefined,
     status: vaultExist ? WalletStatus.Locked : WalletStatus.Idle,
     networks: NETWORKS
   }))
@@ -98,6 +102,7 @@ export const store = createStore<StoreState>({
   .on(unlocked, (state, { vault, accounts, settings, currentAccount, ownMnemonic, seedPhraseStatus }) => ({
     ...state,
     vault,
+    unlockId: uuid(),
     status: WalletStatus.Ready,
     accounts,
     settings,
@@ -107,18 +112,11 @@ export const store = createStore<StoreState>({
   }))
   .on(accountsUpdated, (state, { accounts, currentAccount }) => {
     if (!isUnlocked(state)) return state;
-    return {
-      ...state,
-      accounts,
-      currentAccount: currentAccount || state.currentAccount
-    };
+    return { ...selectAccount(state, currentAccount ?? state.currentAccount), accounts };
   })
   .on(currentAccountUpdated, (state, currentAccount) => {
     if (!isUnlocked(state)) return state;
-    return {
-      ...state,
-      currentAccount
-    };
+    return selectAccount(state, currentAccount);
   })
   .on(seedPhraseStatusUpdated, (state, seedPhraseStatus) => {
     if (!isUnlocked(state)) return state;
@@ -138,6 +136,12 @@ export const store = createStore<StoreState>({
 /**
  * Helpers
  */
+
+// Account refreshes (name, sync status, etc.) preserve consent. Switching away and back cannot revive it.
+function selectAccount(state: UnlockedStoreState, currentAccount: WalletAccount | null): UnlockedStoreState {
+  const unlockId = currentAccount?.publicKey === state.currentAccount?.publicKey ? state.unlockId : uuid();
+  return { ...state, currentAccount, unlockId };
+}
 
 export function withUnlocked<T>(factory: (state: UnlockedStoreState) => T) {
   const state = store.getState();

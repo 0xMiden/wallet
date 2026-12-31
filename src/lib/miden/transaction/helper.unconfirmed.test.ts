@@ -95,6 +95,21 @@ describe('a verified landing signals the encrypted backup', () => {
     expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
   });
 
+  it('promotes an Unconfirmed row to Completed and signals once, while declining Queued and GeneratingTransaction', async () => {
+    await Repo.transactions.put(unconfirmed({ status: ITransactionStatus.Unconfirmed }));
+    await completeVerifiedLandedTransaction('tx-u');
+    expect((await read())?.status).toBe(ITransactionStatus.Completed);
+    expect(signalTransactionCompleted).toHaveBeenCalledTimes(1);
+
+    jest.mocked(signalTransactionCompleted).mockClear();
+    for (const status of [ITransactionStatus.Queued, ITransactionStatus.GeneratingTransaction]) {
+      await Repo.transactions.put(unconfirmed({ status }));
+      await completeVerifiedLandedTransaction('tx-u');
+      expect((await read())?.status).toBe(status);
+    }
+    expect(signalTransactionCompleted).not.toHaveBeenCalled();
+  });
+
   it('does not signal for a row the write declined or a row restored from the backup', async () => {
     await Repo.transactions.put(unconfirmed({ status: ITransactionStatus.Completed }));
     await completeVerifiedLandedTransaction('tx-u');

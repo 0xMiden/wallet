@@ -1,5 +1,6 @@
 import type { Proposal } from '@openzeppelin/miden-multisig-client';
 
+import { assertSepoliaBurnCurrent, bridgeOperationOf, bridgeRequestHash, isSepoliaBurn } from 'lib/bridge/operation';
 import type { ISwapExtraInputs, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { RequestOrder } from 'lib/miden/sdk/apply-after-submit';
@@ -66,28 +67,67 @@ export const proposeRebased = async (
   transaction: ITransaction,
   requestBytes: Uint8Array,
   proposalType: string,
-  approvalExpirationDelta?: number
+  approvalExpirationDelta?: number,
+  onPersistFailed?: (proposal: Proposal) => Promise<void>
 ): Promise<Proposal> => {
   const recordsOrder = transaction.type === 'swap';
+  const expectedOperation = isSepoliaBurn(transaction) ? bridgeOperationOf(transaction) : undefined;
+  const binding = expectedOperation?.sepoliaBurn;
+  const expectedOperationId = expectedOperation?.operationId;
+  const expectedRevision = expectedOperation?.revision;
+  const expectedNoteId = binding?.noteId;
+  const expectedRequestHash = binding?.requestHash;
+  const expectedUnlockId = binding?.unlockId;
+  const expectedExpiresAt = binding?.expiresAt;
+  if (binding) assertSepoliaBurnCurrent(transaction);
   const shortfallTarget = shortfallTargetOf(transaction);
   const options = {
     ...(recordsOrder && isPrivateSwapOrder(transaction) ? { privateOrder: true } : {}),
-    ...(shortfallTarget ? { shortfallTarget } : {})
+    ...(shortfallTarget ? { shortfallTarget } : {}),
+    ...(binding ? { reviewedBurnNote: expectedNoteId } : {})
   };
   // The rebuild keeps the same order note, so a private order is read off it as it was at the build.
   const rebased =
     Object.keys(options).length > 0
       ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, options)
       : await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
+  // Only the SDK rebase can change request bytes. It checked the sole output note in its hold.
+  // Persist the new hash beside those exact bytes before mutating the caller's in-memory copies.
+  const nextRequestHash = binding ? bridgeRequestHash(rebased.requestBytes) : undefined;
+  // The proposal exists by now: a failure here never means none was made.
+  try {
+    await withProposalStep('rebased_request_persist', async () => {
+      const updated = await Repo.transactions.where({ id: transaction.id }).modify(t => {
+        if (binding) {
+          const operation = bridgeOperationOf(t);
+          if (
+            !operation?.sepoliaBurn ||
+            operation.operationId !== expectedOperationId ||
+            operation.revision !== expectedRevision ||
+            operation.sepoliaBurn.noteId !== expectedNoteId ||
+            operation.sepoliaBurn.unlockId !== expectedUnlockId ||
+            operation.sepoliaBurn.expiresAt !== expectedExpiresAt ||
+            operation.sepoliaBurn.requestHash !== expectedRequestHash ||
+            !t.requestBytes ||
+            bridgeRequestHash(t.requestBytes) !== expectedRequestHash
+          )
+            throw new Error('Bridge operation identity changed');
+          operation.sepoliaBurn.requestHash = nextRequestHash!;
+        }
+        t.requestBytes = rebased.requestBytes;
+        if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
+      });
+      if (updated !== 1) {
+        throw new Error(binding ? 'Bridge operation identity changed' : 'Transaction row missing for rebased proposal');
+      }
+    });
+  } catch (error) {
+    await onPersistFailed?.(rebased.proposal);
+    throw error;
+  }
+  if (binding) binding.requestHash = nextRequestHash!;
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);
-  // The proposal exists by now: a failure here never means none was made.
-  await withProposalStep('rebased_request_persist', () =>
-    Repo.transactions.where({ id: transaction.id }).modify(t => {
-      t.requestBytes = rebased.requestBytes;
-      if (recordsOrder) t.extraInputs = withRequestOrder(t.extraInputs, rebased.order);
-    })
-  );
   return rebased.proposal;
 };
 

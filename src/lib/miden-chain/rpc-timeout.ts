@@ -21,7 +21,9 @@ export class RpcTimeoutError extends Error {
 
 function raceTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new RpcTimeoutError(label, ms)), ms);
+    const timer = setTimeout(() => {
+      reject(new RpcTimeoutError(label, ms));
+    }, ms);
     promise.then(
       value => {
         clearTimeout(timer);

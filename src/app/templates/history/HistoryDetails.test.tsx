@@ -20,7 +20,12 @@ import {
   PREPARED_OWNER,
   PREPARED_RECIPIENT
 } from 'lib/epoch/testing/earn-prepared';
-import type { IOneClickPhase, IOneClickTrackingData, ITransactionType } from 'lib/miden/db/types';
+import {
+  ITransactionStatus,
+  type IOneClickPhase,
+  type IOneClickTrackingData,
+  type ITransactionType
+} from 'lib/miden/db/types';
 import { DEFAULT_TOKEN_METADATA, MIDEN_METADATA } from 'lib/miden/metadata/defaults';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
 import { TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
@@ -6587,6 +6592,91 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.queryByText('retryEarnDelivery')).toBeNull();
     expect(screen.getByText('withdrawalRecoveryUnavailable')).toBeInTheDocument();
     expect(mockRetryEarnWithdrawReceive).not.toHaveBeenCalled();
+  });
+
+  it('hides Retry and explains why a definitively unretryable Sepolia burn cannot be retried', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'sending',
+      initiatedAt: 100,
+      processingStartedAt: 110,
+      preSubmitStop: true,
+      submitEvidence: [{ attemptId: 'a1', capturedAt: 110, source: 'stage', preSubmitEnd: true }],
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('retry')).toBeNull();
+    expect(screen.getByTestId('withdrawal-recovery-unavailable')).toHaveTextContent('withdrawalRecoveryUnavailable');
+  });
+
+  it('replaces contradictory never-committed copy and hides withdrawalRecoveryUnavailable for a Sepolia burn with neverCommittedAt', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'sending',
+      initiatedAt: 100,
+      processingStartedAt: 110,
+      neverCommittedAt: 120,
+      error: TRANSACTION_NEVER_COMMITTED_ERROR,
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('retry')).toBeNull();
+    expect(screen.queryByText(TRANSACTION_NEVER_COMMITTED_ERROR)).toBeNull();
+    expect(screen.getByTestId('history-failure-reason')).toHaveTextContent('Start a new withdrawal');
+    expect(screen.queryByTestId('withdrawal-recovery-unavailable')).toBeNull();
+  });
+
+  it('keeps pre-submit-stopped Sepolia burns with Guardian 503 in failed state with withdrawalRecoveryUnavailable', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'creating-proposal',
+      initiatedAt: 100,
+      processingStartedAt: 110,
+      preSubmitStop: true,
+      error: 'GUARDIAN HTTP error 503: Service Unavailable',
+      submitEvidence: [{ attemptId: 'a1', capturedAt: 110, source: 'stage', preSubmitEnd: true }],
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('submissionUnanswered')).toBeNull();
+    expect(screen.getByTestId('withdrawal-recovery-unavailable')).toHaveTextContent('withdrawalRecoveryUnavailable');
+  });
+
+  it('hides Retry and withdrawalRecoveryUnavailable for a user-cancelled Sepolia burn', async () => {
+    setMockRow({
+      id: 'tx-1',
+      type: 'bridged-send',
+      accountId: 'acct-A',
+      status: ITransactionStatus.Failed,
+      stage: 'queued',
+      initiatedAt: 100,
+      error: USER_CANCELLED_TRANSACTION_REASON,
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as never);
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    await renderAndLoad();
+
+    expect(screen.queryByText('retry')).toBeNull();
+    expect(screen.queryByTestId('withdrawal-recovery-unavailable')).toBeNull();
   });
 
   it('updates the action from source Retry to saved delivery Retry and then removes it while progressing', async () => {

@@ -4,7 +4,7 @@ import { NoteScript, NoteType, TransactionRequest } from '@miden-sdk/miden-sdk/l
 import * as Repo from 'lib/miden/repo';
 import { NoteTypeEnum } from 'lib/miden/types';
 
-import { TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
+import { SEPOLIA_NEVER_COMMITTED_ERROR, TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
 import { RowJudgement } from './reconcile-judge';
 import { AccountState, NodeReads, RPC_READ_TIMEOUT_MS } from './reconcile-reads';
 import { applyEntryWrites, checkEvidenceForRetry, judgeAndWrite } from './reconcile-unconfirmed';
@@ -737,6 +737,29 @@ describe('the never-committed write (#1081)', () => {
     });
     await judgeAndWrite('tx-1', context(node({ blockNum: 750, commitment: INITIAL })));
     expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes SEPOLIA_NEVER_COMMITTED_ERROR for a Sepolia burn instead of safe-to-retry copy', async () => {
+    await Repo.transactions.put(
+      unconfirmed({
+        type: 'bridged-send',
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+      })
+    );
+    const outcome = await judgeAndWrite('tx-1', context(node({ blockNum: 750, commitment: INITIAL })));
+    expect(outcome.kind).toBe('never-committed');
+    expect(await read()).toMatchObject({
+      status: ITransactionStatus.Failed,
+      error: SEPOLIA_NEVER_COMMITTED_ERROR,
+      neverCommittedAt: NOW
+    });
+    expect(jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        point: 'node_verdict',
+        reason: 'never_committed',
+        error: SEPOLIA_NEVER_COMMITTED_ERROR
+      })
+    );
   });
 
   it('reports a never-committed consume row with its stored deferral and fee admission', async () => {

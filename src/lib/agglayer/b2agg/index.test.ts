@@ -44,7 +44,10 @@ let currentWasmHold: object | null = null;
 // land on THIS object; a fresh `TransactionRequestBuilder` would drop them.
 // A built request and the own notes it reports creating. The id is upper case to show the row records it as the
 // summary decode spells it.
-const mockOwnNote = (id = '0xB2A6') => ({ id: () => ({ toString: () => id }) });
+const mockOwnNote = (id = '0xB2A6') => ({
+  id: () => ({ toString: () => id }),
+  metadata: () => ({ tag: () => ({ asU32: () => 0 }) })
+});
 const mockBuiltRequest = (notes = [mockOwnNote()]) => ({
   serialize: () => new Uint8Array([1, 2, 3]),
   expectedOutputOwnNotes: () => notes
@@ -223,7 +226,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
     }
   },
   NoteAssets: jest.fn((assets: unknown) => ({ assets })),
-  TransactionRequest: { deserialize: jest.fn() },
+  TransactionRequest: { deserialize: jest.fn(() => mockBuiltRequest()) },
   // The request starts from the fee-aware builder; constructing this would drop the fee auth args.
   TransactionRequestBuilder: jest.fn()
 }));

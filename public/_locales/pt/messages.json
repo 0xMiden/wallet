@@ -364,6 +364,10 @@
     "message": "Apenas queimar",
     "englishSource": "Burn only"
   },
+  "usdcxSepoliaGuardianNotice": {
+    "message": "Se o iOS ou o Android proteger a sua chave Guardian, não poderá sacar para a Sepolia via Circle, independentemente do valor. As chaves de software são aceitas.",
+    "englishSource": "If iOS or Android protects your Guardian key, you can’t use Circle to withdraw any amount to Sepolia. Software keys are supported."
+  },
   "usdcxCircleWithdrawalNotice": {
     "message": "“Queima confirmada” significa que o USDCx foi queimado na Miden. “Confirmada” significa que a Circle reporta a retirada como confirmada. A note que queima o USDCx e o endereço de destino são públicos. Uma note publicada não pode ser recuperada.",
     "englishSource": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed."
@@ -7884,6 +7888,10 @@
         "content": "$1"
       }
     }
+  },
+  "usdcxEstimatedCircleFee": {
+    "message": "Taxa estimada da Circle",
+    "englishSource": "Estimated Circle fee"
   },
   "usdcxCircleFee": {
     "message": "Taxa do Circle",

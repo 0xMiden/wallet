@@ -22,6 +22,7 @@ import { useCommandDrafts } from 'screens/command/command-drafts';
 import { CommandShell } from 'screens/command/CommandShell';
 import { MidenAddressError } from 'utils/miden';
 
+import { AmountShortcuts } from './AmountShortcuts';
 import type { SendNetwork } from './bridge-networks';
 import {
   clearSendDraft,
@@ -329,6 +330,16 @@ jest.mock('./SendAmount', () => ({
         <span data-testid="sa-scale-known">{props.token ? String(props.token.scaleIsKnown) : ''}</span>
         <span data-testid="sa-amount">{props.amount}</span>
         <span data-testid="sa-valid">{String(props.isValidAmount)}</span>
+        {props.token?.id === mockUsdcxTokenId && props.token && (
+          <AmountShortcuts
+            balance={props.token.balance}
+            decimals={props.token.decimals}
+            scaleIsKnown={props.token.scaleIsKnown}
+            onAmountChange={props.onAmountChange}
+            disabled={props.maxDisabled}
+            testIdPrefix="send-amount"
+          />
+        )}
         <span data-testid="sa-max-disabled">{String(!!props.maxDisabled)}</span>
         <span data-testid="sa-token-held">{String(!!props.tokenHeld)}</span>
         <span data-testid="sa-error">{props.error ?? ''}</span>
@@ -487,7 +498,10 @@ jest.mock('./send-token-routes', () => ({
 // USDCx withdrawal is offered only for the token id a test names; unset, every token takes the Epoch route.
 let mockUsdcxTokenId: string | undefined;
 let mockUsdcxWithdrawalNetwork = true;
+let mockFaucetMinimum = 1_000_000n;
+jest.mock('lib/usdcx/use-burn-minimum', () => ({ useBurnMinimum: () => mockFaucetMinimum }));
 jest.mock('lib/usdcx/withdrawal', () => ({
+  ...jest.requireActual<typeof import('lib/usdcx/withdrawal')>('lib/usdcx/withdrawal'),
   isUsdcxWithdrawalAvailable: (tokenId: string | undefined, chainId?: number) =>
     !!tokenId && tokenId === mockUsdcxTokenId && chainId !== 137,
   isUsdcxWithdrawalNetwork: () => mockUsdcxWithdrawalNetwork
@@ -540,6 +554,7 @@ jest.mock('./SendRoute', () => ({
       <>
         <span data-testid="route-fee">{String(props.fastFeeUsd)}</span>
         <span data-testid="route-selected">{props.route}</span>
+        <span data-testid="route-blocked">{String(props.eligibility.blocked)}</span>
         <span data-testid="route-bridges">{String(props.bridgeRoutesAvailable)}</span>
         <span data-testid="route-near-intents">
           {props.nearIntents
@@ -548,6 +563,7 @@ jest.mock('./SendRoute', () => ({
         </span>
         <span data-testid="route-near-intents-quote">{props.nearIntentsQuote.status}</span>
         <span data-testid="route-usdcx">{String(props.usdcxAvailable)}</span>
+        <span data-testid="route-usdcx-fee-error">{props.usdcxPayout?.feeIssue}</span>
         <span data-testid="route-usdcx-payout">
           {props.usdcxPayout ? `${props.usdcxPayout.chainId}:${props.usdcxPayout.amount}` : ''}
         </span>
@@ -672,6 +688,7 @@ jest.mock('utils/miden', () => {
 });
 const MOCK_SOLANA_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 jest.mock('lib/i18n/numbers', () => ({
+  balanceLowerBound: jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers').balanceLowerBound,
   stringToBigInt: (...a: any[]) => (stringToBigIntMock as jest.Mock)(...a),
   // The balance check has to see the real digit shift. The stand-in above floors through parseFloat,
   // which is the comparison this suite is pinning.
@@ -707,6 +724,7 @@ jest.mock('lib/telemetry/report-flow', () => ({
 const renderFlow = (isLoading = false) => render(<SendFlow isLoading={isLoading} />);
 
 beforeEach(() => {
+  mockFaucetMinimum = 1_000_000n;
   mockSendNetwork = 'devnet';
   mockSendConfigLoaded = true;
   jest.clearAllMocks();
@@ -1183,6 +1201,23 @@ describe('Command Send uses the real SendManager form', () => {
     await userEvent.keyboard('{Enter}');
     fireEvent.click(screen.getByTestId('route-confirm'));
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('enforces the inclusive Sepolia minimum in Command Send even via Enter and route confirmation', async () => {
+    mockSendNetwork = 'testnet';
+    stringToBigIntMock.mockImplementation((value: string) => BigInt(Math.round(Number(value) * 1_000_000)));
+    mockUsdcxTokenId = 'T1';
+    openBridge();
+    expect(screen.getByTestId('route-selected')).toHaveTextContent('usdcx');
+    expect(screen.getByTestId('command-send-review')).toBeDisabled();
+    screen.getByTestId('sa-input').focus();
+    await userEvent.keyboard('{Enter}');
+    fireEvent.click(screen.getByTestId('route-confirm'));
+    expect(navigateMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '3.000000' } });
+    expect(screen.getByTestId('command-send-review')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('command-send-review'));
+    expect(navigateMock).toHaveBeenCalledWith(expect.stringContaining('route=usdcx'));
   });
 
   it('refuses USDCx once it becomes unavailable without changing the recipient or amount', async () => {
@@ -4219,12 +4254,11 @@ describe('USDCx withdrawal wiring', () => {
     expect(useEpochQuoteMock).toHaveBeenLastCalledWith(expect.objectContaining({ faucetId: 'T1', enabled: true }));
   });
 
-  // Circle takes a flat ~1.0035 USDC from a Sepolia payout; the allowance a burn there must exceed is 1.5 USDC.
-  it('blocks a USDCx amount the Sepolia fee allowance takes whole, naming the allowance and the network', () => {
-    // Six decimals, as USDCx has; the shared mock drops them.
-    stringToBigIntMock.mockImplementation((s: string) => BigInt(Math.round(parseFloat(s) * 1_000_000)));
+  it('revalidates restored and typed Sepolia Circle amounts against the inclusive gross minimum', () => {
+    mockSendNetwork = 'testnet';
+    stringToBigIntMock.mockImplementation((value: string) => BigInt(Math.round(Number(value) * 1_000_000)));
     setSendDraft({
-      amount: '1.5',
+      amount: '2.83',
       recipientAddress: '0xrecip',
       tokenId: usdcxToken.id,
       bridgeNetwork: 'sepolia',
@@ -4235,19 +4269,19 @@ describe('USDCx withdrawal wiring', () => {
       data: [{ tokenId: usdcxToken.id, metadata: { symbol: 'USDCx', decimals: 6 }, balance: 100, fiatPrice: 0 }]
     });
     renderFlow();
-
-    expect(screen.getByTestId('sa-error')).toHaveTextContent(/^usdcxSendMoreThanPayoutFee$/);
-    expect(screen.getByTestId('sa-error-values')).toHaveTextContent('{"amount":"1.5","network":"Sepolia"}');
     expect(screen.getByTestId('sa-valid')).toHaveTextContent('false');
-
-    act(() => {
-      fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '1.500001' } });
-    });
-    expect(screen.getByTestId('sa-error')).toBeEmptyDOMElement();
+    const type = (value: string) => fireEvent.change(screen.getByTestId('sa-input'), { target: { value } });
+    expect(screen.getByTestId('sa-error')).toHaveTextContent(/^usdcxBelowMinimumBurn$/);
+    expect(screen.getByTestId('sa-error-values')).toHaveTextContent('{"amount":"3"}');
+    mockFaucetMinimum = 4_000_000n;
+    type('3');
+    expect(screen.getByTestId('sa-error-values')).toHaveTextContent('{"amount":"4"}');
+    type('4');
     expect(screen.getByTestId('sa-valid')).toHaveTextContent('true');
   });
 
-  it("hands the Route step the USDCx burn's destination chain and its amount in base units", () => {
+  it('blocks a restored sub-minimum Circle withdrawal even from Route', () => {
+    mockSendNetwork = 'testnet';
     // Six decimals, as USDCx has; the shared mock drops them.
     stringToBigIntMock.mockImplementation((s: string) => BigInt(Math.round(parseFloat(s) * 1_000_000)));
     setSendDraft({
@@ -4263,6 +4297,8 @@ describe('USDCx withdrawal wiring', () => {
     });
     renderFlow();
     expect(screen.getByTestId('route-usdcx-payout')).toHaveTextContent(/^11155111:2500000$/);
+    fireEvent.click(screen.getByTestId('route-confirm'));
+    expect(navigateMock).not.toHaveBeenCalled();
 
     pickToken(otherToken);
     expect(screen.getByTestId('route-usdcx-payout')).toBeEmptyDOMElement();
@@ -4355,6 +4391,30 @@ describe('USDCx burn fee reserve', () => {
       JSON.stringify({ kind: 'burn_fee', burnFeeFailure: 'dry_run_failed' })
     );
     expect(screen.getByTestId('sa-diagnostics')).not.toHaveTextContent('private-account');
+  });
+
+  it.each([
+    [3.000314, '2.999999', 'false'],
+    [3.000315, '3', 'true']
+  ])('rechecks Sepolia MAX for a balance of %s after reserving the measured fee', async (balance, amount, valid) => {
+    mockSendNetwork = 'testnet';
+    mockEstimateUsdcxBurnFee.mockResolvedValue(measured(315n));
+    useAllBalancesMock.mockReturnValue({
+      data: [{ tokenId: NATIVE, metadata: { symbol: 'USDCx', decimals: 6 }, balance, fiatPrice: 0 }]
+    });
+    setSendDraft({
+      amount: '',
+      recipientAddress: '0xrecip',
+      tokenId: NATIVE,
+      bridgeNetwork: 'sepolia',
+      bridgeRoute: 'usdcx'
+    });
+    mockCardStack = [{ name: SendFlowStep.SelectAmount }];
+    renderFlow();
+    await waitFor(() => expect(screen.getByTestId('send-amount-max')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('send-amount-max'));
+    expect(screen.getByTestId('sa-amount').textContent).toBe(amount);
+    expect(screen.getByTestId('sa-valid').textContent).toBe(valid);
   });
 
   it('caps the amount at the measured reserve once it lands', async () => {
@@ -4798,29 +4858,88 @@ describe('NEAR Intents send wiring', () => {
     expect(screen.getByTestId('route-near-intents')).toHaveTextContent(/^$/);
   });
 
-  it('keeps a NEAR Intents route that the user picked on an EVM network, also for the USDCx token', () => {
-    mockUsdcxTokenId = 'USDCX';
-    mockOfferedNetworks = [{ id: 'sepolia', name: 'Sepolia', chainId: 11155111, nearIntentsChainId: 'eth' }];
-    try {
-      mockCardStack = [{ name: SendFlowStep.Route }];
-      renderFlow();
-      pickContact('0xrecip', 'sepolia');
-      mockSelectedToken = { id: 'USDCX', name: 'USDCx', decimals: 6, balance: 100, fiatPrice: 1 };
-      act(() => {
+  it.each([
+    { reason: 'below minimum', amount: '2.83', feeIssue: undefined },
+    { reason: 'higher reserve', amount: '3', feeIssue: 'insufficientFeeAsset' },
+    { reason: 'fee estimate failed', amount: '3', feeIssue: 'usdcxBurnFeeUnavailable' }
+  ])(
+    'lets $amount reach Route before applying Circle checks on shared Sepolia ($reason)',
+    async ({ amount, feeIssue }) => {
+      mockSendNetwork = 'testnet';
+      mockUsdcxTokenId = 'MIDEN-ID';
+      mockBaseFee = 7;
+      mockOfferedNetworks = [{ id: 'sepolia', name: 'Sepolia', chainId: 11155111, nearIntentsChainId: 'eth' }];
+      mockEstimateUsdcxBurnFee.mockResolvedValue(
+        feeIssue === 'usdcxBurnFeeUnavailable'
+          ? { outcome: 'failed' }
+          : {
+              outcome: 'measured',
+              reserve: 315n,
+              faucetId: mockUsdcxTokenId,
+              scope: currentUsdcxFeeScope()
+            }
+      );
+      stringToBigIntMock.mockImplementation(value => BigInt(Math.round(Number(value) * 1_000_000)));
+      const quote = jest.mocked(useNearIntentsSendQuote);
+      const original = quote.getMockImplementation()!;
+      quote.mockImplementation(({ enabled }) => ({ status: enabled ? 'ready' : 'idle' }));
+      try {
+        const { rerender } = renderFlow();
+        const recipient = '0x' + '1'.repeat(40);
+        pickContact(recipient, 'sepolia');
+        expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+        fireEvent.click(screen.getByTestId('sr-confirm'));
+        expect(navigateToMock).toHaveBeenCalledWith(SendFlowStep.SelectAmount);
+        mockCardStack = [{ name: SendFlowStep.SelectAmount }];
+        rerender(<SendFlow isLoading={false} />);
+        mockSelectedToken = {
+          id: mockUsdcxTokenId,
+          name: 'USDCx',
+          decimals: 6,
+          scaleIsKnown: true,
+          // The generic 210-unit reserve leaves exactly 3. Circle's 315-unit estimate leaves less.
+          balance: 3.00021,
+          fiatPrice: 1
+        };
         fireEvent.click(screen.getByTestId('td-select'));
-      });
-      expect(screen.getByTestId('route-selected')).toHaveTextContent(/^usdcx$/);
-      expect(screen.getByTestId('route-near-intents')).toHaveTextContent(/^eth:0xrecip:/);
+        fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '3.000001' } });
+        expect(screen.getByTestId('sa-error')).toHaveTextContent('amountMustBeLessThanBalance');
+        fireEvent.click(screen.getByTestId('send-amount-max'));
+        expect(screen.getByTestId('sa-amount')).toHaveTextContent(/^3$/);
+        if (amount === '2.83') fireEvent.change(screen.getByTestId('sa-input'), { target: { value: amount } });
+        expect(screen.getByTestId('sa-error')).toBeEmptyDOMElement();
+        expect(screen.getByTestId('sa-scale-known')).toHaveTextContent('true');
+        expect(screen.getByTestId('sa-valid')).toHaveTextContent('true');
+        expect(mockEstimateUsdcxBurnFee).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByTestId('sa-confirm'));
+        expect(navigateToMock).toHaveBeenCalledWith(SendFlowStep.Route);
 
-      act(() => {
+        mockCardStack = [{ name: SendFlowStep.Route }];
+        rerender(<SendFlow isLoading={false} />);
+        expect(screen.getByTestId('route-selected')).toHaveTextContent(/^usdcx$/);
+        expect(screen.getByTestId('route-near-intents')).toHaveTextContent(
+          'eth:' + recipient + ':' + (amount === '3' ? '3000000' : '2830000')
+        );
+        await waitFor(() => expect(screen.getByTestId('route-usdcx-fee-error').textContent).toBe(feeIssue ?? ''));
+        expect(screen.getByTestId('route-blocked')).toHaveTextContent('true');
+        fireEvent.click(screen.getByTestId('route-confirm'));
+        expect(navigateMock).not.toHaveBeenCalled();
+        expect(goBackMock).not.toHaveBeenCalled();
         fireEvent.click(screen.getByTestId('route-pick-near-intents'));
-      });
-      expect(screen.getByTestId('route-selected')).toHaveTextContent(/^near-intents$/);
-      expect(screen.getByTestId('route-bridges')).toHaveTextContent(/^true$/);
-    } finally {
-      mockOfferedNetworks = undefined;
+        expect(screen.getByTestId('route-usdcx-payout')).toBeEmptyDOMElement();
+        expect(screen.getByTestId('route-blocked')).toHaveTextContent('false');
+        fireEvent.click(screen.getByTestId('route-select-usdcx'));
+        fireEvent.click(screen.getByTestId('route-confirm'));
+        expect(navigateMock).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByTestId('route-pick-near-intents'));
+        fireEvent.click(screen.getByTestId('route-confirm'));
+        expect(navigateMock).toHaveBeenCalledWith(expect.stringContaining('route=near-intents'));
+      } finally {
+        mockOfferedNetworks = undefined;
+        quote.mockImplementation(original);
+      }
     }
-  });
+  );
 
   it('keeps non-bridge tokens eligible, preselectable and non-cleared on dual-route NEAR EVM networks while rejecting bridge-only bypasses', () => {
     mockUnsupportedSendTokens.add('T1');

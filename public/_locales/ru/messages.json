@@ -364,6 +364,10 @@
     "message": "Только сжигание",
     "englishSource": "Burn only"
   },
+  "usdcxSepoliaGuardianNotice": {
+    "message": "Если ключ Guardian защищён iOS или Android, вывести средства в сеть Sepolia через Circle нельзя независимо от суммы. Программные ключи поддерживаются.",
+    "englishSource": "If iOS or Android protects your Guardian key, you can’t use Circle to withdraw any amount to Sepolia. Software keys are supported."
+  },
   "usdcxCircleWithdrawalNotice": {
     "message": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed.",
     "englishSource": "(untranslated)",
@@ -7884,6 +7888,10 @@
         "content": "$1"
       }
     }
+  },
+  "usdcxEstimatedCircleFee": {
+    "message": "Ориентировочная комиссия Circle",
+    "englishSource": "Estimated Circle fee"
   },
   "usdcxCircleFee": {
     "message": "Комиссия Circle",

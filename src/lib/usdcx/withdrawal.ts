@@ -1,6 +1,12 @@
-import { formatUnits, hexToBytes, isAddress, padHex } from 'viem';
+import { formatUnits, hexToBytes, isAddress, padHex, parseUnits } from 'viem';
+import { sepolia } from 'viem/chains';
 
+import type { QuoteResult } from 'lib/bridge/core/quote';
+import type { BridgeRoute } from 'lib/bridge/core/routes';
+import type { IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
+import { maxSendableNativeBaseUnits } from 'lib/miden/fees/spendable';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { featureAvailability } from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -33,7 +39,7 @@ export function isUsdcxFaucet(faucetId: string | undefined): boolean {
   return !!faucetId && !!usdcxFaucetId && sameWalletAccountId(faucetId, usdcxFaucetId);
 }
 
-/** Whether the effective network offers USDCx withdrawals at all, before any token is chosen: testnet only. */
+/** Whether the effective network offers USDCx withdrawals at all, before any token is chosen. */
 export function isUsdcxWithdrawalNetwork(): boolean {
   return featureAvailability('usdcxWithdrawal', getBridgeConfigSnapshot()).state === 'available';
 }
@@ -64,25 +70,105 @@ export function encodeBurnWithdrawal(destinationAddress: string, destinationDoma
   ];
 }
 
+// Ethereum's Circle domain is shared across network families. Validate the pair only on Testnet.
+export function isConsistentWithdrawalDomain(chainId: number, domain: number, sourceNetwork?: string): boolean {
+  return (
+    (sourceNetwork !== 'testnet' && getEffectiveNetworkName() !== 'testnet') ||
+    (chainId === sepolia.id) === (domain === 0)
+  );
+}
+
 /**
  * Whether `destinationChainId` is a destination a burn can pay out to on the effective network:
  * a `usdcxDestinations` entry, which holds only chains of the effective network's family (testnet chains on
  * testnet), whose withdrawal is available.
  */
 export function isUsdcxDestinationChain(destinationChainId: number): boolean {
+  const snapshot = getBridgeConfigSnapshot();
+  if (destinationChainId === sepolia.id) {
+    const source = getEffectiveNetworkName();
+    if (snapshot.network !== source || snapshot.config?.network !== source) return false;
+  }
   const entry = usdcxDestinations().get(destinationChainId);
   return (
     !!entry &&
-    featureAvailability('usdcxWithdrawal', getBridgeConfigSnapshot(), undefined, destinationChainId).state ===
-      'available'
+    isConsistentWithdrawalDomain(destinationChainId, entry.domain) &&
+    featureAvailability('usdcxWithdrawal', snapshot, undefined, destinationChainId).state === 'available'
   );
 }
 
-/** The mandatory floor or greater `minimum` a burn falls below, formatted for `usdcxBelowMinimumBurn`. */
-export function usdcxMinimumBurnShortfall(amount: bigint, minimum = USDCX_MIN_BURN): { amount: string } | undefined {
-  const requiredMinimum = minimum > USDCX_MIN_BURN ? minimum : USDCX_MIN_BURN;
+const SEPOLIA_MINIMUM = 3_000_000n;
+export const USDCX_BURN_CHECK_THRESHOLD = 5_000_000n;
+
+/** Use only for the selected native Circle withdrawal. Domain zero is shared with Ethereum mainnet. */
+export function isSepoliaWithdrawal(chainId?: number): boolean {
+  return chainId === sepolia.id && getEffectiveNetworkName() === 'testnet';
+}
+
+export function isSepoliaRoute(route: BridgeRoute): boolean {
+  return (
+    route.provider === 'xreserve' &&
+    route.mode === 'send' &&
+    route.recovery.network === 'testnet' &&
+    route.recovery.config.supportedEvmChains[route.destination.network]?.chainId === sepolia.id
+  );
+}
+
+/** Never let parseUnits round an extra decimal across a policy boundary. Zero is valid only for a fee. */
+export function parseUsdcxAmount(text: string): bigint | undefined {
+  if (typeof text !== 'string' || !/^(?:0|[1-9]\d{0,12})(?:\.\d{1,6})?$/.test(text)) return undefined;
+  const amount = parseUnits(text, USDCX_DECIMALS);
+  return amount <= (1n << 63n) - (1n << 31n) ? amount : undefined;
+}
+
+export function usdcxMinimumBurn(minimum: bigint, chainId?: number): bigint {
+  const required = minimum > USDCX_MIN_BURN ? minimum : USDCX_MIN_BURN;
+  return isSepoliaWithdrawal(chainId) && required < SEPOLIA_MINIMUM ? SEPOLIA_MINIMUM : required;
+}
+
+export function usdcxMinimumBurnShortfall(
+  amount: bigint,
+  minimum = USDCX_MIN_BURN,
+  destinationChainId?: number
+): { amount: string } | undefined {
+  const requiredMinimum = usdcxMinimumBurn(minimum, destinationChainId);
   if (amount >= requiredMinimum) return undefined;
   return { amount: formatUnits(requiredMinimum, USDCX_DECIMALS) };
+}
+
+/** A measured burn budget already includes any sponsorship. Keep the larger reserve once. */
+export function canFundUsdcxBurn(
+  balance: bigint | undefined,
+  amount: bigint,
+  budget: IUsdcxNetworkFeeBudget,
+  verificationBaseFee: number | null
+): boolean {
+  return (
+    balance !== undefined &&
+    amount > 0n &&
+    /^(0|[1-9]\d{0,18})$/.test(budget.maxAmount) &&
+    amount + BigInt(budget.maxAmount) <= balance &&
+    amount <= maxSendableNativeBaseUnits(balance, verificationBaseFee)
+  );
+}
+
+/** A withdrawal estimate is consent to exact gross, deduction and net, until this response's deadline. */
+export function sepoliaQuoteDeadline(quote: QuoteResult | undefined, gross: bigint | undefined, now: number): number {
+  const fee = parseUsdcxAmount(quote?.fee ?? '');
+  const received = parseUsdcxAmount(quote?.received ?? '');
+  if (
+    quote?.kind !== 'withdrawal' ||
+    quote.validity?.kind !== 'time' ||
+    !Number.isFinite(quote.validity.expiresAt) ||
+    !(quote.validity.expiresAt > now) ||
+    gross === undefined ||
+    gross < SEPOLIA_MINIMUM ||
+    fee === undefined ||
+    !received ||
+    fee + received !== gross
+  )
+    throw new UsdcxBurnError('usdcxPayoutQuoteUnavailable');
+  return quote.validity.expiresAt;
 }
 
 export function usdcxBurnAmountIssue(
@@ -96,7 +182,7 @@ export function usdcxBurnAmountIssue(
     }
   | undefined {
   if (amount === undefined || amount <= 0n) return { key: 'usdcxInvalidAmount' };
-  const shortfall = usdcxMinimumBurnShortfall(amount, minimum);
+  const shortfall = usdcxMinimumBurnShortfall(amount, minimum, destinationChainId);
   if (shortfall) return { key: 'usdcxBelowMinimumBurn', values: shortfall };
   if (destinationChainId === undefined) return;
   const fee = usdcxPayoutFeeShortfall(destinationChainId, amount);

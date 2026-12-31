@@ -1153,4 +1153,67 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
 
     recordQueueLoopIdleReason('no_prior_lap');
   });
+
+  it('sets preSubmitStop only for Sepolia burns with a non-kill errorBeforeSubmit and no pending submit', async () => {
+    const { markErrorBeforeSubmit, markKilledBeforeSubmit } =
+      jest.requireActual<typeof import('../sdk/sdk-error-code')>('../sdk/sdk-error-code');
+    const { WasmClientPoisonedError } =
+      jest.requireActual<typeof import('../sdk/wasm-client-poison')>('../sdk/wasm-client-poison');
+    const sepoliaBase = {
+      type: 'bridged-send',
+      accountId: 'mtst1qacct-sepolia',
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'sending',
+      initiatedAt: Math.floor(Date.now() / 1000) - 60,
+      processingStartedAt: Math.floor(Date.now() / 1000) - 30,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    };
+
+    const stopped = {
+      ...sepoliaBase,
+      id: 'sepolia-pre-submit-stop',
+      submitEvidence: [{ attemptId: 'a1', capturedAt: 1, source: 'stage', preSubmitEnd: true }]
+    } as unknown as Transaction;
+    mockRows.set(stopped.id, { ...stopped } as unknown as Record<string, unknown>);
+    await cancelTransaction(stopped, markErrorBeforeSubmit(new Error('Circle withdrawal requires a new review')));
+    expect(mockRows.get(stopped.id)?.preSubmitStop).toBe(true);
+    expect(mockRows.get(stopped.id)?.preSubmitKill).toBeUndefined();
+
+    const unresolved = {
+      ...sepoliaBase,
+      id: 'sepolia-unresolved-evidence',
+      submitEvidence: [{ attemptId: 'a1', capturedAt: 1, source: 'stage' }]
+    } as unknown as Transaction;
+    mockRows.set(unresolved.id, { ...unresolved } as unknown as Record<string, unknown>);
+    await cancelTransaction(unresolved, markErrorBeforeSubmit(new Error('post-open veto with failed retire')));
+    expect(mockRows.get(unresolved.id)?.preSubmitStop).toBeUndefined();
+
+    const uncertain = {
+      ...sepoliaBase,
+      id: 'sepolia-may-have-submitted',
+      mayHaveSubmitted: true,
+      submitEvidence: undefined
+    } as unknown as Transaction;
+    mockRows.set(uncertain.id, { ...uncertain } as unknown as Record<string, unknown>);
+    await cancelTransaction(uncertain, markErrorBeforeSubmit(new Error('veto after flag')));
+    expect(mockRows.get(uncertain.id)?.preSubmitStop).toBeUndefined();
+
+    const killed = { ...sepoliaBase, id: 'sepolia-killed' } as unknown as Transaction;
+    mockRows.set(killed.id, { ...killed } as unknown as Record<string, unknown>);
+    const poisonErr = new WasmClientPoisonedError('watchdog');
+    markKilledBeforeSubmit(poisonErr);
+    await cancelTransaction(killed, poisonErr);
+    expect(mockRows.get(killed.id)?.preSubmitStop).toBeUndefined();
+    expect(mockRows.get(killed.id)?.preSubmitKill).toBe(true);
+
+    const nonSepolia = {
+      ...sepoliaBase,
+      id: 'non-sepolia-stop',
+      type: 'send',
+      extraInputs: {}
+    } as unknown as Transaction;
+    mockRows.set(nonSepolia.id, { ...nonSepolia } as unknown as Record<string, unknown>);
+    await cancelTransaction(nonSepolia, markErrorBeforeSubmit(new Error('ordinary pre-submit stop')));
+    expect(mockRows.get(nonSepolia.id)?.preSubmitStop).toBeUndefined();
+  });
 });

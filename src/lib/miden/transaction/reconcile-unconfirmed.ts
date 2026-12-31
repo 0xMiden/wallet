@@ -5,6 +5,7 @@
 // the entries' evidence, and the landed write the account's other rows.
 import type { AbandonStatus } from '@openzeppelin/guardian-client';
 
+import { isSepoliaBurn } from 'lib/bridge/operation';
 import { RANGE_ANY, readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { inVerdictTurn } from 'lib/miden/front/storage';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
@@ -19,7 +20,7 @@ import {
 import { reportTransactionFailure, type TransactionFailure } from 'lib/telemetry/transaction-failure';
 
 import { settleLandedClaimPacketConsume } from './claim-packet-settlement';
-import { TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
+import { SEPOLIA_NEVER_COMMITTED_ERROR, TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
 import {
   applyVerifiedLanding,
   countNoteDeliveryWrite,
@@ -518,7 +519,7 @@ async function writeNeverCommitted(rowId: string, judgement: RowJudgement, nowSe
     fresh.submitEvidence = applyEntryWrites(fresh.submitEvidence ?? [], judgement);
     fresh.rawError = fresh.rawError ?? fresh.error;
     fresh.status = ITransactionStatus.Failed;
-    fresh.error = TRANSACTION_NEVER_COMMITTED_ERROR;
+    fresh.error = isSepoliaBurn(fresh) ? SEPOLIA_NEVER_COMMITTED_ERROR : TRANSACTION_NEVER_COMMITTED_ERROR;
     fresh.displayMessage = 'Failed';
     fresh.displayIcon = 'FAILED';
     fresh.neverCommittedAt = nowSec;
@@ -593,7 +594,7 @@ async function writeNeverCommitted(rowId: string, judgement: RowJudgement, nowSe
       ...(proofWaitBlocks === undefined ? {} : { proofWaitBlocks }),
       ...(expiryWindowBlocks === undefined ? {} : { expiryWindowBlocks }),
       ...submitApproach(failed),
-      error: TRANSACTION_NEVER_COMMITTED_ERROR
+      error: isSepoliaBurn(failed) ? SEPOLIA_NEVER_COMMITTED_ERROR : TRANSACTION_NEVER_COMMITTED_ERROR
     };
     if (judgement.neverCommittedBy === 'expired') annotateProofWaitAvailability(failure, availability);
     reportTransactionFailure(failure);

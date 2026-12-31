@@ -37,6 +37,11 @@ import { isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
+import {
+  displayTransactionError,
+  isDefinitivelyUnretryableSepoliaBurn,
+  needsWithdrawalRecoveryNotice
+} from 'lib/miden/transaction/uncertain-burn';
 import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { openExternalUrl } from 'lib/mobile/external-browser';
@@ -273,7 +278,10 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
   // added on top is `bridgeProvider`: a bare row does not carry it (it lives on the
   // UI history entry), so without it the Epoch (Fast) guard never fires.
   const canRetry =
-    !!active && !readFailed && isRequeueableTransaction({ ...active, bridgeProvider: bridgeProviderOf(active) });
+    !!active &&
+    !readFailed &&
+    !isDefinitivelyUnretryableSepoliaBurn(active) &&
+    isRequeueableTransaction({ ...active, bridgeProvider: bridgeProviderOf(active) });
 
   const handleRetry = useCallback(
     async (acknowledged?: { attemptId: string | null }) => {
@@ -658,7 +666,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
       // be the MIDEN for the network fee rather than the amount sent, which the generic
       // string cannot. `HistoryDetails` already renders these verbatim. Falls back when
       // the row carries no message, or carries a raw one from a lower layer.
-      const rowError = activeTransaction?.error ?? completedTransaction?.error;
+      const row = activeTransaction ?? completedTransaction;
+      const rowError = row ? displayTransactionError(row) : undefined;
       return rowError && rowError.trim().length > 0 ? rowError : t('transactionErrorDescription');
     }
     if (transactionComplete) {
@@ -759,6 +768,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const swapRow = activeTransaction ?? completedTransaction;
   const privateSwapOrder = isSwap && swapRow !== undefined && isPrivateSwapOrder(swapRow);
 
+  const withdrawalRecoveryUnavailable =
+    transactionComplete && hasErrors && !unconfirmed && !canRetry && needsWithdrawalRecoveryNotice(failedRow);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       <FlowLayout
@@ -817,6 +828,11 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
               >
                 {t('marketDepositStartNew', { defaultValue: 'Start a new deposit' })}
               </Button>
+            )}
+            {withdrawalRecoveryUnavailable && (
+              <p data-testid="withdrawal-recovery-unavailable" className="text-center text-sm text-ink">
+                {t('withdrawalRecoveryUnavailable')}
+              </p>
             )}
             <Button
               type="button"
