@@ -45,8 +45,8 @@ const typed: ReadonlyArray<readonly [string, string, ProposalCreateFamily]> = [
   ['BoundBlockNotDeclaredError', 'bound_block_not_declared', 'bound_block_not_declared'],
   ['TransactionSummaryLayoutError', 'transaction_summary_layout_unsupported', 'summary_layout_unsupported']
 ];
-const EMPTY_IGNORED_INPUT_NOTES_NAME = 'EmptyIgnoredInputNotesError';
-const EMPTY_IGNORED_INPUT_NOTES_MESSAGE =
+export const EMPTY_IGNORED_INPUT_NOTES_NAME = 'EmptyIgnoredInputNotesError';
+export const EMPTY_IGNORED_INPUT_NOTES_MESSAGE =
   'No valid input notes remain to consume; all input notes were already spent or invalid';
 function isEmptyIgnoredInputNotes(linkName: unknown, hasOwnCode: boolean, linkMessage: unknown): boolean {
   return (

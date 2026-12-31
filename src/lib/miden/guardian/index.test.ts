@@ -50,6 +50,7 @@ import {
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
 } from './serialize';
 import { WalletSigner } from './signer';
+import { EmptyIgnoredInputNotesError } from './tip-execution';
 import { withWasmClientLock, type WasmClientLockOptions } from '../sdk/miden-client';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 
@@ -1729,8 +1730,8 @@ describe('MultisigService', () => {
       const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
       mockBuildClaimPacketConsumeRequest.mockResolvedValueOnce(new Uint8Array([5, 6, 7]));
 
-      await expect(
-        service.createClaimPacketConsumeProposal([
+      const error: unknown = await service
+        .createClaimPacketConsumeProposal([
           {
             packId: 'pack-empty-reclaim',
             slotIndex: 0,
@@ -1746,7 +1747,13 @@ describe('MultisigService', () => {
             isReclaim: true
           }
         ])
-      ).rejects.toMatchObject({ name: 'EmptyIgnoredInputNotesError' });
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(EmptyIgnoredInputNotesError);
+      expect(snapshotCrashDiagnostics(error)).toEqual({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: 'claim_packet_reclaim',
+        proposalCreateFamily: 'empty_ignored_input_notes'
+      });
       expect(createProposal).not.toHaveBeenCalled();
       expect(freeNotes).toHaveBeenCalledTimes(1);
       expect(freeSummary).toHaveBeenCalledTimes(1);
@@ -6904,10 +6911,7 @@ describe('MultisigService', () => {
           name: 'createClaimPacketConsumeProposal (reclaim)',
           api: 'claim_packet_reclaim',
           family: 'empty_ignored_input_notes',
-          error: Object.assign(
-            new Error('No valid input notes remain to consume; all input notes were already spent or invalid'),
-            { name: 'EmptyIgnoredInputNotesError' }
-          ),
+          error: new EmptyIgnoredInputNotesError(),
           run: service => {
             mockBuildClaimPacketConsumeRequest.mockResolvedValueOnce(new Uint8Array([5, 6, 7]));
             return service.createClaimPacketConsumeProposal([{ ...slot, isReclaim: true }]);
