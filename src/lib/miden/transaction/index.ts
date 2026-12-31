@@ -3057,7 +3057,8 @@ const generateTransactionWithProvider = async (
       // (a failed 'submitting' stamp leaves 'proving'), which breaks every arm's pre-submit premise (#1081). So does a
       // crossing on record, since the SDK promotes only a submit request's own lost answer: a failed connection or
       // an unreadable answer stays a plain RPC error, and the node may hold the write (#2060).
-      let abandonedWrite = isAbandonedWriteError(error) || attemptMayHaveCrossed(currentRow, transaction.attemptId);
+      let abandonedWrite =
+        isAbandonedWriteError(error) || attemptHasCrossedOrKeptCandidate(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
       // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
@@ -3067,7 +3068,7 @@ const generateTransactionWithProvider = async (
           return;
         }
         const refreshedRow = await Repo.transactions.where({ id: transaction.id }).first();
-        abandonedWrite = attemptMayHaveCrossed(refreshedRow, transaction.attemptId);
+        abandonedWrite = attemptHasCrossedOrKeptCandidate(refreshedRow, transaction.attemptId);
       } else if (failedAtProposal) {
         try {
           if (

@@ -19,7 +19,7 @@ import {
 } from 'lib/miden/claim-links/ephemeral-secrets';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { GuardianExecutionFailedError } from 'lib/miden/guardian/execution';
-import { clearGuardianAccountLocks } from 'lib/miden/guardian/serialize';
+import { clearGuardianAccountLocks, GuardianBackpressureError } from 'lib/miden/guardian/serialize';
 import { installLandedTrapRetirement } from 'lib/miden/sdk/landed-trap-retirement';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { bumpWasmClientGeneration, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
@@ -5569,6 +5569,108 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
         })
       ]);
       expect(row.status).toBe(ITransactionStatus.Unconfirmed);
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('refuses Guardian backpressure requeue when preSubmitEnd-marked current attempt keeps a candidate (currentRow and refreshedRow)', async () => {
+    const guardianManager = require('lib/miden/front/guardian-manager');
+    guardianManager.isGuardianAccount.mockResolvedValue(true);
+    const repo = require('lib/miden/repo');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+
+    const makeKeptEntry = (attemptId: string) => [
+      {
+        attemptId,
+        source: 'kill' as const,
+        preSubmitEnd: true as const,
+        candidateKept: true as const,
+        guardianProposalNonce: 4,
+        capturedAt: Math.floor(Date.now() / 1000)
+      }
+    ];
+
+    try {
+      // Case 1: candidateKept already present at initial currentRow read.
+      const id1 = 'guardian-kept-pre-submit-current';
+      txStore.push({
+        id: id1,
+        type: 'consume',
+        accountId: 'guardian-acc',
+        noteId: '0xkept-c1',
+        noteIds: ['0xkept-c1'],
+        faucetId: '0xf1',
+        amount: 100n,
+        delegateTransaction: false,
+        status: ITransactionStatus.Queued,
+        initiatedAt: Math.floor(Date.now() / 1000)
+      });
+      guardianManager.getOrCreateMultisigService.mockResolvedValue({
+        guardianEndpoint: 'https://guardian.test',
+        createConsumeNotesProposal: jest.fn(async () => {
+          const row = txStore[0];
+          row.submitEvidence = makeKeptEntry(row.attemptId);
+          throw new GuardianBackpressureError('guardian-acc', 4);
+        }),
+        sync: jest.fn(async () => {})
+      });
+      await generateTransaction(txStore[0], jest.fn(), false, provider as any);
+      expect(txStore[0].status).toBe(ITransactionStatus.Failed);
+      expect(txStore[0].lastDeferral).toBeUndefined();
+
+      // Case 2: candidateKept lands before refreshedRow read (after settleClaimMadeElsewhere returns false).
+      txStore.length = 0;
+      const id2 = 'guardian-kept-pre-submit-refreshed';
+      txStore.push({
+        id: id2,
+        type: 'consume',
+        accountId: 'guardian-acc',
+        noteId: '0xkept-c2',
+        noteIds: ['0xkept-c2'],
+        faucetId: '0xf1',
+        amount: 100n,
+        delegateTransaction: false,
+        status: ITransactionStatus.Queued,
+        initiatedAt: Math.floor(Date.now() / 1000)
+      });
+      const origWhere = repo.transactions.where;
+      let firstCallsForId2 = 0;
+      repo.transactions.where = jest.fn((arg: any) => {
+        const handle = origWhere(arg);
+        if (arg && typeof arg === 'object' && arg.id === id2) {
+          return {
+            ...handle,
+            first: jest.fn(async () => {
+              firstCallsForId2 += 1;
+              const row = txStore.find(stored => stored.id === id2);
+              // First read (currentRow) has no kept entry; second read (refreshedRow) sees it.
+              if (firstCallsForId2 === 2 && row) {
+                row.submitEvidence = makeKeptEntry(row.attemptId);
+              }
+              return row;
+            })
+          };
+        }
+        return handle;
+      });
+      try {
+        guardianManager.getOrCreateMultisigService.mockResolvedValue({
+          guardianEndpoint: 'https://guardian.test',
+          createConsumeNotesProposal: jest.fn(async () => {
+            throw new GuardianBackpressureError('guardian-acc', 4);
+          }),
+          sync: jest.fn(async () => {})
+        });
+        await generateTransaction(txStore[0], jest.fn(), false, provider as any);
+        expect(firstCallsForId2).toBeGreaterThanOrEqual(2);
+        expect(txStore[0].status).toBe(ITransactionStatus.Failed);
+        expect(txStore[0].lastDeferral).toBeUndefined();
+      } finally {
+        repo.transactions.where = origWhere;
+      }
     } finally {
       warnSpy.mockRestore();
       errorSpy.mockRestore();
