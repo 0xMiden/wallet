@@ -222,11 +222,24 @@ describe('RelaySender', () => {
     const { db, sender } = setup();
     await sender.submit(job());
     db.run('UPDATE inflight SET revert_seen = 1');
+    db.run('DROP INDEX inflight_sponsored_recovery');
     db.run('ALTER TABLE inflight DROP COLUMN sponsored_recovery');
     expect(rows(db)[0]).not.toHaveProperty('sponsored_recovery');
     const migrated = new RelaySender(quietDeps(db));
     expect(rows(db)[0]).toMatchObject({ id: idOf('01'), state: 'pending', revert_seen: 1, sponsored_recovery: 0 });
     expect(migrated.get(idOf('01'))?.state).toBe('pending');
+    const indexes = db.run('PRAGMA index_list(inflight)').map(row => String(row.name));
+    expect(indexes).toContain('inflight_sponsored_recovery');
+    const plan = db
+      .run(
+        `EXPLAIN QUERY PLAN SELECT evm_address, created_at FROM inflight
+          WHERE sponsored_recovery = 1 AND created_at > ? ORDER BY created_at`,
+        NOW - RECOVERY_WINDOW_MS
+      )
+      .map(row => String(row.detail))
+      .join(' ');
+    expect(plan).toContain('inflight_sponsored_recovery');
+    expect(plan).not.toContain('USE TEMP B-TREE FOR ORDER BY');
   });
 
   it('signs a type 4 transaction with the authorization when one is given', async () => {

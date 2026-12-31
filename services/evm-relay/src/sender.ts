@@ -403,6 +403,9 @@ export class RelaySender {
     if (!columns.some(column => column.name === 'sponsored_recovery')) {
       deps.sql.run('ALTER TABLE inflight ADD COLUMN sponsored_recovery INTEGER NOT NULL DEFAULT 0');
     }
+    deps.sql.run(
+      'CREATE INDEX IF NOT EXISTS inflight_sponsored_recovery ON inflight (created_at, evm_address) WHERE sponsored_recovery = 1'
+    );
   }
 
   /** The stored relay, or null. */
