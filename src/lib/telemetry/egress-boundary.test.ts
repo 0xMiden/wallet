@@ -3921,6 +3921,67 @@ it('sends closed earnSettlement diagnostics through Sentry without changing grou
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('classifies real APIError status into http_5xx through Sentry egress without leaking message or status', async () => {
+  consentOn();
+  const privateHex = '0x' + 'cd'.repeat(32);
+  const privateAddress = 'mtst1qfakeearnretry0000000000000';
+  const privateEvm = '0x2222333344445555666677778888999900001111';
+  const privateNonce = '11223344556677889900';
+  const privateUrl = 'https://allocator.example.test/compact';
+  const privateAmount = '666555444';
+  const rawError = `HTTP 503 allocation failed for ${privateHex} ${privateAddress} ${privateEvm} nonce ${privateNonce} amount ${privateAmount} at ${privateUrl}`;
+  const { APIError } = await import('@epoch-protocol/epoch-intents-sdk');
+  const { buildEarnSettlementDiagnostics } = await import('./earn-settlement-diagnostics');
+  const apiError = new APIError(rawError, 503);
+
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: apiError.message
+  });
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: apiError.message,
+    earnSettlement: buildEarnSettlementDiagnostics({
+      fromPhase: 'redeeming',
+      submissionState: 'prepared',
+      step: 'retry_allocation_solve',
+      error: apiError
+    })
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(first.fingerprint).toEqual(second.fingerprint);
+  expect(objectAt(first, 'exception')).toEqual(objectAt(second, 'exception'));
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      earnAction: 'withdraw',
+      earnSettlementFromPhase: 'redeeming',
+      earnSettlementSubmissionState: 'prepared',
+      earnSettlementStep: 'retry_allocation_solve',
+      earnSettlementErrorClass: 'http_5xx'
+    })
+  );
+  const deterministicPayload = JSON.stringify({
+    extra: second.extra,
+    tags: second.tags,
+    exception: second.exception,
+    fingerprint: second.fingerprint,
+    message: second.message
+  });
+  expect(deterministicPayload).not.toContain('503');
+  for (const needle of [privateHex, privateAddress, privateEvm, privateNonce, privateUrl, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed timeout_silent proof-freshness diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'cd'.repeat(32);

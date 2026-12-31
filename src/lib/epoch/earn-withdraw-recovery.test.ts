@@ -1,4 +1,5 @@
 import {
+  APIError,
   EpochIntentSDK,
   type ExecuteActionOptions,
   type IntentTransactionStatus,
@@ -602,10 +603,7 @@ it('passes retry_allocation_solve and the raw thrown cause to updatePhase', asyn
   const h = preparedHarness();
   h.row.extraInputs.phase = 'failed';
   h.row.extraInputs.submissionState = 'accepted';
-  const thrown = Object.assign(new Error('upstream unavailable for 0xdeadbeef'), {
-    name: 'APIError',
-    status: 503
-  });
+  const thrown = new APIError('upstream unavailable for 0xdeadbeef', 503);
   h.retryIntentSolve.mockRejectedValueOnce(thrown);
   const updatePhase = jest.fn(h.deps.updatePhase);
 

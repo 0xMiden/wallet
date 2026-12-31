@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { APIError } from '@epoch-protocol/epoch-intents-sdk';
 import Dexie from 'dexie';
 
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
@@ -552,10 +553,7 @@ describe('committed terminal transaction failure reports', () => {
       ...phased('earn-withdraw', 'redeeming'),
       extraInputs: { phase: 'redeeming', submissionState: 'prepared' }
     });
-    const cause = Object.assign(new Error('HTTP 503 for 0x1111222233334444555566667777888899990000 amount 987654'), {
-      name: 'APIError',
-      status: 503
-    });
+    const cause = new APIError('HTTP 503 for 0x1111222233334444555566667777888899990000 amount 987654', 503);
     await updateEarnWithdrawPhase('tx', 'failed', {
       error: 'upstream error',
       failure: { step: 'retry_allocation_solve', cause }
