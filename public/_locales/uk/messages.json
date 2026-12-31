@@ -2134,6 +2134,10 @@
     "message": "Створено доказ",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Verifying network window",
+    "englishSource": "(untranslated)"
+  },
   "transactionStepSubmitting": {
     "message": "Відправлення",
     "englishSource": "Submitting"

@@ -2,6 +2,7 @@
 
 ## 1.19.10 (TBD)
 
+- [FIX][all] Tighten `DELEGATED_PROVE_TIMEOUT_MS` from 120s to 30s so stalled remote proves fall back locally before the 48s mainnet proof window closes, give chain-tip freshness checks a 4s per-attempt RPC timeout inside a 9s bound with a 250ms retry backoff so transient node hiccups retry on a fresh `RpcClient`, stop classifying `OneClickDeadlineError` as a prover failure, and show accurate failed step labels when a transaction stops during window verification, syncing, executing, or sending.
 - [FIX][extension] Attach a closed-enum `offscreenGuardianSubmitGateReason` diagnostic on offscreen `guardianPipeline` `submit_gate_refused` failures without changing submit-gate behavior, error messages, or sending raw error text or identifiers.
 
 ## 1.19.9 (2026-12-30)

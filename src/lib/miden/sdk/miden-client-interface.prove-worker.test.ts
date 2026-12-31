@@ -11,6 +11,7 @@
 import { ConsumeTransaction, SendTransaction, SwapTransaction } from '../db/types';
 import { type ConsumableNote, NoteTypeEnum } from '../types';
 import { APPLY_RETRY_DELAYS_MS } from './apply-after-submit';
+import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
 import type { LocalProveOptions, LocalProveRequest } from './local-prove-transport';
 
 const IN_REALM = 'in-realm prove reached';
@@ -282,8 +283,8 @@ describe('remoteProver transport deadline (#473)', () => {
   });
 
   it.each<[string, boolean, number]>([
-    ['on mobile it is the 120 s delegated deadline', true, 120_000],
-    ['on the extension and desktop it is the 120 s delegated deadline', false, 120_000]
+    ['on mobile it uses DELEGATED_PROVE_TIMEOUT_MS', true, DELEGATED_PROVE_TIMEOUT_MS],
+    ['on the extension and desktop it uses DELEGATED_PROVE_TIMEOUT_MS', false, DELEGATED_PROVE_TIMEOUT_MS]
   ])('%s', async (_platform, mobile, deadlineMs) => {
     jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => mobile }));
     const newRemoteProver = jest.fn(() => 'remote');

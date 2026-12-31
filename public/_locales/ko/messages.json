@@ -2134,6 +2134,10 @@
     "message": "생성된 증명",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Verifying network window",
+    "englishSource": "(untranslated)"
+  },
   "transactionStepSubmitting": {
     "message": "제출",
     "englishSource": "Submitting"

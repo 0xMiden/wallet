@@ -11,6 +11,7 @@ import {
 import { isGuardianRequestTimeout } from 'lib/miden/guardian/serialize';
 import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
+import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import { isVaultShortfallMessage, VAULT_SHORTFALL_CODE } from 'lib/telemetry/vault-shortfall-diagnostics';
@@ -873,6 +874,9 @@ function classifyTransactionError(
   }
   if (isProofFreshnessUnknownError(error)) {
     return PROOF_FRESHNESS_UNKNOWN_ERROR;
+  }
+  if (someInCauseChain(error, isOneClickDeadlineError)) {
+    return raw;
   }
   // A deterministic native-prover procedure-set mismatch (version/artifact skew)
   // keeps its real cause instead of being flattened into a transient remote

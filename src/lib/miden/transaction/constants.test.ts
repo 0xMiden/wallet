@@ -6,6 +6,7 @@ import { markFailedReexecution, ProofFreshnessUnknownError, StaleProofError } fr
 import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { ApplyAfterSubmitError, SubmitCrossingUnrecordedError } from 'lib/miden/sdk/sdk-error-code';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } from 'lib/one-click/deadline';
 import { annotateOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
 
 import {
@@ -718,6 +719,14 @@ describe('a sync or execute that failed on a re-execution (#2060)', () => {
     expect(resolveTransactionErrorMessage(new Error('Failed to fetch'), 'proving', true)).toBe(
       REMOTE_PROVER_FAILED_ERROR
     );
+  });
+
+  it('keeps OneClickDeadlineError raw instead of blaming the prover at the proving stage', () => {
+    const expired = new OneClickDeadlineError(ONE_CLICK_EXPIRED_ERROR);
+    expect(resolveTransactionErrorMessage(expired, 'proving', true)).toBe(formatRawTransactionError(expired));
+    expect(resolveTransactionErrorMessage(expired, 'proving', true)).not.toBe(REMOTE_PROVER_FAILED_ERROR);
+    const wrapped = new Error('submit gate refused', { cause: expired });
+    expect(resolveTransactionErrorMessage(wrapped, 'proving', true)).toBe(formatRawTransactionError(wrapped));
   });
 });
 

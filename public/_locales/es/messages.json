@@ -2134,6 +2134,10 @@
     "message": "Prueba generada",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Verifying network window",
+    "englishSource": "(untranslated)"
+  },
   "transactionStepSubmitting": {
     "message": "Enviando",
     "englishSource": "Submitting"

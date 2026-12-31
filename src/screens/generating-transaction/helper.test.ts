@@ -10,6 +10,17 @@ import {
   type ITransactionStage,
   type ITransactionType
 } from 'lib/miden/db/types';
+import {
+  LOCAL_PROVER_FAILED_ERROR,
+  PROOF_FRESHNESS_UNKNOWN_ERROR,
+  PROVER_PROCEDURE_MISMATCH_ERROR,
+  REMOTE_PROVER_FAILED_ERROR,
+  REMOTE_PROVER_TIMEOUT_ERROR,
+  STALE_PROOF_ERROR,
+  TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR,
+  TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+  TRANSACTION_VAULT_SHORTFALL_ERROR
+} from 'lib/miden/transaction/constants';
 import { NoteTypeEnum } from 'lib/miden/types';
 
 import {
@@ -22,6 +33,7 @@ import {
   formatMarketDepositUsdcx,
   formatStepSeconds,
   getActiveStepIndex,
+  getFailedStepLabelKey,
   getMarketDepositStepStates,
   getNearIntentsSendStepState,
   getProcessingTitleKey,
@@ -932,6 +944,87 @@ describe('NEAR Intents delivery', () => {
         .mocked(getNumberSymbols)
         .mockReturnValue({ decimal: ',', group: '.' } as ReturnType<typeof getNumberSymbols>);
       expect(formatMarketDepositUsdcx('1000.5')).toBe('1.000,5 USDCx');
+    });
+  });
+
+  describe('getFailedStepLabelKey', () => {
+    it.each([
+      [
+        'verifying window on PROOF_FRESHNESS_UNKNOWN_ERROR',
+        'generating-proof',
+        'proving',
+        PROOF_FRESHNESS_UNKNOWN_ERROR,
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'verifying window on STALE_PROOF_ERROR',
+        'generating-proof',
+        'sending',
+        STALE_PROOF_ERROR,
+        'transactionStepVerifyingWindow'
+      ],
+      ['syncing stage', 'generating-proof', 'syncing', 'network error', 'transactionStageSyncing'],
+      ['executing stage', 'generating-proof', 'executing', 'kernel error', 'transactionStageExecuting'],
+      [
+        'sending stage with non-prover error',
+        'generating-proof',
+        'sending',
+        'node unavailable',
+        'transactionStageSending'
+      ],
+      [
+        'sending stage with remote prover timeout keeps default',
+        'generating-proof',
+        'sending',
+        REMOTE_PROVER_TIMEOUT_ERROR,
+        undefined
+      ],
+      [
+        'sending stage with local prover failure keeps default',
+        'generating-proof',
+        'sending',
+        LOCAL_PROVER_FAILED_ERROR,
+        undefined
+      ],
+      [
+        'sending stage with procedure mismatch keeps default',
+        'generating-proof',
+        'sending',
+        PROVER_PROCEDURE_MISMATCH_ERROR,
+        undefined
+      ],
+      [
+        'proving stage with vault shortfall labels executing',
+        'generating-proof',
+        'proving',
+        TRANSACTION_VAULT_SHORTFALL_ERROR,
+        'transactionStageExecuting'
+      ],
+      [
+        'proving stage with fee conversion info missing labels executing',
+        'generating-proof',
+        'proving',
+        TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+        'transactionStageExecuting'
+      ],
+      [
+        'proving stage with fee commitment mismatch labels executing',
+        'generating-proof',
+        'proving',
+        TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR,
+        'transactionStageExecuting'
+      ],
+      [
+        'proving stage with remote prover error keeps default',
+        'generating-proof',
+        'proving',
+        REMOTE_PROVER_FAILED_ERROR,
+        undefined
+      ],
+      ['proving stage with no error keeps default', 'generating-proof', 'proving', undefined, undefined],
+      ['other step id keeps default', 'submitting', 'proving', PROOF_FRESHNESS_UNKNOWN_ERROR, undefined]
+    ] as const)('%s', (_label, stepId, stage, error, expected) => {
+      expect(getFailedStepLabelKey(stepId, stage, error)).toBe(expected);
     });
   });
 });

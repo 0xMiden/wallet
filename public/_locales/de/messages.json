@@ -2135,6 +2135,10 @@
     "message": "Beweis erstellt",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Verifying network window",
+    "englishSource": "(untranslated)"
+  },
   "transactionStepSubmitting": {
     "message": "Einreichen",
     "englishSource": "Submitting"
