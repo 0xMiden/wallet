@@ -11,6 +11,7 @@ import { reportOpenRelayJob } from 'lib/evm-relay/open-jobs';
 import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
+import { classifyReownAbsenceReason } from 'lib/telemetry/bridge-receive-failure';
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import type { EVMToMidenQuote } from './bridge';
@@ -274,6 +275,34 @@ it('preserves non-request_expired native wallet error observations on epoch_solv
   const diagnosticsCause = mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause;
   expect(readReownNativeFailure(diagnosticsCause)).toEqual(failure);
   expect(diagnosticsCause).toHaveProperty('message', error);
+});
+
+it.each([
+  ['switched wallet', { address: '0xother', isNative: true }],
+  ['disconnected wallet', { address: undefined, isNative: true }]
+])('omits requestClient and marks terms_changed on epoch_solve when beforeSolve sees %s', async (_label, next) => {
+  mockConnection.mockResolvedValueOnce({ address: '0xowner', isNative: true }).mockResolvedValueOnce(next);
+  mockBuildIntent.mockImplementationOnce(async (_sdk: unknown, _params: unknown, beforeSolve?: () => Promise<void>) => {
+    try {
+      await beforeSolve?.();
+      return SOLVED_INTENT;
+    } catch (err) {
+      return {
+        taskTypeString: 'bridge',
+        intentData: {},
+        error: err instanceof Error ? err.message : 'Failed'
+      };
+    }
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  const details = mockUpdatePhase.mock.calls[0]?.[2];
+  expect(details?.failure?.step).toBe('epoch_solve');
+  expect(details?.failure).not.toHaveProperty('requestClient');
+  expect(classifyReownAbsenceReason(details?.failure?.cause)).toBe('terms_changed');
 });
 
 it('keeps a deposit that a refused allocation left in The Compact on the row, for recovery (#2120)', async () => {
