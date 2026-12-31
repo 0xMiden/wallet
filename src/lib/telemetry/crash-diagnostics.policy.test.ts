@@ -39,6 +39,7 @@ import {
   CONFIRMATION_REGISTRY_STATES,
   CONFIRMATION_REQUEST_SHAPES,
   CONSUME_VERDICTS,
+  EARN_ACTIONS,
   GUARDIAN_SIGNER_IN_SET,
   GUARDIAN_SIGNING_KEYS,
   HOT_KEY_ROTATION_PENDING,
@@ -68,6 +69,7 @@ import {
 import {
   KERNEL_PROGRAM_EVENTS,
   KERNEL_PROGRAM_SUBCAUSES,
+  KERNEL_PROGRAM_TEXT_SHAPES,
   KERNEL_PROGRAM_UNKNOWN_REASONS
 } from './kernel-program-diagnostics';
 import {
@@ -397,6 +399,8 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
   ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
   ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
+  ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
+  ['earnAction', EARN_ACTIONS],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
@@ -436,6 +440,8 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramSubcause',
     'kernelProgramEvent',
     'kernelProgramUnknownReason',
+    'kernelProgramTextShape',
+    'earnAction',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -479,6 +485,8 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_SUBCAUSES,
     ...KERNEL_PROGRAM_EVENTS,
     ...KERNEL_PROGRAM_UNKNOWN_REASONS,
+    ...KERNEL_PROGRAM_TEXT_SHAPES,
+    ...EARN_ACTIONS,
     ...PROOF_FRESHNESS_TIMEOUT_PATHS,
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,

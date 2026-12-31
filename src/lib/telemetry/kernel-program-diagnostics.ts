@@ -23,6 +23,7 @@ export const KERNEL_PROGRAM_SUBCAUSES = [
   'merkle_store',
   'cycle_limit',
   'deferred_error',
+  'deferred_unsupported',
   'stack_depth_limit',
   'trace_len_limit',
   'prover_memory_limit',
@@ -49,6 +50,7 @@ export const KERNEL_PROGRAM_SUBCAUSES = [
   'stark_proving_error',
   'host_error',
   'vm_internal',
+  'package_debug_info',
   'event_account_delta',
   'event_note_asset',
   'event_code_upgrade',
@@ -137,15 +139,33 @@ export const KERNEL_PROGRAM_UNKNOWN_REASONS = [
 ] as const;
 export type KernelProgramUnknownReason = (typeof KERNEL_PROGRAM_UNKNOWN_REASONS)[number];
 
+export const KERNEL_PROGRAM_TEXT_SHAPES = [
+  'has_event_phrase',
+  'has_miette_chrome',
+  'has_error_prefix',
+  'has_debug_struct',
+  'plain_other'
+] as const;
+export type KernelProgramTextShape = (typeof KERNEL_PROGRAM_TEXT_SHAPES)[number];
+
 export interface KernelProgramDiagnostics {
   kernelProgramSubcause: KernelProgramSubcause;
   kernelProgramEvent: KernelProgramEvent;
   kernelProgramUnknownReason?: KernelProgramUnknownReason;
+  kernelProgramTextShape?: KernelProgramTextShape;
 }
 
 export const validateKernelProgramDiagnostics = (value: unknown): KernelProgramDiagnostics | undefined => {
   try {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    if (Object.prototype.hasOwnProperty.call(value, 'kernelProgramTextShape')) {
+      return closedDiagnosticPair<KernelProgramDiagnostics>(value, {
+        kernelProgramSubcause: ['unknown'],
+        kernelProgramEvent: ['none'],
+        kernelProgramUnknownReason: ['unmatched_text'],
+        kernelProgramTextShape: KERNEL_PROGRAM_TEXT_SHAPES
+      });
+    }
     if (Object.prototype.hasOwnProperty.call(value, 'kernelProgramUnknownReason')) {
       return closedDiagnosticPair<KernelProgramDiagnostics>(value, {
         kernelProgramSubcause: ['unknown'],

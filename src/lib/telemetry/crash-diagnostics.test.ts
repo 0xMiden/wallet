@@ -1363,7 +1363,9 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     hotKeyKeystoreTransient: 'true',
     kernelProgramSubcause: 'divide_by_zero',
     kernelProgramEvent: 'none',
-    kernelProgramUnknownReason: 'unmatched_text'
+    kernelProgramUnknownReason: 'unmatched_text',
+    kernelProgramTextShape: 'plain_other',
+    earnAction: 'deposit'
   });
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
@@ -1389,6 +1391,19 @@ it('keeps kernel-program diagnostics strictly on the root error', () => {
   expect(snapshotCrashDiagnostics(unknownRoot)).toEqual(unknownDiag);
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: unknownRoot }))).not.toHaveProperty(
     'kernelProgramUnknownReason'
+  );
+
+  const shapeRoot = new Error('kernel unmatched shape');
+  const shapeDiag = {
+    kernelProgramSubcause: 'unknown',
+    kernelProgramEvent: 'none',
+    kernelProgramUnknownReason: 'unmatched_text',
+    kernelProgramTextShape: 'has_debug_struct'
+  } as const;
+  annotateKernelProgram(shapeRoot, shapeDiag);
+  expect(snapshotCrashDiagnostics(shapeRoot)).toEqual(shapeDiag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: shapeRoot }))).not.toHaveProperty(
+    'kernelProgramTextShape'
   );
 });
 

@@ -37,7 +37,7 @@ import {
   type ClaimElsewhereDiagnostics,
   type SwapSettleKind
 } from './claim-elsewhere-diagnostics';
-import { safeOwnDiagnosticData } from './closed-root-diagnostics';
+import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
   annotateGuardianProving,
   snapshotGuardianProving,
@@ -215,6 +215,14 @@ export type ProposalGuard = (typeof PROPOSAL_GUARDS)[number];
 export const SECURITY_CHANGE_ACTIONS = TX_GUARDIAN_ACTIONS;
 export type SecurityChangeAction = (typeof SECURITY_CHANGE_ACTIONS)[number];
 
+/** Closed action distinguishing Earn deposits from withdrawals on `tx_earn` failure reports. */
+export const EARN_ACTIONS = ['deposit', 'withdraw'] as const;
+export type EarnAction = (typeof EARN_ACTIONS)[number];
+
+const earnActionStore = rootDiagnosticStore<EarnAction>(value => EARN_ACTIONS.find(action => action === value));
+export const annotateEarnAction = earnActionStore.annotate;
+export const snapshotEarnAction = earnActionStore.snapshot;
+
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */
 export const COMPLETION_STEPS = ['result_read', 'row_read', 'result_serialize', 'status_write'] as const;
 export type CompletionStep = (typeof COMPLETION_STEPS)[number];
@@ -291,6 +299,7 @@ export type CrashDiagnostics = Partial<
     proposalServiceLoadPhase?: ProposalServiceLoadPhase;
     proposalGuard?: ProposalGuard;
     securityChange?: SecurityChangeAction;
+    earnAction?: EarnAction;
     completionStep?: CompletionStep;
     completionGuard?: CompletionGuard;
     bridgeBalanceCheck?: BridgeBalanceCheck;
@@ -903,6 +912,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'kernelProgramSubcause',
     'kernelProgramEvent',
     'kernelProgramUnknownReason',
+    'kernelProgramTextShape',
+    'earnAction',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
     'queueAdmissionObservation',
@@ -961,6 +972,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotClaimElsewhereDiagnostics(error));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
+  const earnAction = snapshotEarnAction(error);
+  if (earnAction !== undefined) snapshot.earnAction = earnAction;
   return snapshot;
 }
 

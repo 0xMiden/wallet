@@ -2,6 +2,8 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] Classify unmatched `DeferredError::Unsupported` (`deferred_unsupported`) and `PackageDebugInfoError` (`package_debug_info`) kernel-program failures, handle `miette` continuation prefixes, emit closed `kernelProgramTextShape` on `unmatched_text` exits, and attach closed `earnAction` (`deposit` or `withdraw`) on `tx_earn` failure reports without changing message grouping or sending raw error text or identifiers.
+
 - [FEAT][all] Add a round Bread button, its logo in a thin coloured ring, beside the bottom navigation: a hold turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
 - [FEAT][all] Tap the Bread button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
 - [FEAT][all] Smooth out Activity: rows fade as a filter changes, an empty filter or search says what it looked for, the search button opens into the field (on Explore and Markets too), and on mobile a transaction opens out of its row and closes with a swipe down.
