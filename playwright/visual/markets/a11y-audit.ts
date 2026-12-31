@@ -381,7 +381,17 @@ export async function collectScreenAudit(
       const fontSize = parseFloat(style.fontSize) || 14;
       const fontWeight = parseFloat(style.fontWeight) || 400;
       const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
-      const required = isLarge ? 3.0 : 4.5;
+      // design-system.md ("Segmented control"): white 14px bold on #E77537 is the accepted 3.0:1 exception.
+      const selectedBrandPill =
+        fontSize >= 14 &&
+        fontWeight >= 700 &&
+        Boolean(
+          parent
+            .closest('button[role="radio"][aria-checked="true"].text-accent-brand-on')
+            ?.closest('[role="radiogroup"]')
+            ?.querySelector('.bg-accent-primary')
+        );
+      const required = isLarge || selectedBrandPill ? 3.0 : 4.5;
 
       // Center gates clipping and occlusion only. Contrast uses a painted glyph pixel.
       const cx = rect.left + rect.width / 2;
