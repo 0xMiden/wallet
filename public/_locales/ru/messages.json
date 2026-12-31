@@ -2137,6 +2137,10 @@
     "message": "Доказательство сгенерировано",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Окно проверки сети",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "Отправка",
     "englishSource": "Submitting"

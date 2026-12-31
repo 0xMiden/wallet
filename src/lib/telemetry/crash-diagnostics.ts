@@ -895,6 +895,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'offscreenGuardianPass',
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
+    'offscreenGuardianSubmitGateReason',
     'hotKeyWrapFormat',
     'hotKeyOpStage',
     'hotKeyHardwareClass',

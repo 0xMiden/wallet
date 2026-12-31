@@ -2135,6 +2135,10 @@
     "message": "Prueba generada",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Ventana de verificación de la red",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "Enviando",
     "englishSource": "Submitting"

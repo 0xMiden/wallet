@@ -114,6 +114,7 @@ import {
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
   annotateOffscreenGuardian,
+  readSubmitGateRecordFailureReason,
   validateOffscreenGuardianDiagnostics
 } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import {
@@ -371,7 +372,7 @@ function assertRecoveryContext(bound: RecoveryBoundContext, generation: string |
  * 90s, sized when a local prove could not finish at all (below), and that was
  * shorter than the slowest write the wallet itself allows: a delegated prove
  * may take `DELEGATED_PROVE_TIMEOUT_MS`
- * (120s) and then still has to submit and apply. Once local proving ran in the
+ * (30s) and then still has to submit and apply. Once local proving ran in the
  * prove worker (#945), a legitimate on-device proof of a multi-note claim ran
  * past 90s too, and each cut-off kept a Guardian proposal that blocked the
  * account (#1644). 180s covers the delegated timeout with margin, and the claim
@@ -403,7 +404,7 @@ function assertRecoveryContext(bound: RecoveryBoundContext, generation: string |
  * override could have let such a write through — an earlier 180s value was read as
  * having cut a legitimately-slow local prove short, but that prove had already
  * crashed and was never going to finish at any deadline. The bound that actually
- * binds is the delegated one: `DELEGATED_PROVE_TIMEOUT_MS` (120s), plus the execute,
+ * binds is the delegated one: `DELEGATED_PROVE_TIMEOUT_MS` (30s), plus the execute,
  * submit and apply around it.
  *
  * 240s clears that with margin and stays well under the per-test timeout. It leaves
@@ -1283,13 +1284,15 @@ export async function handleOffscreenSignRequest(
 export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest): Promise<OffscreenSubmitGateResponse> {
   const { op_id } = msg;
   const gate = opSubmitGates.get(op_id);
-  if (!inFlight.has(op_id) || gate === undefined) return { ok: false, error: `op ${op_id} is not awaiting a submit` };
+  if (!inFlight.has(op_id) || gate === undefined) {
+    return { ok: false, error: `op ${op_id} is not awaiting a submit`, reason: 'not_awaiting_submit' };
+  }
   let run: () => Promise<boolean>;
   let verb: 'retract' | 'record';
   if (msg.action === 'retract') {
     const retract = gate.retract;
     if (retract === undefined) {
-      return { ok: false, error: `op ${op_id} does not support retracting its submit` };
+      return { ok: false, error: `op ${op_id} does not support retracting its submit`, reason: 'retract_unsupported' };
     }
     run = () => retract();
     verb = 'retract';
@@ -1299,13 +1302,23 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
   }
   const task = (async (): Promise<OffscreenSubmitGateResponse> => {
     try {
-      if (!(await run())) return { ok: false, error: `op ${op_id} has already settled` };
+      if (!(await run())) {
+        return { ok: false, error: `op ${op_id} has already settled`, reason: 'already_settled' };
+      }
     } catch (err) {
-      return { ok: false, error: `op ${op_id} could not ${verb} its submit: ${String(err)}` };
+      return {
+        ok: false,
+        error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
+        reason: verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other'
+      };
     }
     if (inFlight.has(op_id)) return { ok: true };
     if (verb === 'record') await gate.failClosed?.();
-    return { ok: false, error: `op ${op_id} ended while ${verb}ing its submit` };
+    return {
+      ok: false,
+      error: `op ${op_id} ended while ${verb}ing its submit`,
+      reason: verb === 'record' ? 'op_ended_during_record' : 'other'
+    };
   })();
   gate.track?.(task);
   return task;

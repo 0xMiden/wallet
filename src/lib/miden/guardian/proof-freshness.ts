@@ -2,7 +2,7 @@ import { errorNameOf } from 'lib/miden/back/offscreen-codec';
 import { DELEGATED_PROVE_TIMEOUT_MS } from 'lib/miden/sdk/delegated-prove-timeout';
 import { errorMessageParts, isWasmTrap, markErrorBeforeSubmit, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
 import { WASM_LOCK_WATCHDOG_MS } from 'lib/miden/sdk/wasm-client-poison';
-import { runningNow, setRunningTimeout } from 'lib/mobile/background-time';
+import { runningNow } from 'lib/mobile/background-time';
 import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
@@ -29,22 +29,42 @@ export const MAX_PROOF_REEXECUTIONS = 2;
 export const MAINNET_PROOF_WINDOW_MS = 48_000;
 
 /**
- * Running time one attempt's passes may reach in the extension's offscreen document, 20 s short of its 180 s write
- * deadline. A kill reads as an unknown outcome on a transaction nothing sent, so a re-execution starts only if, at the
- * last pass's pace, it ends inside this. That covers one 120 s wait on a silent remote prover, its fallback and one
- * more local pass.
+ * Per-attempt RPC timeout for chain-tip reads, strictly below half of `CHAIN_TIP_READ_TIMEOUT_MS` (9 s) so a stalled
+ * first `RpcClient` rejects with `RpcTimeoutError` at 4 s and triggers `readTipInTime`'s second attempt on a fresh
+ * `RpcClient` instead of dying silently at the outer bound on attempt 1.
  */
-export const OFFSCREEN_PROOF_BUDGET_MS = 160_000;
+export const CHAIN_TIP_RPC_TIMEOUT_MS = 4_000;
+
+/**
+ * How long a leaf waits to learn the tip, which it does while holding the WASM lock, before it stops without submitting.
+ * Sized to cover two 4 s per-attempt RPC timeouts (`CHAIN_TIP_RPC_TIMEOUT_MS`) plus the retry backoff below.
+ */
+export const CHAIN_TIP_READ_TIMEOUT_MS = 9_000;
+
+/** Short bounded delay before retrying a failed chain-tip read so transient resets do not burn attempt 2 immediately. */
+export const CHAIN_TIP_RETRY_DELAY_MS = 250;
+
+/** Headroom reserved after both chain-tip reads for `submitGate.commit()`, `submit()`, and `applyAfterSubmit()`. */
+const POST_PROOF_SUBMIT_HEADROOM_MS = 14_000;
+
+/** Total post-proof reserve: pre-gate and post-gate chain-tip reads plus submit headroom (32 s). */
+const POST_PROOF_RESERVE_MS = 2 * CHAIN_TIP_READ_TIMEOUT_MS + POST_PROOF_SUBMIT_HEADROOM_MS;
+
+/**
+ * Running time one attempt's passes may reach in the extension's offscreen document, 32 s short of its 180 s write
+ * deadline so both pre-gate and post-gate 9 s tip reads leave 14 s for `submitGate.commit()`, `submit()`, and
+ * `applyAfterSubmit()`. A kill reads as an unknown outcome on a transaction nothing sent, so a re-execution starts only
+ * if, at the last pass's pace, it ends inside this. That covers a 30 s wait on a silent remote prover, its fallback and
+ * subsequent local passes.
+ */
+export const OFFSCREEN_PROOF_BUDGET_MS = 180_000 - POST_PROOF_RESERVE_MS;
 
 /**
  * The same bound for the inline leaf on mobile and desktop, where no write deadline runs. What watches that hold is
- * its normal watchdog ledger, and an eviction reads as the same unknown outcome, so this stops 20 s short of that
+ * its normal watchdog ledger, and an eviction reads as the same unknown outcome, so this stops 32 s short of that
  * ledger. Local proves count here though the ledger pauses for them, which can only stop an attempt sooner.
  */
-export const INLINE_PROOF_BUDGET_MS = WASM_LOCK_WATCHDOG_MS - 20_000;
-
-/** How long a leaf waits to learn the tip, which it does while holding the WASM lock, before it stops without submitting. */
-export const CHAIN_TIP_READ_TIMEOUT_MS = 3_000;
+export const INLINE_PROOF_BUDGET_MS = WASM_LOCK_WATCHDOG_MS - POST_PROOF_RESERVE_MS;
 
 /** Every execution an attempt was allowed ended past its submit window. Nothing was sent (#2060). */
 export class StaleProofError extends Error {
@@ -244,26 +264,32 @@ const buildProofFreshnessUnknownError = (
 /**
  * The timeout abandons a read on an RpcClient of its own, so nothing it leaves running touches the WASM client. A
  * failed read gets one more inside the same bound, because the first request after a resume is the one likely to fail.
- * Check running time when accepting a response as well as when the timer fires: its callback can be delayed.
+ * Measures monotonic wall-clock time (`performance.now()`) rather than running time: block production advances while the
+ * app is frozen, so a read spanning a freeze must fail closed and never accept a pre-freeze buffered tip. Check elapsed
+ * time when accepting a response as well as when the timer fires: its callback can be delayed.
  */
 const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> =>
   new Promise(resolve => {
-    const startedAt = runningNow();
+    const startedAt = performance.now();
+    let attemptStartedAt = startedAt;
     let settled = false;
     let cancelBound = () => {};
+    let cancelRetryDelay = () => {};
     let attempts: 1 | 2 = 1;
     let priorRejection: { error: unknown } | undefined;
     const finish = (outcome: TipReadOutcome): void => {
       if (settled) return;
       settled = true;
       cancelBound();
+      cancelRetryDelay();
       priorRejection = undefined;
       resolve(outcome);
     };
     const accept = (tip: number): void => {
       if (settled) return;
-      const elapsedMs = runningNow() - startedAt;
-      if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS) {
+      const now = performance.now();
+      const elapsedMs = now - startedAt;
+      if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS || now - attemptStartedAt >= CHAIN_TIP_RPC_TIMEOUT_MS) {
         console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
         finish(
           priorRejection !== undefined
@@ -274,8 +300,8 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
         finish({ ok: true, tip });
       }
     };
-    cancelBound = setRunningTimeout(() => {
-      const elapsedMs = runningNow() - startedAt;
+    const boundTimer = setTimeout(() => {
+      const elapsedMs = performance.now() - startedAt;
       console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
       finish(
         priorRejection !== undefined
@@ -283,24 +309,50 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
           : { ok: false, timedOut: true, attempts: 1, timeoutPath: 'timer_fired', elapsedMs }
       );
     }, CHAIN_TIP_READ_TIMEOUT_MS);
+    cancelBound = () => clearTimeout(boundTimer);
     void (async () => {
       try {
         accept(await readTip());
       } catch (error) {
         if (settled) return;
-        if (runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
+        const elapsedMs = performance.now() - startedAt;
+        if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS) {
           console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
           finish({ ok: false, timedOut: true, attempts, rejection: { error } });
           return;
         }
         priorRejection = { error };
+        const remainingMs = CHAIN_TIP_READ_TIMEOUT_MS - elapsedMs;
+        if (remainingMs <= CHAIN_TIP_RETRY_DELAY_MS) {
+          console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
+          finish({ ok: false, timedOut: true, attempts: 1, rejection: priorRejection });
+          return;
+        }
         console.warn('[Guardian] chain tip read failed; reading it once more', error);
+        await new Promise<void>(resolveDelay => {
+          const delayTimer = setTimeout(() => {
+            cancelRetryDelay = () => {};
+            resolveDelay();
+          }, CHAIN_TIP_RETRY_DELAY_MS);
+          cancelRetryDelay = () => {
+            cancelRetryDelay = () => {};
+            clearTimeout(delayTimer);
+            resolveDelay();
+          };
+        });
+        if (settled) return;
+        if (performance.now() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
+          console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
+          finish({ ok: false, timedOut: true, attempts: 1, rejection: priorRejection });
+          return;
+        }
         attempts = 2;
+        attemptStartedAt = performance.now();
         try {
           accept(await readTip());
         } catch (retryError) {
           if (settled) return;
-          const timedOut = runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS;
+          const timedOut = performance.now() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS;
           console.warn(
             timedOut
               ? '[Guardian] chain tip read outlasted its bound; freshness is unknown'
@@ -352,9 +404,9 @@ interface FreshProofSteps<T> {
  * An unreadable tip fails before submit: reconciliation cannot establish whether an unchecked proof was accepted.
  * The tip is read every time: a stall can hide in the client's lagging sync height, which no clock here can see.
  *
- * A delegated prove that fails is waited on once. A remote prover's timeout is more than twice a mainnet proof's
- * window, so a pass behind a silent prover could only come back stale, and every such wait draws on the hold's normal
- * watchdog ledger. A pass's pace is timed from that failure, since the next pass skips the wait.
+ * A delegated prove that fails is waited on once. A remote prover's 30 s timeout consumes most of a mainnet proof's
+ * 48 s window, so a second pass behind a silent prover is likely to come back stale, and every such wait draws on the
+ * hold's normal watchdog ledger. A pass's pace is timed from that failure, since the next pass skips the wait.
  *
  * A prover that answered can still stop answering, and a slowing one is how that starts. A re-execution keeps it only
  * if a whole timeout on top of the last pass's pace fits the budget, and only if that pace gave the proof a chance.

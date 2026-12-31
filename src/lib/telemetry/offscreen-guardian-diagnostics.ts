@@ -1,3 +1,5 @@
+import { causeChain } from 'lib/miden/sdk/sdk-error-code';
+
 import { closedDiagnosticPair, rootDiagnosticStore } from './closed-root-diagnostics';
 
 export const OFFSCREEN_GUARDIAN_SUBSTEPS = [
@@ -55,11 +57,32 @@ export type OffscreenGuardianSignReason = (typeof OFFSCREEN_GUARDIAN_SIGN_REASON
 
 export type OffscreenGuardianSignFailureReason = Exclude<OffscreenGuardianSignReason, 'none'>;
 
+export const OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS = [
+  'none',
+  'offscreen_inactive',
+  'no_response',
+  'not_awaiting_submit',
+  'retract_unsupported',
+  'already_settled',
+  'storage_unavailable',
+  'wallet_locked',
+  'crossing_write_failed',
+  'retain_row_unmarked',
+  'retain_failed',
+  'record_failed',
+  'op_ended_during_record',
+  'other'
+] as const;
+export type OffscreenGuardianSubmitGateReason = (typeof OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS)[number];
+
+export type OffscreenGuardianSubmitGateFailureReason = Exclude<OffscreenGuardianSubmitGateReason, 'none'>;
+
 export interface OffscreenGuardianDiagnostics {
   offscreenGuardianSubstep: OffscreenGuardianSubstep;
   offscreenGuardianPass: OffscreenGuardianPass;
   offscreenGuardianErrorClass: OffscreenGuardianErrorClass;
   offscreenGuardianSignReason: OffscreenGuardianSignReason;
+  offscreenGuardianSubmitGateReason: OffscreenGuardianSubmitGateReason;
 }
 
 const ERROR_CLASS_BY_NAME = new Map<unknown, OffscreenGuardianErrorClass>([
@@ -79,8 +102,15 @@ const SIGN_FAILURE_REASON_SET: ReadonlySet<unknown> = new Set(
   OFFSCREEN_GUARDIAN_SIGN_REASONS.filter(reason => reason !== 'none')
 );
 
+const SUBMIT_GATE_FAILURE_REASON_SET: ReadonlySet<unknown> = new Set(
+  OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS.filter(reason => reason !== 'none')
+);
+
+const MAX_SUBMIT_GATE_CAUSE_DEPTH = 16;
+
 const signFailureReasons = new WeakMap<object, OffscreenGuardianSignFailureReason>();
-const submitGateRefusals = new WeakSet<object>();
+const submitGateRefusals = new WeakMap<object, OffscreenGuardianSubmitGateFailureReason>();
+const submitGateRecordFailureReasons = new WeakMap<object, OffscreenGuardianSubmitGateFailureReason>();
 
 export function toOffscreenSignFailureReason(reason: unknown): OffscreenGuardianSignFailureReason {
   return SIGN_FAILURE_REASON_SET.has(reason) ? (reason as OffscreenGuardianSignFailureReason) : 'other';
@@ -96,9 +126,42 @@ function readOffscreenSignReason(error: unknown): OffscreenGuardianSignReason {
   return signFailureReasons.get(error) ?? 'none';
 }
 
-export function markSubmitGateRefusal(error: unknown): void {
+export function toOffscreenSubmitGateFailureReason(reason: unknown): OffscreenGuardianSubmitGateFailureReason {
+  return SUBMIT_GATE_FAILURE_REASON_SET.has(reason) ? (reason as OffscreenGuardianSubmitGateFailureReason) : 'other';
+}
+
+export function markSubmitGateRefusal(
+  error: unknown,
+  reason: OffscreenGuardianSubmitGateFailureReason = 'other'
+): void {
   if (typeof error !== 'object' || error === null) return;
-  submitGateRefusals.add(error);
+  submitGateRefusals.set(error, toOffscreenSubmitGateFailureReason(reason));
+}
+
+export function readOffscreenSubmitGateReason(error: unknown): OffscreenGuardianSubmitGateReason {
+  if (typeof error !== 'object' || error === null) return 'none';
+  return submitGateRefusals.get(error) ?? 'none';
+}
+
+function findSubmitGateRecordFailureReason(error: unknown): OffscreenGuardianSubmitGateFailureReason | undefined {
+  let depth = 0;
+  for (const current of causeChain(error)) {
+    if (depth++ >= MAX_SUBMIT_GATE_CAUSE_DEPTH) return undefined;
+    if (typeof current !== 'object' || current === null) return undefined;
+    const tagged = submitGateRecordFailureReasons.get(current);
+    if (tagged !== undefined) return tagged;
+  }
+  return undefined;
+}
+
+export function markSubmitGateRecordFailure(error: unknown, reason: OffscreenGuardianSubmitGateFailureReason): void {
+  if (typeof error !== 'object' || error === null) return;
+  if (findSubmitGateRecordFailureReason(error) !== undefined) return;
+  submitGateRecordFailureReasons.set(error, toOffscreenSubmitGateFailureReason(reason));
+}
+
+export function readSubmitGateRecordFailureReason(error: unknown): OffscreenGuardianSubmitGateFailureReason {
+  return findSubmitGateRecordFailureReason(error) ?? 'record_failed';
 }
 
 export function classifyOffscreenGuardianErrorClass(error: unknown): OffscreenGuardianErrorClass {
@@ -132,7 +195,8 @@ export function validateOffscreenGuardianDiagnostics(value: unknown): OffscreenG
     offscreenGuardianSubstep: OFFSCREEN_GUARDIAN_SUBSTEPS,
     offscreenGuardianPass: OFFSCREEN_GUARDIAN_PASSES,
     offscreenGuardianErrorClass: OFFSCREEN_GUARDIAN_ERROR_CLASSES,
-    offscreenGuardianSignReason: OFFSCREEN_GUARDIAN_SIGN_REASONS
+    offscreenGuardianSignReason: OFFSCREEN_GUARDIAN_SIGN_REASONS,
+    offscreenGuardianSubmitGateReason: OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS
   });
   if (safe === undefined) return undefined;
   if (
@@ -143,6 +207,12 @@ export function validateOffscreenGuardianDiagnostics(value: unknown): OffscreenG
     return undefined;
   }
   if (safe.offscreenGuardianErrorClass === 'offscreen_sign_failed' && safe.offscreenGuardianSignReason === 'none') {
+    return undefined;
+  }
+  if (
+    (safe.offscreenGuardianErrorClass === 'submit_gate_refused') !==
+    (safe.offscreenGuardianSubmitGateReason !== 'none')
+  ) {
     return undefined;
   }
   return safe;
@@ -158,11 +228,13 @@ export function buildOffscreenGuardianDiagnostics(
   const directSignReason = readOffscreenSignReason(error);
   const candidateSignReason = directSignReason !== 'none' ? directSignReason : (explicitSignReason ?? 'none');
   const signReason = substep === 'execute_request' || substep === 'unobserved' ? candidateSignReason : 'none';
+  const submitGateReason = errorClass === 'submit_gate_refused' ? readOffscreenSubmitGateReason(error) : 'none';
   return {
     offscreenGuardianSubstep: substep,
     offscreenGuardianPass: pass,
     offscreenGuardianErrorClass: errorClass === 'offscreen_sign_failed' && signReason === 'none' ? 'error' : errorClass,
-    offscreenGuardianSignReason: signReason
+    offscreenGuardianSignReason: signReason,
+    offscreenGuardianSubmitGateReason: submitGateReason
   };
 }
 

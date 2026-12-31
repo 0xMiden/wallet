@@ -7,6 +7,7 @@
  * An app switch and a screen lock reach this code the same way, as a hidden document, so a cell stands for both. They
  * differ in one place, and those cells say so: a hot key minted before keys could sign on a locked device.
  */
+import { CHAIN_TIP_RETRY_DELAY_MS } from 'lib/miden/guardian/proof-freshness';
 import { clearGuardianAccountLocks } from 'lib/miden/guardian/serialize';
 import * as Repo from 'lib/miden/repo';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
@@ -535,9 +536,24 @@ describe('a network interruption on resume', () => {
 
   it('the tip read fails: nothing is sent, the candidate is abandoned, and Retry lands it at once', async () => {
     scenes.executing = away;
-    mockReadChainTip.mockRejectedValue(new TypeError('Load failed'));
+    const callsBefore = mockReadChainTip.mock.calls.length;
+    let notifyFirstTipRead!: () => void;
+    const firstTipRead = new Promise<void>(resolve => {
+      notifyFirstTipRead = resolve;
+    });
+    mockReadChainTip.mockImplementation(async () => {
+      notifyFirstTipRead();
+      throw new TypeError('Load failed');
+    });
 
-    await send();
+    const sendPromise = send();
+    await firstTipRead;
+    for (let i = 0; i < 4; i += 1) {
+      await Promise.resolve();
+    }
+    await jest.advanceTimersByTimeAsync(CHAIN_TIP_RETRY_DELAY_MS);
+    await sendPromise;
+    expect(mockReadChainTip.mock.calls.length - callsBefore).toBe(2);
 
     const { status, submitEvidence } = await row();
     expect(status).toBe(ITransactionStatus.Failed);

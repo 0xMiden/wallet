@@ -2136,6 +2136,10 @@
     "message": "Wygenerowano dowód",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Okno weryfikacji sieci",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "Przesyłanie",
     "englishSource": "Submitting"

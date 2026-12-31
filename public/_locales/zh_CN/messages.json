@@ -2135,6 +2135,10 @@
     "message": "已生成证明",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "验证网络窗口",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "提交",
     "englishSource": "Submitting"

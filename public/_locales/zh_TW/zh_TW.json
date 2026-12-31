@@ -427,6 +427,7 @@
   "transactionStepGuardianApproved": "Guardian 已核准",
   "transactionStepSignedLocally": "已在此裝置上簽署",
   "transactionStepProofGenerated": "已產生證明",
+  "transactionStepVerifyingWindow": "驗證網路視窗",
   "transactionStepSubmitting": "提交",
   "transactionStepSyncingGuardian": "與 Guardian 同步",
   "transactionStepDeliveringNote": "交付給收件人",

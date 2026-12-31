@@ -425,6 +425,7 @@
   "transactionStepGuardianApproved": "Guardian утверждено",
   "transactionStepSignedLocally": "Подписано на этом устройстве",
   "transactionStepProofGenerated": "Доказательство сгенерировано",
+  "transactionStepVerifyingWindow": "Окно проверки сети",
   "transactionStepSubmitting": "Отправка",
   "transactionStepSyncingGuardian": "Синхронизация с Guardian",
   "transactionStepDeliveringNote": "Доставка получателю",

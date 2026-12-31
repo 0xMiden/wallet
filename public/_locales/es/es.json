@@ -427,6 +427,7 @@
   "transactionStepGuardianApproved": "Aprobado por Guardian",
   "transactionStepSignedLocally": "Firmado en este dispositivo",
   "transactionStepProofGenerated": "Prueba generada",
+  "transactionStepVerifyingWindow": "Ventana de verificación de la red",
   "transactionStepSubmitting": "Enviando",
   "transactionStepSyncingGuardian": "Sincronizando con Guardian",
   "transactionStepDeliveringNote": "Entregando al destinatario",

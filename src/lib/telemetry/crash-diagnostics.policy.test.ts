@@ -74,6 +74,7 @@ import {
   OFFSCREEN_GUARDIAN_ERROR_CLASSES,
   OFFSCREEN_GUARDIAN_PASSES,
   OFFSCREEN_GUARDIAN_SIGN_REASONS,
+  OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS,
   OFFSCREEN_GUARDIAN_SUBSTEPS
 } from './offscreen-guardian-diagnostics';
 import {
@@ -586,7 +587,8 @@ it.each<[string, readonly string[]]>([
   ['offscreenGuardianSubstep', OFFSCREEN_GUARDIAN_SUBSTEPS],
   ['offscreenGuardianPass', OFFSCREEN_GUARDIAN_PASSES],
   ['offscreenGuardianErrorClass', OFFSCREEN_GUARDIAN_ERROR_CLASSES],
-  ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS]
+  ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS],
+  ['offscreenGuardianSubmitGateReason', OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
   expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
 });
@@ -608,6 +610,7 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianPass',
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
+    'offscreenGuardianSubmitGateReason',
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
     ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
     ...SWAP_SETTLE_KINDS,
@@ -622,7 +625,8 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...OFFSCREEN_GUARDIAN_SUBSTEPS,
     ...OFFSCREEN_GUARDIAN_PASSES,
     ...OFFSCREEN_GUARDIAN_ERROR_CLASSES,
-    ...OFFSCREEN_GUARDIAN_SIGN_REASONS
+    ...OFFSCREEN_GUARDIAN_SIGN_REASONS,
+    ...OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

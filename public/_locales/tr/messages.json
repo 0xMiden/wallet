@@ -2135,6 +2135,10 @@
     "message": "Kanıt oluşturuldu",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Ağ penceresini doğrulama",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "Gönderme",
     "englishSource": "Submitting"

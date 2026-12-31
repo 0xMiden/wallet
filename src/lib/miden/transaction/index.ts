@@ -115,7 +115,11 @@ import {
 } from 'lib/miden-chain/native-asset';
 import { beginBackgroundExecution } from 'lib/mobile/background-execution';
 import { setRunningTimeout } from 'lib/mobile/background-time';
-import { assertOneClickDeadline, assertOneClickFundingDeadlineMatches } from 'lib/one-click/deadline';
+import {
+  assertOneClickDeadline,
+  assertOneClickFundingDeadlineMatches,
+  isOneClickDeadlineError
+} from 'lib/one-click/deadline';
 import { isExtension, isMobile } from 'lib/platform';
 import { generateHotKey, type GeneratedHotKey } from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
@@ -138,6 +142,10 @@ import {
   type DiagnosticStepOutcome
 } from 'lib/telemetry/diagnostic-log';
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
+import {
+  markSubmitGateRecordFailure,
+  type OffscreenGuardianSubmitGateFailureReason
+} from 'lib/telemetry/offscreen-guardian-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
 import {
   annotateStateConflictReport,
@@ -819,16 +827,34 @@ const stageStampFor =
     // row terminal without stopping the pipeline. The crossing is recorded per attempt with the evidence the leaf
     // read (#1081). Without an attempt (see the Guardian leaf) only the flag can be recorded.
     if (stage === 'submitting') {
+      const tagIfReliable = (err: unknown, reason: OffscreenGuardianSubmitGateFailureReason) => {
+        if (detail?.reliable !== false) markSubmitGateRecordFailure(err, reason);
+      };
       try {
         const { assertWalletStorageAvailable } = await import('../storage-health');
-        await assertWalletStorageAvailable();
-        await (attempt === undefined
-          ? markMayHaveSubmitted(txId)
-          : recordSubmitCrossing(txId, detail?.evidence, attempt));
+        try {
+          await assertWalletStorageAvailable();
+        } catch (err) {
+          tagIfReliable(err, 'storage_unavailable');
+          throw err;
+        }
+        try {
+          await (attempt === undefined
+            ? markMayHaveSubmitted(txId)
+            : recordSubmitCrossing(txId, detail?.evidence, attempt));
+        } catch (err) {
+          tagIfReliable(err, 'crossing_write_failed');
+          throw err;
+        }
         if (detail?.reliable !== false) {
           const { retainWalletTransfer } = await import('../back/storage-recovery');
           await retainWalletTransfer(txId);
-          await assertWalletStorageAvailable();
+          try {
+            await assertWalletStorageAvailable();
+          } catch (err) {
+            markSubmitGateRecordFailure(err, 'storage_unavailable');
+            throw err;
+          }
         }
       } catch (err) {
         // A reliable stamp is written in this realm before its submit call, so failing it keeps the write off the
@@ -2971,8 +2997,8 @@ const generateTransactionWithProvider = async (
       // there would broadcast the transfer a second time. Falls through to the
       // funds-safe terminal path instead.
       // A crossing write that failed also leaves 'proving', but it is no prover failure (#1081), and neither is a proof
-      // that kept going stale, whose copy tells the user to retry, an unreadable chain tip (#2193), nor a re-execution
-      // that failed before it proved (#2060).
+      // that kept going stale, whose copy tells the user to retry, an unreadable chain tip (#2193), a re-execution
+      // that failed before it proved (#2060), nor a 1Click deadline refusal.
       if (
         transaction.delegateTransaction === true &&
         currentRow?.stage === 'proving' &&
@@ -2985,6 +3011,8 @@ const generateTransactionWithProvider = async (
         !isStaleProofError(error) &&
         !isProofFreshnessUnknownError(error) &&
         !isFailedReexecution(error) &&
+        !isOneClickDeadlineError(error) &&
+        !someInCauseChain(error, isOneClickDeadlineError) &&
         REQUEUEABLE_ON_PENDING_CONFLICT.has(transaction.type)
       ) {
         console.warn('[Guardian] remote prove failed pre-submit - requeueing for a later cycle', error);

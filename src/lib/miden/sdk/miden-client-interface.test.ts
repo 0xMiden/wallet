@@ -2424,8 +2424,8 @@ describe('MidenClientInterface', () => {
 
       await jest.advanceTimersByTimeAsync(10_000);
       doc.setHidden(true);
-      // The deadline's 120 s timer comes due inside the freeze.
-      doc.freezeFor(140_000);
+      // The deadline's timer comes due inside the freeze.
+      doc.freezeFor(DELEGATED_PROVE_TIMEOUT_MS + 20_000);
       doc.setHidden(false);
       expect(outcome()).toBeUndefined();
       answer('proof');
@@ -2437,15 +2437,17 @@ describe('MidenClientInterface', () => {
       expect(jest.getTimerCount()).toBe(0);
     });
 
-    it('rejects with the same message once 120 s of visible time pass', async () => {
+    it('rejects with the same message once DELEGATED_PROVE_TIMEOUT_MS of visible time pass', async () => {
       const withDelegatedProveTimeout = await loadWithTracking();
       const outcome = recordOutcome(withDelegatedProveTimeout(new Promise<never>(() => {}), 'Delegated send prove'));
 
-      await jest.advanceTimersByTimeAsync(119_999);
+      await jest.advanceTimersByTimeAsync(DELEGATED_PROVE_TIMEOUT_MS - 1);
       expect(outcome()).toBeUndefined();
       await jest.advanceTimersByTimeAsync(1);
       expect(outcome()).toEqual({
-        error: new Error('Delegated send prove timed out after 120000ms waiting for the remote prover')
+        error: new Error(
+          `Delegated send prove timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms waiting for the remote prover`
+        )
       });
     });
 
@@ -2568,7 +2570,7 @@ describe('MidenClientInterface', () => {
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
-    it('a second failure propagates, the retry having run under a fresh 120 s deadline', async () => {
+    it('a second failure propagates, the retry having run under a fresh DELEGATED_PROVE_TIMEOUT_MS deadline', async () => {
       const { proveDelegated } = await loadProveDelegated();
       const first = pendingProve();
       const prove = jest
@@ -2585,15 +2587,17 @@ describe('MidenClientInterface', () => {
         }
       );
 
-      freezeFor(140_000);
+      freezeFor(DELEGATED_PROVE_TIMEOUT_MS + 20_000);
       first.fail(new Error('DeadlineExceeded: Request timed out'));
-      // The first attempt's deadline had 115 s left; the retry gets a whole one.
-      await jest.advanceTimersByTimeAsync(119_999);
+      // The retry gets a whole fresh deadline.
+      await jest.advanceTimersByTimeAsync(DELEGATED_PROVE_TIMEOUT_MS - 1);
       expect(prove).toHaveBeenCalledTimes(2);
       expect(outcome).toBe('pending');
       await jest.advanceTimersByTimeAsync(1);
 
-      expect(outcome).toEqual(new Error(`${LABEL} timed out after 120000ms waiting for the remote prover`));
+      expect(outcome).toEqual(
+        new Error(`${LABEL} timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms waiting for the remote prover`)
+      );
       expect(prove).toHaveBeenCalledTimes(2);
     });
 
@@ -4952,7 +4956,9 @@ describe('MidenClientInterface', () => {
         if (options?.prover === 'local') return;
         // Recovery marks an evicted flow's client before it hands the mutex on (#775).
         client?.markPoisoned();
-        throw new Error('Delegated swap prove timed out after 120000ms waiting for the remote prover');
+        throw new Error(
+          `Delegated swap prove timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms waiting for the remote prover`
+        );
       });
       client = await stagedClient(staged.executeRequest);
       const { WasmClientPoisonedError } = await import('./wasm-client-poison');
