@@ -2374,13 +2374,14 @@ const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
   }
 };
 
-const isCrossedOrInDoubtClaimPacketError = (error: unknown): boolean =>
-  isApplyAfterSubmitError(error) ||
+const isAbandonedWriteError = (error: unknown): boolean =>
   isKilledPipeline(error) ||
-  isRunningPipelineKill(error) ||
   isIndefiniteSubmitOutcomeError(error) ||
   isGuardianExecutionInDoubt(error) ||
   (error instanceof GuardianExecutionFailedError && !error.rolledBack);
+
+const isCrossedOrInDoubtClaimPacketError = (error: unknown): boolean =>
+  isApplyAfterSubmitError(error) || isAbandonedWriteError(error);
 
 const attemptHasCrossedOrKeptCandidate = (
   row: Pick<ITransaction, 'submitEvidence'> | undefined,
@@ -3056,12 +3057,7 @@ const generateTransactionWithProvider = async (
       // (a failed 'submitting' stamp leaves 'proving'), which breaks every arm's pre-submit premise (#1081). So does a
       // crossing on record, since the SDK promotes only a submit request's own lost answer: a failed connection or
       // an unreadable answer stays a plain RPC error, and the node may hold the write (#2060).
-      let abandonedWrite =
-        isKilledPipeline(error) ||
-        isIndefiniteSubmitOutcomeError(error) ||
-        isGuardianExecutionInDoubt(error) ||
-        (error instanceof GuardianExecutionFailedError && !error.rolledBack) ||
-        attemptMayHaveCrossed(currentRow, transaction.attemptId);
+      let abandonedWrite = isAbandonedWriteError(error) || attemptMayHaveCrossed(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
       // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
@@ -7777,11 +7773,7 @@ export const generateTransactionsLoop = async (
     // the eviction and the abort may still be running (`isRunningPipelineKill`; `cancel.ts`
     // treats the two as one class). The indefinite outcome proves the submit call was
     // reached, which breaks both arms' strictly-pre-submit premise (#1081).
-    const abandoned =
-      isKilledPipeline(e) ||
-      isIndefiniteSubmitOutcomeError(e) ||
-      isGuardianExecutionInDoubt(e) ||
-      (e instanceof GuardianExecutionFailedError && !e.rolledBack);
+    const abandoned = isAbandonedWriteError(e);
 
     // The initial sync is the only pipeline step that runs while the committed
     // row is still Queued at `syncing`. An ordinary failure at that boundary is

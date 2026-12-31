@@ -10,6 +10,7 @@
  */
 
 import { NoteScript, NoteType } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianExecutionInDoubtError } from '@openzeppelin/miden-multisig-client';
 
 import {
   deleteEphemeralClaimSecret,
@@ -2175,10 +2176,11 @@ describe('a throw after the leaf resolved', () => {
     }
   });
 
-  it('never retries a fallback group slot after post-submit apply failure, killed pipeline, or running kill even if message mentions spent notes', async () => {
+  it('never retries a fallback group slot for crossed or in-doubt errors, and still retries a rolled-back GuardianExecutionFailedError', async () => {
     const scenarios = [
       {
         name: 'apply-after-submit',
+        shouldRetry: false,
         buildError: () =>
           Object.assign(new ApplyAfterSubmitError(new Error('input note already spent')), {
             message: 'input note already spent'
@@ -2186,12 +2188,66 @@ describe('a throw after the leaf resolved', () => {
       },
       {
         name: 'killed-pipeline-poison',
+        shouldRetry: false,
         buildError: () =>
           Object.assign(new WasmClientPoisonedError('watchdog'), { message: 'nullifier already exists' })
       },
       {
         name: 'running-pipeline-kill',
+        shouldRetry: false,
         buildError: () => new OperationAbortedError('op-kill', 'note already consumed')
+      },
+      {
+        name: 'client-terminated-kill',
+        shouldRetry: false,
+        buildError: () => Object.assign(new Error('input note already spent'), { cause: new Error('Client terminated') })
+      },
+      {
+        name: 'indefinite-submit-outcome',
+        shouldRetry: false,
+        buildError: () =>
+          new Error(`submission of transaction 0x${'ab'.repeat(32)} came back without a definite outcome: input note already spent`)
+      },
+      {
+        name: 'guardian-execution-in-doubt',
+        shouldRetry: false,
+        buildError: () =>
+          Object.assign(
+            new GuardianExecutionInDoubtError({
+              proposalId: 'prop-doubt',
+              pendingTransactionId: 'pending-doubt',
+              cause: new Error('input note already spent')
+            }),
+            { message: 'input note already spent' }
+          )
+      },
+      {
+        name: 'guardian-execution-not-rolled-back',
+        shouldRetry: false,
+        buildError: () =>
+          new GuardianExecutionFailedError({
+            proposalId: 'prop-norollback',
+            execution: {
+              state: 'failed',
+              error: { code: 'exec_failed', message: 'input note already spent' }
+            } as any,
+            pendingTransactionId: null,
+            rolledBack: false
+          })
+      },
+      {
+        name: 'guardian-execution-rolled-back',
+        shouldRetry: true,
+        buildError: () =>
+          new GuardianExecutionFailedError({
+            proposalId: 'prop-rolledback',
+            execution: {
+              state: 'failed',
+              error: { code: 'exec_failed', message: 'input note already spent' }
+            } as any,
+            pendingTransactionId: null,
+            rolledBack: true
+          })
       }
     ];
 
@@ -2213,6 +2269,7 @@ describe('a throw after the leaf resolved', () => {
         isReclaim: false
       };
       const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xnote1' };
+      stagePendingPacketSlot(id, slot0Link);
       setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
         { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
       ]);
@@ -2227,20 +2284,135 @@ describe('a throw after the leaf resolved', () => {
         extraInputs: { claimPacketClaim: slot0Link }
       });
 
-      const buildClaimPacketConsumeRequest = jest.fn(async () => new Uint8Array([9, 9]));
+      let calls = 0;
+      const buildClaimPacketConsumeRequest = jest.fn(async () => {
+        calls += 1;
+        if (calls === 1 && scenario.name.startsWith('guardian-execution-')) {
+          throw scenario.buildError();
+        }
+        return new Uint8Array([9, 9]);
+      });
       const newTransaction = jest.fn(async () => {
-        throw scenario.buildError();
+        if (!scenario.name.startsWith('guardian-execution-')) {
+          throw scenario.buildError();
+        }
+        return {
+          executedTransaction: () => ({ id: () => ({ toHex: () => '0xrb-ok' }) }),
+          serialize: () => new Uint8Array([])
+        };
       });
 
       try {
         await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
-        expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(1);
-        expect(newTransaction).toHaveBeenCalledTimes(1);
+        expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(scenario.shouldRetry ? 2 : 1);
+        expect(newTransaction).toHaveBeenCalledTimes(
+          scenario.name.startsWith('guardian-execution-') ? (scenario.shouldRetry ? 1 : 0) : 1
+        );
         const row = txStore.find(stored => stored.id === id)!;
-        expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xnote0');
+        expect(row.extraInputs?.claimPacketClaim?.noteId).toBe(scenario.shouldRetry ? '0xnote1' : '0xnote0');
       } finally {
         deleteEphemeralClaimSecret(id);
       }
+    }
+  });
+
+  it('refuses fallback slot retry on TOCTOU crossing/kept write before modify and fails closed on first() read error', async () => {
+    const baseSlot0 = {
+      packId: 'pack-db-guard',
+      slotIndex: 0,
+      noteId: '0xdbg0',
+      faucetId: '0xf1',
+      amount: '100',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      isReclaim: false
+    };
+    const baseSlot1 = { ...baseSlot0, slotIndex: 1, noteId: '0xdbg1' };
+
+    // Case 1: first() sees no crossing, then a kept candidate lands before modify().
+    const toctouId = 'tx-slot-toctou-modify';
+    stagePendingPacketSlot(toctouId, baseSlot0);
+    setEphemeralClaimSecret(toctouId, new Uint8Array(32).fill(0x11), undefined, [
+      { link: baseSlot1, secretWordBytes32: new Uint8Array(32).fill(0x22) }
+    ]);
+    queuedRow(toctouId, {
+      type: 'consume',
+      noteId: baseSlot0.noteId,
+      noteIds: [baseSlot0.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      extraInputs: { claimPacketClaim: baseSlot0 }
+    });
+    const toctouBuild = jest.fn(async () => {
+      mockBeforeTransactionModify.mockImplementationOnce(() => {
+        const row = txStore.find(stored => stored.id === toctouId)!;
+        row.submitEvidence = [
+          {
+            attemptId: row.attemptId,
+            source: 'kill',
+            preSubmitEnd: true,
+            candidateKept: true,
+            capturedAt: 1
+          }
+        ];
+      });
+      throw new Error('input note already spent');
+    });
+    const toctouNewTx = jest.fn();
+    try {
+      await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest: toctouBuild, newTransaction: toctouNewTx });
+      expect(toctouBuild).toHaveBeenCalledTimes(1);
+      expect(toctouNewTx).not.toHaveBeenCalled();
+      expect(txStore.find(stored => stored.id === toctouId)?.extraInputs?.claimPacketClaim?.noteId).toBe('0xdbg0');
+    } finally {
+      deleteEphemeralClaimSecret(toctouId);
+    }
+
+    // Case 2: first() throws after Slot 0 spent-note error; fail closed without popping or modifying.
+    txStore.length = 0;
+    const readErrId = 'tx-slot-first-read-error';
+    stagePendingPacketSlot(readErrId, { ...baseSlot0, packId: 'pack-read-err' });
+    setEphemeralClaimSecret(readErrId, new Uint8Array(32).fill(0x11), undefined, [
+      { link: { ...baseSlot1, packId: 'pack-read-err' }, secretWordBytes32: new Uint8Array(32).fill(0x22) }
+    ]);
+    queuedRow(readErrId, {
+      type: 'consume',
+      noteId: baseSlot0.noteId,
+      noteIds: [baseSlot0.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      extraInputs: { claimPacketClaim: { ...baseSlot0, packId: 'pack-read-err' } }
+    });
+    const repo = require('lib/miden/repo');
+    const origWhere = repo.transactions.where;
+    let throwFirst = false;
+    const readErrBuild = jest.fn(async () => {
+      throwFirst = true;
+      throw new Error('input note already spent');
+    });
+    repo.transactions.where = jest.fn((arg: any) => {
+      const handle = origWhere(arg);
+      if (arg && typeof arg === 'object' && arg.id === readErrId && throwFirst) {
+        throwFirst = false;
+        return { ...handle, first: jest.fn(async () => Promise.reject(new Error('idb read failed'))) };
+      }
+      return handle;
+    });
+    const readErrNewTx = jest.fn();
+    try {
+      await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest: readErrBuild, newTransaction: readErrNewTx });
+      expect(readErrBuild).toHaveBeenCalledTimes(1);
+      expect(readErrNewTx).not.toHaveBeenCalled();
+      expect(txStore.find(stored => stored.id === readErrId)?.extraInputs?.claimPacketClaim?.noteId).toBe('0xdbg0');
+    } finally {
+      repo.transactions.where = origWhere;
+      deleteEphemeralClaimSecret(readErrId);
     }
   });
 
@@ -5331,26 +5503,22 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
     }
   });
 
-  it('does not retry a fallback group slot when Guardian execution fails without rolling back', async () => {
-    const id = 'guardian-exec-not-rolled-back-no-retry';
-    const slot0Link = makeSlot(0, '0xgl-exec-0');
-    const slot1Link = makeSlot(1, '0xgl-exec-1');
-    stagePendingPacketSlot(id, slot0Link);
-    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
-      { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
-    ]);
+  it('keeps candidate and marks delegated reclaim Unconfirmed when executeViaGuardian fails without rolling back', async () => {
+    const id = 'guardian-exec-not-rolled-back-unconfirmed';
+    const reclaimLink = { ...makeSlot(0, '0xgl-exec-0'), isReclaim: true };
     txStore.push({
       id,
       type: 'consume',
       accountId: 'guardian-acc',
-      noteId: slot0Link.noteId,
-      noteIds: [slot0Link.noteId],
+      noteId: reclaimLink.noteId,
+      noteIds: [reclaimLink.noteId],
       faucetId: '0xf1',
       amount: 100n,
+      delegateTransaction: true,
       attemptId: 'attempt-g-exec-norollback',
       status: ITransactionStatus.Queued,
       initiatedAt: Math.floor(Date.now() / 1000),
-      extraInputs: { claimPacketClaim: slot0Link }
+      extraInputs: { claimPacketClaim: reclaimLink }
     });
 
     const guardianManager = require('lib/miden/front/guardian-manager');
@@ -5370,7 +5538,7 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
         throw new GuardianExecutionFailedError({
           proposalId: 'prop-exec',
           execution: {
-            status: 'failed',
+            state: 'failed',
             error: { code: 'exec_failed', message: 'input note already spent' }
           } as any,
           pendingTransactionId: null,
@@ -5401,10 +5569,7 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
         })
       ]);
       expect(row.status).toBe(ITransactionStatus.Unconfirmed);
-      expect(row.requestBytes).toBeUndefined();
-      expect(peekEphemeralClaimSecret(id)).toBeUndefined();
     } finally {
-      deleteEphemeralClaimSecret(id);
       warnSpy.mockRestore();
       errorSpy.mockRestore();
     }
