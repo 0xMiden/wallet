@@ -304,6 +304,8 @@ export function CommandBridge(): React.ReactElement {
                     aria-label={t('amount')}
                     label={t('amount')}
                     value={bridge.amount}
+                    errorId="usdcxBelowMinimumBurn"
+                    error={bridge.minimumShortfall && t('usdcxBelowMinimumBurn', bridge.minimumShortfall)}
                     onValueChange={value => bridge.setAmount(value ?? '')}
                     preservePrecision
                     maxLength={128}

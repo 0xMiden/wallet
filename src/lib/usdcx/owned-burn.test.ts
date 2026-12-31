@@ -195,6 +195,16 @@ function smallStandardBurn(destinationChainId: number, maxFee = '11099', payout 
   return { ...request, amount: 1_000_000n, destinationChainId, operation: undefined, checks: undefined };
 }
 
+it('checks the Sepolia minimum before preparing or queuing the burn', async () => {
+  const request = smallStandardBurn(11155111, '11099', '2988901');
+  await expect(initiateUsdcxBurn({ ...request, amount: 2_999_999n })).rejects.toThrow('usdcxBelowMinimumBurn');
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(await Repo.transactions.count()).toBe(0);
+
+  const id = await initiateUsdcxBurn({ ...request, amount: 3_000_000n });
+  expect((await Repo.transactions.get(id))?.amount).toBe(3_000_000n);
+});
+
 it.each([
   { chain: 'Base', chainId: 84532, domain: 6 },
   { chain: 'Arbitrum', chainId: 421614, domain: 3 }

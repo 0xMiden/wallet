@@ -96,7 +96,13 @@ import { USDCX_DECIMALS } from 'lib/usdcx/constant';
 import { isCurrentUsdcxFeeBudget } from 'lib/usdcx/sponsorship';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
 import { useBurnMinimum } from 'lib/usdcx/use-burn-minimum';
-import { isUsdcxWithdrawalAvailable, UsdcxBurnError, usdcxBurnAmountIssue } from 'lib/usdcx/withdrawal';
+import {
+  isSepoliaWithdrawal,
+  isUsdcxWithdrawalAvailable,
+  UsdcxBurnError,
+  usdcxBurnAmountIssue,
+  usdcxBurnMinimum
+} from 'lib/usdcx/withdrawal';
 import { createLocationState, HistoryAction, navigate, Redirect, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 import { EvmUsdValue } from 'screens/generating-transaction/EvmUsdValue';
@@ -514,7 +520,9 @@ export const ReviewTransaction: React.FC = () => {
   const waitingForBurnFeeScale =
     burnBalancesLoading && !nativeScaleKnown && isCurrentUsdcxFeeBudget(measuredBurnFeeBudget);
   useUserVisibleError(isUsdcxBurn && burnFee.status === 'failed' ? 'usdcxBurnFeeUnavailable' : null, 'review');
-  const burnMinimum = useBurnMinimum(isUsdcxBurn && isUsdcxWithdrawalAvailable(token?.id));
+  const faucetMinimum = useBurnMinimum(isUsdcxBurn && isUsdcxWithdrawalAvailable(token?.id));
+  const burnChainId = isUsdcxBurn ? bridgeNetworkObj?.chainId : undefined;
+  const burnMinimum = usdcxBurnMinimum(faucetMinimum, burnChainId);
 
   // A burn keeps its own 6-decimal refusal. Every other review refuses a finer amount
   // before `stringToBigInt` can truncate it into a smaller transfer.
@@ -534,6 +542,8 @@ export const ReviewTransaction: React.FC = () => {
       return undefined;
     }
   }, [token, amount, isUsdcxBurn, amountExceedsPrecision]);
+  const burnIssue = isUsdcxBurn && token ? usdcxBurnAmountIssue(amountBaseUnits, burnMinimum, burnChainId) : undefined;
+  const sepoliaBlocked = !!burnIssue && isSepoliaWithdrawal(burnChainId);
 
   // Forward-quote the EVM output for the Fast (Epoch) route on the chosen chain — drives the
   // "you receive" row.
@@ -1518,6 +1528,7 @@ export const ReviewTransaction: React.FC = () => {
   const onSubmit = useCallback(async () => {
     if (
       submittingRef.current ||
+      sepoliaBlocked ||
       currentRowAdmission() ||
       getCompactAdmission() ||
       compactHandoffHeld() ||
@@ -1590,6 +1601,7 @@ export const ReviewTransaction: React.FC = () => {
     }
   }, [
     bridgeBlocked,
+    sepoliaBlocked,
     tokenHeld,
     epochQuoteUnavailable,
     recallInvalid,
@@ -1640,8 +1652,6 @@ export const ReviewTransaction: React.FC = () => {
   }, [publicKey, spendingLimitChallenge]);
 
   function renderReview(): React.ReactElement {
-    const burnIssue =
-      isUsdcxBurn && token ? usdcxBurnAmountIssue(amountBaseUnits, burnMinimum, bridgeNetworkObj?.chainId) : undefined;
     const burnValidationError = burnIssue ? t(burnIssue.key, burnIssue.values) : undefined;
 
     // Deep-link guards — after all hooks. Address/amount are checkable

@@ -3,6 +3,7 @@ import React, { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/Button';
+import { ErrorLine } from 'components/ui/ErrorLine';
 
 import { NearIntentsRouteCard, RouteOptions, RouteOptionsProps } from './Route';
 import { SendStepLayout } from './SendStepLayout';
@@ -15,6 +16,7 @@ export interface SendRouteProps extends Omit<
 > {
   eligibility: SendRouteEligibility;
   embedded?: boolean;
+  minimumShortfall?: { amount: string };
   onBack: () => void;
   onConfirm: () => void;
   /** Set when NEAR Intents offers the selected network. SendRoute then shows the NEAR Intents card. */
@@ -29,6 +31,7 @@ export interface SendRouteProps extends Omit<
 export const SendRoute: React.FC<SendRouteProps> = ({
   eligibility,
   embedded,
+  minimumShortfall,
   onBack,
   onConfirm,
   nearIntents,
@@ -91,6 +94,9 @@ export const SendRoute: React.FC<SendRouteProps> = ({
           ) : undefined
         }
       />
+      {!embedded && minimumShortfall && (
+        <ErrorLine errorId="usdcxBelowMinimumBurn">{t('usdcxBelowMinimumBurn', minimumShortfall)}</ErrorLine>
+      )}
     </SendStepLayout>
   );
 };

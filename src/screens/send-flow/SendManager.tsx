@@ -52,7 +52,12 @@ import {
 import { useRouteDwell } from 'lib/telemetry/use-route-dwell';
 import { usdcxPayoutFeeShortfall } from 'lib/usdcx/constant';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
-import { isUsdcxWithdrawalAvailable, isUsdcxWithdrawalNetwork } from 'lib/usdcx/withdrawal';
+import {
+  isSepoliaWithdrawal,
+  isUsdcxWithdrawalAvailable,
+  isUsdcxWithdrawalNetwork,
+  usdcxMinimumBurnShortfall
+} from 'lib/usdcx/withdrawal';
 import { navigate, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts, type CommandDrafts } from 'screens/command/command-drafts';
 import { isContactAddressChain } from 'screens/contacts/contact-network';
@@ -729,9 +734,16 @@ export const SendManager: React.FC<SendManagerProps> = ({
         : { chainId: usdcxChainId, amount: amountBaseUnits },
     [usdcxChainId, amountBaseUnits]
   );
+  const sepolia = isSepoliaWithdrawal(usdcxChainId);
+  const minimumShortfall =
+    sepolia && bridgeRoute === 'usdcx' && usdcxPayout
+      ? usdcxMinimumBurnShortfall(usdcxPayout.amount, undefined, usdcxChainId)
+      : undefined;
+  const checkPayoutFee = !sepolia || (bridgeRoute === 'usdcx' && !minimumShortfall);
   const payoutFeeShortfall = useMemo(
-    () => usdcxPayout && usdcxPayoutFeeShortfall(usdcxPayout.chainId, usdcxPayout.amount),
-    [usdcxPayout]
+    () =>
+      usdcxPayout && checkPayoutFee ? usdcxPayoutFeeShortfall(usdcxPayout.chainId, usdcxPayout.amount) : undefined,
+    [usdcxPayout, checkPayoutFee]
   );
 
   const epochQuoteEnabled = isBridge && isValidRecipient && bridgeChainId !== undefined && !usdcxAvailable;
@@ -791,7 +803,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
     pathname === '/send' && isBridge && (command || currentStep === SendFlowStep.Route),
     command ? nearIntentsQuote.status === 'ready' : nearIntents !== undefined
   );
-  const routeBlocked = isBridge && (routeEligibility.blocked || (requiresEpochQuote && !currentEpochQuote));
+  const routeBlocked =
+    isBridge && (routeEligibility.blocked || !!minimumShortfall || (requiresEpochQuote && !currentEpochQuote));
 
   // E2E-only hook: mirror the forward-quote's state so the harness can assert on
   // WHY a quote is missing instead of on the "$" the fee happens to render.
@@ -1240,6 +1253,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       (isBridge &&
         (!selectedNetwork ||
           (bridgeRoute === 'near-intents' ? nearIntents === undefined : destinationChainId === undefined) ||
+          !!minimumShortfall ||
           routeEligibility.blocked)) ||
       (requiresEpochQuote && !isQuoteReviewable(epochReviewQuote, Date.now()))
     ) {
@@ -1341,6 +1355,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     isValidRecipient,
     errors.amount,
     payoutFeeShortfall,
+    minimumShortfall,
     command,
     commandDrafts,
     restoredSendIntent,
@@ -1801,12 +1816,15 @@ export const SendManager: React.FC<SendManagerProps> = ({
       goToStep(SendFlowStep.SelectAmount);
     }
   };
+  // Compact Send chooses between Circle and NEAR Intents after Amount.
+  const amountMinimum = !command && nearIntents ? undefined : minimumShortfall;
+  const payoutError = amountMinimum ? 'usdcxBelowMinimumBurn' : payoutFeeShortfall && 'usdcxSendMoreThanPayoutFee';
   const amountProps: SendAmountProps = {
     token: spendableToken,
     amount: amount || '',
-    isValidAmount: !errors.amount && !payoutFeeShortfall && validations.amount.isValidSync(amount),
-    error: errors.amount?.message?.toString() ?? (payoutFeeShortfall ? 'usdcxSendMoreThanPayoutFee' : undefined),
-    errorValues: errors.amount ? undefined : payoutFeeShortfall,
+    isValidAmount: !errors.amount && !payoutError && validations.amount.isValidSync(amount),
+    error: errors.amount?.message?.toString() ?? payoutError,
+    errorValues: errors.amount ? undefined : (amountMinimum ?? payoutFeeShortfall),
     errorDiagnostics: validateUiEvidence(errors.amount?.message, 'field', {
       kind: 'burn_fee',
       burnFeeFailure: burnFee.failure
@@ -1851,6 +1869,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     eligibility: { ...routeEligibility, blocked: routeBlocked },
     usdcxAvailable,
     usdcxPayout,
+    minimumShortfall,
     route: bridgeRoute ?? 'epoch',
     onRouteChange,
     fastFeeUsd,

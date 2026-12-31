@@ -2025,7 +2025,28 @@ describe('USDCx burn review', () => {
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
   });
 
-  it('disables a 1 USDCx burn to Ethereum Sepolia because of the payout fee', async () => {
+  it('enforces the greater of the Testnet Sepolia floor and faucet minimum on direct review', async () => {
+    mockReviewNetwork = 'testnet';
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=2.83').replace('network=arc-testnet', 'network=sepolia');
+    const view = render(<ReviewTransaction />);
+    await flush();
+    expect(screen.getByText('3 USDCx')).toBeInTheDocument();
+    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxBelowMinimumBurn|3');
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+    expect(mockReviewSubmit).toEqual(expect.any(Function));
+    await act(async () => mockReviewSubmit?.());
+    expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+
+    mockSearch = mockSearch.replace('amount=2.83', 'amount=3');
+    view.rerender(<ReviewTransaction />);
+    expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    mockBurnMinimum = 4_000_000n;
+    view.rerender(<ReviewTransaction />);
+    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxBelowMinimumBurn|4');
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+  });
+
+  it('keeps the existing Sepolia payout allowance on devnet', async () => {
     mockSearch = mockSearch.replace('amount=5.000001', 'amount=1').replace('network=arc-testnet', 'network=sepolia');
     render(<ReviewTransaction />);
     await flush();
