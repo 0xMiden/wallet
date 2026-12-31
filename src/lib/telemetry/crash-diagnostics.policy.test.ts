@@ -65,6 +65,12 @@ import {
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
 import {
+  EARN_SETTLEMENT_ERROR_CLASSES,
+  EARN_SETTLEMENT_FROM_PHASES,
+  EARN_SETTLEMENT_STEPS,
+  EARN_SETTLEMENT_SUBMISSION_STATES
+} from './earn-settlement-diagnostics';
+import {
   HOT_KEY_HARDWARE_CLASSES,
   HOT_KEY_KEYSTORE_TRANSIENTS,
   HOT_KEY_OP_STAGES,
@@ -411,6 +417,10 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
   ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
   ['earnAction', EARN_ACTIONS],
+  ['earnSettlementFromPhase', EARN_SETTLEMENT_FROM_PHASES],
+  ['earnSettlementSubmissionState', EARN_SETTLEMENT_SUBMISSION_STATES],
+  ['earnSettlementStep', EARN_SETTLEMENT_STEPS],
+  ['earnSettlementErrorClass', EARN_SETTLEMENT_ERROR_CLASSES],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
@@ -452,6 +462,10 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramUnknownReason',
     'kernelProgramTextShape',
     'earnAction',
+    'earnSettlementFromPhase',
+    'earnSettlementSubmissionState',
+    'earnSettlementStep',
+    'earnSettlementErrorClass',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -502,6 +516,10 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_UNKNOWN_REASONS,
     ...KERNEL_PROGRAM_TEXT_SHAPES,
     ...EARN_ACTIONS,
+    ...EARN_SETTLEMENT_FROM_PHASES,
+    ...EARN_SETTLEMENT_SUBMISSION_STATES,
+    ...EARN_SETTLEMENT_STEPS,
+    ...EARN_SETTLEMENT_ERROR_CLASSES,
     ...PROOF_FRESHNESS_TIMEOUT_PATHS,
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,

@@ -3870,6 +3870,57 @@ it('sends closed kernelProgramTextShape and earnAction through Sentry without ch
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends closed earnSettlement diagnostics through Sentry without changing grouping or leaking secrets', async () => {
+  consentOn();
+  const privateHex = '0x' + 'ef'.repeat(32);
+  const privateAddress = 'mtst1qfakeearnsettle000000000000';
+  const privateEvm = '0x1111222233334444555566667777888899990000';
+  const privateNonce = '99887766554433221100';
+  const privateUrl = 'https://allocator.example.invalid/compact';
+  const privateAmount = '555444333';
+  const rawError = `Allocation failed for ${privateHex} ${privateAddress} ${privateEvm} nonce ${privateNonce} amount ${privateAmount} at ${privateUrl}`;
+  const { buildEarnSettlementDiagnostics } = await import('./earn-settlement-diagnostics');
+
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: rawError
+  });
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: rawError,
+    earnSettlement: buildEarnSettlementDiagnostics({
+      fromPhase: 'delivering',
+      submissionState: 'accepted',
+      step: 'delivery_poll_destination_failed',
+      error: rawError
+    })
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(first.fingerprint).toEqual(second.fingerprint);
+  expect(objectAt(first, 'exception')).toEqual(objectAt(second, 'exception'));
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      earnAction: 'withdraw',
+      earnSettlementFromPhase: 'delivering',
+      earnSettlementSubmissionState: 'accepted',
+      earnSettlementStep: 'delivery_poll_destination_failed',
+      earnSettlementErrorClass: 'epoch_intent_failed'
+    })
+  );
+  for (const needle of [privateHex, privateAddress, privateEvm, privateNonce, privateUrl, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed timeout_silent proof-freshness diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'cd'.repeat(32);

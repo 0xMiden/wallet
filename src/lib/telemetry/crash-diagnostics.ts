@@ -42,6 +42,11 @@ import {
 } from './claim-elsewhere-diagnostics';
 import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
+  EARN_SETTLEMENT_DIAGNOSTIC_KEYS,
+  snapshotEarnSettlement,
+  type EarnSettlementDiagnostics
+} from './earn-settlement-diagnostics';
+import {
   annotateGuardianProving,
   snapshotGuardianProving,
   type GuardianProvingDiagnostics
@@ -251,7 +256,8 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
-    ClaimElsewhereDiagnostics & { swapSettleKind: SwapSettleKind } & GuardianProvingDiagnostics &
+    ClaimElsewhereDiagnostics & { swapSettleKind: SwapSettleKind } & EarnSettlementDiagnostics &
+    GuardianProvingDiagnostics &
     OffscreenGuardianDiagnostics &
     HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
@@ -978,6 +984,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   const earnAction = earnActionStore.snapshot(error);
   if (earnAction !== undefined) snapshot.earnAction = earnAction;
+  for (const key of EARN_SETTLEMENT_DIAGNOSTIC_KEYS) delete snapshot[key];
+  Object.assign(snapshot, snapshotEarnSettlement(error));
   return snapshot;
 }
 

@@ -3137,6 +3137,62 @@ describe('kernel-program subcause diagnostics', () => {
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty('earnAction');
   });
 
+  it('emits earnSettlement only on earn_settlement earn-withdraw reports without changing message or grouping', () => {
+    const earnSettlement = {
+      earnSettlementFromPhase: 'delivering' as const,
+      earnSettlementSubmissionState: 'accepted' as const,
+      earnSettlementStep: 'delivery_poll_destination_failed' as const,
+      earnSettlementErrorClass: 'epoch_intent_failed' as const
+    };
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'earn_settlement',
+      type: 'earn-withdraw',
+      error: 'The withdrawal intent failed on Epoch.'
+    });
+    const baseline = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(baseline)).toEqual({ earnAction: 'withdraw' });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'earn_settlement',
+      type: 'earn-withdraw',
+      error: 'The withdrawal intent failed on Epoch.',
+      earnSettlement
+    });
+    const instrumented = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(instrumented.message).toBe(baseline.message);
+    expect(snapshotCrashDiagnostics(instrumented)).toEqual({
+      earnAction: 'withdraw',
+      ...earnSettlement
+    });
+
+    for (const bad of [
+      { point: 'pipeline' as const, type: 'earn-withdraw' as const },
+      { point: 'earn_settlement' as const, type: 'earn-deposit' as const },
+      { point: 'earn_settlement' as const, type: 'send' as const }
+    ]) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        ...bad,
+        error: 'The withdrawal intent failed on Epoch.',
+        earnSettlement
+      });
+      const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementStep');
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementErrorClass');
+    }
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'earn_settlement',
+      type: 'earn-withdraw',
+      error: 'The withdrawal intent failed on Epoch.',
+      earnSettlement: { ...earnSettlement, extra: '0xdeadbeef' } as never
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({ earnAction: 'withdraw' });
+  });
+
   it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {
     expect(bucketDeferralCount(undefined)).toBe('unavailable');
     expect(bucketDeferralCount(0)).toBe('unavailable');

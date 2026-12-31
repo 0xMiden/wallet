@@ -597,3 +597,27 @@ it('a second realm recovers the parked prepared execution after its owner closes
   secondSubmission.dispose();
   relayResponse.resolve();
 });
+
+it('passes retry_allocation_solve and the raw thrown cause to updatePhase', async () => {
+  const h = preparedHarness();
+  h.row.extraInputs.phase = 'failed';
+  h.row.extraInputs.submissionState = 'accepted';
+  const thrown = Object.assign(new Error('upstream unavailable for 0xdeadbeef'), {
+    name: 'APIError',
+    status: 503
+  });
+  h.retryIntentSolve.mockRejectedValueOnce(thrown);
+  const updatePhase = jest.fn(h.deps.updatePhase);
+
+  await expect(retryEarnWithdrawal(h.row.id, { ...h.deps, getSdk: async () => h.sdk, updatePhase })).rejects.toBe(
+    thrown
+  );
+
+  expect(updatePhase).toHaveBeenCalledWith(
+    h.row.id,
+    'failed',
+    { error: thrown.message, failure: { step: 'retry_allocation_solve', cause: thrown } },
+    undefined,
+    expect.objectContaining({ owner: PREPARED_OWNER, attemptId: 'attempt-1' })
+  );
+});

@@ -27,7 +27,7 @@ import { getEpochAllocatorUrl } from 'lib/remote-config/values';
 import { normalizeMidenIdToHex } from './bridge';
 import { epochChain } from './client';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
-import { resolveEarnIntentOutcome } from './earn';
+import { EARN_FAILED_STATUSES, resolveEarnIntentOutcome } from './earn';
 import { type EarnSubmissionContext, tryWithEarnSubmissionLock, withEarnSubmissionLock } from './earn-submission-lock';
 import {
   earnWithdrawalRetryKind,
@@ -594,7 +594,7 @@ export function pollEarnWithdrawDelivery(args: {
         if (!context.isCurrent()) return;
         const fresh = await liveWithdrawal(txId, expected);
         if (!context.isCurrent()) return;
-        const { outcome, source } = resolveEarnIntentOutcome(results, MIDEN_DESTINATION_CHAIN_ID);
+        const { outcome, source, destination } = resolveEarnIntentOutcome(results, MIDEN_DESTINATION_CHAIN_ID);
         if (outcome !== 'pending') deliveryTerminal = true;
         try {
           if (fresh && NON_TERMINAL_WITHDRAW_PHASES.has(fresh.extraInputs.phase)) {
@@ -602,10 +602,13 @@ export function pollEarnWithdrawDelivery(args: {
               const evmTxHash = source?.transactionHash || undefined;
               await updatePhase(txId, 'delivering', evmTxHash ? { evmTxHash } : undefined, undefined, expected);
             } else if (outcome === 'failed') {
+              const step = EARN_FAILED_STATUSES.has((destination?.status ?? '').toLowerCase())
+                ? 'delivery_poll_destination_failed'
+                : 'delivery_poll_source_failed';
               await updatePhase(
                 txId,
                 'failed',
-                { error: 'The withdrawal intent failed on Epoch.' },
+                { error: 'The withdrawal intent failed on Epoch.', failure: { step } },
                 undefined,
                 expected
               );
@@ -764,7 +767,10 @@ export async function resumeEarnWithdrawal(txId: string, deps: ResumeDeps = {}):
     await updatePhase(
       txId,
       'failed',
-      { error: row.restoredFromBackup ? RESTORED_WITHDRAW_UNVERIFIABLE : 'Withdrawal timed out.' },
+      {
+        error: row.restoredFromBackup ? RESTORED_WITHDRAW_UNVERIFIABLE : 'Withdrawal timed out.',
+        ...(row.restoredFromBackup ? {} : { failure: { step: 'resume_stale_timeout' } })
+      },
       undefined,
       row.restoredFromBackup ? undefined : expected
     );
@@ -780,7 +786,7 @@ export async function resumeEarnWithdrawal(txId: string, deps: ResumeDeps = {}):
       await updatePhase(
         txId,
         'failed',
-        { error: 'Withdrawal was interrupted before it was submitted.' },
+        { error: 'Withdrawal was interrupted before it was submitted.', failure: { step: 'resume_invalid_owner' } },
         undefined,
         expected
       );
@@ -803,7 +809,7 @@ export async function resumeEarnWithdrawal(txId: string, deps: ResumeDeps = {}):
       await updatePhase(
         txId,
         'failed',
-        { error: 'Withdrawal was interrupted before it was submitted.' },
+        { error: 'Withdrawal was interrupted before it was submitted.', failure: { step: 'resume_missing_nonce' } },
         undefined,
         expected
       );
@@ -1034,7 +1040,10 @@ export async function retryEarnWithdrawal(txId: string, deps: EarnWithdrawalRetr
         await (deps.updatePhase ?? updateEarnWithdrawPhase)(
           txId,
           'failed',
-          { error: error instanceof Error ? error.message : String(error) },
+          {
+            error: error instanceof Error ? error.message : String(error),
+            failure: { step: 'retry_allocation_solve', cause: error }
+          },
           undefined,
           expected
         ).catch((failure: unknown) => console.warn('[earn-withdraw] retry-phase patch failed', failure));
