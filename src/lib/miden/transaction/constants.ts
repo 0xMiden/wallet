@@ -796,6 +796,16 @@ export function isNodeOutage(error: unknown): boolean {
   return NODE_NOT_CONNECTED.test(transport) || isLikelyNetworkError(transport);
 }
 
+export const EXECUTION_FAILURE_MESSAGES: ReadonlySet<string> = new Set([
+  TRANSACTION_VAULT_SHORTFALL_ERROR,
+  CLAIM_VAULT_SHORTFALL_ERROR,
+  TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+  TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR
+]);
+
+export const isExecutionFailureMessage = (message: string | undefined): boolean =>
+  message !== undefined && EXECUTION_FAILURE_MESSAGES.has(message);
+
 /**
  * The copy for a kernel failure this module reads by its code or text, or undefined for any other text. A Failed row
  * and the dApp consent sheet's failed dry run both read it, so the sheet never shows a hashed code the row would

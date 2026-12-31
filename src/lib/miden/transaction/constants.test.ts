@@ -11,12 +11,14 @@ import { annotateOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diag
 
 import {
   chunkAutoConsumeBatch,
+  CLAIM_VAULT_SHORTFALL_ERROR,
   deterministicKernelFailureCopy,
   ERR_FEE_CONVERSION_INFO_COMMITMENT_MISMATCH_CODE,
   formatRawTransactionError,
   GUARDIAN_UNREACHABLE_ERROR,
   guardianHoldRetryMessage,
   INVALID_NOTE_ERROR,
+  isExecutionFailureMessage,
   isFeeConversionCommitmentMismatchError,
   isGuardianOutage,
   isNodeOutage,
@@ -730,6 +732,24 @@ describe('a sync or execute that failed on a re-execution (#2060)', () => {
     const wrapped = new Error('submit gate refused', { cause: expired });
     expect(resolveTransactionErrorMessage(wrapped, 'proving', true)).toBe(formatRawTransactionError(wrapped));
   });
+});
+
+describe('isExecutionFailureMessage', () => {
+  it.each([
+    TRANSACTION_VAULT_SHORTFALL_ERROR,
+    CLAIM_VAULT_SHORTFALL_ERROR,
+    TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+    TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR
+  ])('matches execution failure copy: %s', message => {
+    expect(isExecutionFailureMessage(message)).toBe(true);
+  });
+
+  it.each([REMOTE_PROVER_FAILED_ERROR, LOCAL_PROVER_FAILED_ERROR, PROVER_PROCEDURE_MISMATCH_ERROR, undefined])(
+    'rejects prover errors and undefined: %s',
+    message => {
+      expect(isExecutionFailureMessage(message)).toBe(false);
+    }
+  );
 });
 
 describe('guardianHoldRetryMessage (#2060)', () => {

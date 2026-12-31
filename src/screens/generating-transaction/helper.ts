@@ -1,5 +1,5 @@
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
-import { getNumberSymbols } from 'lib/i18n/core';
+import { getMessage, getNumberSymbols } from 'lib/i18n/core';
 import { toLocalFormat } from 'lib/i18n/numbers';
 import {
   type IMarketDepositExtraInputs,
@@ -16,17 +16,16 @@ import {
 import { rotationVerdict } from 'lib/miden/guardian/rotation-verdict';
 import { isPrivateNoteType } from 'lib/miden/helpers';
 import {
-  CLAIM_VAULT_SHORTFALL_ERROR,
+  isExecutionFailureMessage,
   LOCAL_PROVER_FAILED_ERROR,
   PROOF_FRESHNESS_UNKNOWN_ERROR,
   PROVER_PROCEDURE_MISMATCH_ERROR,
   REMOTE_PROVER_FAILED_ERROR,
   REMOTE_PROVER_TIMEOUT_ERROR,
   STALE_PROOF_ERROR,
-  TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR,
-  TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
-  TRANSACTION_VAULT_SHORTFALL_ERROR
+  SUBMIT_CROSSING_UNRECORDED_ERROR
 } from 'lib/miden/transaction/constants';
+import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import type { OneClickAsset } from 'lib/one-click/types';
 import { formatNearIntentsAmount } from 'screens/send-flow/near-intents-format';
 
@@ -391,33 +390,38 @@ const PROVER_FAILURE_MESSAGES: ReadonlySet<string> = new Set([
   PROVER_PROCEDURE_MISMATCH_ERROR
 ]);
 
-const EXECUTION_FAILURE_MESSAGES: ReadonlySet<string> = new Set([
-  TRANSACTION_VAULT_SHORTFALL_ERROR,
-  CLAIM_VAULT_SHORTFALL_ERROR,
-  TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
-  TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR
-]);
+const isPreSubmitFeeUnknown = (error: string | undefined, rawError: string | undefined): boolean =>
+  error === getMessage('chainFeeUnknown') ||
+  (rawError !== undefined &&
+    (rawError.includes('ProposalFeeUnknownError') || rawError.includes('IgnoredInputNotesFeeUnknownError')));
 
 /**
  * Override the proof step label when a failed row stopped before or outside proving so the UI
- * does not blame proof generation for window-verification, sync, execute, or send failures.
+ * does not blame proof generation for window-verification, sync, execute, submit, or send failures.
  */
 export const getFailedStepLabelKey = (
   stepId: string,
   stage: ITransactionStage | undefined,
-  error: string | undefined
+  error: string | undefined,
+  type?: ITransactionType,
+  rawError?: string
 ): string | undefined => {
   if (stepId !== 'generating-proof') return undefined;
-  if (error === PROOF_FRESHNESS_UNKNOWN_ERROR || error === STALE_PROOF_ERROR) {
+  if (
+    error === PROOF_FRESHNESS_UNKNOWN_ERROR ||
+    error === STALE_PROOF_ERROR ||
+    isOneClickDeadlineError(error) ||
+    isOneClickDeadlineError(rawError) ||
+    isPreSubmitFeeUnknown(error, rawError)
+  ) {
     return 'transactionStepVerifyingWindow';
   }
+  if (error === SUBMIT_CROSSING_UNRECORDED_ERROR) return 'transactionStageSubmitting';
+  if (isExecutionFailureMessage(error)) return 'transactionStageExecuting';
   if (stage === 'syncing') return 'transactionStageSyncing';
   if (stage === 'executing') return 'transactionStageExecuting';
   if (stage === 'sending') {
-    return error !== undefined && PROVER_FAILURE_MESSAGES.has(error) ? undefined : 'transactionStageSending';
-  }
-  if (stage === 'proving' && error !== undefined && EXECUTION_FAILURE_MESSAGES.has(error)) {
-    return 'transactionStageExecuting';
+    return error !== undefined && PROVER_FAILURE_MESSAGES.has(error) ? undefined : getStageTitleKey('sending', type);
   }
   return undefined;
 };

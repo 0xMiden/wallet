@@ -914,7 +914,9 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                     stepUnconfirmed
                   );
               const failedStepLabelKey =
-                state === 'failed' ? getFailedStepLabelKey(step.id, activeStage, failedRow?.error) : undefined;
+                state === 'failed'
+                  ? getFailedStepLabelKey(step.id, activeStage, failedRow?.error, activeType, failedRow?.rawError)
+                  : undefined;
               const stepLabel = stepWaitCopy
                 ? t(stepWaitCopy.step)
                 : failedStepLabelKey

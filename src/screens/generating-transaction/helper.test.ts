@@ -1,6 +1,6 @@
 import { NoteType } from '@miden-sdk/miden-sdk/lazy';
 
-import { getNumberSymbols } from 'lib/i18n/core';
+import { getMessage, getNumberSymbols } from 'lib/i18n/core';
 import {
   ITransactionStatus,
   SendTransaction,
@@ -11,16 +11,19 @@ import {
   type ITransactionType
 } from 'lib/miden/db/types';
 import {
+  CLAIM_VAULT_SHORTFALL_ERROR,
   LOCAL_PROVER_FAILED_ERROR,
   PROOF_FRESHNESS_UNKNOWN_ERROR,
   PROVER_PROCEDURE_MISMATCH_ERROR,
   REMOTE_PROVER_FAILED_ERROR,
   REMOTE_PROVER_TIMEOUT_ERROR,
   STALE_PROOF_ERROR,
+  SUBMIT_CROSSING_UNRECORDED_ERROR,
   TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR,
   TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
   TRANSACTION_VAULT_SHORTFALL_ERROR
 } from 'lib/miden/transaction/constants';
+import { ONE_CLICK_EXPIRED_ERROR } from 'lib/one-click/deadline';
 import { NoteTypeEnum } from 'lib/miden/types';
 
 import {
@@ -954,6 +957,8 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'proving',
         PROOF_FRESHNESS_UNKNOWN_ERROR,
+        undefined,
+        undefined,
         'transactionStepVerifyingWindow'
       ],
       [
@@ -961,22 +966,144 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'sending',
         STALE_PROOF_ERROR,
+        undefined,
+        undefined,
         'transactionStepVerifyingWindow'
       ],
-      ['syncing stage', 'generating-proof', 'syncing', 'network error', 'transactionStageSyncing'],
-      ['executing stage', 'generating-proof', 'executing', 'kernel error', 'transactionStageExecuting'],
+      [
+        'verifying window on OneClickDeadlineError message at proving',
+        'generating-proof',
+        'proving',
+        ONE_CLICK_EXPIRED_ERROR,
+        undefined,
+        undefined,
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'verifying window on OneClickDeadlineError message at sending',
+        'generating-proof',
+        'sending',
+        ONE_CLICK_EXPIRED_ERROR,
+        undefined,
+        undefined,
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'verifying window on OneClickDeadlineError via rawError at proving',
+        'generating-proof',
+        'proving',
+        'generic error',
+        undefined,
+        `OneClickDeadlineError: ${ONE_CLICK_EXPIRED_ERROR}`,
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'verifying window on OneClickDeadlineError via rawError at sending',
+        'generating-proof',
+        'sending',
+        'generic error',
+        undefined,
+        `OneClickDeadlineError: ${ONE_CLICK_EXPIRED_ERROR}`,
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'verifying window on ProposalFeeUnknownError via rawError',
+        'generating-proof',
+        'proving',
+        'generic error',
+        undefined,
+        'ProposalFeeUnknownError: The chain fee is not known yet, so this transaction was not signed.',
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'verifying window on IgnoredInputNotesFeeUnknownError via rawError',
+        'generating-proof',
+        'proving',
+        'generic error',
+        undefined,
+        'IgnoredInputNotesFeeUnknownError: The chain fee is not known yet, so this transaction was not proposed.',
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'verifying window on chainFeeUnknown display copy',
+        'generating-proof',
+        'sending',
+        getMessage('chainFeeUnknown'),
+        undefined,
+        undefined,
+        'transactionStepVerifyingWindow'
+      ],
+      [
+        'submitting stage on SUBMIT_CROSSING_UNRECORDED_ERROR at proving',
+        'generating-proof',
+        'proving',
+        SUBMIT_CROSSING_UNRECORDED_ERROR,
+        undefined,
+        undefined,
+        'transactionStageSubmitting'
+      ],
+      [
+        'submitting stage on SUBMIT_CROSSING_UNRECORDED_ERROR at sending',
+        'generating-proof',
+        'sending',
+        SUBMIT_CROSSING_UNRECORDED_ERROR,
+        undefined,
+        undefined,
+        'transactionStageSubmitting'
+      ],
+      ['syncing stage', 'generating-proof', 'syncing', 'network error', undefined, undefined, 'transactionStageSyncing'],
+      [
+        'executing stage',
+        'generating-proof',
+        'executing',
+        'kernel error',
+        undefined,
+        undefined,
+        'transactionStageExecuting'
+      ],
       [
         'sending stage with non-prover error',
         'generating-proof',
         'sending',
         'node unavailable',
+        undefined,
+        undefined,
         'transactionStageSending'
+      ],
+      [
+        'sending stage with consume type',
+        'generating-proof',
+        'sending',
+        'node unavailable',
+        'consume',
+        undefined,
+        'transactionStageClaiming'
+      ],
+      [
+        'sending stage with swap type',
+        'generating-proof',
+        'sending',
+        'node unavailable',
+        'swap',
+        undefined,
+        'transactionStageSwapping'
+      ],
+      [
+        'sending stage with remote prover failure keeps default',
+        'generating-proof',
+        'sending',
+        REMOTE_PROVER_FAILED_ERROR,
+        undefined,
+        undefined,
+        undefined
       ],
       [
         'sending stage with remote prover timeout keeps default',
         'generating-proof',
         'sending',
         REMOTE_PROVER_TIMEOUT_ERROR,
+        undefined,
+        undefined,
         undefined
       ],
       [
@@ -984,6 +1111,8 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'sending',
         LOCAL_PROVER_FAILED_ERROR,
+        undefined,
+        undefined,
         undefined
       ],
       [
@@ -991,6 +1120,8 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'sending',
         PROVER_PROCEDURE_MISMATCH_ERROR,
+        undefined,
+        undefined,
         undefined
       ],
       [
@@ -998,6 +1129,17 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'proving',
         TRANSACTION_VAULT_SHORTFALL_ERROR,
+        undefined,
+        undefined,
+        'transactionStageExecuting'
+      ],
+      [
+        'proving stage with claim vault shortfall labels executing',
+        'generating-proof',
+        'proving',
+        CLAIM_VAULT_SHORTFALL_ERROR,
+        undefined,
+        undefined,
         'transactionStageExecuting'
       ],
       [
@@ -1005,6 +1147,8 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'proving',
         TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+        undefined,
+        undefined,
         'transactionStageExecuting'
       ],
       [
@@ -1012,6 +1156,44 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'proving',
         TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR,
+        undefined,
+        undefined,
+        'transactionStageExecuting'
+      ],
+      [
+        'sending stage with vault shortfall labels executing',
+        'generating-proof',
+        'sending',
+        TRANSACTION_VAULT_SHORTFALL_ERROR,
+        undefined,
+        undefined,
+        'transactionStageExecuting'
+      ],
+      [
+        'sending stage with claim vault shortfall labels executing',
+        'generating-proof',
+        'sending',
+        CLAIM_VAULT_SHORTFALL_ERROR,
+        undefined,
+        undefined,
+        'transactionStageExecuting'
+      ],
+      [
+        'sending stage with fee conversion info missing labels executing',
+        'generating-proof',
+        'sending',
+        TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+        undefined,
+        undefined,
+        'transactionStageExecuting'
+      ],
+      [
+        'sending stage with fee commitment mismatch labels executing',
+        'generating-proof',
+        'sending',
+        TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR,
+        undefined,
+        undefined,
         'transactionStageExecuting'
       ],
       [
@@ -1019,12 +1201,30 @@ describe('NEAR Intents delivery', () => {
         'generating-proof',
         'proving',
         REMOTE_PROVER_FAILED_ERROR,
+        undefined,
+        undefined,
         undefined
       ],
-      ['proving stage with no error keeps default', 'generating-proof', 'proving', undefined, undefined],
-      ['other step id keeps default', 'submitting', 'proving', PROOF_FRESHNESS_UNKNOWN_ERROR, undefined]
-    ] as const)('%s', (_label, stepId, stage, error, expected) => {
-      expect(getFailedStepLabelKey(stepId, stage, error)).toBe(expected);
+      [
+        'proving stage with no error keeps default',
+        'generating-proof',
+        'proving',
+        undefined,
+        undefined,
+        undefined,
+        undefined
+      ],
+      [
+        'other step id keeps default',
+        'submitting',
+        'proving',
+        PROOF_FRESHNESS_UNKNOWN_ERROR,
+        undefined,
+        undefined,
+        undefined
+      ]
+    ] as const)('%s', (_label, stepId, stage, error, type, rawError, expected) => {
+      expect(getFailedStepLabelKey(stepId, stage, error, type, rawError)).toBe(expected);
     });
   });
 });
