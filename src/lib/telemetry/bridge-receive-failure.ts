@@ -253,6 +253,105 @@ export const BRIDGE_RELAY_DIAGNOSTIC_KEYS = [
   'bridgeSourceNetwork'
 ] as const;
 
+/** Closed execution phase in `executeEVMToMiden` when an untagged Fast deposit throws at `epoch_execute`. */
+export const EPOCH_EXECUTE_PHASES = [
+  'precheck',
+  'connection',
+  'switch_chain',
+  'sdk_init',
+  'build_intent',
+  'persist_failure',
+  'persist_delivering',
+  'register_pending'
+] as const;
+export type EpochExecutePhase = (typeof EPOCH_EXECUTE_PHASES)[number];
+
+/** Closed HTTP, fetch, or transport error family classified from an `epoch_execute` failure cause. */
+export const EPOCH_EXECUTE_TRANSPORT_ERRORS = [
+  'http_4xx',
+  'http_429',
+  'http_5xx',
+  'http_other',
+  'network_fetch',
+  'timeout_abort',
+  'json_parse',
+  'relay_unavailable',
+  'none',
+  'other'
+] as const;
+export type EpochExecuteTransportError = (typeof EPOCH_EXECUTE_TRANSPORT_ERRORS)[number];
+
+/** Closed Epoch SDK sub-step inferred from fixed wording in `epoch_solve` and `epoch_execute` failures. */
+export const EPOCH_SOLVE_SUBSTEPS = [
+  'compact_data',
+  'forced_withdrawal_check',
+  'compact_address',
+  'allowance_read',
+  'wallet_batch',
+  'deposit_simulate',
+  'deposit_tx',
+  'allocation',
+  'unknown'
+] as const;
+export type EpochSolveSubstep = (typeof EPOCH_SOLVE_SUBSTEPS)[number];
+
+/** Closed revert family inferred from fixed wording or error classes on reverted Epoch failures. */
+export const EPOCH_SOLVE_REVERT_FAMILIES = [
+  'contract_custom_error',
+  'contract_revert_reason',
+  'contract_revert_bare',
+  'execution_reverted_unknown',
+  'execution_reverted_reason',
+  'insufficient_balance_or_allowance',
+  'receipt_reverted',
+  'simulation_reverted',
+  'batch_reverted',
+  'other'
+] as const;
+export type EpochSolveRevertFamily = (typeof EPOCH_SOLVE_REVERT_FAMILIES)[number];
+
+/** Closed Fast (Epoch) diagnostics attached in `walletDiagnostics` without changing Sentry grouping. */
+export type BridgeEpochDiagnostics = {
+  epochExecutePhase?: EpochExecutePhase;
+  epochExecuteTransportError?: EpochExecuteTransportError;
+  epochSolveSubstep?: EpochSolveSubstep;
+  epochSolveRevertFamily?: EpochSolveRevertFamily;
+};
+
+export const BRIDGE_EPOCH_DIAGNOSTIC_KEYS = [
+  'epochExecutePhase',
+  'epochExecuteTransportError',
+  'epochSolveSubstep',
+  'epochSolveRevertFamily'
+] as const;
+
+/** Filters an arbitrary Epoch diagnostic object down to own data properties in the closed sets. */
+function sanitizeBridgeEpochDiagnostics(source: unknown): BridgeEpochDiagnostics {
+  if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
+  const result: BridgeEpochDiagnostics = {};
+  const executePhase = pickClosed(safeOwnDiagnosticData(source, 'epochExecutePhase'), EPOCH_EXECUTE_PHASES);
+  if (executePhase !== undefined) result.epochExecutePhase = executePhase;
+  const transportError = pickClosed(
+    safeOwnDiagnosticData(source, 'epochExecuteTransportError'),
+    EPOCH_EXECUTE_TRANSPORT_ERRORS
+  );
+  if (transportError !== undefined) result.epochExecuteTransportError = transportError;
+  const solveSubstep = pickClosed(safeOwnDiagnosticData(source, 'epochSolveSubstep'), EPOCH_SOLVE_SUBSTEPS);
+  if (solveSubstep !== undefined) result.epochSolveSubstep = solveSubstep;
+  const revertFamily = pickClosed(safeOwnDiagnosticData(source, 'epochSolveRevertFamily'), EPOCH_SOLVE_REVERT_FAMILIES);
+  if (revertFamily !== undefined) result.epochSolveRevertFamily = revertFamily;
+  return result;
+}
+
+function validateBridgeEpochDiagnostics(source: unknown): BridgeEpochDiagnostics | undefined {
+  const safe = sanitizeBridgeEpochDiagnostics(source);
+  return Object.keys(safe).length > 0 ? safe : undefined;
+}
+
+const bridgeEpochStore = rootDiagnosticStore(validateBridgeEpochDiagnostics);
+export const annotateBridgeEpochDiagnostics = bridgeEpochStore.annotate;
+export const snapshotBridgeEpochDiagnostics = bridgeEpochStore.snapshot;
+
 /** Filters an arbitrary relay diagnostic object down to own data properties in the closed sets. */
 export function sanitizeBridgeRelayDiagnostics(source: unknown): BridgeRelayDiagnostics {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
@@ -289,6 +388,7 @@ export interface BridgeReceiveFailureSource {
   sourceNetwork?: BridgeSourceNetwork;
   origin?: BridgeReceiveFailureOrigin;
   requestClient?: BridgeReceiveRequestClient;
+  epochExecutePhase?: EpochExecutePhase;
   timeout?: BridgeTimeoutDiagnostics;
 }
 
@@ -341,6 +441,7 @@ interface Link {
   name?: string;
   code?: unknown;
   status?: unknown;
+  reason?: unknown;
   text: string;
 }
 
@@ -429,10 +530,12 @@ const LIBRARY_ERROR_RULES: ReadonlyArray<readonly [LibraryError, (link: Link) =>
 function readLink(source: object): Link {
   const field = (key: string): unknown => Reflect.get(source, key);
   const name = field('name');
+  const safeName = typeof name === 'string' ? name : undefined;
   return {
-    name: typeof name === 'string' ? name : undefined,
+    name: safeName,
     code: field('code'),
     status: field('status'),
+    reason: safeName === 'RelayUnavailableError' ? safeOwnDiagnosticData(source, 'reason') : undefined,
     text: ['message', 'shortMessage', 'details']
       .map(field)
       .filter((value): value is string => typeof value === 'string')
@@ -474,9 +577,19 @@ function linksOf(error: unknown): Link[] {
   return inspectCause(error).chain;
 }
 
+function parseHttpStatusNumber(link: Link): number | undefined {
+  const raw =
+    typeof link.status === 'number'
+      ? link.status
+      : (/^Status: (\d{1,3})$/m.exec(link.text)?.[1] ?? EPOCH_HEALTH_HTTP_STATUS.exec(link.text)?.[1]);
+  if (raw === undefined) return undefined;
+  const status = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+}
+
 function httpStatus(link: Link): string {
-  const status = typeof link.status === 'number' ? link.status : Number(/^Status: (\d{1,3})$/m.exec(link.text)?.[1]);
-  return Number.isInteger(status) && status >= 100 && status <= 599 ? String(status) : 'other';
+  const status = parseHttpStatusNumber(link);
+  return status === undefined ? 'other' : String(status);
 }
 
 function relayErrorFromLinks(chain: readonly Link[]): BridgeRelayError | undefined {
@@ -500,6 +613,213 @@ function libraryErrorFromLinks(chain: readonly Link[]): string {
   for (const [identity, matches] of LIBRARY_ERROR_RULES) {
     const link = chain.find(matches);
     if (link !== undefined) return identity === 'http_' ? `http_${httpStatus(link)}` : identity;
+  }
+  return 'other';
+}
+
+const EPOCH_JSON_PARSE_TEXT =
+  /\b(?:unexpected token|unexpected end of json|invalid json|json\.parse|is not valid json)\b/i;
+const EPOCH_INVALID_HEALTH_TEXT = /invalid \/health response/i;
+const EPOCH_PATCH_TIMEOUT_TEXT = /^Timed out (?:after \d{1,9} ms|waiting for relay (?:response from |job result ))/m;
+const EPOCH_TIMEOUT_ABORT_TEXT = /\b(?:request aborted|operation was aborted|signal is aborted|etimedout)\b/i;
+const EPOCH_NETWORK_FETCH_TEXT =
+  /\b(?:failed to fetch|load failed|networkerror when attempting to fetch resource|fetch failed|socket hang up|econnreset|econnrefused|enotfound|eai_again|err_network)\b|Failed to fetch configuration from the API service/i;
+const EPOCH_HEALTH_HTTP_STATUS = /^API service configuration lookup failed \(HTTP (\d{1,3})\)$/m;
+
+const EPOCH_SOLVE_SUBSTEP_RULES: ReadonlyArray<
+  readonly [Exclude<EpochSolveSubstep, 'unknown'>, (link: Link) => boolean]
+> = [
+  [
+    'forced_withdrawal_check',
+    link =>
+      link.text.includes('Cannot solve intent: forced withdrawal status is "') ||
+      /\bgetForcedWithdrawalStatus\b/.test(link.text)
+  ],
+  [
+    'compact_address',
+    link =>
+      link.text.includes('API service /health has no Compact address') ||
+      link.text.includes('API service /health returned an invalid Compact address') ||
+      link.text.includes('No Compact address configured for chain')
+  ],
+  [
+    'compact_data',
+    link =>
+      link.text.includes('Failed to fetch configuration from the API service') ||
+      link.text.includes('API service configuration lookup failed') ||
+      link.text.includes('API service returned an invalid /health response') ||
+      link.text.includes('API service is unhealthy; configuration lookup failed') ||
+      link.text.includes('API service /health has no allocator address') ||
+      link.text.includes('API service /health has no arbiter address') ||
+      link.text.includes('API service /health returned invalid ') ||
+      link.text.includes('API service /health returned an invalid address') ||
+      link.text.includes('Failed to get suggested nonce') ||
+      link.text.includes('Missing nonce in response')
+  ],
+  [
+    'allowance_read',
+    link =>
+      /contract function "allowance"/i.test(link.text) ||
+      /\bfunctionName["']?\s*[:=]\s*["']?allowance\b/i.test(link.text)
+  ],
+  [
+    'wallet_batch',
+    link =>
+      link.text.includes('executeWalletBatch requires at least one call') ||
+      link.text.includes('Chain ID not supported for batching') ||
+      link.text.includes('Wallet batch completed without receipts') ||
+      link.text.includes('User rejected wallet batch') ||
+      link.text.includes('Wallet batch failed') ||
+      link.text.includes('Wallet call batch failed with status') ||
+      link.text.includes('Call bundle failed with status:') ||
+      /\bwallet_(?:sendCalls|getCallsStatus|getCapabilities)\b/.test(link.text)
+  ],
+  [
+    'deposit_simulate',
+    link =>
+      link.name === 'EstimateGasExecutionError' ||
+      /Transaction simulation failed after \d{1,9}ms:/.test(link.text) ||
+      /\b(?:unable to estimate gas|gas estimation failed|eth_estimateGas)\b/i.test(link.text)
+  ],
+  [
+    'deposit_tx',
+    link =>
+      link.name === 'TransactionError' ||
+      link.name === 'TransactionReceiptRevertedError' ||
+      link.name === 'WaitForTransactionReceiptTimeoutError' ||
+      link.text.includes('walletClient.account is required for local transaction signing') ||
+      /contract function "(?:approve|depositERC20AndRegister|depositNativeAndRegister)"/i.test(link.text) ||
+      /\b(?:depositERC20AndRegister|depositNativeAndRegister|sendTransactionSync|waitForTransactionReceipt)\b/.test(
+        link.text
+      ) ||
+      link.text.includes('Timed out while waiting for transaction with hash') ||
+      RECEIPT_REVERTED_TEXT.test(link.text)
+  ],
+  [
+    'allocation',
+    link => link.text.includes('Failed to create allocation') || /\bNonce has already been used\b/i.test(link.text)
+  ]
+];
+
+const INSUFFICIENT_BALANCE_OR_ALLOWANCE =
+  /\b(?:ERC20InsufficientBalance|ERC20InsufficientAllowance|InsufficientBalance|SafeERC20FailedOperation)\b|\b(?:transfer amount exceeds (?:balance|allowance)|insufficient (?:balance|allowance))\b/i;
+const COMPACT_CUSTOM_ERROR_REASON =
+  /reverted with the following reason:\s{0,8}(?:AllocatedAmountExceeded|BalanceOverflow|ChainIndexOutOfRange|EmissaryAssignmentUnavailable|Expired|ForcedWithdrawalAlreadyDisabled|ForcedWithdrawalFailed|InconsistentAllocators|InsufficientPermission|InvalidAllocation|InvalidBatchAllocation|InvalidBatchDepositStructure|InvalidDepositBalanceChange|InvalidDepositTokenOrdering|InvalidEmissaryAssignment|InvalidLockTag|InvalidRegistrationProof|InvalidScope|InvalidSignature|InvalidToken|NoIdsAndAmountsProvided|Permit2CallFailed|PrematureWithdrawal|ReentrantCall|TStoreAlreadyActivated|TStoreNotSupported|TloadTestContractDeploymentFailed|UnallocatedTransfer)\b/;
+const CONTRACT_REVERT_BARE = /^The contract function "[^"\n]{0,120}" reverted\.$/m;
+const RECEIPT_REVERTED_TEXT = /^Transaction with hash "[^"\n]{0,80}" reverted\.$/m;
+const EXECUTION_REVERTED_REASON = /Execution reverted with reason:|\bexecution reverted:\s{0,8}\S/i;
+const EXECUTION_REVERTED_UNKNOWN =
+  /Execution reverted for an unknown reason\.|^\s*(?:Details:\s*)?execution reverted\.?\s*$/im;
+
+function isStructuralJsonParseLink(link: Link): boolean {
+  return (
+    link.name === 'SyntaxError' ||
+    link.name === 'ParseRpcError' ||
+    (link.name === 'RelayUnavailableError' && link.reason === 'bad_response') ||
+    EPOCH_INVALID_HEALTH_TEXT.test(link.text)
+  );
+}
+
+function isEpochTimeoutAbortLink(link: Link): boolean {
+  return (
+    TIMEOUT_ERRORS.has(link.name) ||
+    link.name === 'AbortError' ||
+    (link.name === 'RelayUnavailableError' && link.reason === 'timeout') ||
+    TIMED_OUT.test(link.text) ||
+    EPOCH_PATCH_TIMEOUT_TEXT.test(link.text) ||
+    EPOCH_TIMEOUT_ABORT_TEXT.test(link.text)
+  );
+}
+
+function isEpochNetworkFetchLink(link: Link): boolean {
+  return (
+    (link.name === 'RelayUnavailableError' && link.reason === 'network') || EPOCH_NETWORK_FETCH_TEXT.test(link.text)
+  );
+}
+
+function epochExecuteTransportErrorFromLinks(chain: readonly Link[]): EpochExecuteTransportError {
+  if (chain.length === 0) return 'none';
+  if (chain.some(link => link.name === 'RelayUnavailableError' && link.reason === 'timeout')) return 'timeout_abort';
+  if (chain.some(isStructuralJsonParseLink)) return 'json_parse';
+  let hasOtherHttpStatus = false;
+  for (const link of chain) {
+    const status = parseHttpStatusNumber(link);
+    if (status === 504 && EPOCH_PATCH_TIMEOUT_TEXT.test(link.text)) return 'timeout_abort';
+    if (status === 429) return 'http_429';
+    if (status !== undefined && status >= 400 && status <= 499) return 'http_4xx';
+    if (status !== undefined && status >= 500 && status <= 599) return 'http_5xx';
+    if (status !== undefined || typeof link.status === 'number') hasOtherHttpStatus = true;
+  }
+  if (chain.some(isEpochTimeoutAbortLink)) return 'timeout_abort';
+  if (chain.some(link => EPOCH_JSON_PARSE_TEXT.test(link.text))) return 'json_parse';
+  if (chain.some(isEpochNetworkFetchLink)) return 'network_fetch';
+  if (chain.some(link => link.name === 'RelayUnavailableError')) return 'relay_unavailable';
+  if (
+    hasOtherHttpStatus ||
+    chain.some(
+      link =>
+        link.name === 'HttpRequestError' ||
+        /^HTTP request failed\.$/m.test(link.text) ||
+        ((link.name === 'APIError' || link.name === 'RelayApiError') &&
+          link.status !== undefined &&
+          link.status !== null)
+    )
+  ) {
+    return 'http_other';
+  }
+  return 'other';
+}
+
+function epochSolveSubstepFromLinks(chain: readonly Link[]): EpochSolveSubstep {
+  for (const [substep, matches] of EPOCH_SOLVE_SUBSTEP_RULES) {
+    if (chain.some(matches)) return substep;
+  }
+  return 'unknown';
+}
+
+function epochSolveRevertFamilyFromLinks(chain: readonly Link[]): EpochSolveRevertFamily {
+  if (chain.some(link => INSUFFICIENT_BALANCE_OR_ALLOWANCE.test(link.text))) {
+    return 'insufficient_balance_or_allowance';
+  }
+  if (
+    chain.some(
+      link =>
+        link.text.includes('reverted with the following signature:') || COMPACT_CUSTOM_ERROR_REASON.test(link.text)
+    )
+  ) {
+    return 'contract_custom_error';
+  }
+  if (
+    chain.some(
+      link =>
+        link.name === 'EstimateGasExecutionError' || /Transaction simulation failed after \d{1,9}ms:/.test(link.text)
+    )
+  ) {
+    return 'simulation_reverted';
+  }
+  if (
+    chain.some(
+      link =>
+        link.text.includes('Call bundle failed with status:') ||
+        link.text.includes('Wallet call batch failed with status')
+    )
+  ) {
+    return 'batch_reverted';
+  }
+  if (chain.some(link => link.name === 'TransactionReceiptRevertedError' || RECEIPT_REVERTED_TEXT.test(link.text))) {
+    return 'receipt_reverted';
+  }
+  if (chain.some(link => link.text.includes('reverted with the following reason:'))) {
+    return 'contract_revert_reason';
+  }
+  if (chain.some(link => CONTRACT_REVERT_BARE.test(link.text))) {
+    return 'contract_revert_bare';
+  }
+  if (chain.some(link => EXECUTION_REVERTED_REASON.test(link.text))) {
+    return 'execution_reverted_reason';
+  }
+  if (chain.some(link => link.name === 'ExecutionRevertedError' || EXECUTION_REVERTED_UNKNOWN.test(link.text))) {
+    return 'execution_reverted_unknown';
   }
   return 'other';
 }
@@ -629,7 +949,7 @@ function formatBridgeReceiveIdentity(
   // Never the row's stored text: for a failure the wallet raised, that is the App's own words, not an answer.
   const requestClient =
     failure.requestClient === undefined ||
-    (step !== 'wallet_approve' && step !== 'wallet_deposit' && step !== 'epoch_solve')
+    (step !== 'wallet_approve' && step !== 'wallet_deposit' && step !== 'epoch_solve' && step !== 'epoch_execute')
       ? ''
       : ` wallet request client ${listed(failure.requestClient, BRIDGE_RECEIVE_REQUEST_CLIENTS)};`;
   // `recovery` would drop the report: it is mnemonic context, and this sentence already holds wordlist words such as
@@ -644,17 +964,43 @@ function formatBridgeReceiveIdentity(
   return `via ${route}; failed at ${step};${attempt}${requestClient} evm error ${error}`;
 }
 
-/** Walks `failure.cause` once to produce both the identity sentence and any closed relay revert error class. */
+function epochDiagnosticsFromLinks(
+  failure: BridgeReceiveFailure,
+  chain: readonly Link[],
+  libraryError: string
+): BridgeEpochDiagnostics | undefined {
+  if (failure.route !== 'epoch') return undefined;
+  const result: BridgeEpochDiagnostics = {};
+  if (failure.step === 'epoch_execute') {
+    const phase = pickClosed(failure.epochExecutePhase, EPOCH_EXECUTE_PHASES);
+    if (phase !== undefined) result.epochExecutePhase = phase;
+    result.epochExecuteTransportError = epochExecuteTransportErrorFromLinks(chain);
+    const substep = epochSolveSubstepFromLinks(chain);
+    if (substep !== 'unknown') result.epochSolveSubstep = substep;
+    if (libraryError === 'reverted') result.epochSolveRevertFamily = epochSolveRevertFamilyFromLinks(chain);
+    return result;
+  }
+  if (failure.step === 'epoch_solve') {
+    if (chain.length > 0) result.epochSolveSubstep = epochSolveSubstepFromLinks(chain);
+    if (libraryError === 'reverted') result.epochSolveRevertFamily = epochSolveRevertFamilyFromLinks(chain);
+    return Object.keys(result).length > 0 ? result : undefined;
+  }
+  return undefined;
+}
+
+/** Walks `failure.cause` once to produce the identity sentence and any closed relay or Epoch diagnostics. */
 export function describeBridgeReceiveFailure(failure: BridgeReceiveFailure): {
   identity: string;
   relayError?: BridgeRelayError;
+  epochDiagnostics?: BridgeEpochDiagnostics;
 } {
   const { chain, precheck } = inspectCause(failure.cause);
   const libraryError = libraryErrorFromLinks(chain);
   return {
     identity: formatBridgeReceiveIdentity(failure, libraryError, precheck),
     relayError:
-      failure.requestClient === 'relay' && libraryError === 'reverted' ? relayErrorFromLinks(chain) : undefined
+      failure.requestClient === 'relay' && libraryError === 'reverted' ? relayErrorFromLinks(chain) : undefined,
+    epochDiagnostics: epochDiagnosticsFromLinks(failure, chain, libraryError)
   };
 }
 

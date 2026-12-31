@@ -31,7 +31,11 @@ import {
   transitionSendStep
 } from 'screens/send-flow/send-telemetry';
 
-import { BRIDGE_RELAY_DIAGNOSTIC_KEYS, BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
+import {
+  BRIDGE_EPOCH_DIAGNOSTIC_KEYS,
+  BRIDGE_RELAY_DIAGNOSTIC_KEYS,
+  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS
+} from './bridge-receive-failure';
 import {
   annotateClaimElsewhereDiagnostics,
   classifySwapSettleKind,
@@ -4408,6 +4412,56 @@ it('sends only closed bridge relay diagnostics in walletDiagnostics without leak
   const value = stringAt(exception.values[0] as Record<string, unknown>, 'value');
   expect(value).toContain('via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted.');
   for (const fragment of [jobId, txHash, '0x9a2f', '1234.5678', 'Relay deposit reverted']) {
+    expect(wireText()).not.toContain(fragment);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed Epoch bridge diagnostics in walletDiagnostics without leaking revert details', async () => {
+  consentOn();
+  const fakeAddr = `0x${'a1'.repeat(20)}`;
+  const fakeHash = `0x${'b2'.repeat(32)}`;
+  const fakeSelector = '0x89abcdef';
+  const cause = new Error(
+    `The contract function "depositERC20AndRegister" reverted with the following signature:\n${fakeSelector}\nfrom ${fakeAddr} tx ${fakeHash} amount 1234.5678`
+  );
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: {
+      route: 'epoch',
+      step: 'epoch_execute',
+      epochExecutePhase: 'build_intent',
+      requestClient: 'wagmi',
+      origin: 'deposit_screen',
+      sourceNetwork: 'sepolia',
+      cause
+    },
+    error: `Fast deposit reverted for ${fakeAddr} amount 1234.5678 tx ${fakeHash} selector ${fakeSelector}`
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toMatchObject({
+    epochExecutePhase: 'build_intent',
+    epochExecuteTransportError: 'other',
+    epochSolveSubstep: 'deposit_tx',
+    epochSolveRevertFamily: 'contract_custom_error'
+  });
+  const tags = objectAt(event, 'tags');
+  for (const key of BRIDGE_EPOCH_DIAGNOSTIC_KEYS) {
+    expect(tags).not.toHaveProperty(key);
+    expect(tags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
+  const exception = objectAt(event, 'exception');
+  if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+  const value = stringAt(exception.values[0] as Record<string, unknown>, 'value');
+  expect(value).toContain('via epoch; failed at epoch_execute; wallet request client wagmi; evm error reverted.');
+  for (const fragment of [fakeAddr, fakeHash, fakeSelector, '1234.5678', 'depositERC20AndRegister']) {
     expect(wireText()).not.toContain(fragment);
   }
   expect(leaksIn(wireText())).toEqual([]);

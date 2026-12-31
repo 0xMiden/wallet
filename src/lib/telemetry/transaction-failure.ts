@@ -23,6 +23,7 @@ import { isHotKeyFailure } from 'lib/secure-hot-key/failure';
 import { isReownIOSFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
+  annotateBridgeEpochDiagnostics,
   annotateBridgeRelayDiagnostics,
   annotateBridgeTimeout,
   type BridgeReceiveFailure,
@@ -1500,6 +1501,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ...(bridgeSource.sourceNetwork === undefined ? {} : { bridgeSourceNetwork: bridgeSource.sourceNetwork })
       };
       annotateBridgeRelayDiagnostics(report, bridgeRelay);
+      if (bridgeDetails?.epochDiagnostics !== undefined) {
+        annotateBridgeEpochDiagnostics(report, bridgeDetails.epochDiagnostics);
+      }
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')
