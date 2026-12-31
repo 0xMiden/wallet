@@ -1,12 +1,14 @@
 import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
 import {
+  CHAIN_TIP_READ_TIMEOUT_MS,
   CHAIN_TIP_RETRY_DELAY_MS,
   OFFSCREEN_PROOF_BUDGET_MS,
   ProofFreshnessUnknownError,
   SUBMIT_EXPIRY_MARGIN_BLOCKS,
   withFreshProof
 } from 'lib/miden/guardian/proof-freshness';
+import { RpcTimeoutError } from 'lib/miden-chain/rpc-timeout';
 import { snapshotProofFreshnessUnknown } from 'lib/telemetry/proof-freshness-diagnostics';
 
 import {
@@ -996,6 +998,13 @@ describe('overlapping public sale note reads', () => {
 });
 
 describe('readChainTip', () => {
+  it('pins per-attempt tip timeout and retry backoff strictly inside the total tip read budget', () => {
+    expect(CHAIN_TIP_RPC_TIMEOUT_MS).toBe(4_000);
+    expect(CHAIN_TIP_RETRY_DELAY_MS).toBe(250);
+    expect(CHAIN_TIP_READ_TIMEOUT_MS).toBe(9_000);
+    expect(CHAIN_TIP_RPC_TIMEOUT_MS * 2 + CHAIN_TIP_RETRY_DELAY_MS).toBeLessThan(CHAIN_TIP_READ_TIMEOUT_MS);
+  });
+
   it('permits a fresh tip read after a prior call timed out on an unresolved RPC (#2193)', async () => {
     jest.useFakeTimers();
     try {
@@ -1003,9 +1012,16 @@ describe('readChainTip', () => {
         .mockImplementationOnce(() => new Promise(() => undefined))
         .mockResolvedValueOnce({ blockNum: () => 456 });
 
-      const first = readChainTip().catch((error: unknown) => error);
-      await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS);
-      expect(await first).toBeInstanceOf(Error);
+      let firstSettled = false;
+      const first = readChainTip()
+        .catch((error: unknown) => error)
+        .finally(() => {
+          firstSettled = true;
+        });
+      await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS - 1);
+      expect(firstSettled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(await first).toBeInstanceOf(RpcTimeoutError);
 
       await expect(readChainTip()).resolves.toBe(456);
       expect(mockGetBlockHeaderByNumber).toHaveBeenCalledTimes(2);
@@ -1130,7 +1146,7 @@ describe('readChainTip', () => {
         const attempt = readChainTip().catch((error: unknown) => error);
         expect(getUnsettledChainTipReadCount()).toBe(Math.min(i + 1, 3));
         await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS);
-        expect(await attempt).toBeInstanceOf(Error);
+        expect(await attempt).toBeInstanceOf(RpcTimeoutError);
       }
 
       expect(getUnsettledChainTipReadCount()).toBe(3);
@@ -1702,6 +1718,54 @@ describe('readPrivateOrderPaybacks', () => {
       scannedThroughBlock: 130
     });
     expect(caughtUp.kind === 'paybacks' && caughtUp.listingError).toBeUndefined();
+  });
+
+  it('reads the chain tip on an isolated slot so four hung readChainTip calls cannot starve it', async () => {
+    jest.useFakeTimers();
+    const prevRpcUrl = mockRpcUrl;
+    mockRpcUrl = 'https://node-tip-isolated';
+    const releases: Array<(header: { blockNum: () => number }) => void> = [];
+    try {
+      for (let i = 0; i < 4; i++) {
+        mockGetBlockHeaderByNumber.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              releases.push(resolve);
+            })
+        );
+      }
+      for (let i = 0; i < 4; i++) {
+        const attempt = readChainTip().catch((error: unknown) => error);
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS);
+        expect(await attempt).toBeInstanceOf(RpcTimeoutError);
+      }
+      expect(getUnsettledChainTipReadCount()).toBe(3);
+      await expect(readChainTip()).rejects.toThrow('too many unsettled node reads');
+
+      mockGetNotesById.mockResolvedValueOnce([
+        {
+          noteId: { toString: () => 'priv-order' },
+          inclusionProof: { location: () => ({ blockNum: () => 120 }) }
+        }
+      ]);
+      mockGetNullifierCommitHeight.mockResolvedValueOnce(125);
+      mockGetBlockHeaderByNumber.mockResolvedValueOnce({ blockNum: () => 130 });
+
+      await expect(readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', { fromBlock: 130 })).resolves.toMatchObject(
+        {
+          kind: 'paybacks',
+          listingComplete: true,
+          scannedThroughBlock: 130
+        }
+      );
+      expect(getUnsettledChainTipReadCount()).toBe(3);
+    } finally {
+      releases.forEach(resolve => resolve({ blockNum: () => 130 }));
+      await Promise.resolve();
+      await Promise.resolve();
+      mockRpcUrl = prevRpcUrl;
+      jest.useRealTimers();
+    }
   });
 
   it('retires and rethrows WASM traps in Note.deserialize and listCommittedNoteIdsByTagBounded', async () => {

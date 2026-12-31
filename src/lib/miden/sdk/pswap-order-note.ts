@@ -134,6 +134,17 @@ function boundedRead<T>(
   return withRpcTimeout(() => pending, label, { timeoutMs, retries: 0 });
 }
 
+function boundedChainTipRead(slot: string): Promise<number> {
+  return boundedRead(
+    slot,
+    MAX_UNSETTLED_CHAIN_TIP_READS,
+    'chain tip: too many unsettled node reads',
+    'chain tip',
+    async rpc => (await rpc.getBlockHeaderByNumber(null, false)).blockNum(),
+    CHAIN_TIP_RPC_TIMEOUT_MS
+  );
+}
+
 function read<T>(key: string, label: string, run: (rpc: RpcClient) => Promise<T>): Promise<T> {
   // The node `readWithOwnRpcClient` builds its client for, read in the same synchronous turn.
   return boundedRead(
@@ -278,14 +289,7 @@ export function pswapNoteTag(offeredFaucet: AccountId, requestedFaucet: AccountI
 
 /** The node's current block height, on an RpcClient of its own, bounded per node while allowing retries. */
 export function readChainTip(): Promise<number> {
-  return boundedRead(
-    `${getEffectiveRpcUrl()} chain-tip`,
-    MAX_UNSETTLED_CHAIN_TIP_READS,
-    'chain tip: too many unsettled node reads',
-    'chain tip',
-    async rpc => (await rpc.getBlockHeaderByNumber(null, false)).blockNum(),
-    CHAIN_TIP_RPC_TIMEOUT_MS
-  );
+  return boundedChainTipRead(`${getEffectiveRpcUrl()} chain-tip`);
 }
 
 // Note-sync calls one tag listing makes before it gives up: the node answers a sync one block of matches at a time.
@@ -668,14 +672,7 @@ function readChainTipOnEndpoint(rpcUrl: string): Promise<number> {
   if (getEffectiveRpcUrl() !== rpcUrl) {
     return Promise.reject(new Error('chain tip: RPC endpoint changed during private payback read'));
   }
-  return boundedRead(
-    `${rpcUrl} chain-tip`,
-    MAX_UNSETTLED_CHAIN_TIP_READS,
-    'chain tip: too many unsettled node reads',
-    'chain tip',
-    async rpc => (await rpc.getBlockHeaderByNumber(null, false)).blockNum(),
-    CHAIN_TIP_RPC_TIMEOUT_MS
-  );
+  return boundedChainTipRead(`${rpcUrl} pswap-chain-tip`);
 }
 
 /**
