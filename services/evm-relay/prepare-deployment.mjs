@@ -15,6 +15,8 @@ const SERVICE = dirname(fileURLToPath(import.meta.url));
 const PRIVATE_KEY = /^0x[0-9a-fA-F]{64}$/;
 const REVISION = /^[0-9a-f]{40}$/;
 const CHAIN_ID = /^[1-9][0-9]{0,15}$/;
+/** The most bytes of one Worker variable that Cloudflare takes (5 KB). */
+export const MAX_VARIABLE_BYTES = 5 * 1024;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** The workflow settings, by environment name. The step sets each one from a secret or a variable. */
@@ -148,14 +150,32 @@ export function validateRelease(env, worker) {
     GAS_MODE: gasMode,
     RELAY_CONFIG: env.EVM_RELAY_CONFIG
   };
+  // Cloudflare refuses a larger variable at deploy. The default call rules are in the Worker source for this reason.
+  for (const [name, value] of Object.entries(vars)) {
+    const bytes = Buffer.byteLength(value, 'utf8');
+    if (bytes > MAX_VARIABLE_BYTES) {
+      throw new Error(`The Worker variable ${name} has ${bytes} bytes; Cloudflare takes at most ${MAX_VARIABLE_BYTES}`);
+    }
+  }
+  let parsed;
   try {
     // The Worker reads its served chains from the RPC_URL_<chainId> keys, so the parse gets them too. It gets the
     // relayer key also: in deduct mode a config without feeRecipient pays the fee to the relayer.
-    worker.parseConfig({ ...vars, ...rpc.secrets, RELAYER_PRIVATE_KEY: env.EVM_RELAY_RELAYER_PRIVATE_KEY });
+    parsed = worker.parseConfig({ ...vars, ...rpc.secrets, RELAYER_PRIVATE_KEY: env.EVM_RELAY_RELAYER_PRIVATE_KEY });
   } catch (error) {
     // The Worker's messages name a variable path and a rule, never a secret key or value.
     const reason = error instanceof Error ? error.message : 'unknown error';
     throw new Error(`The Worker refuses the release config: ${reason}`);
+  }
+  // The Worker relays no call on a served chain without call rules and without a target list (fail closed). Here it
+  // is an error: the chain would be served but useless.
+  for (const chain of parsed.chains.values()) {
+    if (chain.allowedCalls !== null && chain.allowedCalls.length === 0) {
+      throw new Error(
+        `Chain ${chain.chainId} has no call rules: add them to src/default-call-rules.json, or give the chain ` +
+          'allowedCalls or allowedTargets in EVM_RELAY_CONFIG'
+      );
+    }
   }
   // The Worker ignores the entry of a chain that it does not serve. Here it is an error: the key can be a mistake,
   // and then the chain that the entry is for has no native price, no fee token and no target list.

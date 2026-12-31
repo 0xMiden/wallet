@@ -9,7 +9,7 @@ import { encodeSelfExecution } from '../quote-gas';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
 import type { RequestContext, SimulateResponse } from '../types';
-import { checkTargets, parseCalls, parsed } from './relay';
+import { checkAllowedCalls, parseCalls, parsed } from './relay';
 
 const CACHE_CONTROL = 'private, no-store';
 
@@ -29,7 +29,7 @@ export async function simulate(context: RequestContext): Promise<Response> {
   const chain = config.chains.get(request.chainId);
   if (chain === undefined) throw new ApiError(400, 'unsupported_chain', 'The chain is not supported.');
   if (request.evmAddress === relayer) throw invalidRequest('evmAddress must not be the relayer.');
-  checkTargets(chain, request.calls);
+  checkAllowedCalls(chain, request.calls);
   await limitReadAddress(context, request.evmAddress);
 
   if (context.reader.simulateBatch === undefined) throw notConfigured();
