@@ -991,6 +991,11 @@ export function readNativeSessionPrecheck(cause: unknown): NativeSessionPrecheck
 
 const listed = (value: unknown, allowed: readonly string[]): string => pickClosed(value, allowed) ?? 'other';
 
+/** True for the four inbound bridge steps that issue an external wallet request. */
+export function isWalletRequestBridgeStep(step: string | undefined): boolean {
+  return step === 'wallet_approve' || step === 'wallet_deposit' || step === 'epoch_solve' || step === 'epoch_execute';
+}
+
 function formatBridgeReceiveIdentity(
   failure: BridgeReceiveFailure,
   error: string,
@@ -1000,8 +1005,7 @@ function formatBridgeReceiveIdentity(
   const step = listed(failure.step, BRIDGE_RECEIVE_STEPS);
   // Never the row's stored text: for a failure the wallet raised, that is the App's own words, not an answer.
   const requestClient =
-    failure.requestClient === undefined ||
-    (step !== 'wallet_approve' && step !== 'wallet_deposit' && step !== 'epoch_solve' && step !== 'epoch_execute')
+    failure.requestClient === undefined || !isWalletRequestBridgeStep(step)
       ? ''
       : ` wallet request client ${listed(failure.requestClient, BRIDGE_RECEIVE_REQUEST_CLIENTS)};`;
   // `recovery` would drop the report: it is mnemonic context, and this sentence already holds wordlist words such as

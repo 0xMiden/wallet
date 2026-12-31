@@ -30,6 +30,7 @@ import {
   type BridgeReceiveFailure,
   type BridgeRelayDiagnostics,
   describeBridgeReceiveFailure,
+  isWalletRequestBridgeStep,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -1533,10 +1534,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       type === 'bridged-receive' &&
       (platform === 'android' || platform === 'ios') &&
       bridgeSource?.requestClient === 'native_reown' &&
-      (bridgeSource.step === 'wallet_approve' ||
-        bridgeSource.step === 'wallet_deposit' ||
-        bridgeSource.step === 'epoch_solve' ||
-        bridgeSource.step === 'epoch_execute')
+      isWalletRequestBridgeStep(bridgeSource.step)
     ) {
       annotateReownAbsenceReason(report, bridgeDetails?.reownAbsenceReason ?? 'non_object_rejection');
     }
