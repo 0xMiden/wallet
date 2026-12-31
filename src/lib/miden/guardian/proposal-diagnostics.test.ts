@@ -64,7 +64,10 @@ jest.mock('@openzeppelin/miden-multisig-client', () => ({
     }
   }
 }));
-jest.mock('./signer', () => ({ WalletSigner: class {} }));
+jest.mock('./signer', () => ({
+  ...jest.requireActual('./signer'),
+  WalletSigner: class {}
+}));
 jest.mock('./native-http', () => ({ registerGuardianOrigin: () => {} }));
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: () => mockGetMidenClient(),

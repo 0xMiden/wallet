@@ -4452,7 +4452,8 @@ const runInlineGuardianLeaf = async ({
   options,
   onSubmittingStageRecorded,
   onSubmittingStageRetracted,
-  onPreSubmitFailure
+  onPreSubmitFailure,
+  tagUnopenedBeforeSubmit = false
 }: {
   txId: string;
   attemptId: string | undefined;
@@ -4464,6 +4465,7 @@ const runInlineGuardianLeaf = async ({
   onSubmittingStageRecorded?: () => void;
   onSubmittingStageRetracted?: () => void;
   onPreSubmitFailure?: () => void;
+  tagUnopenedBeforeSubmit?: boolean;
 }): Promise<TransactionResult> => {
   let inlineSubmittingStageStarted = false;
   let submittingStampInFlight = false;
@@ -4555,6 +4557,7 @@ const runInlineGuardianLeaf = async ({
         throw markErrorBeforeSubmit(error);
       }
     } else if (
+      tagUnopenedBeforeSubmit &&
       !inlineSubmitCallReached &&
       !inlineSubmittingStageStarted &&
       !inlineLockEvicted &&
@@ -4994,6 +4997,7 @@ const generateDirectSwitchGuardianTransaction = async (
       tr,
       delegateTransaction: transaction.delegateTransaction,
       stampStage: stageStampFor(transaction.id, attempt),
+      tagUnopenedBeforeSubmit: isSepoliaBurn(transaction),
       options: {
         shortfallContext: { consumeNoteCount: 'not_applicable' }
       }
@@ -7154,6 +7158,7 @@ const generateGuardianTransaction = async (
         tr,
         delegateTransaction: transaction.delegateTransaction,
         stampStage,
+        tagUnopenedBeforeSubmit: isSepoliaBurn(transaction),
         options: {
           oneClickDeadline,
           oneClickRequired,
