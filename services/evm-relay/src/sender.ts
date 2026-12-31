@@ -133,6 +133,7 @@ export type SubmitOutcome =
 export interface SenderClient {
   get(id: Hex): Promise<RelayJob | null>;
   refresh?(id: Hex): Promise<RelayJob | null>;
+  recoveryRetryAfter?(address: Hex): Promise<number | null>;
   submit(job: SubmitJob): Promise<SubmitOutcome>;
 }
 
@@ -579,10 +580,16 @@ export class RelaySender {
   }
 
   /**
-   * The seconds until a new recovery relay of the address can be under both limits, or null when it is under them now.
-   * Each stored relay counts, whatever its state is, because the relayer paid for it. Runs inside `exclusive`.
+   * The seconds until a new recovery relay of the address can be under both limits, or null when it is under them now
+   * or already has an open pending relay (so `busy` stays ahead of `rate_limited`). Each stored relay counts, whatever
+   * its state is, because the relayer paid for it.
    */
-  private recoveryRetryAfter(address: Hex): number | null {
+  recoveryRetryAfter(address: Hex): number | null {
+    const [open] = this.deps.sql.run(
+      "SELECT id FROM inflight WHERE evm_address = ? AND state = 'pending'",
+      address
+    );
+    if (open !== undefined) return null;
     const now = this.deps.now();
     // One Sender serves one chain, so each row of the table is a relay of the chain.
     const counted = this.deps.sql
@@ -984,6 +991,7 @@ export function durableSenders(env: Env): SenderDirectory {
     return {
       get: id => stub.get(id),
       refresh: id => stub.refresh(id),
+      recoveryRetryAfter: address => stub.recoveryRetryAfter(address),
       submit: job => stub.submit(job)
     };
   };

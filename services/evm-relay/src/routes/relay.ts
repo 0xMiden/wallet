@@ -362,6 +362,16 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Rela
   }
 }
 
+function recoveryRateLimited(retryAfter: number): ApiError {
+  return new ApiError(
+    429,
+    'rate_limited',
+    'Too many recovery relays in 24 hours. Try again later.',
+    { retryAfter },
+    { 'Retry-After': String(retryAfter) }
+  );
+}
+
 /**
  * The authorization to send: none when the address already delegates to the pinned Calibur. The route reads the
  * delegation once. If the key of the address clears or replaces it before inclusion, the transaction is a plain call
@@ -423,6 +433,10 @@ export async function relay(context: RequestContext): Promise<Response> {
   const known = await sender.get(id);
   if (known !== null) return answer(known);
   checkDeadline(request);
+  if (recovery !== null) {
+    const retryAfter = await sender.recoveryRetryAfter?.(evmAddress);
+    if (retryAfter != null) throw recoveryRateLimited(retryAfter);
+  }
 
   const quoted = await checkQuote(relayer, request, fee);
   const failureKey = simFailureKey(chain.chainId, evmAddress);
@@ -478,15 +492,7 @@ export async function relay(context: RequestContext): Promise<Response> {
       return answer(outcome.job);
     case 'busy':
       throw new ApiError(409, 'busy', 'Another relay of the address is open.', { id: outcome.id });
-    case 'recovery_limited': {
-      const { retryAfter } = outcome;
-      throw new ApiError(
-        429,
-        'rate_limited',
-        'Too many recovery relays in 24 hours. Try again later.',
-        { retryAfter },
-        { 'Retry-After': String(retryAfter) }
-      );
-    }
+    case 'recovery_limited':
+      throw recoveryRateLimited(outcome.retryAfter);
   }
 }

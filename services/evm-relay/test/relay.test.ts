@@ -877,16 +877,24 @@ describe('POST /v1/relay recovery with no fee in deduct mode', () => {
     database?.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL");
 
     const next = await recoveryBody([withdraw()]);
+    const readsBeforeCap = harness.reader.relayCalls.length;
     const capped = await post(harness, next.body);
     expect(capped.status).toBe(429);
     expect(capped.headers.get('Retry-After')).toBe('3600');
     expect(await bodyOf(capped)).toMatchObject({ error: 'rate_limited', retryAfter: 3_600 });
+    expect(harness.reader.relayCalls).toHaveLength(readsBeforeCap);
 
     database?.run('UPDATE inflight SET created_at = ?', SENDER_NOW - RECOVERY_WINDOW_MS + 120_000);
     const near = await post(harness, next.body);
     expect(near.headers.get('Retry-After')).toBe('120');
     expect(await bodyOf(near)).toMatchObject({ error: 'rate_limited', retryAfter: 120 });
     expect(harness.senders.rows(8453)).toHaveLength(MAX_RECOVERIES_PER_ADDRESS);
+    expect(harness.reader.relayCalls).toHaveLength(readsBeforeCap);
+
+    // An open pending row still reports 409 busy ahead of 429 rate_limited.
+    database?.run('UPDATE inflight SET state = ?, raw_tx = ? WHERE id = ?', 'pending', '0x01', last.id);
+    await expectError(await post(harness, next.body), 409, 'busy');
+    database?.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL WHERE id = ?", last.id);
 
     const reads = harness.reader.relayCalls.length;
     await expect(bodyOf(await post(harness, last.body))).resolves.toEqual({ ...stored, state: 'succeeded' });
