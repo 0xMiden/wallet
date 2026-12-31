@@ -442,7 +442,9 @@ it('keeps accurate retry wording in ru epochDepositRelayLockedBody', () => {
   expect(loadFlat('ru').epochDepositRelayLockedBody).toBe(expected);
   expect(entry?.message).toBe(expected);
   expect(entry?.englishSource).toBe(enSource.epochDepositRelayLockedBody);
-  expect(entry?.message).not.toContain('\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f \u043a \u043c\u043e\u0441\u0442\u0443');
+  expect(entry?.message).not.toContain(
+    '\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f \u043a \u043c\u043e\u0441\u0442\u0443'
+  );
 });
 
 describe('exact-case placeholder parity across messages.json and flat runtime bundles', () => {

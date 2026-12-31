@@ -180,7 +180,10 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
   const phase = withdrawPhaseOf(state.chain.withdrawal?.status, state.local.enabledAt !== undefined, secondsLeft);
   const withdrawalOn = phase === 'pending' || phase === 'due';
   const relaySponsor = isRelaySponsor(lock.sponsorAddress);
-  const relaySponsored = useRelayRecoverySponsored(relaySponsor && !withdrawn ? lock.sponsorAddress : null, lock.chainId);
+  const relaySponsored = useRelayRecoverySponsored(
+    relaySponsor && !withdrawn ? lock.sponsorAddress : null,
+    lock.chainId
+  );
   const canDepositAgain = useRelayRedeposit(lock.sponsorAddress);
   // A sponsor that is the relay address of an account of this wallet needs no connected wallet.
   const refusal = sponsorWalletRefusal(connected ? address : undefined, lock.sponsorAddress);

@@ -36,7 +36,7 @@ jest.mock('lib/remote-config/values', () => ({
     mockRelayChain?.chainId === chainId ? mockRelayChain : null
 }));
 
-const mockIsRelayAccountAddress = jest.fn(() => true);
+const mockIsRelayAccountAddress = jest.fn((_address: string) => true);
 jest.mock('./source', () => ({
   isRelayAccountAddress: (address: string) => mockIsRelayAccountAddress(address)
 }));
@@ -146,8 +146,16 @@ describe('useRelayRecoverySponsored', () => {
 
   it.each<[string, RelayAccount, boolean]>([
     ['sponsor mode', ACCOUNT, true],
-    ['deduct mode with sponsorsRecovery true', { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT, sponsorsRecovery: true }, true],
-    ['deduct mode with sponsorsRecovery false', { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT, sponsorsRecovery: false }, false],
+    [
+      'deduct mode with sponsorsRecovery true',
+      { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT, sponsorsRecovery: true },
+      true
+    ],
+    [
+      'deduct mode with sponsorsRecovery false',
+      { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT, sponsorsRecovery: false },
+      false
+    ],
     ['deduct mode without sponsorsRecovery', { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT }, false]
   ])('returns %s -> %s', async (_name, account, expected) => {
     mockFetchRelayAccount.mockResolvedValue(account);

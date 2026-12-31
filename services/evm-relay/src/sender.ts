@@ -585,10 +585,7 @@ export class RelaySender {
    * its state is, because the relayer paid for it.
    */
   recoveryRetryAfter(address: Hex): number | null {
-    const [open] = this.deps.sql.run(
-      "SELECT id FROM inflight WHERE evm_address = ? AND state = 'pending'",
-      address
-    );
+    const [open] = this.deps.sql.run("SELECT id FROM inflight WHERE evm_address = ? AND state = 'pending'", address);
     if (open !== undefined) return null;
     const now = this.deps.now();
     // One Sender serves one chain, so each row of the table is a relay of the chain.

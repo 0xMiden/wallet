@@ -195,7 +195,9 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
 
   const lock = inputs?.epochLockedDeposit;
   const lockState =
-    lock === undefined ? undefined : epochLockedDepositState(lock, inputs?.phase, matchingRow?.restoredFromBackup === true);
+    lock === undefined
+      ? undefined
+      : epochLockedDepositState(lock, inputs?.phase, matchingRow?.restoredFromBackup === true);
 
   const failed = ((): { message: string; action?: DepositFailureAction } => {
     const rowFailure = { message: inputs?.error || t('transactionErrorDescription') };
