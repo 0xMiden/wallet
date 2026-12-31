@@ -11069,6 +11069,10 @@
     "message": "这将关闭该锁的强制提现功能。已恢复的资金将保留在您的存款地址中。新的恢复请求将启动新的等待期。中继器将为您支付网络手续费。",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
+  "bridgeWithdrawalRelayEffectNoFee": {
+    "message": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
+    "englishSource": "(untranslated)"
+  },
   "bridgeWithdrawalWalletPrompt": {
     "message": "打开您已连接的 EVM 钱包，并在 $network$ 上批准该交易。请在此处等待确认。",
     "englishSource": "Open your connected EVM wallet and approve the transaction on $network$. Wait here for confirmation.",

@@ -34,6 +34,10 @@ jest.mock('lib/walletconnect/useEvmWalletPicker', () => ({
 }));
 // The relay address of an account of this wallet, which signs with no connected wallet: none unless a case sets one.
 let mockRelaySponsor: string | undefined;
+let mockRelaySponsored = true;
+jest.mock('lib/evm-relay/use-relay-account', () => ({
+  useRelayRecoverySponsored: () => mockRelaySponsored
+}));
 jest.mock('lib/epoch/bridge-in-recovery', () => ({
   LockedDepositError: class extends Error {
     constructor(
@@ -114,6 +118,26 @@ describe('EpochLockedDepositAction', () => {
 
     await act(async () => finish('77'));
     expect(note).toHaveTextContent('epochDepositRelayPaysFee');
+  });
+
+  it('omits the fee-payment line when recovery is not sponsored on the chain, while keeping the busy note', async () => {
+    mockRelaySponsor = SPONSOR;
+    mockRelaySponsored = false;
+    let finish: (nonce: string) => void = () => {};
+    jest.mocked(retryLockedDeposit).mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    renderRow();
+    expect(screen.queryByTestId('epoch-deposit-relay-note')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('epoch-deposit-retry'));
+    expect(screen.getByTestId('epoch-deposit-relay-note')).toHaveTextContent('epochDepositRelaySending');
+
+    await act(async () => finish('77'));
+    expect(screen.queryByTestId('epoch-deposit-relay-note')).not.toBeInTheDocument();
+    mockRelaySponsored = true;
   });
 
   it('keeps the texts of an external wallet, with no relay line', () => {

@@ -11078,6 +11078,10 @@
     "message": "Isso desativa a retirada forçada para esse bloqueio. Os fundos já recuperados permanecem no seu endereço de depósito. Uma nova solicitação de recuperação inicia um novo período de espera. O relé paga a taxa de rede para você.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
+  "bridgeWithdrawalRelayEffectNoFee": {
+    "message": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
+    "englishSource": "(untranslated)"
+  },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Abra sua carteira EVM conectada e aprove a transação na $network$. Aguarde aqui pela confirmação.",
     "englishSource": "Open your connected EVM wallet and approve the transaction on $network$. Wait here for confirmation.",

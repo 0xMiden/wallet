@@ -48,6 +48,10 @@ jest.mock('lib/walletconnect/signing-error', () => ({
 }));
 
 jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({}) }));
+let mockRelaySponsored = true;
+jest.mock('lib/evm-relay/use-relay-account', () => ({
+  useRelayRecoverySponsored: () => mockRelaySponsored
+}));
 const USDC_TOKEN = {
   key: 'USDC',
   address: '0x0000000000000000000000000000000000000002',
@@ -160,6 +164,7 @@ describe('RecoverLockedFundsLock', () => {
   describe('with a relay sponsor', () => {
     beforeEach(() => {
       mockRelaySponsor = SPONSOR;
+      mockRelaySponsored = true;
       mockConnection.address = undefined;
       mockConnection.connected = false;
     });
@@ -193,6 +198,24 @@ describe('RecoverLockedFundsLock', () => {
 
       await act(async () => finish(4900));
       expect(note).toHaveTextContent('epochDepositRelayPaysFee');
+    });
+
+    it('omits the fee line when recovery is not sponsored on the chain, while keeping the busy note', async () => {
+      mockRelaySponsored = false;
+      let finish: (withdrawableAt: number) => void = () => {};
+      mockStart.mockReturnValue(
+        new Promise(resolve => {
+          finish = resolve;
+        })
+      );
+      await renderLock();
+      expect(screen.queryByTestId('recover-funds-lock-relay-note')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw'));
+      expect(screen.getByTestId('recover-funds-lock-relay-note')).toHaveTextContent('epochDepositRelaySending');
+
+      await act(async () => finish(4900));
+      expect(screen.queryByTestId('recover-funds-lock-relay-note')).not.toBeInTheDocument();
     });
 
     it('shows no fee line or blocking warning on an empty lock with nothing to do', async () => {

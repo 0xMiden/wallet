@@ -11,6 +11,7 @@ import { SectionHeader } from 'components/ui/SectionHeader';
 import { compactLockId, readCompactLockConfig, readCompactLockState } from 'lib/epoch/bridge-in-lock-scan';
 import { cancelLockWithdrawal, type CompactLockRef, isRelaySponsor } from 'lib/epoch/bridge-in-recovery';
 import { requestLockRescan } from 'lib/epoch/lock-scan-refresh';
+import { useRelayRecoverySponsored } from 'lib/evm-relay/use-relay-account';
 import { getChain } from 'lib/walletconnect/config';
 
 import { lockedDepositErrorDisplay, type LockedDepositErrorDisplay } from './locked-deposit-error-text';
@@ -62,8 +63,9 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
   const running = useRef(false);
   const mounted = useRef(false);
   const network = getChain(chainId)?.name ?? String(chainId);
-  // The relay sends, and pays, the transaction of a deposit address: no wallet opens and no fee is necessary.
+  // The relay sends the transaction of a deposit address; promise free gas only when the chain confirms it.
   const relaySponsor = isRelaySponsor(sponsorAddress);
+  const relaySponsored = useRelayRecoverySponsored(relaySponsor ? sponsorAddress : null, chainId);
 
   useEffect(() => {
     mounted.current = true;
@@ -147,7 +149,10 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
     }
   })();
   const actionNote = (() => {
-    if (relaySponsor) return t(busy ? 'epochDepositRelaySending' : 'bridgeWithdrawalRelayEffect');
+    if (relaySponsor) {
+      if (busy) return t('epochDepositRelaySending');
+      return t(relaySponsored ? 'bridgeWithdrawalRelayEffect' : 'bridgeWithdrawalRelayEffectNoFee');
+    }
     return t(busy ? 'bridgeWithdrawalWalletPrompt' : 'bridgeWithdrawalEffect', { network });
   })();
 

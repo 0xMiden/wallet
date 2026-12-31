@@ -23,6 +23,7 @@ import {
   startLockedDepositWithdrawal
 } from 'lib/epoch/bridge-in-recovery';
 import { requestLockRescan } from 'lib/epoch/lock-scan-refresh';
+import { useRelayRecoverySponsored } from 'lib/evm-relay/use-relay-account';
 import type { IEpochLockedDeposit } from 'lib/miden/db/types';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -80,6 +81,10 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
   const now = useNowSec(counting);
   const secondsLeft = withdrawableAt === undefined ? undefined : secondsUntilWithdrawable(withdrawableAt, now);
   const relaySponsor = isRelaySponsor(lock.sponsorAddress);
+  const relaySponsored = useRelayRecoverySponsored(
+    relaySponsor && state !== 'withdrawn' ? lock.sponsorAddress : null,
+    lock.chainId
+  );
   // A sponsor that is the relay address of an account of this wallet needs no connected wallet.
   const isSponsor = sponsorWalletRefusal(connected ? address : undefined, lock.sponsorAddress) === undefined;
 
@@ -165,7 +170,7 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
                 data-testid="epoch-deposit-withdraw"
                 className="w-full max-w-none"
               />
-              {relaySponsor && (
+              {relaySponsor && (busy !== undefined || relaySponsored) && (
                 <p className="text-center text-sm text-muted" role="status" data-testid="epoch-deposit-relay-note">
                   {t(busy === undefined ? 'epochDepositRelayPaysFee' : 'epochDepositRelaySending')}
                 </p>

@@ -11076,6 +11076,10 @@
     "message": "Это отключает принудительный вывод средств для данного блокировки. Уже восстановленные средства остаются на вашем адресе хранения. Новый запрос на восстановление запускает новый период ожидания. Релей оплачивает сетевую комиссию за вас.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
+  "bridgeWithdrawalRelayEffectNoFee": {
+    "message": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
+    "englishSource": "(untranslated)"
+  },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Откройте свой подключённый кошелек EVM и утвердите транзакцию в сети $network$. Дождитесь подтверждения здесь.",
     "englishSource": "Open your connected EVM wallet and approve the transaction on $network$. Wait here for confirmation.",

@@ -1,5 +1,5 @@
 import useSWR from 'swr';
-import type { Address } from 'viem';
+import { type Address, getAddress, isAddress } from 'viem';
 
 import { usePageActive } from 'app/layouts/page-active';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
@@ -8,6 +8,7 @@ import { selectRelayChain } from 'lib/remote-config/values';
 
 import { fetchRelayAccount } from './client';
 import { assertRelayAccountMatches } from './guards';
+import { isRelayAccountAddress } from './source';
 import type { RelayAccount } from './types';
 
 /** The time between two reads while the page is on screen. */
@@ -53,6 +54,24 @@ export function useRelayAccount({ chainId, address, tokens = [], scope = '' }: R
     { refreshInterval: RELAY_ACCOUNT_REFRESH_MS, revalidateOnFocus: false }
   );
   return { account: data, error, isLoading, refresh: () => mutate() };
+}
+
+/**
+ * True when the relay confirms it pays the network fee for recovery calls of `sponsor` on `chainId`: `mode` is
+ * `'sponsor'`, or `mode` is `'deduct'` and `sponsorsRecovery` is `true`. False while loading, on error, when `sponsor`
+ * is not a relay deposit address of this wallet, or when the relay does not serve the chain.
+ */
+export function useRelayRecoverySponsored(sponsor: string | null, chainId: number): boolean {
+  const address =
+    sponsor !== null && isAddress(sponsor, { strict: false }) && isRelayAccountAddress(sponsor)
+      ? getAddress(sponsor)
+      : null;
+  const { account } = useRelayAccount({
+    chainId: address === null ? null : chainId,
+    address,
+    scope: 'recovery-sponsorship'
+  });
+  return account?.mode === 'sponsor' || account?.sponsorsRecovery === true;
 }
 
 async function readRelayAccount(

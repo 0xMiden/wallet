@@ -23,6 +23,10 @@ jest.mock('lib/epoch/bridge-in-lock-scan', () => ({
 }));
 // True while the sponsor is a deposit address of this wallet: an external wallet unless a case sets it.
 let mockRelaySponsor = false;
+let mockRelaySponsored = true;
+jest.mock('lib/evm-relay/use-relay-account', () => ({
+  useRelayRecoverySponsored: () => mockRelaySponsored
+}));
 jest.mock('lib/epoch/bridge-in-recovery', () => ({
   cancelLockWithdrawal: jest.fn(),
   isRelaySponsor: () => mockRelaySponsor
@@ -73,6 +77,7 @@ beforeEach(() => {
   jest.mocked(cancelLockWithdrawal).mockResolvedValue(undefined);
   mockOnDisabled.mockResolvedValue(undefined);
   mockRelaySponsor = false;
+  mockRelaySponsored = true;
 });
 
 describe.each([
@@ -122,6 +127,26 @@ describe.each([
     // The lock can be empty here, so the sentence must know that the action turns the withdrawal off.
     expect(mockErrorContext).toHaveBeenCalledWith(expect.objectContaining({ disabling: true }));
   });
+});
+
+it('omits the fee-payment promise when the relay does not sponsor recovery on the chain', async () => {
+  mockRelaySponsor = true;
+  mockRelaySponsored = false;
+  jest.mocked(readCompactLockState).mockResolvedValue({ withdrawal: { status: 'Enabled' } });
+  let refuse: (cause: Error) => void = () => {};
+  jest.mocked(cancelLockWithdrawal).mockReturnValue(
+    new Promise((_resolve, reject) => {
+      refuse = reject;
+    })
+  );
+  renderGate();
+
+  expect(await screen.findByText('bridgeWithdrawalRelayEffectNoFee')).toBeInTheDocument();
+  expect(screen.queryByText('bridgeWithdrawalRelayEffect')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByTestId('bridge-withdrawal-disable'));
+  expect(screen.getByText('epochDepositRelaySending')).toBeInTheDocument();
+  await act(async () => refuse(new Error('refused')));
 });
 
 it('holds submission while the status read is pending, then opens a disabled lock without signing', async () => {

@@ -11,7 +11,7 @@ import type { RelayAccountQuery } from './client';
 import { RelayMismatchError } from './errors';
 import { CHAIN, EXECUTOR, FEE_RECIPIENT, NATIVE, RELAY_ADDRESS, SALT, USDC, upperHex } from './testing';
 import type { RelayAccount } from './types';
-import { useRelayAccount, type RelayAccountTarget } from './use-relay-account';
+import { useRelayAccount, useRelayRecoverySponsored, type RelayAccountTarget } from './use-relay-account';
 
 const ACCOUNT: RelayAccount = {
   chainId: CHAIN.chainId,
@@ -36,6 +36,11 @@ jest.mock('lib/remote-config/values', () => ({
     mockRelayChain?.chainId === chainId ? mockRelayChain : null
 }));
 
+const mockIsRelayAccountAddress = jest.fn(() => true);
+jest.mock('./source', () => ({
+  isRelayAccountAddress: (address: string) => mockIsRelayAccountAddress(address)
+}));
+
 const mockFetchRelayAccount = jest.fn(async (_query: RelayAccountQuery): Promise<RelayAccount> => ACCOUNT);
 jest.mock('./client', () => ({
   fetchRelayAccount: (query: RelayAccountQuery) => mockFetchRelayAccount(query)
@@ -52,6 +57,7 @@ function renderRelayAccount(target: RelayAccountTarget, active = true) {
 
 beforeEach(() => {
   mockRelayChain = CHAIN;
+  mockIsRelayAccountAddress.mockReset().mockReturnValue(true);
   mockFetchRelayAccount.mockReset().mockResolvedValue(ACCOUNT);
 });
 
@@ -125,5 +131,54 @@ describe('useRelayAccount', () => {
     expect(mockFetchRelayAccount).not.toHaveBeenCalled();
     expect(result.current.account).toBeUndefined();
     expect(result.current.isLoading).toBe(false);
+  });
+});
+
+describe('useRelayRecoverySponsored', () => {
+  const renderSponsored = (sponsor: string | null, chainId: number) => {
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PageActiveContext.Provider value>{children}</PageActiveContext.Provider>
+      </SWRConfig>
+    );
+    return renderHook(() => useRelayRecoverySponsored(sponsor, chainId), { wrapper });
+  };
+
+  it.each<[string, RelayAccount, boolean]>([
+    ['sponsor mode', ACCOUNT, true],
+    ['deduct mode with sponsorsRecovery true', { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT, sponsorsRecovery: true }, true],
+    ['deduct mode with sponsorsRecovery false', { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT, sponsorsRecovery: false }, false],
+    ['deduct mode without sponsorsRecovery', { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT }, false]
+  ])('returns %s -> %s', async (_name, account, expected) => {
+    mockFetchRelayAccount.mockResolvedValue(account);
+    const { result } = renderSponsored(RELAY_ADDRESS, CHAIN.chainId);
+    await waitFor(() => expect(mockFetchRelayAccount).toHaveBeenCalled());
+    await waitFor(() => expect(result.current).toBe(expected));
+  });
+
+  it('is false and skips fetching for non-relay sponsors or unserved chains', async () => {
+    mockIsRelayAccountAddress.mockReturnValue(false);
+    const a = renderSponsored(RELAY_ADDRESS, CHAIN.chainId);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(a.result.current).toBe(false);
+    expect(mockFetchRelayAccount).not.toHaveBeenCalled();
+
+    mockIsRelayAccountAddress.mockReturnValue(true);
+    mockRelayChain = null;
+    const b = renderSponsored(RELAY_ADDRESS, CHAIN.chainId);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(b.result.current).toBe(false);
+    expect(mockFetchRelayAccount).not.toHaveBeenCalled();
+  });
+
+  it('stays false on fetch failure', async () => {
+    mockFetchRelayAccount.mockRejectedValue(new Error('network'));
+    const { result } = renderSponsored(RELAY_ADDRESS, CHAIN.chainId);
+    await waitFor(() => expect(mockFetchRelayAccount).toHaveBeenCalled());
+    expect(result.current).toBe(false);
   });
 });

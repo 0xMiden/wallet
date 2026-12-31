@@ -11069,6 +11069,10 @@
     "message": "이렇게 하면 해당 잠금에 대한 강제 인출이 해제됩니다. 이미 복구된 자금은 귀하의 예치 주소에 그대로 남아 있습니다. 새로운 복구 요청을 하면 새로운 대기 기간이 시작됩니다. 릴레이가 귀하를 대신해 네트워크 수수료를 지불합니다.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
+  "bridgeWithdrawalRelayEffectNoFee": {
+    "message": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
+    "englishSource": "(untranslated)"
+  },
   "bridgeWithdrawalWalletPrompt": {
     "message": "연결된 EVM 지갑을 열고 $network$에서 거래를 승인하십시오. 여기서 확인이 완료될 때까지 기다리십시오.",
     "englishSource": "Open your connected EVM wallet and approve the transaction on $network$. Wait here for confirmation.",

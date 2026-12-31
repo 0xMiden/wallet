@@ -39,6 +39,7 @@ import {
 } from 'lib/epoch/bridge-in-recovery';
 import { readForcedWithdrawalRecord } from 'lib/epoch/forced-withdrawal-record';
 import { requestLockRescan, useLockRescanGeneration } from 'lib/epoch/lock-scan-refresh';
+import { useRelayRecoverySponsored } from 'lib/evm-relay/use-relay-account';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectEpochTokens } from 'lib/remote-config/values';
@@ -179,6 +180,7 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
   const phase = withdrawPhaseOf(state.chain.withdrawal?.status, state.local.enabledAt !== undefined, secondsLeft);
   const withdrawalOn = phase === 'pending' || phase === 'due';
   const relaySponsor = isRelaySponsor(lock.sponsorAddress);
+  const relaySponsored = useRelayRecoverySponsored(relaySponsor && !withdrawn ? lock.sponsorAddress : null, lock.chainId);
   const canDepositAgain = useRelayRedeposit(lock.sponsorAddress);
   // A sponsor that is the relay address of an account of this wallet needs no connected wallet.
   const refusal = sponsorWalletRefusal(connected ? address : undefined, lock.sponsorAddress);
@@ -361,7 +363,7 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
   // The line under the lock: how a relay sponsor's actions run, or which wallet an external sponsor must connect.
   const actionNote = (() => {
     if (!relaySponsor) return connectHint;
-    if (actions === undefined) return undefined;
+    if (actions === undefined || (busy === undefined && !relaySponsored)) return undefined;
     return (
       <span role="status" data-testid="recover-funds-lock-relay-note">
         {t(busy === undefined ? 'epochDepositRelayPaysFee' : 'epochDepositRelaySending')}
