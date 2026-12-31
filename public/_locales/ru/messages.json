@@ -10873,7 +10873,7 @@
     "englishSource": "The relay sends the transaction. This can take some minutes. Keep Bread open."
   },
   "epochDepositRelayLockedBody": {
-    "message": "Ваш депозит в размере $amount$ находится в The Compact на $network$, но Epoch не запустил мост. Повторите попытку подключения к мосту или выведите депозит обратно на ваш адрес депозита.",
+    "message": "Ваш депозит в размере $amount$ находится в The Compact на $network$, но Epoch не запустил мост. Повторите перевод через мост или выведите депозит обратно на ваш адрес депозита.",
     "englishSource": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to your deposit address.",
     "placeholders": {
       "amount": {

@@ -11013,7 +11013,7 @@
     }
   },
   "recoverFundsRelayWithdrawnDepositAgain": {
-    "message": "代币已返回您在$network$上的充值地址。要将它们转回，请在该平台发起同一代币的新充值操作。输入您提取的金额或更少的金额。您无需再次发送这些代币。",
+    "message": "代币已返回您在$network$上的充值地址。要进行跨链桥接，请在该地址发起同一代币的新充值操作。输入您提取的金额或更少的金额。您无需再次发送这些代币。",
     "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
     "placeholders": {
       "network": {

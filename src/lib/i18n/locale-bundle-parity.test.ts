@@ -424,6 +424,27 @@ it('says tokens without price history were left out of the performance figures',
   }
 });
 
+it('keeps accurate bridging wording in zh_CN recoverFundsRelayWithdrawnDepositAgain', () => {
+  const expected =
+    '\u4ee3\u5e01\u5df2\u8fd4\u56de\u60a8\u5728$network$\u4e0a\u7684\u5145\u503c\u5730\u5740\u3002\u8981\u8fdb\u884c\u8de8\u94fe\u6865\u63a5\uff0c\u8bf7\u5728\u8be5\u5730\u5740\u53d1\u8d77\u540c\u4e00\u4ee3\u5e01\u7684\u65b0\u5145\u503c\u64cd\u4f5c\u3002\u8f93\u5165\u60a8\u63d0\u53d6\u7684\u91d1\u989d\u6216\u66f4\u5c11\u7684\u91d1\u989d\u3002\u60a8\u65e0\u9700\u518d\u6b21\u53d1\u9001\u8fd9\u4e9b\u4ee3\u5e01\u3002';
+  const entry = loadMessages('zh_CN').recoverFundsRelayWithdrawnDepositAgain;
+  expect(loadFlat('zh_CN').recoverFundsRelayWithdrawnDepositAgain).toBe(expected);
+  expect(entry?.message).toBe(expected);
+  expect(entry?.englishSource).toBe(enSource.recoverFundsRelayWithdrawnDepositAgain);
+  expect(entry?.message).not.toContain('\u8f6c\u56de');
+  expect(entry?.message).not.toContain('\u5728\u8be5\u5e73\u53f0');
+});
+
+it('keeps accurate retry wording in ru epochDepositRelayLockedBody', () => {
+  const expected =
+    '\u0412\u0430\u0448 \u0434\u0435\u043f\u043e\u0437\u0438\u0442 \u0432 \u0440\u0430\u0437\u043c\u0435\u0440\u0435 $amount$ \u043d\u0430\u0445\u043e\u0434\u0438\u0442\u0441\u044f \u0432 The Compact \u043d\u0430 $network$, \u043d\u043e Epoch \u043d\u0435 \u0437\u0430\u043f\u0443\u0441\u0442\u0438\u043b \u043c\u043e\u0441\u0442. \u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u0435 \u043f\u0435\u0440\u0435\u0432\u043e\u0434 \u0447\u0435\u0440\u0435\u0437 \u043c\u043e\u0441\u0442 \u0438\u043b\u0438 \u0432\u044b\u0432\u0435\u0434\u0438\u0442\u0435 \u0434\u0435\u043f\u043e\u0437\u0438\u0442 \u043e\u0431\u0440\u0430\u0442\u043d\u043e \u043d\u0430 \u0432\u0430\u0448 \u0430\u0434\u0440\u0435\u0441 \u0434\u0435\u043f\u043e\u0437\u0438\u0442\u0430.';
+  const entry = loadMessages('ru').epochDepositRelayLockedBody;
+  expect(loadFlat('ru').epochDepositRelayLockedBody).toBe(expected);
+  expect(entry?.message).toBe(expected);
+  expect(entry?.englishSource).toBe(enSource.epochDepositRelayLockedBody);
+  expect(entry?.message).not.toContain('\u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f \u043a \u043c\u043e\u0441\u0442\u0443');
+});
+
 describe('exact-case placeholder parity across messages.json and flat runtime bundles', () => {
   const extractPlaceholders = (text: string): string[] =>
     [...text.matchAll(/\$([A-Za-z0-9_]+)\$/g)].map(match => match[1]!).sort();
