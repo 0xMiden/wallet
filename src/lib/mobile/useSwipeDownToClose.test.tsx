@@ -255,7 +255,9 @@ describe('swipe down to close', () => {
     const page = screen.getByTestId('body');
     fireEvent.touchStart(page, { touches: [touch(page, 100, 100)] });
     // Second finger arrives before moving past AXIS_LOCK_PX.
-    fireEvent.touchStart(page, { touches: [touch(page, 100, 100), { identifier: 2, target: page, clientX: 150, clientY: 150 }] });
+    fireEvent.touchStart(page, {
+      touches: [touch(page, 100, 100), { identifier: 2, target: page, clientX: 150, clientY: 150 }]
+    });
     await waitFor(() => expect(styleOf('page').transform).toBe(''), { timeout: 2000 });
     expect(document.body).not.toHaveAttribute('data-page-card');
   });

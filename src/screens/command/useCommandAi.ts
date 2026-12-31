@@ -270,6 +270,7 @@ export function useCommandAi({ scope, assets, tokenPrices, openHandoff, planCtx 
 
       const previousClarifying = state.kind === 'clarifying' ? state : undefined;
       const controller = new AbortController();
+      chipRequestRef.current += 1;
       activeAbortRef.current = controller;
 
       const redaction = redactPrompt(raw, { contacts, heldNicheTickers });

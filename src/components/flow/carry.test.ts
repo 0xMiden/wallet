@@ -228,7 +228,9 @@ describe('carry', () => {
   });
 
   it('uses snapshot dimensions when the source picture disconnects before flyCarried', () => {
-    const from = screenWith('<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>');
+    const from = screenWith(
+      '<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>'
+    );
     const start = from.querySelector<HTMLElement>('[data-carry]');
     if (!start) throw new Error('no picture');
     Object.defineProperty(start, 'offsetWidth', { configurable: true, value: 64 });
@@ -239,7 +241,9 @@ describe('carry', () => {
     Object.defineProperty(start, 'offsetWidth', { configurable: true, value: 0 });
     Object.defineProperty(start, 'offsetHeight', { configurable: true, value: 0 });
 
-    const to = screenWith('<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>');
+    const to = screenWith(
+      '<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>'
+    );
     const end = to.querySelector<HTMLElement>('[data-carry]');
     if (!end) throw new Error('no end');
     jest.spyOn(end, 'getBoundingClientRect').mockReturnValue(box(16, 30, 24, 24));
