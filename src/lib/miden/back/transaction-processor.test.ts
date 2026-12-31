@@ -972,6 +972,9 @@ describe('reconcileUnconfirmedInWorker (#1081)', () => {
 
     expect(mockGuardianCandidateRelease).toHaveBeenCalledWith(mod.vaultGuardianProvider);
     expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledTimes(1);
-    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({ release });
+    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({
+      release,
+      readClaimedNotes: expect.any(Function)
+    });
   });
 });

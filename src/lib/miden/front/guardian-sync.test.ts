@@ -418,7 +418,10 @@ describe('reconcileUnconfirmedInApp (#1081)', () => {
 
     expect(mockGuardianCandidateRelease).toHaveBeenCalledWith(zustandProvider);
     expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledTimes(1);
-    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({ release });
+    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({
+      release,
+      readClaimedNotes: expect.any(Function)
+    });
   });
 });
 

@@ -3,6 +3,7 @@ import { NoteScript, NoteType, TransactionRequest } from '@miden-sdk/miden-sdk/l
 
 import * as Repo from 'lib/miden/repo';
 import { NoteTypeEnum } from 'lib/miden/types';
+import { snapshotSpentElsewhereActor } from 'lib/telemetry/spent-elsewhere-diagnostics';
 
 import { SEPOLIA_NEVER_COMMITTED_ERROR, TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
 import { RowJudgement } from './reconcile-judge';
@@ -1079,5 +1080,189 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
       expect(report).toHaveBeenCalledTimes(1);
       expect(report.mock.calls[0][0]).not.toHaveProperty('swapSettleKind');
     }
+  });
+
+  it.each<
+    [
+      string,
+      'arcade_gc_purchase' | 'swap_settlement',
+      string[],
+      ReadonlySet<string> | 'not_guardian' | undefined,
+      string | undefined
+    ]
+  >([
+    [
+      'self canonical history (arcade_gc_purchase)',
+      'arcade_gc_purchase',
+      [hex(41)],
+      new Set([hex(41).slice(2)]),
+      'self_canonical_history'
+    ],
+    [
+      'self canonical history (swap_settlement)',
+      'swap_settlement',
+      [hex(42)],
+      new Set([hex(42).slice(2)]),
+      'self_canonical_history'
+    ],
+    [
+      'external or unlisted single note',
+      'arcade_gc_purchase',
+      [hex(43)],
+      new Set([hex(99).slice(2)]),
+      'external_or_unlisted'
+    ],
+    [
+      'partial multi-note canonical history',
+      'swap_settlement',
+      [hex(44), hex(45)],
+      new Set([hex(44).slice(2)]),
+      'external_or_unlisted'
+    ],
+    [
+      'all multi-note canonical history',
+      'swap_settlement',
+      [hex(46), hex(47)],
+      new Set([hex(46).slice(2), hex(47).slice(2)]),
+      'self_canonical_history'
+    ],
+    ['read failed', 'arcade_gc_purchase', [hex(48)], undefined, 'read_failed'],
+    ['non-guardian omitted', 'swap_settlement', [hex(49)], 'not_guardian', undefined]
+  ])('annotates spentElsewhereActor for %s', async (_label, entryPoint, noteIds, claimedResult, expectedActor) => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    report.mockClear();
+    const nullifier = hex(30);
+    const id = `spent-elsewhere-${entryPoint}-${Math.random()}`;
+    await Repo.transactions.put(
+      unconfirmed({
+        id,
+        type: 'consume',
+        consumeEntryPoint: entryPoint,
+        noteIds,
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [nullifier] })]
+      })
+    );
+    const spentNode: NodeReads = {
+      ...node({ blockNum: 150, commitment: INITIAL }),
+      nullifierHeight: async () => 140
+    };
+    const readClaimedNotes = jest.fn(async () => claimedResult);
+    const outcome = await judgeAndWrite(id, { ...context(spentNode), readClaimedNotes });
+
+    expect(outcome.kind).toBe('never-committed');
+    expect(readClaimedNotes).toHaveBeenCalledWith('mtst1acct_s');
+    expect(report).toHaveBeenCalledTimes(1);
+    const reportedFailure = report.mock.calls[0][0];
+    expect(reportedFailure).toMatchObject({
+      point: 'node_verdict',
+      type: 'consume',
+      entryPoint,
+      reason: 'never_committed',
+      neverCommittedRule: 'spent_elsewhere'
+    });
+    expect(snapshotSpentElsewhereActor(reportedFailure)).toBe(expectedActor);
+  });
+
+  it('classifies a throwing readClaimedNotes or invalid set as read_failed and falls back to noteId', async () => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    const spentNode: NodeReads = {
+      ...node({ blockNum: 150, commitment: INITIAL }),
+      nullifierHeight: async () => 140
+    };
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'spent-elsewhere-throw',
+        type: 'consume',
+        consumeEntryPoint: 'arcade_gc_purchase',
+        noteIds: [''],
+        noteId: hex(51),
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    const throwingReader = jest.fn(async () => {
+      throw new Error('synthetic guardian failure');
+    });
+    await judgeAndWrite('spent-elsewhere-throw', { ...context(spentNode), readClaimedNotes: throwingReader });
+    expect(throwingReader).toHaveBeenCalledWith('mtst1acct_s');
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('read_failed');
+
+    report.mockClear();
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'spent-elsewhere-bad-set',
+        type: 'consume',
+        consumeEntryPoint: 'swap_settlement',
+        noteId: hex(52),
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    const badReader = jest.fn(async () => null as unknown as ReadonlySet<string>);
+    await judgeAndWrite('spent-elsewhere-bad-set', { ...context(spentNode), readClaimedNotes: badReader });
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('read_failed');
+  });
+
+  it('omits spentElsewhereActor when reader is absent, note ids are empty, row is non-consume, or rule is not spent_elsewhere', async () => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    const readClaimedNotes = jest.fn(async () => new Set([hex(60).slice(2)]));
+    const spentNode: NodeReads = {
+      ...node({ blockNum: 150, commitment: INITIAL }),
+      nullifierHeight: async () => 140
+    };
+
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'spent-no-reader',
+        type: 'consume',
+        consumeEntryPoint: 'arcade_gc_purchase',
+        noteId: hex(60),
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    await judgeAndWrite('spent-no-reader', context(spentNode));
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
+
+    report.mockClear();
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'spent-no-notes',
+        type: 'consume',
+        consumeEntryPoint: 'arcade_gc_purchase',
+        noteIds: [],
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    await judgeAndWrite('spent-no-notes', { ...context(spentNode), readClaimedNotes });
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
+    expect(readClaimedNotes).not.toHaveBeenCalled();
+
+    report.mockClear();
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'spent-non-consume',
+        type: 'send',
+        noteId: hex(60),
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    await judgeAndWrite('spent-non-consume', { ...context(spentNode), readClaimedNotes });
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
+    expect(readClaimedNotes).not.toHaveBeenCalled();
+
+    report.mockClear();
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'expired-consume',
+        type: 'consume',
+        consumeEntryPoint: 'swap_settlement',
+        noteId: hex(60),
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    await judgeAndWrite('expired-consume', {
+      ...context(node({ blockNum: 750, commitment: INITIAL })),
+      readClaimedNotes
+    });
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
+    expect(readClaimedNotes).not.toHaveBeenCalled();
   });
 });

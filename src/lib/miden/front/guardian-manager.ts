@@ -357,6 +357,27 @@ export async function isGuardianAccount(accountPublicKey: string, provider: Guar
   return account?.type === WalletType.Guardian;
 }
 
+export type ClaimedNotesReadResult = ReadonlySet<string> | 'not_guardian' | undefined;
+
+/**
+ * Reads the account's recent canonical claimed notes from its Guardian for post-verdict
+ * diagnostics. Returns 'not_guardian' for non-Guardian accounts and undefined on read failure.
+ */
+export const guardianClaimedNotesReader =
+  (provider: GuardianAccountProvider) =>
+  async (accountId: string): Promise<ClaimedNotesReadResult> => {
+    try {
+      const accounts = await provider.getAccounts();
+      const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+      if (account !== undefined && account.type !== WalletType.Guardian) return 'not_guardian';
+      if (!account || !account.hotPublicKey) return undefined;
+      const service = await getOrCreateMultisigService(accountId, provider, true);
+      return await service.notesClaimedByAccount();
+    } catch {
+      return undefined;
+    }
+  };
+
 /**
  * Clear the Guardian service cache. Call on logout/lock.
  */

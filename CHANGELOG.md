@@ -2,6 +2,7 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] Attach a closed-enum `spentElsewhereActor` diagnostic (`self_canonical_history`, `external_or_unlisted`, or `read_failed`) inside `extra.walletDiagnostics` on Guardian `consume` `node_verdict` `never_committed` reports whose rule is `spent_elsewhere`, without changing tags, exception text, or Sentry grouping or sending note identifiers, account identifiers, delta metadata, or error text.
 - [FIX][all] Attach a closed-enum `deadletterNoteReason` diagnostic (`transport`, `malformed`, `rejected`, `unavailable`, or `mixed`) inside `extra.walletDiagnostics` on `deadletteredNotesBodyOne` and `deadletteredNotesBody` inline notices without changing tags, grouping, or sending note bytes, note identifiers, attempt counts, failure timestamps, or raw error text.
 - [FIX][all] Classify unmatched `DeferredError::Unsupported` (`deferred_unsupported`) and `PackageDebugInfoError` (`package_debug_info`) kernel-program failures, handle `miette` continuation prefixes, emit closed `kernelProgramTextShape` on `unmatched_text` exits, and attach closed `earnAction` (`deposit` or `withdraw`) on `tx_earn` failure reports without changing message grouping or sending raw error text or identifiers.
 

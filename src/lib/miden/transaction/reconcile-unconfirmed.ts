@@ -17,6 +17,7 @@ import {
   annotateProofWaitAvailability,
   type ProofWaitAvailability
 } from 'lib/telemetry/proof-wait-availability-diagnostics';
+import { annotateSpentElsewhereActor, type SpentElsewhereActor } from 'lib/telemetry/spent-elsewhere-diagnostics';
 import { reportTransactionFailure, type TransactionFailure } from 'lib/telemetry/transaction-failure';
 
 import { settleLandedClaimPacketConsume } from './claim-packet-settlement';
@@ -43,6 +44,7 @@ import {
 } from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
 import { ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
+import { claimNoteKeys } from '../guardian/claims-elsewhere';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { sameWalletAccountId } from '../sdk/helpers';
 import { normalizeHex, privateOutputNoteIdsOf } from '../sdk/submit-evidence';
@@ -50,10 +52,13 @@ import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 export { judgeSubmitEvidence } from './reconcile-judge';
 
+export type ReadClaimedNotes = (accountId: string) => Promise<ReadonlySet<string> | 'not_guardian' | undefined>;
+
 export interface JudgeContext {
   node: NodeReads;
   nowSec: number;
   cadenceMs: number;
+  readClaimedNotes?: ReadClaimedNotes;
 }
 
 export type RowOutcome =
@@ -506,7 +511,12 @@ async function writeLanding(
  * and the entries' evidence (the seen fields aside), so a late stamp voids it. Sentry records the definitive failure;
  * no product event or notice is raised for a verdict that can arrive long after.
  */
-async function writeNeverCommitted(rowId: string, judgement: RowJudgement, nowSec: number): Promise<boolean> {
+async function writeNeverCommitted(
+  rowId: string,
+  judgement: RowJudgement,
+  nowSec: number,
+  readClaimedNotes?: ReadClaimedNotes
+): Promise<boolean> {
   const baseline = evidenceKey(judgement.judgedEntries);
   let wrote = false;
   let failed: ITransaction | undefined;
@@ -597,6 +607,42 @@ async function writeNeverCommitted(rowId: string, judgement: RowJudgement, nowSe
       error: isSepoliaBurn(failed) ? SEPOLIA_NEVER_COMMITTED_ERROR : TRANSACTION_NEVER_COMMITTED_ERROR
     };
     if (judgement.neverCommittedBy === 'expired') annotateProofWaitAvailability(failure, availability);
+    if (
+      readClaimedNotes !== undefined &&
+      judgement.neverCommittedBy === 'spent_elsewhere' &&
+      failed.type === 'consume'
+    ) {
+      const explicitNoteIds = (failed.noteIds ?? []).filter(
+        (id): id is string => typeof id === 'string' && id.length > 0
+      );
+      const consumeNoteIds =
+        explicitNoteIds.length > 0
+          ? explicitNoteIds
+          : typeof failed.noteId === 'string' && failed.noteId.length > 0
+            ? [failed.noteId]
+            : [];
+      if (consumeNoteIds.length > 0) {
+        let claimed: ReadonlySet<string> | 'not_guardian' | undefined;
+        try {
+          claimed = await readClaimedNotes(failed.accountId);
+        } catch {
+          claimed = undefined;
+        }
+        if (claimed !== 'not_guardian') {
+          let actor: SpentElsewhereActor = 'read_failed';
+          if (claimed != null && typeof claimed.has === 'function') {
+            try {
+              actor = [...claimNoteKeys(consumeNoteIds)].every(noteKey => claimed.has(noteKey))
+                ? 'self_canonical_history'
+                : 'external_or_unlisted';
+            } catch {
+              actor = 'read_failed';
+            }
+          }
+          annotateSpentElsewhereActor(failure, actor);
+        }
+      }
+    }
     reportTransactionFailure(failure);
   }
   return wrote;
@@ -692,7 +738,7 @@ export async function judgeAndWrite(rowId: string, context: JudgeContext): Promi
     if (await writeLanding(row.id, judgement, accountKey, saved)) return { kind: 'landed' };
     return { kind: 'landing-pending', judgement, baseline };
   }
-  if (judgement.allDead && (await writeNeverCommitted(row.id, judgement, context.nowSec))) {
+  if (judgement.allDead && (await writeNeverCommitted(row.id, judgement, context.nowSec, context.readClaimedNotes))) {
     return { kind: 'never-committed', judgement, baseline };
   }
   await writeVerdicts(row.id, judgement);
@@ -909,6 +955,8 @@ export interface ReconcileDeps {
   now?: () => number;
   /** Releases kept Guardian candidates after a never-committed write; absent, none is released. */
   release?: CandidateRelease;
+  /** Reads canonical Guardian-claimed notes for spent_elsewhere diagnostics; absent, omitted. */
+  readClaimedNotes?: ReadClaimedNotes;
   sleep?: (ms: number) => Promise<void>;
   /** The release's clock (`monotonicNowMs` when absent): a wall clock set back must not stretch its 60 s. */
   nowMono?: () => number;
@@ -958,7 +1006,13 @@ async function runPass(deps: ReconcileDeps): Promise<void> {
         try {
           const turn = await inVerdictTurn(
             row.id,
-            () => judgeAndWrite(row.id, { node, nowSec: Math.floor(now() / 1000), cadenceMs: observedCadenceMs() }),
+            () =>
+              judgeAndWrite(row.id, {
+                node,
+                nowSec: Math.floor(now() / 1000),
+                cadenceMs: observedCadenceMs(),
+                readClaimedNotes: deps.readClaimedNotes
+              }),
             { ifAvailable: true }
           );
           if (!turn.ran) continue;

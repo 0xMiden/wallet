@@ -77,6 +77,7 @@ import type {
   ReapStartRelation,
   ReapTrigger
 } from './reap-start-diagnostics';
+import { annotateSpentElsewhereActor, snapshotSpentElsewhereActor } from './spent-elsewhere-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   annotateStateConflictReport,
@@ -1361,9 +1362,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     delete inherited.reownPublished;
     delete inherited.reownBackgrounded;
     delete inherited.proofWaitAvailability;
+    delete inherited.spentElsewhereActor;
     annotateCrash(report, inherited);
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
+    if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'spent_elsewhere')
+      annotateSpentElsewhereActor(report, snapshotSpentElsewhereActor(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
     if (type === 'consume' && outcome === 'failed') {
       if (safeOwnDiagnosticData(failure, 'entryPoint') === 'swap_settlement') {

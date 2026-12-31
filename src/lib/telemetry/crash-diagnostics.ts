@@ -71,6 +71,7 @@ import {
   snapshotPurchaseBuild,
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
+import { snapshotSpentElsewhereActor, type SpentElsewhereActor } from './spent-elsewhere-diagnostics';
 import {
   snapshotStateConflictReport,
   TX_GUARDIAN_ACTIONS,
@@ -261,7 +262,10 @@ export type CrashDiagnostics = Partial<
     PurchaseBuildDiagnostics &
     VaultShortfallDiagnostics &
     StateConflictReportDiagnostics &
-    TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
+    TerminalReportDiagnostics & {
+      proofWaitAvailability: ProofWaitAvailability;
+      spentElsewhereActor: SpentElsewhereActor;
+    }
 > &
   Partial<TransactionExecutionDiagnostics> &
   UiProducerDiagnostics &
@@ -882,6 +886,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     snapshot.proposalServiceLoadPhase = own.proposalServiceLoadPhase;
   for (const key of [
     'proofWaitAvailability',
+    'spentElsewhereActor',
     'proposalCreateApi',
     'proposalCreateFamily',
     'proposalCreateNoteVerifyReason',
@@ -976,6 +981,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotClaimElsewhereDiagnostics(error));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
+  const spentElsewhereActor = snapshotSpentElsewhereActor(error);
+  if (spentElsewhereActor !== undefined) snapshot.spentElsewhereActor = spentElsewhereActor;
   const earnAction = earnActionStore.snapshot(error);
   if (earnAction !== undefined) snapshot.earnAction = earnAction;
   return snapshot;

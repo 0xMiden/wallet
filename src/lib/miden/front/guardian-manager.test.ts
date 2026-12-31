@@ -12,6 +12,7 @@ import {
   clearGuardianCache,
   clearGuardianServiceFor,
   getOrCreateMultisigService,
+  guardianClaimedNotesReader,
   HotKeySignerMissingError,
   isGuardianAccount,
   isHotKeySignerMissingError,
@@ -475,6 +476,64 @@ describe('guardian-manager', () => {
       const provider = makeProvider([guardianAccount]);
 
       await expect(isGuardianAccount('ghost', provider)).resolves.toBe(false);
+    });
+  });
+
+  describe('guardianClaimedNotesReader', () => {
+    it('returns not_guardian for non-Guardian accounts without initializing a service', async () => {
+      const provider = makeProvider([onChainAccount]);
+
+      await expect(guardianClaimedNotesReader(provider)(OTHER_PK)).resolves.toBe('not_guardian');
+      expect(mockMultisigServiceInit).not.toHaveBeenCalled();
+    });
+
+    it('returns undefined when the account is missing, lacks hotPublicKey, or getAccounts throws', async () => {
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))('missing')).resolves.toBeUndefined();
+      await expect(
+        guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, hotPublicKey: undefined }]))(GUARDIAN_PK)
+      ).resolves.toBeUndefined();
+      const throwingProvider: GuardianAccountProvider = {
+        ...makeProvider([]),
+        getAccounts: jest.fn(async () => {
+          throw new Error('accounts unavailable');
+        })
+      };
+      await expect(guardianClaimedNotesReader(throwingProvider)(GUARDIAN_PK)).resolves.toBeUndefined();
+      expect(mockMultisigServiceInit).not.toHaveBeenCalled();
+    });
+
+    it('reads canonical claimed notes using sync-ceiling service init and bare-address matching', async () => {
+      const claimed = new Set(['abcd']);
+      const notesClaimedByAccount = jest.fn(async () => claimed);
+      const compositeGuardian = { ...guardianAccount, publicKey: 'mtst1qabc_qr7suffix' };
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount
+      });
+
+      const result = await guardianClaimedNotesReader(makeProvider([compositeGuardian]))('mtst1qabc');
+
+      expect(result).toBe(claimed);
+      expect(notesClaimedByAccount).toHaveBeenCalledTimes(1);
+      expect(mockMultisigServiceInit).toHaveBeenCalledWith(
+        expect.anything(),
+        `0x${HOT_PK}`,
+        '0xabc',
+        expect.any(Function),
+        'https://default.guardian.test',
+        { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-service-init' }
+      );
+    });
+
+    it('returns undefined when service initialization throws or notesClaimedByAccount returns undefined', async () => {
+      mockMultisigServiceInit.mockRejectedValueOnce(new Error('guardian offline'));
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBeUndefined();
+
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: jest.fn(async () => undefined)
+      });
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBeUndefined();
     });
   });
 

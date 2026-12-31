@@ -120,6 +120,7 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
+import { SPENT_ELSEWHERE_ACTORS } from './spent-elsewhere-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -411,6 +412,7 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
   ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
   ['earnAction', EARN_ACTIONS],
+  ['spentElsewhereActor', SPENT_ELSEWHERE_ACTORS],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
@@ -452,6 +454,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramUnknownReason',
     'kernelProgramTextShape',
     'earnAction',
+    'spentElsewhereActor',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -502,6 +505,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_UNKNOWN_REASONS,
     ...KERNEL_PROGRAM_TEXT_SHAPES,
     ...EARN_ACTIONS,
+    ...SPENT_ELSEWHERE_ACTORS,
     ...PROOF_FRESHNESS_TIMEOUT_PATHS,
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,
