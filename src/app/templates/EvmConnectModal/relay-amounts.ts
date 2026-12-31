@@ -240,6 +240,41 @@ export function relayRouteView(route: RelayRoute, input: RelayAmountsInput): Rel
   };
 }
 
+/** What the review shows of the receive amount. For display only. */
+export interface RelayReviewReceive {
+  /** The amount of the headline: at the estimated relay fee when `minimum` is set, else at the reserve. */
+  received: DepositAmountValue | undefined;
+  /** The receive amount at the full reserve. Set only when `received` is an estimate. */
+  minimum: DepositAmountValue | undefined;
+  /** The fees that `received` pays, as a share of the amount sent. */
+  feeShare: number | undefined;
+}
+
+/**
+ * The receive amount of the review. When the funds arrive, the route pays the exact relay fee, which is usually near
+ * the estimate. So the headline uses the estimate, and the amount at the full reserve is the minimum. The pending
+ * deposit and the arrival checks do not use this value: they keep the amount of `relayRouteView`.
+ *
+ * With no estimate, or an estimate that is not below the reserve, the headline is the amount at the reserve. The same
+ * applies to the Epoch route: its receive amount is a quote for the typed amount less the reserve.
+ */
+export function relayReviewReceive(
+  route: RelayRoute,
+  input: RelayAmountsInput,
+  estimate: bigint | undefined
+): RelayReviewReceive {
+  const { received, feeShare } = relayRouteView(route, input);
+  const atReserve: RelayReviewReceive = { received, minimum: undefined, feeShare };
+  const reserve = input.relayReserve[route];
+  if (route === 'epoch' || received === undefined || estimate === undefined) return atReserve;
+  if (reserve === null || estimate >= reserve) return atReserve;
+  const atEstimate = relayRouteView(route, {
+    ...input,
+    relayReserve: { ...input.relayReserve, [route]: estimate }
+  });
+  return { received: atEstimate.received, minimum: received, feeShare: atEstimate.feeShare };
+}
+
 /** The exact decimal text of an amount value. */
 export function amountValueText(value: DepositAmountValue): string {
   return value.decimals === undefined ? value.amount : formatUnits(value.amount, value.decimals);

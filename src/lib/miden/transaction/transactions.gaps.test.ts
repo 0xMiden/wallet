@@ -2163,7 +2163,7 @@ describe('a throw after the leaf resolved', () => {
           noteId: chosenSlot.noteId,
           nullifier: rejectWrite ? '0xnull0' : '0xnull1',
           amount: chosenSlot.amount,
-          txId: id
+          txId: rejectWrite ? id : '0xok'
         })
       ]);
       const stagedSecretAfterFailedWrite = rejectWrite ? peekEphemeralClaimSecret(id) : undefined;
@@ -4342,6 +4342,7 @@ describe('generateTransaction execute + consume default switch arms', () => {
           notes: () => [
             {
               note: () => ({
+                id: () => ({ toString: () => 'n-1' }),
                 metadata: () => ({ sender: () => 'sender', noteType: () => 0 }),
                 assets: () => ({
                   fungibleAssets: () => [{ faucetId: () => 'f', amount: () => '5' }]

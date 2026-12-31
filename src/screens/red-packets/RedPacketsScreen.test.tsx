@@ -34,14 +34,22 @@ const mockQueueReclaim = jest.fn<Promise<{ txId: string }>, [unknown]>(async () 
 const mockGetClaimPacketSyncHeight = jest.fn<Promise<number>, []>(async () => 250);
 jest.mock('lib/miden/claim-links/queue', () => ({
   getClaimPacketSyncHeight: () => mockGetClaimPacketSyncHeight(),
-  listPendingRedPacketReclaimPackIds: async () => new Set<string>(),
+  listPendingRedPacketReclaimPackIds: jest.fn(async () => new Set<string>()),
   queueReclaimRedPacketTransaction: (arg: unknown) => mockQueueReclaim(arg)
 }));
 
 let mockNotifyPendingReclaims: (ids: Set<string>) => void;
+let mockNotifyStoredPackets: ((packets: IClaimPacketRecord[]) => void) | undefined;
 jest.mock('lib/dexie-live-query', () => ({
-  subscribeToLiveQuery: (_query: unknown, observer: { next: (ids: Set<string>) => void }) => {
-    mockNotifyPendingReclaims = observer.next;
+  subscribeToLiveQuery: (query: unknown, observer: { next: (value: unknown) => void }) => {
+    const queueMock = jest.requireMock('lib/miden/claim-links/queue') as {
+      listPendingRedPacketReclaimPackIds: unknown;
+    };
+    if (query === queueMock.listPendingRedPacketReclaimPackIds) {
+      mockNotifyPendingReclaims = observer.next as (ids: Set<string>) => void;
+    } else {
+      mockNotifyStoredPackets = observer.next as (packets: IClaimPacketRecord[]) => void;
+    }
     return () => {};
   }
 }));
@@ -195,6 +203,7 @@ const PACKETS: IClaimPacketRecord[] = [
 describe('RedPacketsScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNotifyStoredPackets = undefined;
     mockReconcileStoredClaimPackets.mockReset().mockResolvedValue([]);
     mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
   });
@@ -650,5 +659,227 @@ describe('RedPacketsScreen', () => {
     const emptySentTab = await screen.findByTestId('red-packets-tab-sent');
     expect(emptySentTab).not.toHaveAttribute('aria-label');
     expect(screen.queryAllByTestId('segmented-control-badge')).toHaveLength(0);
+  });
+
+  it('refreshes packets immediately when a packId leaves pendingReclaimIds', async () => {
+    render(<RedPacketsScreen />);
+    await screen.findByTestId('reclaim-packet-pack-sent-1');
+    expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(1);
+
+    act(() => mockNotifyPendingReclaims(new Set(['pack-sent-1'])));
+    expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(1);
+
+    const reclaimed: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      slots: PACKETS[0]!.slots.map(slot => (slot.status === 'expired' ? { ...slot, status: 'reclaimed' } : slot))
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([reclaimed]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([reclaimed]);
+
+    await act(async () => mockNotifyPendingReclaims(new Set()));
+
+    await waitFor(() => expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+  });
+
+  it('runs one follow-up refresh pass when requested during an in-flight refresh', async () => {
+    let finishFirst = (_packets: IClaimPacketRecord[]) => {};
+    mockSyncClaimPacketStatuses
+      .mockReturnValueOnce(
+        new Promise<IClaimPacketRecord[]>(resolve => {
+          finishFirst = resolve;
+        })
+      )
+      .mockResolvedValueOnce([
+        {
+          ...PACKETS[0]!,
+          slots: PACKETS[0]!.slots.map(slot => ({ ...slot, status: 'reclaimed' }))
+        }
+      ]);
+
+    render(<RedPacketsScreen />);
+    await waitFor(() => expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1));
+
+    act(() => mockNotifyPendingReclaims(new Set(['pack-sent-1'])));
+    act(() => mockNotifyPendingReclaims(new Set()));
+    expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishFirst(PACKETS));
+
+    await waitFor(() => expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+  });
+
+  it('refreshes packets when reclaim fails so persisted spent slots clear stale UI', async () => {
+    mockReconcileStoredClaimPackets.mockResolvedValue(PACKETS);
+    render(<RedPacketsScreen />);
+    const button = await screen.findByTestId('reclaim-packet-pack-sent-1');
+    expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(1);
+
+    const spentPacket: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      slots: PACKETS[0]!.slots.map(slot => (slot.status === 'expired' ? { ...slot, status: 'claimed' } : slot))
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([spentPacket]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([spentPacket]);
+    mockQueueReclaim.mockRejectedValueOnce(new Error('No unclaimed Red Packet slots left to reclaim'));
+
+    await act(async () => {
+      fireEvent.click(button);
+    });
+
+    await waitFor(() => expect(screen.getByTestId('red-packets-error')).toBeInTheDocument());
+    await waitFor(() => expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+  });
+
+  it('updates packets from local claimPackets liveQuery without triggering RPC sync', async () => {
+    render(<RedPacketsScreen />);
+    await screen.findByTestId('packet-card-pack-sent-1');
+    expect(mockGetClaimPacketSyncHeight).toHaveBeenCalledTimes(1);
+    expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
+
+    expect(mockNotifyStoredPackets).toBeDefined();
+    const reclaimed: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      slots: PACKETS[0]!.slots.map(slot => ({ ...slot, status: 'reclaimed' }))
+    };
+    act(() => mockNotifyStoredPackets?.([reclaimed]));
+
+    expect(screen.getByTestId('packet-card-pack-sent-1')).toHaveTextContent('reclaimed:{}');
+    expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+    expect(mockGetClaimPacketSyncHeight).toHaveBeenCalledTimes(1);
+    expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows reclaimed subtitle and hides ProgressMeter when all sent slots are reclaimed', async () => {
+    const allReclaimed: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      slots: PACKETS[0]!.slots.map(slot => ({ ...slot, status: 'reclaimed' }))
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([allReclaimed]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([allReclaimed]);
+
+    render(<RedPacketsScreen />);
+    const card = await screen.findByTestId('packet-card-pack-sent-1');
+    expect(card).toHaveTextContent('reclaimed:{}');
+    expect(card.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it('shows claimed and reclaimed counts with ProgressMeter when sent slots are partially reclaimed', async () => {
+    const partialReclaimed: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      slots: [
+        { ...PACKETS[0]!.slots[0]!, status: 'claimed' },
+        { ...PACKETS[0]!.slots[1]!, status: 'reclaimed' }
+      ]
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([partialReclaimed]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([partialReclaimed]);
+
+    render(<RedPacketsScreen />);
+    const card = await screen.findByTestId('packet-card-pack-sent-1');
+    expect(card).toHaveTextContent('redPacketsProgressWithReclaimed:{"claimed":1,"total":2,"reclaimed":1}');
+    expect(card.querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
+  it('does not overwrite a newer liveQuery snapshot with a stale resolving refresh', async () => {
+    let finishChain = (_packets: IClaimPacketRecord[]) => {};
+    mockReconcileStoredClaimPackets.mockResolvedValueOnce(PACKETS);
+    mockSyncClaimPacketStatuses.mockReturnValueOnce(
+      new Promise<IClaimPacketRecord[]>(resolve => {
+        finishChain = resolve;
+      })
+    );
+
+    render(<RedPacketsScreen />);
+    await waitFor(() => expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1));
+
+    const inserted: IClaimPacketRecord = { ...PACKETS[0]!, packId: 'pack-live-inserted' };
+    act(() => mockNotifyStoredPackets?.([inserted, ...PACKETS]));
+    expect(screen.getByTestId('packet-card-pack-live-inserted')).toBeInTheDocument();
+
+    await act(async () => finishChain(PACKETS));
+    expect(screen.getByTestId('packet-card-pack-live-inserted')).toBeInTheDocument();
+  });
+
+  it('does not queue a duplicate trailing RPC refresh for passive timer or visibility polls', async () => {
+    jest.useFakeTimers();
+    try {
+      let finishFirst = (_packets: IClaimPacketRecord[]) => {};
+      mockSyncClaimPacketStatuses.mockReturnValueOnce(
+        new Promise<IClaimPacketRecord[]>(resolve => {
+          finishFirst = resolve;
+        })
+      );
+
+      render(<RedPacketsScreen />);
+      await waitFor(() => expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await act(async () => finishFirst(PACKETS));
+      await act(async () => {
+        for (let i = 0; i < 6; i++) {
+          await Promise.resolve();
+        }
+      });
+
+      expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(1);
+      expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('hides Reclaim when the only remaining sent slot is a pending self-claim carrying txId', async () => {
+    const selfClaimPending: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-self-claim-btn',
+      slots: [
+        { ...PACKETS[0]!.slots[0]!, status: 'claimed' },
+        { ...PACKETS[0]!.slots[1]!, status: 'pending', txId: 'local-self-claim' }
+      ]
+    };
+    const creationPending: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-creation-pending-btn',
+      slots: [{ ...PACKETS[0]!.slots[0]!, status: 'pending', txId: undefined }]
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([selfClaimPending, creationPending]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([selfClaimPending, creationPending]);
+
+    render(<RedPacketsScreen />);
+    await screen.findByTestId('packet-card-pack-self-claim-btn');
+    expect(screen.queryByTestId('reclaim-packet-pack-self-claim-btn')).toBeNull();
+    expect(screen.getByTestId('reclaim-packet-pack-creation-pending-btn')).toBeInTheDocument();
+  });
+
+  it('hides reclaim-locked banner when the only remaining sent slot is a pending self-claim carrying txId', async () => {
+    mockGetClaimPacketSyncHeight.mockResolvedValueOnce(50);
+    const selfClaimLocked: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-self-claim-locked',
+      reclaimHeight: 200,
+      slots: [
+        { ...PACKETS[0]!.slots[0]!, status: 'claimed' },
+        { ...PACKETS[0]!.slots[1]!, status: 'pending', txId: 'local-self-claim' }
+      ]
+    };
+    const creationLocked: IClaimPacketRecord = {
+      ...PACKETS[0]!,
+      packId: 'pack-creation-locked',
+      reclaimHeight: 200,
+      slots: [{ ...PACKETS[0]!.slots[0]!, status: 'pending', txId: undefined }]
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([selfClaimLocked, creationLocked]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([selfClaimLocked, creationLocked]);
+
+    render(<RedPacketsScreen />);
+    await screen.findByTestId('packet-card-pack-self-claim-locked');
+    expect(screen.queryByTestId('reclaim-locked-pack-self-claim-locked')).toBeNull();
+    expect(screen.getByTestId('reclaim-locked-pack-creation-locked')).toBeInTheDocument();
   });
 });

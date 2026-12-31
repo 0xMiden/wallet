@@ -60,7 +60,7 @@ import type {
   WalletSnapshot
 } from '../harness/types';
 import { MidenCli, resolveCliPath } from '../helpers/miden-cli';
-import { ChromeWalletPage, type ChromeWalletPageApi } from '../helpers/wallet-page';
+import { ChromeWalletPage, installBadgeEarnedHandler, type ChromeWalletPageApi } from '../helpers/wallet-page';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -561,6 +561,7 @@ export async function launchWalletInstance(
     const existingPage = context.pages().find(p => p.url().includes(extensionId));
     let page: Page = existingPage ?? (await context.newPage());
     activePage = page;
+    await installBadgeEarnedHandler(page);
 
     // Close any other pages (about:blank, etc.)
     for (const p of context.pages()) {
@@ -732,7 +733,8 @@ export async function launchWalletInstance(
       page = next.page;
       faults = next.faults;
       if (guardianLedger) faults.trackGuardianCommitments(guardianLedger);
-      // Fresh Page instance -- re-install the screen-change capture binding.
+      // Fresh Page instance -- re-install the badge overlay handler and screen-change capture binding.
+      await installBadgeEarnedHandler(next.page);
       await installScreenCapture(page, label, outputDir);
       return page;
     };

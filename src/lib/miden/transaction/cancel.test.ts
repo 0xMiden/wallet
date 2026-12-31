@@ -11,6 +11,7 @@ import {
 } from 'lib/mobile/background-time';
 import { captureDiagnosticLog } from 'lib/telemetry/crash';
 import { _resetDiagnosticLogLimitsForTest } from 'lib/telemetry/diagnostic-log';
+import { annotateStateConflictReport } from 'lib/telemetry/state-conflict-diagnostics';
 
 import {
   cancelTransaction,
@@ -653,17 +654,60 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
       expect.objectContaining({
         concurrentActiveTx: 'same_note',
-        recentStateConflict: 'none'
+        recentStateConflict: 'none',
+        accountCommitmentRelation: 'unavailable'
       })
     );
 
     await cancelTransaction(second, authError());
-    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+    const authReport = reportTransactionFailure.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(authReport).toEqual(
       expect.objectContaining({
         concurrentActiveTx: 'none',
         recentStateConflict: 'same_note'
       })
     );
+    expect(authReport).not.toHaveProperty('accountCommitmentRelation');
+  });
+
+  it('forwards annotated accountCommitmentRelation only on state_conflict and ignores raw forged values', async () => {
+    const annotated = {
+      id: 'sg-annotated',
+      type: 'switch-guardian',
+      accountId: 'mtst1qacct-rel',
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'submitting',
+      initiatedAt: Math.floor(Date.now() / 1000) - 5
+    } as unknown as Transaction;
+    mockRows.set(annotated.id, annotated as unknown as Record<string, unknown>);
+    const err = conflictError();
+    annotateStateConflictReport(err, { accountCommitmentRelation: 'local_behind_chain' });
+
+    await cancelTransaction(annotated, err);
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        accountCommitmentRelation: 'local_behind_chain'
+      })
+    );
+
+    const forgedRow = { ...annotated, id: 'sg-forged' } as unknown as Transaction;
+    mockRows.set(forgedRow.id, forgedRow as unknown as Record<string, unknown>);
+    const forgedErr = conflictError();
+    annotateStateConflictReport(forgedErr, { accountCommitmentRelation: `0x${'ab'.repeat(32)}` });
+    await cancelTransaction(forgedRow, forgedErr);
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        accountCommitmentRelation: 'unavailable'
+      })
+    );
+
+    const authRow = { ...annotated, id: 'sg-auth-annotated' } as unknown as Transaction;
+    mockRows.set(authRow.id, authRow as unknown as Record<string, unknown>);
+    const annotatedAuthErr = authError();
+    annotateStateConflictReport(annotatedAuthErr, { accountCommitmentRelation: 'local_behind_chain' });
+    await cancelTransaction(authRow, annotatedAuthErr);
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('accountCommitmentRelation');
   });
 
   it('excludes backup-restored active rows from concurrentActiveTx', async () => {

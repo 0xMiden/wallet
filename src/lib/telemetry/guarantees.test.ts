@@ -1149,13 +1149,16 @@ describe('the background service worker never imports the telemetry barrel', () 
     //
     // `wasm-startup.ts` imports nothing: the SDK's startup catches read it in
     // every realm that starts the SDK, the worker among them.
-    // `bridge-receive-failure.ts` imports nothing either: the transaction-failure
-    // reporter reads it to name a failed inbound bridge's route, step and error.
+    // `bridge-receive-failure.ts` uses only worker-safe helpers (`lib/walletconnect/native-request-failure`
+    // and `./closed-root-diagnostics`): the transaction-failure reporter reads it to name a failed inbound bridge's
+    // route, step, error and delivery-timeout diagnostics.
+    // `claim-elsewhere-diagnostics.ts` uses only `./closed-root-diagnostics` for closed claim-elsewhere enums.
     // `crash-diagnostics.ts` uses the worker-safe user-visible error allowlists to validate diagnostics.
     // `diagnostic-log.ts` records the swap steps the pipeline runs here, and its contract imports nothing.
     expect([...backgroundGraph().modules].filter(module => module.startsWith('src/lib/telemetry/')).sort()).toEqual([
       'src/lib/telemetry/aptabase.ts',
       'src/lib/telemetry/bridge-receive-failure.ts',
+      'src/lib/telemetry/claim-elsewhere-diagnostics.ts',
       'src/lib/telemetry/classify.ts',
       'src/lib/telemetry/closed-root-diagnostics.ts',
       'src/lib/telemetry/context.ts',
@@ -1168,8 +1171,10 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/diagnostic-log-contract.ts',
       'src/lib/telemetry/diagnostic-log.ts',
       'src/lib/telemetry/guardian-proving-diagnostics.ts',
+      'src/lib/telemetry/hot-key-diagnostics.ts',
       'src/lib/telemetry/kernel-program-diagnostics.ts',
       'src/lib/telemetry/offscreen-deadline-diagnostics.ts',
+      'src/lib/telemetry/offscreen-guardian-diagnostics.ts',
       'src/lib/telemetry/proof-freshness-diagnostics.ts',
       'src/lib/telemetry/proof-wait-availability-diagnostics.ts',
       'src/lib/telemetry/proposal-create-diagnostics.ts',

@@ -250,7 +250,8 @@ export function mobileCells(j: MobileJourney): Record<string, MobileCellImpl> {
       run: async ctx => {
         // Late injection: the in-app browser injects the provider once the page has loaded (browserPageLoaded).
         expect(j.providerAtBoot, 'window.midenWallet present when the page booted').toBe(false);
-        expect(j.providerBeforeLoad, 'window.midenWallet present before page load').toBe(false);
+        // WKWebView didFinish can trigger browserPageLoaded ahead of ES-module-delayed window.load; providerAtBoot still guards non-document-start injection.
+        expect(j.surface !== 'ios' && j.providerBeforeLoad, 'window.midenWallet present before page load').toBe(false);
         expect(await j.call('detect', { timeoutMs: 10_000 }, ctx.deadline)).toEqual({
           readyState: 'Installed',
           isAvailable: true

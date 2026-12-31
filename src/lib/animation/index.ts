@@ -40,6 +40,7 @@ export {
 } from './explore';
 export { homeReveal, playHomeReveal } from './home-reveal';
 export { joinDots, playPasscodeEntrance, startWalletOpening, type WalletOpening } from './wallet-opening';
+export { playBreadWait, type BreadWaitLayer } from './bread-wait';
 export { copyMotion, COPY_FEEDBACK_MS, type CopyMotion, type CopySwapMotion } from './copy';
 export { installSheetKeyframes, sheetKeyframesCss, sheetMotion, sheetMotionVars, type SheetCurve } from './sheet';
 export { pagerMotion } from './pager';

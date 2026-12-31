@@ -100,6 +100,20 @@ describe('DepositAmountView', () => {
     expect(screen.getByTestId('deposit-amount-usd')).toBeEmptyDOMElement();
   });
 
+  it('marks the total as an estimate and shows the minimum in its own row, only when there is a minimum', () => {
+    const view = render(<DepositAmountView {...props({ received: { amount: '1.71' } })} />);
+    expect(screen.getByTestId('deposit-receipt-total-amount')).not.toHaveTextContent('≈');
+    expect(screen.queryByTestId('deposit-receipt-received-minimum')).not.toBeInTheDocument();
+
+    view.rerender(
+      <DepositAmountView {...props({ received: { amount: '1.71' }, receivedMinimum: { amount: '1.47' } })} />
+    );
+    expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('≈ 1.71');
+    const minimum = screen.getByTestId('deposit-receipt-received-minimum');
+    expect(minimum).toHaveTextContent('oneClickMinimumReceived');
+    expect(minimum).toHaveTextContent('1.47');
+  });
+
   it('drops the total to 20px when it is longer than 8 characters', () => {
     render(<DepositAmountView {...props({ received: { amount: '123456.78' } })} />);
     expect(screen.getByTestId('deposit-receipt-total-amount').parentElement).toHaveClass('text-[20px]');

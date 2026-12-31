@@ -23,23 +23,35 @@ import { isHotKeyFailure } from 'lib/secure-hot-key/failure';
 import { isReownIOSFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
+  annotateBridgeRelayDiagnostics,
+  annotateBridgeTimeout,
   type BridgeReceiveFailure,
-  bridgeReceiveIdentity,
+  type BridgeRelayDiagnostics,
   bridgeReceiveNativeFailure,
+  describeBridgeReceiveFailure,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
   REOWN_PUBLICATIONS,
   REOWN_BACKGROUND_ANSWERS
 } from './bridge-receive-failure';
+import {
+  annotateClaimElsewhereDiagnostics,
+  annotateSwapSettleKind,
+  snapshotClaimElsewhereDiagnostics,
+  validateSwapSettleKind,
+  type SwapSettleKind
+} from './claim-elsewhere-diagnostics';
 import { classifyError } from './classify';
 import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, errorChain, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
+import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
+import { annotateOffscreenGuardian, snapshotOffscreenGuardian } from './offscreen-guardian-diagnostics';
 import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
@@ -59,10 +71,12 @@ import type {
   ReapTrigger
 } from './reap-start-diagnostics';
 import {
+  ACCOUNT_COMMITMENT_RELATIONS,
   annotateStateConflictReport,
   CONCURRENT_ACTIVE_TX_STATES,
   RECENT_STATE_CONFLICT_STATES,
   TX_GUARDIAN_ACTIONS,
+  type AccountCommitmentRelation,
   type ConcurrentActiveTxState,
   type PreflightSyncErrorClass,
   type RecentStateConflictState,
@@ -442,6 +456,7 @@ export interface TransactionFailure {
   delegateTransaction?: boolean;
   outcome?: (typeof FAILURE_OUTCOMES)[number];
   entryPoint?: ConsumeEntryPoint;
+  swapSettleKind?: SwapSettleKind;
   lastDeferral?: ConsumeDeferralCause;
   feeAdmission?: ClaimFeeAdmission;
   feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
@@ -471,6 +486,8 @@ export interface TransactionFailure {
   concurrentActiveTx?: ConcurrentActiveTxState;
   /** Whether a recent `state_conflict` occurred on the same note or account before this submit refusal. */
   recentStateConflict?: RecentStateConflictState;
+  /** Closed comparison of pre-submit local, Guardian, and chain account commitments on `state_conflict`. */
+  accountCommitmentRelation?: AccountCommitmentRelation;
   /** Hidden time this process recorded while the row waited. */
   queueHidden?: QueueHiddenBucket;
   /** Hidden share of the way from the proposal to the submit stamp; absent on a row that never reached a submit. */
@@ -579,13 +596,24 @@ export const HOT_KEY_CODES = [
 const listedCode = (code: unknown, allowed: readonly string[]): string =>
   typeof code === 'string' ? diagnostic(code, allowed, 'other') : 'none';
 
+type RejectionMatch = {
+  identity: string;
+  hotKeyHardware?: HotKeyHardwareDiagnostics;
+};
+
 // Read structurally, never from the text: a rejection's message, body and status text can carry account ids, URLs
 // and server internals.
-function rejectionIdentity(error: unknown, outer: string | undefined): string | undefined {
+function rejectionMatch(error: unknown, outer: string | undefined): RejectionMatch | undefined {
   for (const link of errorChain(error)) {
     try {
       if (isHotKeyFailure(link)) {
-        return `${coined('hot_key')}; hot key code ${listedCode(Reflect.get(link, 'code'), HOT_KEY_CODES)}`;
+        const ownCode = safeOwnDiagnosticData(link, 'code');
+        const code = listedCode(ownCode, HOT_KEY_CODES);
+        const hotKeyHardware = ownCode === 'HARDWARE_UNAVAILABLE' ? snapshotHotKeyHardware(link) : undefined;
+        return {
+          identity: `${coined('hot_key')}; hot key code ${code}`,
+          ...(hotKeyHardware !== undefined ? { hotKeyHardware } : {})
+        };
       }
       if (link.name === 'GuardianHttpError') {
         const status: unknown = Reflect.get(link, 'status');
@@ -600,7 +628,7 @@ function rejectionIdentity(error: unknown, outer: string | undefined): string | 
         // text may not repeat it, or may carry another failure's code.
         const own: unknown = Reflect.get(link, 'message');
         const protocol = (typeof own === 'string' ? protocolIdentity(own) : undefined) ?? outer;
-        return protocol === undefined ? refusal : `${refusal}; ${protocol}`;
+        return { identity: protocol === undefined ? refusal : `${refusal}; ${protocol}` };
       }
     } catch {
       // A throwing accessor costs this link, not the report.
@@ -986,7 +1014,7 @@ function parseSubmitRefusal(refusal: { endpoint: string; kind: string }): Parsed
 }
 
 type IdentityPrefix =
-  | { kind: 'identity'; identity: string }
+  | { kind: 'identity'; identity: string; hotKeyHardware?: HotKeyHardwareDiagnostics }
   | { kind: 'indefinite_submit' }
   | { kind: 'submit_refusal'; parsed: ParsedSubmitRefusal }
   | { kind: 'none'; protocol: string | undefined };
@@ -997,8 +1025,14 @@ function resolveIdentityPrefix(error: unknown): IdentityPrefix {
     .map(protocolIdentity)
     .find(identity => identity !== undefined);
   // Ahead of the text arms: a Guardian refusal's message carries the server's own text, which can read as any of them.
-  const rejection = rejectionIdentity(error, protocol);
-  if (rejection !== undefined) return { kind: 'identity', identity: rejection };
+  const rejection = rejectionMatch(error, protocol);
+  if (rejection !== undefined) {
+    return {
+      kind: 'identity',
+      identity: rejection.identity,
+      ...(rejection.hotKeyHardware !== undefined ? { hotKeyHardware: rejection.hotKeyHardware } : {})
+    };
+  }
   const kill = killIdentity(error);
   if (kill !== undefined) return { kind: 'identity', identity: kill };
   if (isIndefiniteSubmitOutcomeError(error)) return { kind: 'indefinite_submit' };
@@ -1049,10 +1083,16 @@ function priorIdentity(failure: TransactionFailure): string {
 function resolveFailureIdentity(failure: TransactionFailure): {
   identity: string;
   parsedRefusal?: ParsedSubmitRefusal;
+  hotKeyHardware?: HotKeyHardwareDiagnostics;
 } {
   const { error } = failure;
   const prefix = resolveIdentityPrefix(error);
-  if (prefix.kind === 'identity') return { identity: prefix.identity };
+  if (prefix.kind === 'identity') {
+    return {
+      identity: prefix.identity,
+      ...(prefix.hotKeyHardware !== undefined ? { hotKeyHardware: prefix.hotKeyHardware } : {})
+    };
+  }
   if (prefix.kind === 'indefinite_submit') {
     return { identity: submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs) };
   }
@@ -1207,7 +1247,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         : 'unknown';
     const proving: (typeof PROVING_PREFERENCES)[number] =
       failure.delegateTransaction === true ? 'delegated' : failure.delegateTransaction === false ? 'local' : 'unknown';
-    const bridge = failure.bridgeReceive === undefined ? '' : `; ${bridgeReceiveIdentity(failure.bridgeReceive)}`;
+    const bridgeDetails =
+      failure.bridgeReceive === undefined ? undefined : describeBridgeReceiveFailure(failure.bridgeReceive);
+    const bridge = bridgeDetails === undefined ? '' : `; ${bridgeDetails.identity}`;
     const claim =
       type === 'consume'
         ? [
@@ -1272,10 +1314,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         : `; submit crossing ${diagnostic<string>(failure.submitCrossing, SUBMIT_CROSSINGS, 'unavailable')}`;
     let reportedNeverCommittedRule: string | undefined;
     let parsedRefusal: ParsedSubmitRefusal | undefined;
+    let hotKeyHardware: HotKeyHardwareDiagnostics | undefined;
     let identity: string;
     if (reason === undefined) {
       const resolved = resolveFailureIdentity(failure);
       parsedRefusal = resolved.parsedRefusal;
+      hotKeyHardware = resolved.hotKeyHardware;
       // Only an expiry has a window to measure the wait against; keep this out of submitRefusalIdentity so a prior refusal cannot nest a second clause.
       identity =
         parsedRefusal?.node === 'expired'
@@ -1314,6 +1358,20 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
+    if (type === 'consume' && outcome === 'failed') {
+      if (safeOwnDiagnosticData(failure, 'entryPoint') === 'swap_settlement') {
+        const swapSettleKind = validateSwapSettleKind(safeOwnDiagnosticData(failure, 'swapSettleKind'));
+        if (swapSettleKind !== undefined) annotateSwapSettleKind(report, swapSettleKind);
+      }
+      if (
+        point === 'pipeline' &&
+        reason === undefined &&
+        (signingStep === 'creating_proposal' || signingStep === 'signing_proposal')
+      ) {
+        const claimElsewhere = snapshotClaimElsewhereDiagnostics(failure.error);
+        if (claimElsewhere !== undefined) annotateClaimElsewhereDiagnostics(report, claimElsewhere);
+      }
+    }
     if (isVaultShortfallErrorValue(failure.error)) {
       annotateVaultShortfall(
         report,
@@ -1334,6 +1392,8 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
+    if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
+    if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);
     if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {
       const kernelProgram = snapshotKernelProgram(failure.error) ?? classifyKernelProgramDiagnostics(failure.error);
       if (kernelProgram !== undefined) annotateKernelProgram(report, kernelProgram);
@@ -1355,10 +1415,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       stateConflictNode || authFailedNode
         ? RECENT_STATE_CONFLICT_STATES.find(value => value === safeOwnDiagnosticData(failure, 'recentStateConflict'))
         : undefined;
+    const accountCommitmentRelation = stateConflictNode
+      ? ACCOUNT_COMMITMENT_RELATIONS.find(
+          value => value === safeOwnDiagnosticData(failure, 'accountCommitmentRelation')
+        )
+      : undefined;
     if (
       parsedRefusal?.stateConflictKind !== undefined ||
       concurrentActiveTx !== undefined ||
       recentStateConflict !== undefined ||
+      accountCommitmentRelation !== undefined ||
       txGuardianAction !== undefined
     ) {
       annotateStateConflictReport(report, {
@@ -1367,6 +1433,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
           : {}),
         ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
         ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
+        ...(accountCommitmentRelation !== undefined ? { accountCommitmentRelation } : {}),
         ...(txGuardianAction !== undefined ? { securityChange: txGuardianAction } : {})
       });
     }
@@ -1423,6 +1490,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         bridgeOrphanCheck: bridgeSource.orphanCheck,
         bridgeSourceRoute: bridgeSource.sourceRoute
       });
+      if (bridgeSource.step === 'delivery_timed_out') {
+        annotateBridgeTimeout(report, bridgeSource.timeout);
+      }
+      const bridgeRelayError = bridgeDetails?.relayError;
+      const bridgeRelay: BridgeRelayDiagnostics = {
+        ...(bridgeRelayError === undefined ? {} : { bridgeRelayError }),
+        ...(bridgeSource.origin === undefined ? {} : { bridgeReceiveFailureOrigin: bridgeSource.origin }),
+        ...(bridgeSource.sourceNetwork === undefined ? {} : { bridgeSourceNetwork: bridgeSource.sourceNetwork })
+      };
+      annotateBridgeRelayDiagnostics(report, bridgeRelay);
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')

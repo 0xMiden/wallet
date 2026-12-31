@@ -7,6 +7,7 @@ import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 
 import { broadcastTransaction, readFees, readReceipts } from './chain';
 import type { Hex } from './parse';
+import { simulateRetries } from './retry-simulation';
 import { relayerAddress } from './secrets';
 import { RelaySender, type RelayJob, type RelayTransaction, type SubmitJob, type SubmitOutcome } from './sender';
 import type { Env } from './types';
@@ -35,6 +36,7 @@ export class RelaySenderObject extends DurableObject<Env> {
       broadcast: (chainId, raw) => broadcastTransaction(env, chainId, raw),
       receipts: (chainId, hashes) => readReceipts(env, chainId, hashes),
       fees: chainId => readFees(env, chainId),
+      simulate: (chainId, calls) => simulateRetries(env, chainId, calls),
       alarmAt: () => storage.getAlarm(),
       schedule: atMs => storage.setAlarm(atMs),
       now: () => Date.now()

@@ -26,6 +26,9 @@ export interface IClaimPacketSlotRecord {
   txId?: string;
 }
 
+export const isReclaimablePacketSlot = (slot: Pick<IClaimPacketSlotRecord, 'status' | 'txId'>): boolean =>
+  slot.status === 'unclaimed' || slot.status === 'expired' || (slot.status === 'pending' && slot.txId === undefined);
+
 export interface IClaimPacketRecord {
   packId: string;
   role: ClaimPacketRole;

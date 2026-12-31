@@ -6,6 +6,7 @@ import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { isDesktop, isIOS } from 'lib/platform';
 import { signHotDigest } from 'lib/secure-hot-key';
+import { markHotKeyFailure } from 'lib/secure-hot-key/failure';
 import { HotKey } from 'lib/secure-hot-key/hotKeyPlugin';
 import { signHotDigest as fallbackSignHotDigest } from 'lib/secure-hot-key/jsFallback';
 import {
@@ -18,9 +19,11 @@ import {
   REOWN_BACKGROUND_ANSWERS
 } from 'lib/walletconnect/native-request-failure';
 
+import { annotateBridgeRelayDiagnostics, annotateBridgeTimeout } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
+import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import assertions from './protocol-assertions.json';
 import {
@@ -138,11 +141,13 @@ const guardianRefusal = (status: number, statusText: string, code: string | null
     rawCode
   });
 
-const hotKeyRejection = async (message: string, code?: string): Promise<unknown> => {
+const hotKeyRejection = async (message: string, code?: string, data?: Record<string, unknown>): Promise<unknown> => {
   jest.mocked(isIOS).mockReturnValueOnce(true);
   jest
     .mocked(HotKey.signWithHotKey)
-    .mockRejectedValueOnce(Object.assign(new Error(message), code === undefined ? {} : { code }));
+    .mockRejectedValueOnce(
+      Object.assign(new Error(message), code === undefined ? {} : { code }, data === undefined ? {} : { data })
+    );
   return signHotDigest('tag:wrapped', '0x01').catch((error: unknown) => error);
 };
 
@@ -2826,6 +2831,72 @@ describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_g
     }
   });
 
+  it('emits closed accountCommitmentRelation only on state_conflict and drops forged values', () => {
+    const rawHex = `0x${'ef'.repeat(32)}`;
+    const conflictErr = refused(
+      'submit_proven_transaction',
+      `invalid request parameters (transaction conflicts with current state: initial account commitment ${rawHex} does not match the current commitment ${rawHex} for account ${ACCOUNT})`
+    );
+    for (const relation of [
+      'local_behind_chain',
+      'guardian_behind_chain',
+      'both_behind_chain',
+      'local_ahead_of_guardian',
+      'matched_before_submit',
+      'unavailable'
+    ] as const) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'switch-guardian',
+        stage: 'submitting',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        accountCommitmentRelation: relation,
+        error: conflictErr
+      });
+      const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+      expect(report.message).toContain('node state_conflict.');
+      expect(snapshotCrashDiagnostics(report)).toEqual({
+        stateConflictKind: 'account_state',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        accountCommitmentRelation: relation,
+        securityChange: 'switch-guardian',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+      expectNoTransactionData(report.message);
+      expectNoTransactionData(JSON.stringify(snapshotCrashDiagnostics(report)));
+    }
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'switch-guardian',
+      stage: 'submitting',
+      accountCommitmentRelation: rawHex as never,
+      error: conflictErr
+    });
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).not.toHaveProperty(
+      'accountCommitmentRelation'
+    );
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'switch-guardian',
+      stage: 'submitting',
+      accountCommitmentRelation: 'local_behind_chain',
+      error: refused(
+        'submit_proven_transaction',
+        `invalid request parameters (failed to authenticate transaction: signature over ${TX_ID} rejected)`
+      )
+    });
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).not.toHaveProperty(
+      'accountCommitmentRelation'
+    );
+  });
+
   it('emits preflightSyncErrorClass only when queued_expired and preflightSync === threw', () => {
     reportTransactionFailure({
       type: 'switch-guardian',
@@ -2931,6 +3002,22 @@ describe('kernel-program subcause diagnostics', () => {
       },
       'tx_receive',
       { kernelProgramSubcause: 'event_foreign_account_inputs', kernelProgramEvent: 'account_before_foreign_load' }
+    ],
+    [
+      'tx_receive unknown opaque',
+      {
+        type: 'consume' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x data store error: private dapp secret'
+        )
+      },
+      'tx_receive',
+      {
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'truncated_opaque_data_store'
+      }
     ]
   ])(
     'attaches closed kernel-program diagnostics for %s without mutating the message',
@@ -3097,5 +3184,263 @@ describe('kernel-program subcause diagnostics', () => {
     expect(nonExpired).not.toHaveProperty('deferralCount');
     expect(nonExpired).not.toHaveProperty('headOfLineType');
     expect(nonExpired).not.toHaveProperty('queueLoopIdleReason');
+  });
+
+  it('forwards closed hot-key hardware diagnostics on direct and wrapped HARDWARE_UNAVAILABLE rejections only', async () => {
+    const validData = {
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true',
+      alias: 'com.miden.wallet.hot.aes.CANARY_ALIAS',
+      rawMessage: 'Keymaster HAL -62'
+    };
+
+    jest.mocked(captureCrash).mockClear();
+    const direct = await hotKeyRejection('Secure hardware unavailable: CANARY_MSG', 'HARDWARE_UNAVAILABLE', validData);
+    reportTransactionFailure({ type: 'consume', stage: 'signing-proposal', error: direct });
+    const directReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(directReport.message).toContain('; point pipeline; hot_key; hot key code HARDWARE_UNAVAILABLE. ');
+    expect(directReport.message).not.toContain('CANARY_MSG');
+    expect(snapshotCrashDiagnostics(directReport)).toEqual({
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    const nested = await hotKeyRejection('Secure hardware unavailable: CANARY_MSG', 'HARDWARE_UNAVAILABLE', validData);
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'signing-proposal',
+      error: new Error('signer wrapper', { cause: nested })
+    });
+    const nestedReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(nestedReport.message).toContain('; point pipeline; hot_key; hot key code HARDWARE_UNAVAILABLE. ');
+    expect(snapshotCrashDiagnostics(nestedReport)).toEqual({
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    const cancelled = await hotKeyRejection('cancelled', 'USER_CANCELLED', validData);
+    reportTransactionFailure({ type: 'consume', stage: 'signing-proposal', error: cancelled });
+    const cancelledReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(cancelledReport.message).toContain('; point pipeline; hot_key; hot key code USER_CANCELLED. ');
+    expect(snapshotCrashDiagnostics(cancelledReport)).toEqual({});
+
+    jest.mocked(captureCrash).mockClear();
+    const directCancelled = Object.assign(new Error('cancelled'), { code: 'USER_CANCELLED' });
+    markHotKeyFailure(directCancelled);
+    annotateHotKeyHardware(directCancelled, {
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true'
+    });
+    reportTransactionFailure({ type: 'consume', stage: 'signing-proposal', error: directCancelled });
+    const directCancelledReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(directCancelledReport.message).toContain('; point pipeline; hot_key; hot key code USER_CANCELLED. ');
+    expect(snapshotCrashDiagnostics(directCancelledReport)).toEqual({});
+
+    jest.mocked(captureCrash).mockClear();
+    const getterCode = new Error('getter');
+    Object.defineProperty(getterCode, 'code', { enumerable: true, get: () => 'HARDWARE_UNAVAILABLE' });
+    markHotKeyFailure(getterCode);
+    annotateHotKeyHardware(getterCode, {
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'keystore_exception',
+      hotKeyKeystoreTransient: 'true'
+    });
+    reportTransactionFailure({ type: 'consume', stage: 'signing-proposal', error: getterCode });
+    const getterCodeReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(getterCodeReport)).toEqual({});
+  });
+
+  it('forwards closed offscreen guardian diagnostics only on offscreen realm failures', async () => {
+    const { annotateOffscreenGuardian } = await import('./offscreen-guardian-diagnostics');
+    const diag = {
+      offscreenGuardianSubstep: 'submit_gate',
+      offscreenGuardianPass: 'initial',
+      offscreenGuardianErrorClass: 'submit_gate_refused',
+      offscreenGuardianSignReason: 'none'
+    } as const;
+
+    jest.mocked(captureCrash).mockClear();
+    const offscreenErr = new Error(
+      "Offscreen call 'guardianPipeline' failed: op 0xdeadbeef mtst1qprivate 42000 refused"
+    );
+    annotateOffscreenGuardian(offscreenErr, diag);
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'sending',
+      delegateTransaction: true,
+      error: offscreenErr
+    });
+    const offscreenReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(offscreenReport.message).toContain('; point pipeline; unknown; thrown error. ');
+    expect(snapshotCrashDiagnostics(offscreenReport)).toEqual(diag);
+
+    jest.mocked(captureCrash).mockClear();
+    const inlineErr = new Error('inline failure');
+    annotateOffscreenGuardian(inlineErr, diag);
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'sending',
+      delegateTransaction: true,
+      error: inlineErr
+    });
+    const inlineReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(inlineReport)).not.toHaveProperty('offscreenGuardianSubstep');
+  });
+});
+
+describe('delivery timeout diagnostics', () => {
+  it('forwards closed delivery timeout diagnostics only for delivery_timed_out and ignores upstream error annotations', () => {
+    const timeout = {
+      bridgeTimeoutPhase: 'ready',
+      bridgeTimeoutCutoffBasis: 'ready_at',
+      bridgeTimeoutMintClaim: 'read_failed',
+      bridgeTimeoutSourceHash: 'present',
+      bridgeTimeoutOwned: 'yes',
+      bridgeTimeoutCctpLeg: 'absent'
+    } as const;
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'Bridge delivery timed out.',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'delivery_timed_out',
+        sourceRoute: 'cctp_executor',
+        timeout
+      }
+    });
+    const timeoutReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(timeoutReport)).toEqual({
+      bridgeSourceRoute: 'cctp_executor',
+      ...timeout
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    const upstreamError = new Error('Wallet deposit request failed');
+    annotateBridgeTimeout(upstreamError, timeout);
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: upstreamError,
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        sourceRoute: 'cctp_executor',
+        timeout
+      }
+    });
+    const otherReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(otherReport)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
+  });
+});
+
+describe('bridge relay diagnostics', () => {
+  it('derives bridgeRelayError from cause on relayed reverts and ignores upstream or forged values', () => {
+    const forgedCause = Object.assign(new Error('relay reverted for 0xdeadbeef 42.5 USDC'), {
+      name: 'RelayProviderRpcError',
+      code: 3
+    });
+    annotateBridgeRelayDiagnostics(forgedCause, {
+      bridgeRelayError: 'relay_reverted',
+      bridgeReceiveFailureOrigin: 'deposit_screen',
+      bridgeSourceNetwork: 'ethereum'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized reverted text',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'relay',
+        sourceRoute: 'cctp_executor',
+        sourceNetwork: 'base',
+        origin: 'reconciler',
+        cause: forgedCause,
+        relayError: 'evm_tx_reverted'
+      } as never
+    });
+    const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(report.message).toContain(
+      '; via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted.'
+    );
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      bridgeSourceRoute: 'cctp_executor',
+      bridgeRelayError: 'relay_provider_reverted',
+      bridgeReceiveFailureOrigin: 'reconciler',
+      bridgeSourceNetwork: 'base'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: forgedCause,
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'wagmi',
+        cause: forgedCause
+      }
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({});
+
+    // Unwrapped code-3 RelayProviderRpcError without "reverted" wording still walks cause once and emits bridgeRelayError.
+    let causeReads = 0;
+    const bareCode3 = Object.assign(new Error(`vm fail ${'0x' + 'ef'.repeat(20)} 12.34`), {
+      name: 'RelayProviderRpcError',
+      code: 3
+    });
+    const getterHolder: Record<string, unknown> = {};
+    Object.defineProperty(getterHolder, 'cause', {
+      enumerable: true,
+      get() {
+        causeReads += 1;
+        return bareCode3;
+      }
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized text',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'relay',
+        cause: getterHolder
+      }
+    });
+    const bareReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(bareReport.message).toContain(
+      '; via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted.'
+    );
+    expect(snapshotCrashDiagnostics(bareReport)).toEqual({
+      bridgeRelayError: 'relay_provider_reverted'
+    });
+    expect(causeReads).toBe(1);
+
+    // Empty bridgeRelay leaves no bridgeRelay diagnostics attached.
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'no diagnostics',
+      bridgeReceive: { route: 'usdcx', step: 'wallet_deposit' }
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({});
   });
 });

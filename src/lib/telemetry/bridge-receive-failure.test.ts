@@ -25,6 +25,10 @@ import {
   REOWN_REQUEST_AGES,
   REOWN_PUBLICATIONS,
   REOWN_BACKGROUND_ANSWERS,
+  bridgeSourceNetworkOf,
+  classifyBridgeRelayError,
+  sanitizeBridgeRelayDiagnostics,
+  sanitizeBridgeTimeoutDiagnostics,
   walletRaised
 } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
@@ -716,4 +720,222 @@ it('reports a native session precheck from the cause and leaves ids, hex and amo
     reownPublished: 'confirmed',
     reownBackgrounded: 'yes'
   });
+});
+
+it('reports closed delivery timeout diagnostics and drops sensitive or unlisted values', () => {
+  const timeout = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'yes',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'pending',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  const noisy = `Bridge delivery timed out for 0x${'a'.repeat(64)} mtst1qprivate000000000000 123.45 USDC`;
+  reportBridge(
+    {
+      route: 'usdcx',
+      step: 'delivery_timed_out',
+      sourceRoute: 'cctp_executor',
+      cause: new Error(noisy),
+      timeout
+    },
+    noisy
+  );
+  const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(report instanceof Error)) throw new Error('Missing report');
+  expect(snapshotCrashDiagnostics(report)).toEqual({
+    bridgeSourceRoute: 'cctp_executor',
+    ...timeout
+  });
+  const sent = JSON.stringify([report.message, snapshotCrashDiagnostics(report)]);
+  for (const fragment of ['0xaaaa', 'mtst1qprivate', '123.45', 'Bridge delivery timed out'])
+    expect(sent).not.toContain(fragment);
+
+  const inherited = Object.create({ bridgeTimeoutPhase: 'ready' });
+  expect(sanitizeBridgeTimeoutDiagnostics(inherited)).toEqual({});
+
+  const getter = jest.fn(() => 'ready_at');
+  const accessor = {};
+  Object.defineProperty(accessor, 'bridgeTimeoutCutoffBasis', { get: getter, enumerable: true });
+  expect(sanitizeBridgeTimeoutDiagnostics(accessor)).toEqual({});
+  expect(getter).not.toHaveBeenCalled();
+
+  expect(sanitizeBridgeTimeoutDiagnostics({ bridgeTimeoutCutoffBasis: '1735411999' })).toEqual({});
+  expect(
+    sanitizeBridgeTimeoutDiagnostics({
+      bridgeTimeoutCctpLeg: 'present',
+      bridgeTimeoutCctpForwardState: 'FAILED_0xdeadbeef',
+      bridgeTimeoutCctpProof: 'both'
+    })
+  ).toEqual({
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpProof: 'both'
+  });
+  expect(
+    sanitizeBridgeTimeoutDiagnostics({
+      bridgeTimeoutCctpLeg: 'absent',
+      bridgeTimeoutCctpProof: 'both'
+    })
+  ).toEqual({ bridgeTimeoutCctpLeg: 'absent' });
+
+  const pollutedGetter = jest.fn(() => 'ready');
+  const polluted = {};
+  Object.defineProperty(polluted, 'bridgeTimeoutPhase', { get: pollutedGetter, enumerable: true });
+  const hadOwnValue = Object.prototype.hasOwnProperty.call(Object.prototype, 'value');
+  const prevValue = Object.getOwnPropertyDescriptor(Object.prototype, 'value');
+  try {
+    // eslint-disable-next-line no-extend-native
+    Object.defineProperty(Object.prototype, 'value', { value: 'delivering', configurable: true, writable: true });
+    expect(sanitizeBridgeTimeoutDiagnostics(polluted)).toEqual({});
+    expect(pollutedGetter).not.toHaveBeenCalled();
+  } finally {
+    // eslint-disable-next-line no-extend-native
+    if (hadOwnValue && prevValue) Object.defineProperty(Object.prototype, 'value', prevValue);
+    else delete (Object.prototype as Record<string, unknown>).value;
+  }
+
+  reportBridge({ route: 'usdcx', step: 'wallet_deposit', sourceRoute: 'cctp_executor', timeout });
+  const nonTimeout = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(nonTimeout instanceof Error)) throw new Error('Missing report');
+  expect(snapshotCrashDiagnostics(nonTimeout)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
+});
+
+it('classifies bridge source networks, relay revert classes, and failure origins without leaking data', () => {
+  expect(bridgeSourceNetworkOf(1)).toBe('ethereum');
+  expect(bridgeSourceNetworkOf(10)).toBe('optimism');
+  expect(bridgeSourceNetworkOf(8453)).toBe('base');
+  expect(bridgeSourceNetworkOf(42161)).toBe('arbitrum');
+  expect(bridgeSourceNetworkOf(137)).toBe('polygon');
+  expect(bridgeSourceNetworkOf(4663)).toBe('robinhood');
+  expect(bridgeSourceNetworkOf(5042)).toBe('arc');
+  expect(bridgeSourceNetworkOf(11155111)).toBe('sepolia');
+  expect(bridgeSourceNetworkOf(84532)).toBe('base_sepolia');
+  expect(bridgeSourceNetworkOf(421614)).toBe('arbitrum_sepolia');
+  expect(bridgeSourceNetworkOf(5042002)).toBe('arc_testnet');
+  expect(bridgeSourceNetworkOf(undefined)).toBe('unrecorded');
+  expect(bridgeSourceNetworkOf(null)).toBe('unrecorded');
+  expect(bridgeSourceNetworkOf(999999)).toBe('other');
+  expect(bridgeSourceNetworkOf(1.5)).toBe('other');
+  expect(bridgeSourceNetworkOf('1')).toBe('other');
+
+  const noisyHex = `0x${'ab'.repeat(32)}`;
+  const noisyAddr = '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3';
+  const noisyAmount = '1234.5678';
+  const relayReverted = named('RelayRevertedError', `relay: batch ${noisyHex} reverted in ${noisyHex}`);
+  const relayProviderCode3 = named('RelayProviderRpcError', `vm fail ${noisyAddr} ${noisyAmount}`, { code: 3 });
+  const relayProviderUnsupported = named('RelayProviderRpcError', 'unsupported method', { code: 4200 });
+  const evmTxReverted = named('EvmTransactionRevertedError', `tx reverted ${noisyHex}`);
+  const viemReverted = named('ExecutionRevertedError', `execution reverted ${noisyAddr}`);
+  const contractReverted = named('ContractFunctionRevertedError', `contract reverted ${noisyAmount}`);
+  const genericReverted = new Error(`reverted for ${noisyAddr} amount ${noisyAmount} tx ${noisyHex}`);
+
+  expect(classifyBridgeRelayError(relayReverted)).toBe('relay_reverted');
+  expect(classifyBridgeRelayError(relayProviderCode3)).toBe('relay_provider_reverted');
+  expect(bridgeReceiveLibraryError(relayProviderCode3)).toBe('reverted');
+  expect(classifyBridgeRelayError(named('RelayProviderRpcError', 'reverted', { code: 4200 }, viemReverted))).toBe(
+    'viem_reverted'
+  );
+  expect(classifyBridgeRelayError(named('ExecutionRevertedError', 'reverted', {}, relayProviderCode3))).toBe(
+    'relay_provider_reverted'
+  );
+  expect(classifyBridgeRelayError(named('RelayRevertedError', 'reverted', {}, relayProviderCode3))).toBe(
+    'relay_reverted'
+  );
+  expect(classifyBridgeRelayError(relayProviderUnsupported)).toBeUndefined();
+  expect(classifyBridgeRelayError(evmTxReverted)).toBe('evm_tx_reverted');
+  expect(classifyBridgeRelayError(viemReverted)).toBe('viem_reverted');
+  expect(classifyBridgeRelayError(contractReverted)).toBe('viem_reverted');
+  expect(classifyBridgeRelayError(genericReverted)).toBe('other');
+  expect(classifyBridgeRelayError(new Error('network down'))).toBeUndefined();
+
+  // `evm error reverted` message wording stays unchanged while closed diagnostics attach.
+  const message = reportBridge(
+    {
+      route: 'usdcx',
+      step: 'wallet_deposit',
+      requestClient: 'relay',
+      sourceRoute: 'cctp_executor',
+      sourceNetwork: 'ethereum',
+      origin: 'deposit_screen',
+      cause: relayReverted
+    },
+    `reverted for ${noisyAddr} amount ${noisyAmount} ${noisyHex}`
+  );
+  expect(message).toContain('; via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted. ');
+  const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(report instanceof Error)) throw new Error('Missing report');
+  expect(snapshotCrashDiagnostics(report)).toEqual({
+    bridgeSourceRoute: 'cctp_executor',
+    bridgeRelayError: 'relay_reverted',
+    bridgeReceiveFailureOrigin: 'deposit_screen',
+    bridgeSourceNetwork: 'ethereum'
+  });
+  const sent = JSON.stringify([report.message, snapshotCrashDiagnostics(report)]);
+  for (const fragment of [noisyHex, noisyAddr, noisyAmount, 'relay: batch']) expect(sent).not.toContain(fragment);
+
+  // Bare code-3 RelayProviderRpcError without "reverted" text still reports reverted and relay_provider_reverted.
+  const bareCode3Message = reportBridge({
+    route: 'usdcx',
+    step: 'wallet_deposit',
+    requestClient: 'relay',
+    sourceNetwork: 'optimism',
+    origin: 'deposit_screen',
+    cause: relayProviderCode3
+  });
+  expect(bareCode3Message).toContain(
+    '; via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted. '
+  );
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+    bridgeRelayError: 'relay_provider_reverted',
+    bridgeReceiveFailureOrigin: 'deposit_screen',
+    bridgeSourceNetwork: 'optimism'
+  });
+
+  // Non-relay or non-reverted failures do not attach bridgeRelayError.
+  reportBridge({
+    route: 'usdcx',
+    step: 'wallet_deposit',
+    requestClient: 'wagmi',
+    sourceNetwork: 'base',
+    origin: 'deposit_screen',
+    cause: viemReverted
+  });
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+    bridgeReceiveFailureOrigin: 'deposit_screen',
+    bridgeSourceNetwork: 'base'
+  });
+  reportBridge({
+    route: 'usdcx',
+    step: 'wallet_deposit',
+    requestClient: 'relay',
+    sourceNetwork: 'arbitrum',
+    origin: 'reconciler',
+    cause: relayProviderUnsupported
+  });
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+    bridgeReceiveFailureOrigin: 'reconciler',
+    bridgeSourceNetwork: 'arbitrum'
+  });
+
+  // Inherited, accessor, and unlisted values are dropped.
+  const inherited = Object.create({ bridgeRelayError: 'relay_reverted' });
+  expect(sanitizeBridgeRelayDiagnostics(inherited)).toEqual({});
+  const getter = jest.fn(() => 'reconciler');
+  const accessor = {};
+  Object.defineProperty(accessor, 'bridgeReceiveFailureOrigin', { get: getter, enumerable: true });
+  expect(sanitizeBridgeRelayDiagnostics(accessor)).toEqual({});
+  expect(getter).not.toHaveBeenCalled();
+  expect(
+    sanitizeBridgeRelayDiagnostics({
+      bridgeRelayError: noisyHex,
+      bridgeReceiveFailureOrigin: 'unknown_origin',
+      bridgeSourceNetwork: '8453'
+    })
+  ).toEqual({});
 });

@@ -7,11 +7,13 @@ import { getNoteHoldingTransactions } from 'lib/miden/activity';
 import { getNativeDisplayMetadataSync } from 'lib/miden/metadata/native';
 import { applyOverrideFor, getTokenMetadataOverrides, type TokenMetadataOverrides } from 'lib/miden/metadata/overrides';
 import {
+  METADATA_QUEUE_JOB_TIMEOUT_MS,
   TOKENS_BASE_METADATA_STORAGE_KEY,
   TOKENS_METADATA_SCHEMA_STORAGE_KEY,
   TOKENS_METADATA_SCHEMA_VERSION
 } from 'lib/miden/metadata/storage';
 import { getQuarantinedNoteIds } from 'lib/miden/note-quarantine';
+import { withStorageDeadline } from 'lib/miden/storage-deadline';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getBlockTimestamps } from 'lib/miden-chain/block-timestamps';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
@@ -191,13 +193,17 @@ function resolveStoredV2Entry(
   return entry ? applyOwnOverrideFor(faucetId, entry, snapshot?.overrides) : undefined;
 }
 
-async function readStoredV2Metadata(): Promise<{ ok: true; metadata: Map<string, AssetMetadata> } | { ok: false }> {
+async function readStoredV2Metadata(
+  isLive: () => boolean
+): Promise<{ ok: true; metadata: Map<string, AssetMetadata> } | { ok: false }> {
   try {
     const version = await fetchFromStorage<unknown>(TOKENS_METADATA_SCHEMA_STORAGE_KEY);
+    if (!isLive()) return { ok: false };
     if (typeof version !== 'number' || !Number.isFinite(version) || version < TOKENS_METADATA_SCHEMA_VERSION) {
       return { ok: true, metadata: new Map() };
     }
     const raw = await fetchFromStorage<unknown>(TOKENS_BASE_METADATA_STORAGE_KEY);
+    if (!isLive()) return { ok: false };
     if (!isRecord(raw)) return { ok: true, metadata: new Map() };
     const metadataByFaucetId = new Map<string, AssetMetadata>();
     for (const [faucetId, value] of Object.entries(raw)) {
@@ -211,14 +217,15 @@ async function readStoredV2Metadata(): Promise<{ ok: true; metadata: Map<string,
   }
 }
 
-async function readStoredV2Snapshot(): Promise<StoredV2ReadResult> {
-  const baseResult = await readStoredV2Metadata();
-  if (!baseResult.ok) return { ok: false };
+async function readStoredV2Snapshot(isLive: () => boolean): Promise<StoredV2ReadResult> {
+  const baseResult = await readStoredV2Metadata(isLive);
+  if (!baseResult.ok || !isLive()) return { ok: false };
   if (baseResult.metadata.size === 0) {
     return { ok: true, metadata: baseResult.metadata, overrides: {} };
   }
   try {
     const overrides = await getTokenMetadataOverrides();
+    if (!isLive()) return { ok: false };
     return { ok: true, metadata: baseResult.metadata, overrides };
   } catch {
     return { ok: false };
@@ -846,9 +853,15 @@ function ensureStoredV2HydrationForKey(
   if (storedV2HydrationPromise) return;
 
   const generation = storedV2HydrationGeneration;
-  storedV2HydrationPromise = readStoredV2Snapshot().then(
-    result => {
-      if (generation !== storedV2HydrationGeneration) return;
+  let pending!: Promise<void>;
+  pending = withStorageDeadline(
+    isLive => readStoredV2Snapshot(isLive),
+    'stored-v2-metadata-hydrate',
+    METADATA_QUEUE_JOB_TIMEOUT_MS
+  )
+    .catch((): StoredV2ReadResult => ({ ok: false }))
+    .then(result => {
+      if (generation !== storedV2HydrationGeneration || storedV2HydrationPromise !== pending) return;
       storedV2HydrationPromise = null;
       const waiters = Array.from(pendingStoredV2Waiters.entries());
       pendingStoredV2Waiters.clear();
@@ -895,13 +908,8 @@ function ensureStoredV2HydrationForKey(
           }
         }
       }
-    },
-    () => {
-      if (generation !== storedV2HydrationGeneration) return;
-      storedV2HydrationPromise = null;
-      pendingStoredV2Waiters.clear();
-    }
-  );
+    });
+  storedV2HydrationPromise = pending;
 }
 
 function disposeCoordinator(cacheKey: string, entry: CacheKeyRefreshCoordinator): void {

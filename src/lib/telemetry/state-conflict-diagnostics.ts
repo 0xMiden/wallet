@@ -23,6 +23,16 @@ export type ConcurrentActiveTxState = (typeof CONCURRENT_ACTIVE_TX_STATES)[numbe
 export const RECENT_STATE_CONFLICT_STATES = ['none', 'same_note', 'same_account'] as const;
 export type RecentStateConflictState = (typeof RECENT_STATE_CONFLICT_STATES)[number];
 
+export const ACCOUNT_COMMITMENT_RELATIONS = [
+  'local_behind_chain',
+  'guardian_behind_chain',
+  'both_behind_chain',
+  'local_ahead_of_guardian',
+  'matched_before_submit',
+  'unavailable'
+] as const;
+export type AccountCommitmentRelation = (typeof ACCOUNT_COMMITMENT_RELATIONS)[number];
+
 export const PREFLIGHT_SYNC_IPC_ERROR_CLASSES = [
   'lock_watchdog',
   'lock_realm_error',
@@ -46,6 +56,7 @@ export interface StateConflictReportDiagnostics {
   stateConflictKind?: StateConflictKind;
   concurrentActiveTx?: ConcurrentActiveTxState;
   recentStateConflict?: RecentStateConflictState;
+  accountCommitmentRelation?: AccountCommitmentRelation;
   securityChange?: TxGuardianAction;
 }
 
@@ -53,6 +64,7 @@ const STATE_CONFLICT_REPORT_KEYS = new Set([
   'stateConflictKind',
   'concurrentActiveTx',
   'recentStateConflict',
+  'accountCommitmentRelation',
   'securityChange'
 ]);
 
@@ -68,15 +80,18 @@ export function validateStateConflictReportDiagnostics(value: unknown): StateCon
     const rawKind = ownDiagnosticData(value, 'stateConflictKind');
     const rawConcurrent = ownDiagnosticData(value, 'concurrentActiveTx');
     const rawRecent = ownDiagnosticData(value, 'recentStateConflict');
+    const rawCommitmentRelation = ownDiagnosticData(value, 'accountCommitmentRelation');
     const rawSecurityChange = ownDiagnosticData(value, 'securityChange');
     const stateConflictKind = listed(rawKind, STATE_CONFLICT_KINDS);
     const concurrentActiveTx = listed(rawConcurrent, CONCURRENT_ACTIVE_TX_STATES);
     const recentStateConflict = listed(rawRecent, RECENT_STATE_CONFLICT_STATES);
+    const accountCommitmentRelation = listed(rawCommitmentRelation, ACCOUNT_COMMITMENT_RELATIONS);
     const securityChange = listed(rawSecurityChange, TX_GUARDIAN_ACTIONS);
     if (
       (rawKind !== undefined && stateConflictKind === undefined) ||
       (rawConcurrent !== undefined && concurrentActiveTx === undefined) ||
       (rawRecent !== undefined && recentStateConflict === undefined) ||
+      (rawCommitmentRelation !== undefined && accountCommitmentRelation === undefined) ||
       (rawSecurityChange !== undefined && securityChange === undefined)
     ) {
       return undefined;
@@ -85,6 +100,7 @@ export function validateStateConflictReportDiagnostics(value: unknown): StateCon
       stateConflictKind === undefined &&
       concurrentActiveTx === undefined &&
       recentStateConflict === undefined &&
+      accountCommitmentRelation === undefined &&
       securityChange === undefined
     ) {
       return undefined;
@@ -93,6 +109,7 @@ export function validateStateConflictReportDiagnostics(value: unknown): StateCon
       ...(stateConflictKind !== undefined ? { stateConflictKind } : {}),
       ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
       ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
+      ...(accountCommitmentRelation !== undefined ? { accountCommitmentRelation } : {}),
       ...(securityChange !== undefined ? { securityChange } : {})
     };
   } catch {

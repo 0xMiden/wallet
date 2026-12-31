@@ -4,6 +4,7 @@ import { STRUCTURAL_GUARDIAN_TYPES } from 'lib/miden/db/types';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType } from 'lib/shared/types';
 
+import { annotateBridgeRelayDiagnostics, annotateBridgeTimeout } from './bridge-receive-failure';
 import {
   COMPLETION_GUARDS,
   COMPLETION_STEPS,
@@ -21,7 +22,9 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
+import { annotateOffscreenGuardian } from './offscreen-guardian-diagnostics';
 import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
@@ -1345,13 +1348,22 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
   const forged = new Error('forged');
   annotateCrash(forged, {
     proofFreshnessReason: 'timeout_silent',
+    proofFreshnessTimeoutPath: 'timer_fired',
+    proofFreshnessElapsedBucket: 'over_15s',
+    proofFreshnessReexecution: '2',
+    proofFreshnessUnsettledTipReads: '3',
     staleProofReason: 'max_reexecutions',
     stateConflictKind: 'account_state',
     concurrentActiveTx: 'same_note',
     recentStateConflict: 'same_note',
     preflightSyncErrorClass: 'network',
+    hotKeyWrapFormat: 'aes_v2',
+    hotKeyOpStage: 'cipher_final',
+    hotKeyHardwareClass: 'keystore_exception',
+    hotKeyKeystoreTransient: 'true',
     kernelProgramSubcause: 'divide_by_zero',
-    kernelProgramEvent: 'none'
+    kernelProgramEvent: 'none',
+    kernelProgramUnknownReason: 'unmatched_text'
   });
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
@@ -1366,6 +1378,35 @@ it('keeps kernel-program diagnostics strictly on the root error', () => {
   expect(snapshotCrashDiagnostics(root)).toEqual(diag);
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty('kernelProgramSubcause');
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty('kernelProgramEvent');
+
+  const unknownRoot = new Error('kernel unknown');
+  const unknownDiag = {
+    kernelProgramSubcause: 'unknown',
+    kernelProgramEvent: 'none',
+    kernelProgramUnknownReason: 'truncated_opaque_rpc'
+  } as const;
+  annotateKernelProgram(unknownRoot, unknownDiag);
+  expect(snapshotCrashDiagnostics(unknownRoot)).toEqual(unknownDiag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: unknownRoot }))).not.toHaveProperty(
+    'kernelProgramUnknownReason'
+  );
+});
+
+it('keeps hot-key hardware diagnostics strictly on the root error', () => {
+  const root = new Error('hot-key failed');
+  const diag = {
+    hotKeyWrapFormat: 'aes_v2',
+    hotKeyOpStage: 'cipher_final',
+    hotKeyHardwareClass: 'keystore_exception',
+    hotKeyKeystoreTransient: 'true'
+  } as const;
+  annotateHotKeyHardware(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  const wrapped = snapshotCrashDiagnostics(new Error('wrapper', { cause: root }));
+  expect(wrapped).not.toHaveProperty('hotKeyWrapFormat');
+  expect(wrapped).not.toHaveProperty('hotKeyOpStage');
+  expect(wrapped).not.toHaveProperty('hotKeyHardwareClass');
+  expect(wrapped).not.toHaveProperty('hotKeyKeystoreTransient');
 });
 
 it('keeps vault-shortfall diagnostics root-only, clears on completionStep, and ignores forged annotateCrash fields', () => {
@@ -1388,6 +1429,91 @@ it('keeps vault-shortfall diagnostics root-only, clears on completionStep, and i
   expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
 
   const forged = new Error('assertion failed with error code: 644413868907058392');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps offscreen guardian diagnostics root-only, clears on proposalStep, and ignores forged annotateCrash fields', () => {
+  const diag = {
+    offscreenGuardianSubstep: 'execute_request',
+    offscreenGuardianPass: 'initial',
+    offscreenGuardianErrorClass: 'offscreen_sign_failed',
+    offscreenGuardianSignReason: 'internal'
+  } as const;
+  const root = new Error('offscreen failed');
+  annotateOffscreenGuardian(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  const proposed = new Error('proposal failed');
+  annotateOffscreenGuardian(proposed, diag);
+  annotateCrash(proposed, { proposalStep: 'proposal_create' });
+  expect(snapshotCrashDiagnostics(proposed)).not.toHaveProperty('offscreenGuardianSubstep');
+
+  const completed = new Error('completion failed');
+  annotateOffscreenGuardian(completed, diag);
+  annotateCrash(completed, { completionStep: 'result_read' });
+  expect(snapshotCrashDiagnostics(completed)).not.toHaveProperty('offscreenGuardianSubstep');
+
+  const forged = new Error('forged');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps bridge delivery timeout diagnostics root-only, clears invalid updates, and ignores forged annotateCrash fields', () => {
+  const diag = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'no',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'pending',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  const root = new Error('timeout');
+  annotateBridgeTimeout(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  annotateBridgeTimeout(root, { bridgeTimeoutPhase: 'invalid' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeTimeout(root, diag);
+  annotateBridgeTimeout(root, { bridgeTimeoutCctpForwarded: 'yes' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeTimeout(root, diag);
+  annotateBridgeTimeout(root, undefined);
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  const forged = new Error('forged');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps bridge relay diagnostics root-only, clears invalid updates, and ignores forged annotateCrash fields', () => {
+  const diag = {
+    bridgeRelayError: 'relay_reverted',
+    bridgeReceiveFailureOrigin: 'reconciler',
+    bridgeSourceNetwork: 'base'
+  } as const;
+  const root = new Error('relay reverted');
+  annotateBridgeRelayDiagnostics(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  annotateBridgeRelayDiagnostics(root, { bridgeRelayError: 'invalid' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeRelayDiagnostics(root, diag);
+  annotateBridgeRelayDiagnostics(root, undefined);
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  const forged = new Error('forged');
   annotateCrash(forged, diag);
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });

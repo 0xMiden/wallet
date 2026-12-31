@@ -101,7 +101,7 @@ import {
 } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
-import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
   annotateKernelProgram,
   isKernelProgramOffscreenMethod,
@@ -112,6 +112,10 @@ import {
   OFFSCREEN_DEADLINE_METHODS,
   type OffscreenDeadlineStage
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
+import {
+  annotateOffscreenGuardian,
+  validateOffscreenGuardianDiagnostics
+} from 'lib/telemetry/offscreen-guardian-diagnostics';
 import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
@@ -143,10 +147,12 @@ import {
   b64ToBytes,
   bytesToB64,
   encodeArg,
+  isOffscreenReconstructedErrorName,
   isOperationAbortedError,
   isVaultShortfallOffscreenMethod,
   type GuardianPipelineArgs,
   type OffscreenDeadlineTimer,
+  type OffscreenReconstructedErrorName,
   type OffscreenTransportReason,
   type OffscreenCallRequest,
   type OffscreenCallResponse,
@@ -604,8 +610,59 @@ function takeInFlight(op_id: string): InFlightOp | undefined {
   return op;
 }
 
+interface ReconstructedErrorFields {
+  opId: unknown;
+  error: unknown;
+  errorReason: unknown;
+}
+
+function inspectOwnData(resp: unknown, key: string): { value: unknown; ownValid: boolean } {
+  if (typeof resp !== 'object' || resp === null) return { value: undefined, ownValid: false };
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(resp, key);
+    if (descriptor === undefined) {
+      return { value: undefined, ownValid: !(key in resp) };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { value: undefined, ownValid: false };
+    }
+    return { value: descriptor.value, ownValid: true };
+  } catch {
+    return { value: undefined, ownValid: false };
+  }
+}
+
+function safeErrorText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return String(value ?? '');
+  } catch {
+    return 'unreadable error';
+  }
+}
+
 /** Settle an op from a well-formed offscreen response (or `undefined` = doc
  * closed/reaped → treat as an abort, design §3.1). */
+const RECONSTRUCTED_OFFSCREEN_ERRORS: Record<
+  OffscreenReconstructedErrorName,
+  (fields: ReconstructedErrorFields, op_id: string) => Error | undefined
+> = {
+  WasmClientPoisonedError: ({ error, errorReason }) => {
+    const reason = isWasmClientPoisonReason(errorReason) ? errorReason : 'watchdog';
+    const reconstructed = new WasmClientPoisonedError(reason, new Error(safeErrorText(error)));
+    markLockEvictedError(reconstructed);
+    return reconstructed;
+  },
+  StaleProofError: () => new StaleProofError(),
+  ProofFreshnessUnknownError: ({ error }) => new ProofFreshnessUnknownError(safeErrorText(error)),
+  CalendarRecallReviewRequiredError: () => new CalendarRecallReviewRequiredError(),
+  GuardianHistoryFeeUnavailableError: () => new GuardianHistoryFeeUnavailableError(),
+  GuardianHistoryFeeLookupError: () => new GuardianHistoryFeeLookupError(),
+  GuardianHistoryDataError: ({ error }) => new GuardianHistoryDataError(safeErrorText(error)),
+  RecoveryContextReplacedError: () => new RecoveryContextReplacedError(),
+  WalletStorageUnavailableError: ({ opId }, op_id) => (opId === op_id ? new WalletStorageUnavailableError() : undefined)
+};
+
 function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void {
   const op = takeInFlight(op_id);
   if (!op) return;
@@ -613,12 +670,41 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
     op.reject(new OperationAbortedError(op_id, 'doc-closed', { started: op.started }));
     return;
   }
-  if (resp.ok) op.resolveResult(resp.resultB64);
-  else {
+  try {
+    if (typeof resp !== 'object' || resp === null) {
+      op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
+      return;
+    }
+    const okField = inspectOwnData(resp, 'ok');
+    if (okField.ownValid && okField.value === true) {
+      const resultField = inspectOwnData(resp, 'resultB64');
+      if (
+        resultField.ownValid &&
+        (resultField.value === null || resultField.value === undefined || typeof resultField.value === 'string')
+      ) {
+        op.resolveResult(resultField.value ?? null);
+        return;
+      }
+      op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
+      return;
+    }
+    if (!okField.ownValid || okField.value !== false) {
+      op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
+      return;
+    }
+    const respOpId = safeOwnDiagnosticData(resp, 'op_id');
+    const respError = safeOwnDiagnosticData(resp, 'error');
+    const respErrorReason = safeOwnDiagnosticData(resp, 'errorReason');
+    const respErrorCode = safeOwnDiagnosticData(resp, 'errorCode');
+    const respErrorLanded = safeOwnDiagnosticData(resp, 'errorLanded');
+    const respErrorBeforeSubmit = safeOwnDiagnosticData(resp, 'errorBeforeSubmit');
+    const errorName = inspectOwnData(resp, 'errorName');
     const reject = (error: Error) => {
       try {
-        if (resp.op_id === op_id) {
-          const execution = validateTransactionExecutionDiagnostics(resp.errorTransactionExecution);
+        if (respOpId === op_id) {
+          const execution = validateTransactionExecutionDiagnostics(
+            safeOwnDiagnosticData(resp, 'errorTransactionExecution')
+          );
           if (
             (op.method === 'newTransaction' && execution?.executionRoute === 'ordinary_new_transaction') ||
             (op.method === 'guardianPipeline' && execution?.executionRoute === 'guardian_signed_request')
@@ -656,12 +742,18 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
           }
           if (
             isKernelProgramOffscreenMethod(op.method) &&
-            (Object.prototype.hasOwnProperty.call(resp, 'errorName') || !('errorName' in resp)) &&
-            ownDiagnosticData(resp, 'errorName') === undefined &&
+            errorName.ownValid &&
+            errorName.value === undefined &&
             error.name === 'Error'
           ) {
             const kernelProgram = validateKernelProgramDiagnostics(safeOwnDiagnosticData(resp, 'errorKernelProgram'));
             if (kernelProgram) annotateKernelProgram(error, kernelProgram);
+          }
+          if (op.method === 'guardianPipeline' && errorName.ownValid && error.name === 'Error') {
+            const offscreenGuardian = validateOffscreenGuardianDiagnostics(
+              safeOwnDiagnosticData(resp, 'errorOffscreenGuardian')
+            );
+            if (offscreenGuardian) annotateOffscreenGuardian(error, offscreenGuardian);
           }
         }
       } catch {
@@ -690,56 +782,23 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
     // not off a code. Arriving as a bare `Error` it read as an ordinary failure,
     // which for a send lets Retry mint a second payment while the abandoned
     // offscreen op is still able to submit. Same argument as `finishOpError`'s.
-    if (resp.errorName === 'WasmClientPoisonedError') {
-      // `errorReason` names the mechanism that fired in the offscreen realm; an
-      // older/garbled payload without a recognizable one is still an eviction,
-      // so fall back to the mechanism that bounds every wedge rather than
-      // dropping the classification.
-      const reason = isWasmClientPoisonReason(resp.errorReason) ? resp.errorReason : 'watchdog';
-      const error = new WasmClientPoisonedError(reason, new Error(resp.error));
-      markLockEvictedError(error);
-      reject(error);
-      return;
+    if (isOffscreenReconstructedErrorName(errorName.value)) {
+      const reconstructed = RECONSTRUCTED_OFFSCREEN_ERRORS[errorName.value](
+        { opId: respOpId, error: respError, errorReason: respErrorReason },
+        op_id
+      );
+      if (reconstructed !== undefined) {
+        reject(reconstructed);
+        return;
+      }
     }
-    // Rebuilt as its class too: the row's copy and the reported reason read the class, and it carries its before-submit
-    // tag itself.
-    if (resp.errorName === 'StaleProofError') {
-      reject(new StaleProofError());
-      return;
-    }
-    if (resp.errorName === 'ProofFreshnessUnknownError') {
-      reject(new ProofFreshnessUnknownError(resp.error));
-      return;
-    }
-    if (resp.errorName === 'CalendarRecallReviewRequiredError') {
-      reject(new CalendarRecallReviewRequiredError());
-      return;
-    }
-    if (resp.errorName === 'GuardianHistoryFeeUnavailableError') {
-      reject(new GuardianHistoryFeeUnavailableError());
-      return;
-    }
-    if (resp.errorName === 'GuardianHistoryFeeLookupError') {
-      reject(new GuardianHistoryFeeLookupError());
-      return;
-    }
-    if (resp.errorName === 'GuardianHistoryDataError') {
-      reject(new GuardianHistoryDataError(resp.error));
-      return;
-    }
-    if (resp.errorName === 'RecoveryContextReplacedError') {
-      reject(new RecoveryContextReplacedError());
-      return;
-    }
-    if (resp.errorName === 'WalletStorageUnavailableError' && resp.op_id === op_id) {
-      reject(new WalletStorageUnavailableError());
-      return;
-    }
-    const err = new Error(`Offscreen call '${op.method}' failed: ${resp.error}`);
-    if (resp.errorCode !== undefined) (err as { errorCode?: string }).errorCode = resp.errorCode;
-    if (resp.errorLanded !== undefined) Object.assign(err, { landed: resp.errorLanded });
-    if (resp.errorBeforeSubmit === true) markErrorBeforeSubmit(err);
+    const err = new Error(`Offscreen call '${op.method}' failed: ${safeErrorText(respError)}`);
+    if (typeof respErrorCode === 'string') (err as { errorCode?: string }).errorCode = respErrorCode;
+    if (respErrorLanded !== undefined) Object.assign(err, { landed: respErrorLanded });
+    if (respErrorBeforeSubmit === true) markErrorBeforeSubmit(err);
     reject(err);
+  } catch {
+    op.reject(new Error(`Offscreen call '${op.method}' failed: unreadable response`));
   }
 }
 
@@ -852,13 +911,7 @@ function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (!op.started && activeOps.some(active => active !== op && active.started && active.method === 'importNoteBytes')) {
     return true;
   }
-  return (
-    !op.started &&
-    (op.method === 'isOutputNoteConsumed' ||
-      op.method === 'verifyUnverifiedSwapNotes' ||
-      op.method === 'importNoteBytes') &&
-    activeOps.some(active => active.started && active.method === 'syncState')
-  );
+  return !op.started && activeOps.some(active => active !== op && active.started && active.method === 'syncState');
 }
 
 function downgradeReadDeadline(op_id: string, op: InFlightOp): boolean {
@@ -874,8 +927,8 @@ function downgradeReadDeadline(op_id: string, op: InFlightOp): boolean {
  *     DOWNGRADE to a reject-without-kill of just this op; the realm (and the live
  *     write / prove) survives. This is the whole point of `criticalOpCount`.
  *   - a critical op's OWN deadline (the wedge case #260 targets) → MAY kill.
- *   - a queued delivery check's deadline during an observed sync → fail only that check.
- *   - other read deadlines with no critical op in flight → kill + reopen as before.
+ *   - a queued non-critical op's deadline during an observed sync → fail only that op.
+ *   - other read deadlines with no critical or protected started op in flight → kill + reopen as before.
  */
 async function onDeadline(op_id: string): Promise<void> {
   const op = inFlight.get(op_id);

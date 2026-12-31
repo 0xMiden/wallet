@@ -14,6 +14,7 @@ import {
   swapCompletionRead
 } from './landed-completion-reads';
 import { TX_FEE_NOTE_TAG } from '../activity/fee-notes';
+import { OperationAbortedError } from '../back/offscreen-codec';
 import type { BridgedSendTransaction, ITransaction, SendTransaction, SwapTransaction } from '../db/types';
 
 jest.mock('../sdk/helpers', () => ({
@@ -119,7 +120,17 @@ it.each<[string, NoteType, Record<string, unknown>, string[]]>([
     NoteType.Public,
     {},
     [
-      ...['executedTransaction', 'inputNotes', 'inputNote', 'sender', 'inputNote', 'inputNote', 'noteType', 'toHex'],
+      ...[
+        'executedTransaction',
+        'inputNotes',
+        'inputNote',
+        'sender',
+        'inputNote',
+        'noteId',
+        'inputNote',
+        'noteType',
+        'toHex'
+      ],
       ...['executedTransaction', 'outputNotes', 'serialize', 'inputNote', 'noteId', 'sender']
     ]
   ],
@@ -228,15 +239,101 @@ describe("a consume's read", () => {
     });
   });
 
-  it('reads no deliveries once its bytes failed, and keeps the fields it read', () => {
+  it('reads no deliveries once its bytes failed, and keeps the fields it read including consumedNoteIds', () => {
     const failure = new Error('serialize failed');
     const { result, reads } = recordingResult(NoteType.Public, { throws: { serialize: failure } });
 
     const read = keptOrThrow(consumeCompletionRead('row-consume-bytes', result));
 
     expect(reads.slice(reads.indexOf('serialize'))).toEqual(['serialize']);
-    expect(read).toMatchObject({ sender: 'sender', transactionId: 'landed-id', amount: 5n });
+    expect(read).toMatchObject({
+      sender: 'sender',
+      transactionId: 'landed-id',
+      amount: 5n,
+      consumedNoteIds: ['user-note']
+    });
     expect(read.bytes).toEqual({ error: failure });
+  });
+
+  it('lowercases mixed-case consumedNoteIds recorded from executed input notes', () => {
+    const executed = {
+      id: () => ({ toHex: () => 'landed-id' }),
+      inputNotes: () => ({
+        notes: () => [
+          {
+            note: () => ({
+              id: () => ({ toString: () => '0xAbCdUserNote' }),
+              metadata: () => ({ sender: () => 'sender', noteType: () => NoteType.Public }),
+              assets: () => ({
+                fungibleAssets: () => [{ faucetId: () => 'faucet', amount: () => 5n }],
+                nonFungibleAssets: () => []
+              })
+            })
+          }
+        ]
+      })
+    };
+    const result: TransactionResult = Object.create(null);
+    Object.assign(result, {
+      executedTransaction: () => executed,
+      serialize: () => new Uint8Array([7])
+    });
+
+    const read = keptOrThrow(consumeCompletionRead('row-id-case', result));
+    expect(read.consumedNoteIds).toEqual(['0xabcdusernote']);
+  });
+
+  it('propagates a WebAssembly trap or pipeline kill on note id without reading assets, while plain errors fall back', () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    const kill = new OperationAbortedError('op-kill', 'deadline');
+    const assetsSpy = jest.fn(() => ({
+      fungibleAssets: () => [{ faucetId: () => 'faucet', amount: () => 5n }],
+      nonFungibleAssets: () => []
+    }));
+    const makeResult = (err: unknown) => {
+      const executed = {
+        id: () => ({ toHex: () => 'landed-id' }),
+        inputNotes: () => ({
+          notes: () => [
+            {
+              note: () => ({
+                id: () => ({
+                  toString: () => {
+                    throw err;
+                  }
+                }),
+                metadata: () => ({ sender: () => 'sender', noteType: () => NoteType.Public }),
+                assets: assetsSpy
+              })
+            }
+          ]
+        })
+      };
+      const result: TransactionResult = Object.create(null);
+      Object.assign(result, {
+        executedTransaction: () => executed,
+        serialize: () => new Uint8Array([7])
+      });
+      return result;
+    };
+
+    const trapped = consumeCompletionRead('row-id-trap', makeResult(trap));
+    expect('error' in trapped && trapped.error).toBe(trap);
+    expect(retire).toHaveBeenCalledWith(trap, 'row-id-trap');
+    // Only the pre-loop firstInputNote fungible/non-fungible asset checks ran; the loop aborted before executed.assets().
+    expect(assetsSpy).toHaveBeenCalledTimes(2);
+
+    retire.mockClear();
+    assetsSpy.mockClear();
+    const killed = consumeCompletionRead('row-id-kill', makeResult(kill));
+    expect('error' in killed && killed.error).toBe(kill);
+    expect(retire).not.toHaveBeenCalled();
+    expect(assetsSpy).toHaveBeenCalledTimes(2);
+
+    assetsSpy.mockClear();
+    const plain = keptOrThrow(consumeCompletionRead('row-id-plain', makeResult(new Error('missing id'))));
+    expect(plain.consumedNoteIds).toBeUndefined();
+    expect(assetsSpy.mock.calls.length).toBeGreaterThan(2);
   });
 });
 

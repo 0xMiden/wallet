@@ -23,6 +23,7 @@ import {
   wasRecordingHiddenTimeAt
 } from 'lib/mobile/background-time';
 import { isMobile } from 'lib/platform';
+import { classifySwapSettleKind } from 'lib/telemetry/claim-elsewhere-diagnostics';
 import { classifyError } from 'lib/telemetry/classify';
 import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { logOperationEnd, type DiagnosticEndOutcome } from 'lib/telemetry/diagnostic-log';
@@ -37,6 +38,7 @@ import {
 } from 'lib/telemetry/reap-start-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import {
+  snapshotStateConflictReport,
   validateStoredPreflightSyncErrorClass,
   type ConcurrentActiveTxState,
   type PreflightSyncErrorClass,
@@ -68,6 +70,7 @@ import {
 } from 'lib/telemetry/transaction-failure';
 import { elapsedMsSince, operationOfType, stepOfStage } from 'lib/telemetry/transaction-operation';
 
+import { settleLandedClaimPacketConsume } from './claim-packet-settlement';
 import {
   CLAIM_VAULT_SHORTFALL_ERROR,
   formatTransactionErrorChain,
@@ -477,6 +480,14 @@ export const cancelTransaction = async (
     const concurrentActiveTx = trackSubmitConflict ? await observeConcurrentActiveTx(committed) : undefined;
     const conflictNowMono = trackSubmitConflict ? monotonicNowMs() : 0;
     const recentStateConflict = trackSubmitConflict ? readRecentStateConflict(committed, conflictNowMono) : undefined;
+    const accountCommitmentRelation =
+      submitNodeError === 'state_conflict'
+        ? (snapshotStateConflictReport(error)?.accountCommitmentRelation ?? 'unavailable')
+        : undefined;
+    const swapSettleKind =
+      committed.type === 'consume' && committed.consumeEntryPoint === 'swap_settlement'
+        ? classifySwapSettleKind(committed)
+        : undefined;
     if (submitNodeError === 'state_conflict') recordRecentStateConflict(committed, conflictNowMono);
     reportTransactionFailure({
       point: 'pipeline',
@@ -485,6 +496,7 @@ export const cancelTransaction = async (
       delegateTransaction: committed.delegateTransaction,
       diagnostics: committed.failureDiagnostics,
       entryPoint: committed.consumeEntryPoint,
+      ...(swapSettleKind !== undefined ? { swapSettleKind } : {}),
       lastDeferral: committed.lastDeferral,
       feeAdmission: committed.feeAdmission,
       feeBalanceUnknownReason: committed.feeBalanceUnknownReason,
@@ -505,6 +517,7 @@ export const cancelTransaction = async (
         : {}),
       ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
       ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
+      ...(accountCommitmentRelation !== undefined ? { accountCommitmentRelation } : {}),
       submitCrossing: attemptSubmitCrossing(committed),
       reap:
         reapContext === undefined
@@ -1839,6 +1852,7 @@ const verifyStuckTransactions = async (): Promise<number> => {
         // cause it does not have is the defect the ceiling's log was fixed for.
         console.warn(`[verifyStuckTransactions] could not complete ${tx.id}; it may have been settled or removed`, e);
       }
+      await settleLandedClaimPacketConsume(tx.id);
     } else if (verdict === 'invalid') {
       // Note is invalid - it can never be consumed, so fail immediately with the
       // specific reason instead of waiting out the grace window (restores the

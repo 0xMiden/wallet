@@ -144,6 +144,13 @@ jest.mock('lib/miden-chain/constants', () => ({
   getRpcEndpoint: () => mockGetRpcEndpoint(),
   ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
 }));
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
+  return {
+    ...actual,
+    getEffectiveRpcUrl: jest.fn(actual.getEffectiveRpcUrl)
+  };
+});
 
 const SENDER = '0x112233445566778899001122334455';
 const FAUCET = '0x998877665544332211009988776655';
@@ -809,14 +816,31 @@ describe('claim-links queue orchestration', () => {
     expect(await Repo.transactions.count()).toBe(1);
 
     const firstRow = await Repo.transactions.get(first.txId);
+    const nowSec = Math.floor(Date.now() / 1000);
     await Repo.transactions.update(first.txId, {
       status: ITransactionStatus.Unconfirmed,
+      submitEvidence: [
+        {
+          attemptId: 'a-first',
+          capturedAt: nowSec - 30,
+          source: 'stage',
+          transactionId: `0x${'1'.repeat(64)}`,
+          initialCommitment: `0x${'2'.repeat(64)}`,
+          finalCommitment: `0x${'3'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'4'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ],
       extraInputs: { claimPacketReclaimSlots: firstRow?.extraInputs?.claimPacketReclaimSlots }
     });
     expect(await queueReclaimRedPacketTransaction(params)).toEqual(first);
     expect(await Repo.transactions.count()).toBe(1);
 
-    await Repo.transactions.update(first.txId, { status: ITransactionStatus.Failed });
+    await Repo.transactions.update(first.txId, { status: ITransactionStatus.Failed, submitEvidence: [] });
     const retried = await queueReclaimRedPacketTransaction(params);
     expect(retried.txId).not.toBe(first.txId);
     expect(retried.noteIds).toEqual(first.noteIds);
@@ -852,6 +876,548 @@ describe('claim-links queue orchestration', () => {
     const reclaimRow = await Repo.transactions.get(reclaim.txId);
     expect(reclaimRow?.extraInputs?.claimPacketReclaimSlots).toHaveLength(2);
     expect(getIntercom()).toBeDefined();
+  });
+
+  it('reconciles stored packet state before selecting reclaim candidates so stale UI packets throw spent', async () => {
+    const stalePacket = CREATED_WIRE_RESULT.packetRecord;
+    await Repo.claimPackets.put(stalePacket);
+    await Repo.transactions.add({
+      id: 'tx-already-reclaimed',
+      transactionId: 'chain-already-reclaimed',
+      type: 'consume',
+      accountId: SENDER,
+      status: ITransactionStatus.Completed,
+      displayIcon: 'RECEIVE',
+      initiatedAt: 1,
+      completedAt: 10,
+      extraInputs: {
+        claimPacketReclaimSettlement: {
+          packId: stalePacket.packId,
+          noteIds: ['0xnote0', '0xnote1']
+        }
+      }
+    });
+
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet: stalePacket,
+        currentBlockHeight: 200
+      })
+    ).rejects.toThrow(ClaimPacketSpentError);
+    expect(await Repo.transactions.count()).toBe(1);
+    expect((await Repo.claimPackets.get(stalePacket.packId))?.slots.map(s => s.status)).toEqual([
+      'reclaimed',
+      'reclaimed'
+    ]);
+  });
+
+  it('persists RPC-observed spent slots before throwing spent or queuing remaining reclaim candidates', async () => {
+    const packet = CREATED_WIRE_RESULT.packetRecord;
+    await Repo.claimPackets.put(packet);
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: false }]
+      ])
+    );
+
+    const partial = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+    expect(partial.noteIds).toEqual(['0xnote1']);
+    expect((await Repo.claimPackets.get(packet.packId))?.slots.map(s => s.status)).toEqual(['claimed', 'pending']);
+
+    await Repo.transactions.update(partial.txId, { status: ITransactionStatus.Failed });
+    jest
+      .mocked(checkPacketSlotStatuses)
+      .mockResolvedValueOnce(
+        new Map([['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true }]])
+      );
+    await expect(
+      queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet,
+        currentBlockHeight: 200
+      })
+    ).rejects.toThrow(ClaimPacketSpentError);
+    expect((await Repo.claimPackets.get(packet.packId))?.slots.map(s => s.status)).toEqual(['claimed', 'claimed']);
+  });
+
+  it('excludes pending slots carrying a local claim txId from reclaim candidates', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-self-claim-reclaim',
+      slots: [
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'pending', txId: 'local-self-claim' },
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[1]!, status: 'expired' }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+
+    const reclaim = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+    expect(reclaim.noteIds).toEqual(['0xnote1']);
+  });
+
+  it('re-reads Repo.claimPackets inside the final reclaim insert transaction after RPC resolves', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-race-reclaim',
+      slots: [
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired' },
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[1]!, status: 'expired' }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+
+    let releaseRpc!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          markStarted();
+          releaseRpc = () => resolve(new Map());
+        })
+    );
+
+    const reclaimPromise = queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+    await started;
+    await Repo.claimPackets.put({
+      ...packet,
+      slots: [{ ...packet.slots[0]!, status: 'pending', txId: 'concurrent-self-claim' }, packet.slots[1]!]
+    });
+    releaseRpc();
+
+    const reclaim = await reclaimPromise;
+    expect(reclaim.noteIds).toEqual(['0xnote1']);
+  });
+
+  it('returns a concurrent Unconfirmed reclaim after RPC reports all slots spent without marking them claimed', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-race-pending-after-rpc',
+      slots: [
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired' },
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[1]!, status: 'expired' }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+
+    let releaseRpc!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          markStarted();
+          releaseRpc = () =>
+            resolve(
+              new Map([
+                ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
+                ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true }]
+              ])
+            );
+        })
+    );
+
+    const reclaimPromise = queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+    await started;
+    await Repo.transactions.add({
+      id: 'tx-concurrent-unconfirmed-reclaim',
+      type: 'consume',
+      accountId: SENDER,
+      status: ITransactionStatus.Unconfirmed,
+      displayIcon: 'RECEIVE',
+      initiatedAt: Math.floor(Date.now() / 1000) - 30,
+      noteIds: ['0xnote0', '0xnote1'],
+      submitEvidence: [
+        {
+          attemptId: 'a-conc',
+          capturedAt: Math.floor(Date.now() / 1000) - 30,
+          source: 'stage',
+          transactionId: `0x${'5'.repeat(64)}`,
+          initialCommitment: `0x${'6'.repeat(64)}`,
+          finalCommitment: `0x${'7'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'8'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ],
+      extraInputs: {
+        claimPacketReclaimSlots: packet.slots.map(slot => ({
+          packId: packet.packId,
+          slotIndex: slot.index,
+          noteId: slot.noteId,
+          faucetId: packet.faucetId,
+          amount: slot.amount,
+          senderAccountId: SENDER,
+          serialHex: slot.serialHex,
+          digestHex: slot.digestHex,
+          tag: slot.tag,
+          createdAtBlock: packet.createdAtBlock,
+          reclaimHeight: packet.reclaimHeight,
+          isReclaim: true
+        }))
+      }
+    } as ITransaction);
+    releaseRpc();
+
+    const result = await reclaimPromise;
+    expect(result).toEqual({ txId: 'tx-concurrent-unconfirmed-reclaim', noteIds: ['0xnote0', '0xnote1'] });
+    expect((await Repo.claimPackets.get(packet.packId))?.slots.map(s => s.status)).toEqual(['expired', 'expired']);
+  });
+
+  it('does not lock the sender out after a failed self-claim slot is later spent by a recipient', async () => {
+    const payload = claimPayload();
+    const slot0 = await reconstructPacketSlotFromPayload(payload, 0);
+    const slot1 = await reconstructPacketSlotFromPayload(payload, 1);
+    const packId = await computePackId([slot0.noteId, slot1.noteId]);
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId,
+      claimedSlotIndex: 0,
+      slots: [
+        {
+          index: 0,
+          noteId: slot0.noteId,
+          nullifier: slot0.nullifierHex,
+          serialHex: slot0.serialHex,
+          digestHex: slot0.digestHex,
+          tag: slot0.tag,
+          amount: '100',
+          status: 'claimed',
+          txId: undefined
+        },
+        {
+          index: 1,
+          noteId: slot1.noteId,
+          nullifier: slot1.nullifierHex,
+          serialHex: slot1.serialHex,
+          digestHex: slot1.digestHex,
+          tag: slot1.tag,
+          amount: '100',
+          status: 'unclaimed'
+        }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        [
+          slot0.noteId.toLowerCase(),
+          { noteId: slot0.noteId, nullifierHex: slot0.nullifierHex, isCommitted: true, isSpent: true }
+        ],
+        [
+          slot1.noteId.toLowerCase(),
+          { noteId: slot1.noteId, nullifierHex: slot1.nullifierHex, isCommitted: true, isSpent: false }
+        ]
+      ])
+    );
+
+    const status = await inspectClaimPacketAvailability(payload);
+    expect(status.state).not.toBe('already-claimed');
+  });
+
+  it('aborts reclaim checkPacketSlotStatuses when effective endpoint changes during ensureSdkWasmReady', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-endpoint-swap-reclaim',
+      slots: [{ ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired' }]
+    };
+    await Repo.claimPackets.put(packet);
+    const { getEffectiveRpcUrl } =
+      require('lib/miden-chain/effective-endpoints') as typeof import('lib/miden-chain/effective-endpoints');
+    const urlMock = jest.mocked(getEffectiveRpcUrl);
+    const prevUrlImpl = urlMock.getMockImplementation();
+    const prevWasmImpl = mockEnsureSdkWasmReady.getMockImplementation();
+    let currentEndpoint = 'https://rpc-a.example';
+    urlMock.mockImplementation(() => currentEndpoint);
+    mockEnsureSdkWasmReady.mockImplementationOnce(async () => {
+      currentEndpoint = 'https://rpc-b.example';
+    });
+    jest.mocked(checkPacketSlotStatuses).mockClear();
+
+    try {
+      await expect(
+        queueReclaimRedPacketTransaction({ accountId: SENDER, packet, currentBlockHeight: 200 })
+      ).rejects.toThrow(ClaimPacketStatusUnavailableError);
+      expect(checkPacketSlotStatuses).not.toHaveBeenCalled();
+    } finally {
+      if (prevUrlImpl) urlMock.mockImplementation(prevUrlImpl);
+      else urlMock.mockImplementation(jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveRpcUrl);
+      if (prevWasmImpl) mockEnsureSdkWasmReady.mockImplementation(prevWasmImpl);
+      else mockEnsureSdkWasmReady.mockImplementation(async () => undefined);
+    }
+  });
+
+  it('aligns hasActiveOrCompletedLocalClaim with holdsNotes across verdict-bound and unreconcilable Failed self-claims', async () => {
+    const payload = claimPayload();
+    const slot0 = await reconstructPacketSlotFromPayload(payload, 0);
+    const slot1 = await reconstructPacketSlotFromPayload(payload, 1);
+    const packId = await computePackId([slot0.noteId, slot1.noteId]);
+    const nowSec = Math.floor(Date.now() / 1000);
+    await Repo.transactions.add({
+      id: 'tx-unconf-self-q',
+      type: 'consume',
+      accountId: SENDER,
+      status: ITransactionStatus.Failed,
+      mayHaveSubmitted: true,
+      displayIcon: 'RECEIVE',
+      initiatedAt: nowSec - 30,
+      noteIds: [slot0.noteId]
+    } as ITransaction);
+    await Repo.claimPackets.put({
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId,
+      claimedSlotIndex: 0,
+      slots: [
+        {
+          index: 0,
+          noteId: slot0.noteId,
+          nullifier: slot0.nullifierHex,
+          serialHex: slot0.serialHex,
+          digestHex: slot0.digestHex,
+          tag: slot0.tag,
+          amount: '100',
+          status: 'pending',
+          txId: 'tx-unconf-self-q'
+        },
+        {
+          index: 1,
+          noteId: slot1.noteId,
+          nullifier: slot1.nullifierHex,
+          serialHex: slot1.serialHex,
+          digestHex: slot1.digestHex,
+          tag: slot1.tag,
+          amount: '100',
+          status: 'unclaimed'
+        }
+      ]
+    });
+
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('available');
+
+    await Repo.transactions.update('tx-unconf-self-q', {
+      submitEvidence: [
+        {
+          attemptId: 'a1',
+          capturedAt: nowSec - 30,
+          source: 'stage',
+          transactionId: `0x${'1'.repeat(64)}`,
+          initialCommitment: `0x${'2'.repeat(64)}`,
+          finalCommitment: `0x${'3'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'4'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ]
+    });
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('already-claimed');
+
+    await Repo.transactions.update('tx-unconf-self-q', {
+      status: ITransactionStatus.Unconfirmed,
+      submitEvidence: []
+    });
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('available');
+  });
+
+  it('rejects reclaim when effective network does not match packet network', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-network-mismatch-reclaim',
+      network: 'mainnet',
+      slots: [{ ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired' }]
+    };
+    await Repo.claimPackets.put(packet);
+    jest.mocked(checkPacketSlotStatuses).mockClear();
+
+    await expect(
+      queueReclaimRedPacketTransaction({ accountId: SENDER, packet, currentBlockHeight: 200 })
+    ).rejects.toThrow(ClaimPacketStatusUnavailableError);
+    expect(checkPacketSlotStatuses).not.toHaveBeenCalled();
+    expect(await Repo.transactions.count()).toBe(0);
+  });
+
+  it('skips blank-nullifier slots when checking reclaim status on chain so valid slots can still be reclaimed', async () => {
+    const packet: IClaimPacketRecord = {
+      ...CREATED_WIRE_RESULT.packetRecord,
+      packId: 'pack-blank-nullifier-reclaim',
+      slots: [
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[0]!, status: 'expired', nullifier: '' },
+        { ...CREATED_WIRE_RESULT.packetRecord.slots[1]!, status: 'expired' }
+      ]
+    };
+    await Repo.claimPackets.put(packet);
+    jest.mocked(checkPacketSlotStatuses).mockClear();
+
+    const reply = await queueReclaimRedPacketTransaction({
+      accountId: SENDER,
+      packet,
+      currentBlockHeight: 200
+    });
+
+    expect(reply.txId).toBeDefined();
+    expect(checkPacketSlotStatuses).toHaveBeenCalledTimes(1);
+    expect(jest.mocked(checkPacketSlotStatuses).mock.calls[0]![0].slots).toEqual([
+      { noteId: packet.slots[1]!.noteId, nullifierHex: packet.slots[1]!.nullifier }
+    ]);
+  });
+
+  it('returns an existing Unconfirmed reclaim without running RPC or marking slots spent', async () => {
+    const packet = CREATED_WIRE_RESULT.packetRecord;
+    await Repo.claimPackets.put(packet);
+    await Repo.transactions.add({
+      id: 'tx-unconfirmed-reclaim',
+      type: 'consume',
+      accountId: SENDER,
+      status: ITransactionStatus.Unconfirmed,
+      displayIcon: 'RECEIVE',
+      initiatedAt: Math.floor(Date.now() / 1000) - 30,
+      noteIds: ['0xnote0', '0xnote1'],
+      submitEvidence: [
+        {
+          attemptId: 'a-unconf',
+          capturedAt: Math.floor(Date.now() / 1000) - 30,
+          source: 'stage',
+          transactionId: `0x${'9'.repeat(64)}`,
+          initialCommitment: `0x${'a'.repeat(64)}`,
+          finalCommitment: `0x${'b'.repeat(64)}`,
+          initialNonce: '1',
+          outputNoteIds: [],
+          nullifiers: [],
+          refBlock: 100,
+          refBlockCommitment: `0x${'c'.repeat(64)}`,
+          expirationBlock: 700
+        }
+      ],
+      extraInputs: {
+        claimPacketReclaimSlots: packet.slots.map(slot => ({
+          packId: packet.packId,
+          slotIndex: slot.index,
+          noteId: slot.noteId,
+          faucetId: packet.faucetId,
+          amount: slot.amount,
+          senderAccountId: SENDER,
+          serialHex: slot.serialHex,
+          digestHex: slot.digestHex,
+          tag: slot.tag,
+          createdAtBlock: packet.createdAtBlock,
+          reclaimHeight: packet.reclaimHeight,
+          isReclaim: true
+        }))
+      }
+    });
+    jest.mocked(checkPacketSlotStatuses).mockClear();
+    const prevImpl = jest.mocked(checkPacketSlotStatuses).getMockImplementation();
+    jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
+      new Map([
+        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
+        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true }]
+      ])
+    );
+
+    try {
+      const existing = await queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet,
+        currentBlockHeight: 200
+      });
+      expect(existing).toEqual({ txId: 'tx-unconfirmed-reclaim', noteIds: ['0xnote0', '0xnote1'] });
+      expect(checkPacketSlotStatuses).not.toHaveBeenCalled();
+      expect((await Repo.claimPackets.get(packet.packId))?.slots.map(s => s.status)).toEqual(['pending', 'pending']);
+    } finally {
+      jest.mocked(checkPacketSlotStatuses).mockReset();
+      if (prevImpl) jest.mocked(checkPacketSlotStatuses).mockImplementation(prevImpl);
+    }
+  });
+
+  it('bounds hanging reclaim RPC availability checks and gates concurrent reads on the same endpoint until settled', async () => {
+    let releaseHungRead: () => void = () => {};
+    let markStarted: () => void = () => {};
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
+    const packet: IClaimPacketRecord = { ...CREATED_WIRE_RESULT.packetRecord, packId: 'pack-hung-rpc' };
+    await Repo.claimPackets.put(packet);
+    jest.useFakeTimers();
+    try {
+      jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            markStarted();
+            releaseHungRead = () => resolve(new Map());
+          })
+      );
+
+      const first = queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet,
+        currentBlockHeight: 200
+      });
+      let isStarted = false;
+      void started.then(() => {
+        isStarted = true;
+      });
+      await Promise.all([
+        expect(first).rejects.toThrow(/red packet reclaim availability.*timed out/i),
+        (async () => {
+          for (let i = 0; i < 50 && !isStarted; i++) await jest.advanceTimersByTimeAsync(1);
+          await started;
+          await jest.advanceTimersByTimeAsync(15_000);
+        })()
+      ]);
+
+      const second = queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet,
+        currentBlockHeight: 200
+      });
+      await Promise.all([
+        expect(second).rejects.toThrow(ClaimPacketStatusUnavailableError),
+        (async () => {
+          for (let i = 0; i < 50; i++) await jest.advanceTimersByTimeAsync(1);
+        })()
+      ]);
+
+      jest.useRealTimers();
+      releaseHungRead();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(new Map());
+      const afterSettled = await queueReclaimRedPacketTransaction({
+        accountId: SENDER,
+        packet,
+        currentBlockHeight: 200
+      });
+      expect(afterSettled.noteIds).toEqual(['0xnote0', '0xnote1']);
+    } finally {
+      releaseHungRead();
+      jest.useRealTimers();
+    }
   });
 
   it('handles explicit createdAtBlock, feeDust metadata, mainnet, spent RPC slots, and invalid endpoints', async () => {
@@ -1019,6 +1585,7 @@ describe('claim-links queue orchestration', () => {
     const dustPacket = {
       ...createdMainnet.packetRecord,
       packId: '0xpack_dust_reclaim',
+      network: 'testnet' as const,
       feeDustFaucetId: FAUCET,
       slots: [
         {
@@ -1048,6 +1615,7 @@ describe('claim-links queue orchestration', () => {
         accountId: SENDER,
         packet: {
           ...dustPacket,
+          packId: 'pack-dust-spent',
           slots: [{ ...dustPacket.slots[0]!, status: 'claimed' }]
         },
         currentBlockHeight: 200
@@ -1157,6 +1725,7 @@ describe('claim-links queue orchestration', () => {
         accountId: SENDER,
         packet: {
           ...dustPacket,
+          packId: 'pack-dust-rpc-spent',
           reclaimHeight: 50,
           slots: [{ ...dustPacket.slots[0]!, status: 'unclaimed' }]
         },
@@ -1199,6 +1768,7 @@ describe('claim-links queue orchestration', () => {
         accountId: SENDER,
         packet: {
           ...dustPacket,
+          packId: 'pack-dust-rpc-spent',
           reclaimHeight: 50,
           slots: [{ ...dustPacket.slots[0]!, status: 'unclaimed' }]
         },

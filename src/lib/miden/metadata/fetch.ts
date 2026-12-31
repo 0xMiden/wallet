@@ -4,13 +4,19 @@ import { isMidenAsset } from 'lib/miden/assets';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { isWasmTrap } from 'lib/miden/sdk/wasm-handle';
+import { withStorageDeadline } from 'lib/miden/storage-deadline';
 import { ensureSdkWasmReady, getRpcEndpoint } from 'lib/miden-chain/constants';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 
 import { DEFAULT_TOKEN_METADATA } from './defaults';
 import { readFaucetProofMetadata } from './faucet-proof';
 import { getNativeDisplayMetadataSync } from './native';
-import { ensureTokensMetadataSchema, TOKENS_BASE_METADATA_STORAGE_KEY, updateTokensBaseMetadata } from './storage';
+import {
+  ensureTokensMetadataSchema,
+  METADATA_QUEUE_JOB_TIMEOUT_MS,
+  TOKENS_BASE_METADATA_STORAGE_KEY,
+  updateTokensBaseMetadata
+} from './storage';
 import { AssetMetadata } from './types';
 
 async function persistTokenMetadata(
@@ -53,7 +59,11 @@ export async function fetchTokenMetadata(
       // Records of an older shape must not be served. This clears them one time per wallet.
       await ensureTokensMetadataSchema(fetchFromStorage, putToStorage, shouldPersist);
       if (shouldPersist()) {
-        const cached = await fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY);
+        const cached = await withStorageDeadline(
+          () => fetchFromStorage<Record<string, AssetMetadata>>(TOKENS_BASE_METADATA_STORAGE_KEY),
+          'token-metadata-cache-read',
+          METADATA_QUEUE_JOB_TIMEOUT_MS
+        );
         if (cached && cached[assetId]) {
           return cached[assetId];
         }

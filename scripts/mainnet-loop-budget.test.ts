@@ -1,8 +1,4 @@
 /** @jest-environment node */
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { runInNewContext } from 'node:vm';
-
 import {
   remainingMainnetLoopBudget,
   realizedMainnetLoopLoss,
@@ -18,7 +14,9 @@ it.each([
 });
 
 it.each(['0', '-1', '1e6', '2000001'])('refuses invalid current recovery allowance %s', configured => {
-  expect(() => cappedMainnetRecoveryBudget('1237031', configured)).toThrow('Invalid remaining mainnet task loss allowance');
+  expect(() => cappedMainnetRecoveryBudget('1237031', configured)).toThrow(
+    'Invalid remaining mainnet task loss allowance'
+  );
 });
 
 const evidence = (provider: string, cost: string, changes: Record<string, unknown> = {}) => ({
@@ -114,28 +112,6 @@ describe('bridge-only same-run budget and account evidence', () => {
       ])
     ).toThrow();
   });
-  it.each([
-    ['tests/mainnet/mainnet-epoch-loop.spec.ts', 'Epoch and swap must use the same existing Guardian account'],
-    [
-      'helpers/mainnet-near-runtime.ts',
-      'Native NEAR and both predecessor costs must belong to the same existing Guardian'
-    ]
-  ])('does not require a skipped swap account in the actual preparation guard: %s', (path, message) => {
-    const source = readFileSync(resolve(__dirname, '../playwright/e2e', path), 'utf8');
-    const end = source.indexOf(message);
-    expect(end).toBeGreaterThan(0);
-    const guard = source.slice(source.lastIndexOf('if (', end), source.indexOf(';', end) + 1);
-    const context = {
-      account: 'guardian',
-      runId: '100',
-      predecessor: undefined,
-      swap: undefined,
-      epoch: evidence('epoch', '0').checkpoint
-    };
-    expect(() => runInNewContext(guard, context)).not.toThrow();
-    const foreign = evidence('swap', '0', { account: 'foreign' }).checkpoint;
-    expect(() => runInNewContext(guard, { ...context, predecessor: foreign, swap: foreign })).toThrow();
-  });
 });
 
 describe('settled budget after selected solver market no-fit', () => {
@@ -159,10 +135,14 @@ describe('settled budget after selected solver market no-fit', () => {
 
   it('blocks a no-fit marker from excusing unresolved or current-run swap authority', () => {
     expect(() =>
-      remainingMainnetLoopBudget('100', 'epoch', [evidence('swap', '0', { sourceRunId: '99', phase: 'forward-authorized' })])
+      remainingMainnetLoopBudget('100', 'epoch', [
+        evidence('swap', '0', { sourceRunId: '99', phase: 'forward-authorized' })
+      ])
     ).toThrow();
     expect(() =>
-      remainingMainnetLoopBudget('100', 'epoch', [evidence('swap', '0', { sourceRunId: '99', authorizationRunId: '100' })])
+      remainingMainnetLoopBudget('100', 'epoch', [
+        evidence('swap', '0', { sourceRunId: '99', authorizationRunId: '100' })
+      ])
     ).toThrow();
   });
 

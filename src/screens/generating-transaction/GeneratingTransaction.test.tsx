@@ -1584,6 +1584,7 @@ describe('GeneratingTransaction stage + state rendering', () => {
         activeTransaction={
           makeTx({ status: ITransactionStatus.Queued, stage: 'creating-proposal', guardianBusy: true }) as never
         }
+        transactionWait={{}}
       />
     );
     const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
@@ -1597,6 +1598,100 @@ describe('GeneratingTransaction stage + state rendering', () => {
     expect(helper?.textContent).toBe('guardianBusyDescription');
     expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain('guardianBusyDescription');
     expect(container.textContent).not.toContain('generatingTransactionDescription');
+    act(() => root.unmount());
+  });
+
+  it.each(['send', 'swap'] as const)(
+    'a %s behind a claim waits, also once the pipeline picked it up (#2509)',
+    async type => {
+      const { container, root } = await renderInto(
+        <GeneratingTransaction
+          isGuardian={true}
+          onDoneClick={() => {}}
+          transactionComplete={false}
+          activeStage="creating-proposal"
+          activeType={type}
+          activeTransaction={
+            makeTx({ type, status: ITransactionStatus.GeneratingTransaction, stage: 'creating-proposal' }) as never
+          }
+          transactionWait={{ ahead: makeTx({ id: 'claim', type: 'consume' }) as never }}
+        />
+      );
+      const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
+
+      expect(rows.map(row => row.getAttribute('data-state'))).toEqual(['pending', 'pending', 'pending', 'pending']);
+      expect(rows[0]?.textContent).toContain('aheadClaimStep');
+      expect(container.querySelector('[data-testid="transaction-wait"]')).not.toBeNull();
+      expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain('aheadClaimDescription');
+      act(() => root.unmount());
+    }
+  );
+
+  it('reserves top clearance inside the slot box on a waiting swap only (#2509)', async () => {
+    const waiting = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage="creating-proposal"
+        activeType="swap"
+        activeTransaction={
+          makeTx({ type: 'swap', status: ITransactionStatus.Queued, stage: 'creating-proposal' }) as never
+        }
+        transactionWait={{ ahead: makeTx({ id: 'claim', type: 'consume' }) as never }}
+      />
+    );
+    const waitEl = waiting.container.querySelector('[data-testid="transaction-wait"]');
+    const waitingSlot = waitEl?.parentElement?.parentElement;
+    expect(waitingSlot?.className).toContain('pt-6');
+    expect(waitingSlot?.className).not.toContain('mt-6');
+    act(() => waiting.root.unmount());
+
+    const active = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage="creating-proposal"
+        activeType="swap"
+        activeTransaction={
+          makeTx({
+            type: 'swap',
+            status: ITransactionStatus.GeneratingTransaction,
+            stage: 'creating-proposal'
+          }) as never
+        }
+      />
+    );
+    const stepsList = active.container.querySelector('.tx-stage-list');
+    const activeSlot = stepsList?.previousElementSibling;
+    expect(activeSlot?.className).not.toContain('pt-6');
+    expect(activeSlot?.className).not.toContain('mt-6');
+    act(() => active.root.unmount());
+  });
+
+  it('keeps post-proposal sending on step 1 without re-showing the wait UI (#2509)', async () => {
+    const { container, root } = await renderInto(
+      <GeneratingTransaction
+        isGuardian={true}
+        onDoneClick={() => {}}
+        transactionComplete={false}
+        activeStage="sending"
+        activeType="send"
+        activeTransaction={
+          makeTx({
+            type: 'send',
+            status: ITransactionStatus.GeneratingTransaction,
+            stage: 'sending',
+            stageTimestamps: { 'signing-proposal': 1, proving: 2 }
+          }) as never
+        }
+      />
+    );
+    const rows = Array.from(container.querySelectorAll('[data-transaction-step]'));
+
+    expect(rows.map(row => row.getAttribute('data-state'))).toEqual(['complete', 'active', 'pending', 'pending']);
+    expect(container.querySelector('[data-testid="transaction-wait"]')).toBeNull();
     act(() => root.unmount());
   });
 

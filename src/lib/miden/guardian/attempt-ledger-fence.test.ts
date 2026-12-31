@@ -234,8 +234,14 @@ const ALLOWED: Record<string, string[]> = {
     'noOpRollbackWrappers',
     'yieldedHttpWrappers'
   ],
-  // Static proposal and error-name catalogs, with no per-account retry state.
-  'src/lib/miden/guardian/index.ts': ['BUILTIN_PROPOSAL_TYPES', 'POST_PUSH_PROPOSAL_VERIFICATION_NAMES'],
+  // Static proposal and error-name catalogs, plus a WeakMap sidecar tracking the active
+  // guarded-adopt node-hook slot per Multisig instance so hooks never stack or leak.
+  // None hold retry or budget accounting.
+  'src/lib/miden/guardian/index.ts': [
+    'activeAdoptSyncs',
+    'BUILTIN_PROPOSAL_TYPES',
+    'POST_PUSH_PROPOSAL_VERIFICATION_NAMES'
+  ],
   // Static transaction-type catalog used to identify outgoing shortfall targets, with no retry state.
   'src/lib/miden/guardian/rebased-proposal.ts': ['OUTGOING_SPEND_TYPES'],
   // One promise chain per account, which serializes that account's guardian

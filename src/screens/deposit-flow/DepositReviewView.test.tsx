@@ -99,6 +99,19 @@ describe('DepositReviewView', () => {
     expect(screen.queryByTestId('deposit-review-relay-fee-estimate')).toBeNull();
   });
 
+  it('marks the headline as an estimate and gives the minimum its own row, only with a minimum', () => {
+    const { rerender } = render(<DepositReviewView {...props({ receivedMinimum: { amount: '69.5' } })} />);
+
+    expect(screen.getByTestId('deposit-review-received').textContent).toBe('≈ 70.04 USDCx');
+    const row = screen.getByTestId('deposit-review-received-minimum');
+    expect(row).toHaveTextContent('oneClickMinimumReceived');
+    expect(row).toHaveTextContent('69.5 USDCx');
+
+    rerender(<DepositReviewView {...props()} />);
+    expect(screen.getByTestId('deposit-review-received').textContent).toBe('70.04 USDCx');
+    expect(screen.queryByTestId('deposit-review-received-minimum')).toBeNull();
+  });
+
   it('names the relay fee row with the label of the route when it gives one', () => {
     const relayFee: DepositFee = { kind: 'amount', value: { amount: '0.1' } };
     const { rerender } = render(<DepositReviewView {...props({ relayFee, relayFeeLabel: 'Maximum relay fee' })} />);

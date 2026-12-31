@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 const PUBLISHED_SOURCE = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
@@ -128,6 +129,7 @@ export async function createEligibilityFixture({
   lazySource = false,
   prelaunchTestnet = false,
   fetchImpl = fetch,
+  retryDelayMs = 1000,
   onRequestWaiting
 } = {}) {
   if (!networks.length || networks.some(network => !NETWORKS.has(network))) throw new Error('invalid fixture networks');
@@ -147,22 +149,81 @@ export async function createEligibilityFixture({
   let lastEligibilityOrigin;
   let mode = 'allowed';
   let allowedOverrides;
-  const readSource = async network => {
-    const response = await fetchImpl(`${source.replace(/\/$/, '')}/${network}.json`, {
-      signal: AbortSignal.timeout(10_000)
-    });
-    if (!response.ok) throw new Error('fixture policy source failed');
-    return prepare(await response.json(), network);
+  const maxAttempts = 3;
+  const attemptTimeoutMs = 8_000;
+  const shutdown = new AbortController();
+  const inFlight = new Map();
+  const readSource = async (network, outerSignal = shutdown.signal) => {
+    const url = `${source.replace(/\/$/, '')}/${network}.json`;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (outerSignal.aborted) throw outerSignal.reason;
+      let text;
+      let terminalError;
+      let attemptFailure;
+      try {
+        // 3 * 8s + 2 * 1s = 26s max, staying under start-e2e-eligibility.mjs's 30s readiness deadline.
+        const response = await fetchImpl(url, {
+          signal: AbortSignal.any([outerSignal, AbortSignal.timeout(attemptTimeoutMs)])
+        });
+        if (!response.ok) {
+          await response.body?.cancel?.().catch(() => {});
+          const retryable = response.status === 429 || response.status >= 500;
+          if (!retryable || attempt === maxAttempts) {
+            terminalError = new Error(`fixture policy source failed for ${network} (HTTP ${response.status})`);
+          } else {
+            attemptFailure = `HTTP ${response.status}`;
+          }
+        } else {
+          text = await response.text();
+        }
+      } catch (error) {
+        if (outerSignal.aborted || attempt === maxAttempts) throw error;
+        attemptFailure = error instanceof Error ? error.message : String(error);
+      }
+      if (terminalError) throw terminalError;
+      if (text !== undefined) return prepare(JSON.parse(text), network);
+      if (attemptFailure) {
+        process.stderr.write(
+          `Eligibility fixture attempt ${attempt}/${maxAttempts} failed for ${network}: ${attemptFailure}\n`
+        );
+      }
+      if (retryDelayMs > 0) await delay(retryDelayMs, undefined, { signal: outerSignal });
+    }
   };
   if (!lazySource) {
-    await Promise.all(
+    const startup = new AbortController();
+    const startupSignal = AbortSignal.any([shutdown.signal, startup.signal]);
+    let firstError;
+    let hasError = false;
+    await Promise.allSettled(
       networks.map(async network => {
-        documents.set(network, network === 'localnet' ? localnetDocument() : await readSource(network));
+        try {
+          documents.set(
+            network,
+            network === 'localnet' ? localnetDocument() : await readSource(network, startupSignal)
+          );
+        } catch (error) {
+          if (!hasError) {
+            hasError = true;
+            firstError = error;
+          }
+          startup.abort(error);
+        }
       })
     );
+    if (hasError) throw firstError;
   }
-  const read = async network => documents.get(network) ?? (lazySource ? readSource(network) : undefined);
+  const read = network => {
+    if (documents.has(network)) return Promise.resolve(documents.get(network));
+    if (!lazySource) return Promise.resolve(undefined);
+    if (!inFlight.has(network)) {
+      const pending = readSource(network).finally(() => inFlight.delete(network));
+      inFlight.set(network, pending);
+    }
+    return inFlight.get(network);
+  };
   const send = (response, status, body) => {
+    if (response.destroyed) return;
     response.writeHead(status, HEADERS);
     response.end(JSON.stringify(body));
   };
@@ -276,12 +337,16 @@ export async function createEligibilityFixture({
         server.once('error', reject);
         server.listen(port, '127.0.0.1', resolve);
       }),
-    close: () =>
-      new Promise((resolve, reject) => {
-        waiting.forEach(({ response }) => response.destroy());
+    close: async () => {
+      shutdown.abort(new Error('eligibility fixture closed'));
+      waiting.forEach(({ response }) => response.destroy());
+      const closeServer = new Promise((resolve, reject) => {
         server.close(error => (error ? reject(error) : resolve()));
         server.closeAllConnections();
-      })
+      });
+      await Promise.allSettled([closeServer, ...inFlight.values()]);
+      await closeServer;
+    }
   };
 }
 

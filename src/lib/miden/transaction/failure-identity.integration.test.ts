@@ -1123,6 +1123,7 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
         stateConflictKind: 'account_state',
         concurrentActiveTx: 'same_note',
         recentStateConflict: 'none',
+        accountCommitmentRelation: 'unavailable',
         submitHidden: 'unavailable',
         submitLeg: 'unavailable'
       });
@@ -1137,6 +1138,7 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
         stateConflictKind: 'account_state',
         concurrentActiveTx: 'same_note',
         recentStateConflict: 'none',
+        accountCommitmentRelation: 'unavailable',
         submitHidden: 'unavailable',
         submitLeg: 'unavailable'
       });
@@ -1173,6 +1175,7 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
         stateConflictKind: 'account_state',
         concurrentActiveTx: 'other_account_tx',
         recentStateConflict: 'none',
+        accountCommitmentRelation: 'unavailable',
         submitHidden: 'unavailable',
         submitLeg: 'unavailable'
       });
@@ -1187,6 +1190,7 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
         stateConflictKind: 'account_state',
         concurrentActiveTx: 'other_tx',
         recentStateConflict: 'none',
+        accountCommitmentRelation: 'unavailable',
         submitHidden: 'unavailable',
         submitLeg: 'unavailable'
       });

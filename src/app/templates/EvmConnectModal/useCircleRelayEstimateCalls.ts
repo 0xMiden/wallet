@@ -37,7 +37,7 @@ export function useCircleRelayEstimateCalls(
   const key =
     target === null
       ? null
-      : `${resetKey}:${refreshKey}:${target.source.chain.id}:${target.source.usdc.toLowerCase()}:${target.executor.toLowerCase()}:${midenAccountId}`;
+      : `${resetKey}:${refreshKey}:${target.source.chain.id}:${target.source.usdc.toLowerCase()}:${target.source.tokenMessengerWithFees.toLowerCase()}:${target.source.target.domain}:${target.source.target.xReserve.toLowerCase()}:${target.executor.toLowerCase()}:${midenAccountId}`;
 
   const [read, setRead] = useState<CircleCallsRead | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);

@@ -97,7 +97,10 @@ import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'li
 import { assertMidenNameRegistrationLive } from 'lib/miden/name/guard';
 import * as Repo from 'lib/miden/repo';
 import { prepareCustomRequestBytes } from 'lib/miden/sdk/custom-request';
-import { classifyProposalCreateRejection } from 'lib/miden/sdk/proposal-create-error-family';
+import {
+  classifyProposalCreateRejection,
+  hasOwnPoisonedRequestNoteConsumedText
+} from 'lib/miden/sdk/proposal-create-error-family';
 import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import { assertSwapAccountBalance, assertSwapVaultBalance, readSwapFeeContext } from 'lib/miden/swap/balance';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
@@ -117,6 +120,10 @@ import { isExtension, isMobile } from 'lib/platform';
 import { generateHotKey, type GeneratedHotKey } from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
+import {
+  annotateClaimElsewhereDiagnostics,
+  type ClaimElsewhereNoteState
+} from 'lib/telemetry/claim-elsewhere-diagnostics';
 import { classifyError } from 'lib/telemetry/classify';
 import {
   annotateCrash,
@@ -132,7 +139,11 @@ import {
 } from 'lib/telemetry/diagnostic-log';
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
-import { type PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
+import {
+  annotateStateConflictReport,
+  snapshotStateConflictReport,
+  type PreflightSyncIpcErrorClass
+} from 'lib/telemetry/state-conflict-diagnostics';
 import {
   DEFERRAL_COUNT_MAX_STORED,
   headOfLineStageOf,
@@ -146,7 +157,11 @@ import {
   annotateTransactionExecution,
   unobservedTransactionExecution
 } from 'lib/telemetry/transaction-execution-diagnostics';
-import { type ConsumeDeferralCause, reportTransactionFailure } from 'lib/telemetry/transaction-failure';
+import {
+  type ConsumeDeferralCause,
+  reportTransactionFailure,
+  submitRejectedNodeError
+} from 'lib/telemetry/transaction-failure';
 import { operationOfType } from 'lib/telemetry/transaction-operation';
 import {
   annotateVaultShortfall,
@@ -183,6 +198,7 @@ import {
   notesConsumedOutsideClient,
   removeClaimMadeElsewhere
 } from './claim-made-elsewhere';
+import { claimPacketSlotsOf, settleLandedClaimPacketConsume } from './claim-packet-settlement';
 import {
   completeBridgedSendTransaction,
   completeConsumeTransaction,
@@ -359,7 +375,7 @@ import {
 import { getRealmReaderClient, proveDelegated, type PswapConsumeRequestInputs } from '../sdk/miden-client-interface';
 import { buildNativeProverCallback } from '../sdk/native-prover-mobile';
 import { classifyPreflightSyncError } from '../sdk/preflight-sync-error';
-import { isPswapReadUnsettledError, readChainTip } from '../sdk/pswap-order-note';
+import { getUnsettledChainTipReadCount, isPswapReadUnsettledError, readChainTip } from '../sdk/pswap-order-note';
 import {
   carriesIndefiniteSubmitOutcome,
   errorMessageParts,
@@ -2174,6 +2190,7 @@ async function tryCompleteKilledConsume(transaction: Transaction, error: unknown
     completedAt: Math.floor(Date.now() / 1000) // seconds
   });
   await adoptLandedConsume(transaction.id);
+  await settleLandedClaimPacketConsume(transaction.id);
   return true;
 }
 
@@ -2285,20 +2302,6 @@ const requireClaimPacketRecordedRequest = (transaction: ITransaction): Uint8Arra
   return transaction.requestBytes;
 };
 
-const claimPacketConsumeSlotsOf = (transaction: ITransaction): IConsumeClaimPacketLink[] | undefined => {
-  if (transaction.type !== 'consume') return undefined;
-  const extra = transaction.extraInputs as
-    | { claimPacketReclaimSlots?: IConsumeClaimPacketLink[]; claimPacketClaim?: IConsumeClaimPacketLink }
-    | undefined;
-  if (extra?.claimPacketReclaimSlots?.length) {
-    return extra.claimPacketReclaimSlots;
-  }
-  if (extra?.claimPacketClaim) {
-    return [extra.claimPacketClaim];
-  }
-  return undefined;
-};
-
 const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
   const msg = error instanceof Error ? error.message : String(error ?? '');
   return /already\s*(spent|consumed|nullified|exists)|nullifier|note\s+is\s+(spent|consumed)|input\s+notes?\s+.*\b(spent|consumed|invalid)/i.test(
@@ -2307,7 +2310,7 @@ const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
 };
 
 const isNonReclaimClaimPacketConsume = (transaction: ITransaction): boolean => {
-  const slots = claimPacketConsumeSlotsOf(transaction);
+  const slots = claimPacketSlotsOf(transaction);
   return Boolean(slots && slots.length > 0 && !slots.every(slot => slot.isReclaim === true));
 };
 
@@ -2482,7 +2485,10 @@ const settleLandedValueRow = async (txId: string, error: unknown, attemptId: str
   // only the private notes it owes.
   const written = await writeLandedCompleted(txId, error, attemptId);
   if (written) reportLandedTail(written, error);
-  if (tx.type === 'consume') await adoptLandedConsume(tx.id);
+  if (tx.type === 'consume') {
+    await adoptLandedConsume(tx.id);
+    await settleLandedClaimPacketConsume(tx.id);
+  }
 };
 
 const isOwnedNativeBridge = (transaction: ITransaction): boolean =>
@@ -2766,6 +2772,7 @@ const generateTransactionWithProvider = async (
   try {
     await syncUnderBoundedLock();
   } catch (error) {
+    annotateClaimElsewhereDiagnostics(error, undefined);
     await rememberPreflightSync(transaction, 'threw', classifyPreflightSyncError(error)).catch(() => undefined);
     throw error;
   }
@@ -2801,6 +2808,7 @@ const generateTransactionWithProvider = async (
         generateGuardianTransactionOnFreshState(transaction, signCallback, guardianProvider)
       );
     } catch (error) {
+      annotateClaimElsewhereDiagnostics(error, undefined);
       // A throw after the leaf resolved is a landed row (PR #2183). It is settled before the locked arm and every kill
       // and requeue arm below, each of which would requeue or fail a write the node already holds, and never reaches
       // them.
@@ -2906,6 +2914,20 @@ const generateTransactionWithProvider = async (
         }
         const refreshedRow = await Repo.transactions.where({ id: transaction.id }).first();
         abandonedWrite = attemptMayHaveCrossed(refreshedRow, transaction.attemptId);
+      } else if (failedAtProposal) {
+        try {
+          if (
+            transaction.type === 'consume' &&
+            isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId) &&
+            !(
+              isGuardianExecutionInDoubt(error) ||
+              (error instanceof GuardianExecutionFailedError && !error.rolledBack)
+            ) &&
+            hasOwnPoisonedRequestNoteConsumedText(error)
+          ) {
+            annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'poisoned_pipeline' });
+          }
+        } catch {}
       }
       if (!abandonedWrite && REQUEUEABLE_ON_PENDING_CONFLICT.has(transaction.type) && isGuardianBackpressure(error)) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-pending-conflict');
@@ -3262,7 +3284,7 @@ const generateTransactionWithProvider = async (
           // Only an eligible claim is stamped: a rotation-funding claim shares this leaf, and an entry on it would decide
           // nothing while its crossing relabelled it Not confirmed with no verdict ever coming (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
-          const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+          const claimPacketSlots = claimPacketSlotsOf(transaction);
           if (claimPacketSlots && claimPacketSlots.length > 0) {
             const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
             if (!isReclaim && transaction.delegateTransaction === true) {
@@ -3509,6 +3531,7 @@ const generateTransactionWithProvider = async (
       }
     });
   } catch (error) {
+    annotateClaimElsewhereDiagnostics(error, undefined);
     if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
       markKilledBeforeSubmit(error);
     }
@@ -4058,6 +4081,7 @@ const runGuardianPipeline = async (
       expirationBlockOf: proven => proven.evidence.expirationBlock,
       readTip: readChainTip,
       isUnsettledTipRead: isPswapReadUnsettledError,
+      getUnsettledTipReads: getUnsettledChainTipReadCount,
       assertLive: () => assertStillHoldingLock(hold, 'after reading the chain tip'),
       budgetMs: INLINE_PROOF_BUDGET_MS,
       submitGate: {
@@ -4892,7 +4916,7 @@ const generateGuardianTransactionOnFreshState = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<void> => {
-  const claimPacketSlots = transaction.type === 'consume' ? claimPacketConsumeSlotsOf(transaction) : undefined;
+  const claimPacketSlots = transaction.type === 'consume' ? claimPacketSlotsOf(transaction) : undefined;
   if (claimPacketSlots && claimPacketSlots.length > 0) {
     const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
     if (!isReclaim && transaction.delegateTransaction === true) {
@@ -5120,7 +5144,17 @@ const settleClaimMadeElsewhere = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<boolean> => {
-  if (!isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId)) return false;
+  if (!isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId)) {
+    try {
+      if (transaction.type === 'consume' && !(error instanceof ClaimStartedElsewhereError)) {
+        const family = classifyProposalCreateRejection(error);
+        if (family === 'consume_note_authentication' || family === 'request_note_consumed') {
+          annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'ineligible_row' });
+        }
+      }
+    } catch {}
+    return false;
+  }
   if (error instanceof ClaimStartedElsewhereError) {
     const removed = await removeClaimMadeElsewhere(transaction.id, transaction.attemptId);
     if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device started it`);
@@ -5130,8 +5164,14 @@ const settleClaimMadeElsewhere = async (
     return false;
   }
   let evidence: 'none' | 'claimed' | 'not-named-yet' = 'none';
+  let noteState: ClaimElsewhereNoteState = 'unavailable';
+  let hasNoteIds = false;
   try {
-    const consumed = await notesConsumedOutsideClient(claimNoteIdsOf(currentRow));
+    const noteIds = claimNoteIdsOf(currentRow);
+    hasNoteIds = noteIds.length > 0;
+    const consumed = await notesConsumedOutsideClient(noteIds, observed => {
+      noteState = observed;
+    });
     if (consumed.length > 0) {
       const service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       const claimed = await service.notesClaimedByAccount();
@@ -5141,24 +5181,39 @@ const settleClaimMadeElsewhere = async (
   } catch (readError) {
     // The lock retired a trap in the note read before it came here. Nothing below calls the client again.
     console.warn(`[Guardian] could not check whether another device made claim ${transaction.id}`, readError);
+    annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'read_error' });
     return false;
   }
   switch (evidence) {
     case 'none':
+      annotateClaimElsewhereDiagnostics(
+        error,
+        hasNoteIds
+          ? { claimElsewhereExit: 'not_consumed_external', claimElsewhereNoteState: noteState }
+          : { claimElsewhereExit: 'no_note_ids' }
+      );
       return false;
     case 'claimed': {
       const removed = await removeClaimMadeElsewhere(transaction.id, transaction.attemptId);
       if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device claimed its notes`);
+      else annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: 'remove_lost_race' });
       return removed;
     }
     case 'not-named-yet': {
+      let requeueExit: 'requeue_lost_race' | 'deadline_exhausted' | 'unavailable' = 'unavailable';
       const requeued = await Repo.db.transaction('rw', Repo.transactions, async () => {
         const latest = await Repo.transactions.get(transaction.id);
-        if (!isClaimRowEligibleForElsewhere(latest, transaction.attemptId)) return undefined;
+        if (!isClaimRowEligibleForElsewhere(latest, transaction.attemptId)) {
+          requeueExit = 'requeue_lost_race';
+          return undefined;
+        }
         const nowSec = Math.floor(Date.now() / 1000);
         const deadline = latest.claimedElsewhereCheckUntil ?? nowSec + CLAIMED_ELSEWHERE_CHECK_SEC;
         // Room for the next attempt to run before the deadline, as the unauthorized arm requires.
-        if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) return undefined;
+        if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) {
+          requeueExit = 'deadline_exhausted';
+          return undefined;
+        }
         console.warn(
           `[Guardian] the notes of claim ${transaction.id} are consumed and the Guardian's history does not name ` +
             `them yet - asking again in ${PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC}s`
@@ -5173,7 +5228,10 @@ const settleClaimMadeElsewhere = async (
           'claim_history_pending'
         );
       });
-      if (requeued === undefined) return false;
+      if (requeued === undefined) {
+        annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: requeueExit });
+        return false;
+      }
       scheduleRequeueWake(
         transaction.id,
         requeueWakeDelayMs(requeued, Date.now() + MAX_REQUEUE_WAKE_LIFETIME_MS),
@@ -6998,6 +7056,23 @@ const generateGuardianTransaction = async (
         proposalNonce: proposalResult.nonce,
         proposalId: proposalResult.id
       };
+    }
+    // Observe commitments immediately on state_conflict before abandonCandidate can block up to 30s or mutate state.
+    if (
+      guardianCoSignReturned &&
+      !isApplyAfterSubmitError(error) &&
+      submitRejectedNodeError(error) === 'state_conflict' &&
+      typeof service.observeAccountCommitmentRelation === 'function'
+    ) {
+      try {
+        const accountCommitmentRelation = await service.observeAccountCommitmentRelation();
+        annotateStateConflictReport(error, {
+          ...snapshotStateConflictReport(error),
+          accountCommitmentRelation
+        });
+      } catch {
+        // Diagnostic observation must never mask the transaction error.
+      }
     }
     // A Guardian `commitment_mismatch` refused the push before it wrote a candidate, so there is nothing to abandon.
     if (!submitResolved && !keptForVerdict && !isGuardianCommitmentMismatch(error)) {

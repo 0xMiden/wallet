@@ -31,6 +31,12 @@ import {
   transitionSendStep
 } from 'screens/send-flow/send-telemetry';
 
+import { BRIDGE_RELAY_DIAGNOSTIC_KEYS, BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
+import {
+  annotateClaimElsewhereDiagnostics,
+  classifySwapSettleKind,
+  validateClaimElsewhereDiagnostics
+} from './claim-elsewhere-diagnostics';
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
@@ -3640,6 +3646,64 @@ it('drops an unlisted USDCx source route before the Sentry envelope', async () =
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed delivery_timed_out diagnostics in walletDiagnostics without leaking row data', async () => {
+  consentOn();
+  const privateText = 'timeout row tx-9988 0x1234567890abcdef mtst1qprivate99 amount 42.5 https://iris.example.invalid';
+  const timeout = {
+    bridgeTimeoutPhase: 'delivering',
+    bridgeTimeoutCutoffBasis: 'initiated_at',
+    bridgeTimeoutMintClaim: 'not_checked',
+    bridgeTimeoutSourceHash: 'present',
+    bridgeTimeoutOwned: 'yes',
+    bridgeTimeoutCctpLeg: 'present',
+    bridgeTimeoutCctpForwarded: 'yes',
+    bridgeTimeoutCctpForwardState: 'complete',
+    bridgeTimeoutCctpProof: 'none',
+    bridgeTimeoutCctpExecuteHash: 'absent',
+    bridgeTimeoutCctpReopened: 'none'
+  } as const;
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: {
+      route: 'usdcx',
+      step: 'delivery_timed_out',
+      sourceRoute: 'cctp_executor',
+      cause: privateText,
+      timeout: {
+        ...timeout,
+        extraLeak: privateText
+      } as never
+    },
+    error: privateText
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toMatchObject({ bridgeSourceRoute: 'cctp_executor', ...timeout });
+  expect(walletDiagnostics).not.toHaveProperty('extraLeak');
+  const tags = objectAt(event, 'tags');
+  for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) {
+    expect(tags).not.toHaveProperty(key);
+    expect(tags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
+  for (const text of [
+    privateText,
+    'tx-9988',
+    '0x1234567890abcdef',
+    'mtst1qprivate99',
+    '42.5',
+    'iris.example.invalid'
+  ]) {
+    expect(wireText()).not.toContain(text);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'de'.repeat(32);
@@ -3649,6 +3713,7 @@ it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype di
     stage: 'submitting',
     concurrentActiveTx: 'same_note',
     recentStateConflict: 'same_note',
+    accountCommitmentRelation: 'guardian_behind_chain',
     error: new Error(
       `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${privateHex} does not match the current commitment ${privateHex} for account ${privateAddress})`
     )
@@ -3673,6 +3738,7 @@ it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype di
       stateConflictKind: 'account_state',
       concurrentActiveTx: 'same_note',
       recentStateConflict: 'same_note',
+      accountCommitmentRelation: 'guardian_behind_chain',
       securityChange: 'replace-hot-key'
     })
   );
@@ -3706,13 +3772,23 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
       `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: private ${privateHex} ${privateAddress}`
     )
   });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'executing',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x data store error: private ${privateHex} ${privateAddress}`
+    )
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(2);
+  expect(events).toHaveLength(3);
   const first = events[0];
   const second = events[1];
-  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  const third = events[2];
+  if (first === undefined || second === undefined || third === undefined) {
+    throw new Error('Expected three Sentry events');
+  }
   expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
     expect.objectContaining({
       kernelProgramSubcause: 'event_summary_build',
@@ -3725,9 +3801,62 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
       kernelProgramEvent: 'none'
     })
   );
+  expect(objectAt(objectAt(third, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'truncated_opaque_data_store'
+    })
+  );
   expect(wireText()).not.toContain(privateHex);
   expect(wireText()).not.toContain(privateAddress);
   expect(wireText()).not.toContain('999999');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed timeout_silent proof-freshness diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'cd'.repeat(32);
+  const privateAddress = 'mtst1qprivatefresh00000000000000';
+  const { annotateProofFreshnessUnknown } = await import('./proof-freshness-diagnostics');
+  const error = new Error(`Could not establish proof freshness: ${privateHex} ${privateAddress}`);
+  annotateProofFreshnessUnknown(error, {
+    proofFreshnessReason: 'timeout_silent',
+    proofFreshnessPhase: 'before_gate',
+    proofFreshnessAttempts: '1',
+    proofFreshnessErrorClass: 'none',
+    proofFreshnessTimeoutPath: 'timer_fired',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '1',
+    proofFreshnessUnsettledTipReads: '2'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'proof_freshness_unknown',
+    error
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proofFreshnessReason: 'timeout_silent',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'none',
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '1',
+      proofFreshnessUnsettledTipReads: '2'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
   expect(leaksIn(wireText())).toEqual([]);
 });
 
@@ -3981,5 +4110,480 @@ it('exports closed storageRecoveryCause tag without changing recovery grouping o
   expect(eventTexts.every(text => !text.includes('[redacted]'))).toBe(true);
   expect(wireText()).not.toContain(rawAccount);
   expect(wireText()).not.toContain(rawDigest);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('exports closed generation_mismatch site and kind tags without changing grouping or leaking raw input', async () => {
+  consentOn();
+  _resetStorageRecoveryTelemetryForTest();
+  const rawGen = '9f1c2b3a-4d5e-6f70-8192-a3b4c5d6e7f8';
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'ab'.repeat(32);
+
+  reportWalletStorageUnavailable('generation_mismatch', {
+    site: 'capture_generation_check',
+    generationMismatchKind: 'stored_missing'
+  });
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageUnavailable('generation_mismatch', {
+    site: 'retain_generation_check',
+    generationMismatchKind: 'journal_changed_during_retain'
+  });
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageUnavailable('generation_mismatch', {
+    site: 'capture_generation_check',
+    generationMismatchKind: `${rawGen}:${rawAccount}:${rawDigest}:42000` as never
+  });
+  reportWalletStorageUnavailable('dexie_storage_error', {
+    site: 'dexie_open',
+    generationMismatchKind: 'stored_missing'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [missingEvent, changedEvent, hostileEvent, dexieEvent] = events;
+  if (!missingEvent || !changedEvent || !hostileEvent || !dexieEvent) throw new Error('Expected four Sentry events');
+
+  expect(objectAt(missingEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_site: 'capture_generation_check',
+      storage_generation_mismatch_kind: 'stored_missing'
+    })
+  );
+  expect(objectAt(objectAt(missingEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'generation_mismatch',
+      storageFailureSite: 'capture_generation_check',
+      storageGenerationMismatchKind: 'stored_missing'
+    })
+  );
+  expect(missingEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'generation_mismatch']);
+
+  expect(objectAt(changedEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_site: 'retain_generation_check',
+      storage_generation_mismatch_kind: 'journal_changed_during_retain'
+    })
+  );
+  expect(changedEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'generation_mismatch']);
+
+  expect(objectAt(hostileEvent, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_failure_reason: 'generation_mismatch',
+      storage_failure_site: 'capture_generation_check',
+      storage_generation_mismatch_kind: 'unknown'
+    })
+  );
+  expect(objectAt(dexieEvent, 'tags')).not.toHaveProperty('storage_generation_mismatch_kind');
+  expect(objectAt(objectAt(dexieEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty(
+    'storageGenerationMismatchKind'
+  );
+  expect(wireText()).not.toContain(rawGen);
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(wireText()).not.toContain('42000');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('exports only closed perpsOrderSubmitFailed UI producer diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'ef'.repeat(32);
+
+  reportUserVisibleError('perpsOrderSubmitFailed', 'inline', {
+    kind: 'perps_order_submit',
+    perpsOrderSubmitOrigin: 'place_order',
+    perpsOrderErrorCode: 'insufficient_margin'
+  });
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('perpsOrderSubmitFailed', 'inline', {
+    kind: 'perps_order_submit',
+    perpsOrderSubmitOrigin: `${rawAccount}:${rawDigest}` as never,
+    perpsOrderErrorCode: '42000 BTC' as never
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const [validEvent, hostileEvent] = events;
+  if (!validEvent || !hostileEvent) throw new Error('Expected two Sentry events');
+
+  expect(objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      userErrorId: 'perpsOrderSubmitFailed',
+      userErrorSurface: 'inline',
+      perpsOrderSubmitOrigin: 'place_order',
+      perpsOrderErrorCode: 'insufficient_margin'
+    })
+  );
+  expect(validEvent.fingerprint).toEqual(['WalletUserVisibleError', 'perpsOrderSubmitFailed', 'inline']);
+
+  expect(objectAt(objectAt(hostileEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('perpsOrderSubmitOrigin');
+  expect(objectAt(objectAt(hostileEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('perpsOrderErrorCode');
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(wireText()).not.toContain('42000');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed hot-key hardware diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const { markHotKeyFailure } = await import('lib/secure-hot-key/failure');
+  const { annotateHotKeyHardware, extractHotKeyHardwareDiagnostics } = await import('./hot-key-diagnostics');
+  const privateAlias = 'com.miden.wallet.hot.aes.CANARYALIAS123456';
+  const privateError = 'Keymaster HAL error -62 mtst1qprivatehotkey0000000000';
+  const hotKeyError = Object.assign(new Error(`Secure hardware unavailable: ${privateError}`), {
+    code: 'HARDWARE_UNAVAILABLE',
+    data: {
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'provider_exception',
+      hotKeyKeystoreTransient: 'false',
+      alias: privateAlias,
+      rawMessage: privateError
+    }
+  });
+  markHotKeyFailure(hotKeyError);
+  const extracted = extractHotKeyHardwareDiagnostics(hotKeyError);
+  if (extracted === undefined) throw new Error('Expected closed hot-key hardware diagnostics');
+  annotateHotKeyHardware(hotKeyError, extracted);
+
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'signing-proposal',
+    error: new Error('outer wrapper', { cause: hotKeyError })
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (!event) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      hotKeyWrapFormat: 'aes_v2',
+      hotKeyOpStage: 'cipher_final',
+      hotKeyHardwareClass: 'provider_exception',
+      hotKeyKeystoreTransient: 'false'
+    })
+  );
+  expect(wireText()).not.toContain(privateAlias);
+  expect(wireText()).not.toContain('Keymaster');
+  expect(wireText()).not.toContain('mtst1qprivatehotkey');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed offscreen guardian diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const { annotateOffscreenGuardian } = await import('./offscreen-guardian-diagnostics');
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawHex = '0x' + 'ab'.repeat(32);
+  const rawAmount = '987654321';
+  const offscreenError = new Error(
+    `Offscreen call 'guardianPipeline' failed: account ${rawAccount} digest ${rawHex} amount ${rawAmount}`
+  );
+  annotateOffscreenGuardian(offscreenError, {
+    offscreenGuardianSubstep: 'execute_request',
+    offscreenGuardianPass: 'reexecution',
+    offscreenGuardianErrorClass: 'offscreen_sign_failed',
+    offscreenGuardianSignReason: 'internal'
+  });
+
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'sending',
+    delegateTransaction: true,
+    error: offscreenError
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (!event) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      offscreenGuardianSubstep: 'execute_request',
+      offscreenGuardianPass: 'reexecution',
+      offscreenGuardianErrorClass: 'offscreen_sign_failed',
+      offscreenGuardianSignReason: 'internal'
+    })
+  );
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawHex);
+  expect(wireText()).not.toContain(rawAmount);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed bridge relay diagnostics in walletDiagnostics without leaking revert data', async () => {
+  consentOn();
+  const { RelayRevertedError } = await import('lib/evm-relay/errors');
+  const jobId = `0x${'ab'.repeat(32)}` as const;
+  const txHash = `0x${'cd'.repeat(32)}` as const;
+  const cause = new RelayRevertedError(jobId, txHash);
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: {
+      route: 'usdcx',
+      step: 'wallet_deposit',
+      requestClient: 'relay',
+      sourceRoute: 'cctp_executor',
+      sourceNetwork: 'base',
+      origin: 'reconciler',
+      cause
+    },
+    error: `Relay deposit reverted for 0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 amount 1234.5678 job ${jobId} tx ${txHash}`
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toMatchObject({
+    bridgeSourceRoute: 'cctp_executor',
+    bridgeRelayError: 'relay_reverted',
+    bridgeReceiveFailureOrigin: 'reconciler',
+    bridgeSourceNetwork: 'base'
+  });
+  const tags = objectAt(event, 'tags');
+  for (const key of BRIDGE_RELAY_DIAGNOSTIC_KEYS) {
+    expect(tags).not.toHaveProperty(key);
+    expect(tags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
+  const exception = objectAt(event, 'exception');
+  if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+  const value = stringAt(exception.values[0] as Record<string, unknown>, 'value');
+  expect(value).toContain('via usdcx; failed at wallet_deposit; wallet request client relay; evm error reverted.');
+  for (const fragment of [jobId, txHash, '0x9a2f', '1234.5678', 'Relay deposit reverted']) {
+    expect(wireText()).not.toContain(fragment);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed bridge_deposit_notice diagnostics in walletDiagnostics without leaking details', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('raw_bridge_deposit_failed', 'notice', {
+    kind: 'bridge_deposit_notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'epoch_quote_failed',
+    extraLeak: '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 420.50 mtst1qprivate'
+  } as never);
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toEqual(
+    expect.objectContaining({
+      userErrorId: 'raw_bridge_deposit_failed',
+      userErrorSurface: 'notice'
+    })
+  );
+  // Extra property causes strict validation to drop the entire evidence payload.
+  expect(walletDiagnostics).not.toHaveProperty('bridgeDepositNoticeReason');
+  expect(wireText()).not.toContain('0x9a2f');
+  expect(wireText()).not.toContain('420.50');
+  expect(wireText()).not.toContain('mtst1qprivate');
+
+  captured.length = 0;
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('raw_bridge_deposit_failed', 'notice', {
+    kind: 'bridge_deposit_notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'epoch_quote_failed'
+  });
+  await flushEgress();
+
+  const validEvent = sentryEvents()[0];
+  if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+  const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+  expect(validDiagnostics).toMatchObject({
+    userErrorId: 'raw_bridge_deposit_failed',
+    userErrorSurface: 'notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'epoch_quote_failed'
+  });
+  const validTags = objectAt(validEvent, 'tags');
+  for (const key of ['bridgeDepositNoticeStep', 'bridgeDepositNoticeRoute', 'bridgeDepositNoticeReason']) {
+    expect(validTags).not.toHaveProperty(key);
+    expect(validTags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PII or accessor leaks', async () => {
+  consentOn();
+  const noteId = '0x' + 'ab'.repeat(32);
+  const orderId = 'swap-order-secret-999';
+  const getter = jest.fn(() => {
+    throw new Error('poison getter');
+  });
+  expect(classifySwapSettleKind({ extraInputs: { swapSettleKind: 'settle', swapOrderTxId: orderId } })).toBe('settle');
+  expect(classifySwapSettleKind({ extraInputs: { swapSettleKind: 'reclaim' } })).toBe('reclaim');
+  expect(classifySwapSettleKind({})).toBe('none');
+  expect(classifySwapSettleKind({ extraInputs: {} })).toBe('none');
+  expect(classifySwapSettleKind({ extraInputs: { swapSettleKind: 'other' } })).toBe('unavailable');
+  expect(classifySwapSettleKind({ extraInputs: null })).toBe('unavailable');
+  expect(classifySwapSettleKind(Object.defineProperty({}, 'extraInputs', { get: getter }))).toBe('unavailable');
+  expect(classifySwapSettleKind({ extraInputs: Object.defineProperty({}, 'swapSettleKind', { get: getter }) })).toBe(
+    'unavailable'
+  );
+  expect(classifySwapSettleKind({ extraInputs: Object.create({ swapSettleKind: 'reclaim' }) })).toBe('none');
+  expect(getter).not.toHaveBeenCalled();
+
+  expect(validateClaimElsewhereDiagnostics({ claimElsewhereExit: 'not_consumed_external' })).toBeUndefined();
+  expect(validateClaimElsewhereDiagnostics({ claimElsewhereExit: 'poisoned_pipeline' })).toEqual({
+    claimElsewhereExit: 'poisoned_pipeline'
+  });
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'read_error',
+      claimElsewhereNoteState: 'committed'
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'committed',
+      noteId
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics(Object.defineProperty({}, 'claimElsewhereExit', { get: getter }))
+  ).toBeUndefined();
+  let exitReads = 0;
+  const flippingProxy = new Proxy(
+    { claimElsewhereExit: 'not_consumed_external', claimElsewhereNoteState: 'committed' },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'claimElsewhereExit') {
+          exitReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            writable: false,
+            value: exitReads === 1 ? 'not_consumed_external' : 'read_error'
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      }
+    }
+  );
+  expect(validateClaimElsewhereDiagnostics(flippingProxy)).toBeUndefined();
+  expect(exitReads).toBe(2);
+  expect(getter).not.toHaveBeenCalled();
+
+  const err = new Error(
+    `failed to execute transaction: invalid transaction request: note with details commitment ${noteId} has already been consumed`
+  );
+  annotateClaimElsewhereDiagnostics(err, {
+    claimElsewhereExit: 'not_consumed_external',
+    claimElsewhereNoteState: 'consumed_local'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'settle',
+    error: err
+  });
+  // Non-swap_settlement and non-consume rows drop swapSettleKind / claimElsewhere*.
+  const wrapped = new Error('outer', { cause: err });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'auto_consume',
+    swapSettleKind: 'reclaim',
+    error: wrapped
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'creating-proposal',
+    swapSettleKind: 'reclaim',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'reclaim',
+    outcome: 'unconfirmed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    swapSettleKind: 'settle',
+    outcome: 'landed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    point: 'node_verdict',
+    reason: 'never_committed',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    reason: 'stuck_reaped',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'swap_settlement',
+    outcome: 'failed',
+    error: err
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(8);
+  const [first, second, third, fourth, fifth, sixth, seventh, eighth] = events;
+  if (!first || !second || !third || !fourth || !fifth || !sixth || !seventh || !eighth) {
+    throw new Error('Expected eight Sentry events');
+  }
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      swapSettleKind: 'settle',
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'consumed_local'
+    })
+  );
+  const secondDiag = objectAt(objectAt(second, 'extra'), 'walletDiagnostics');
+  expect(secondDiag).not.toHaveProperty('swapSettleKind');
+  expect(secondDiag).not.toHaveProperty('claimElsewhereExit');
+  expect(secondDiag).not.toHaveProperty('claimElsewhereNoteState');
+  const thirdDiag = objectAt(objectAt(third, 'extra'), 'walletDiagnostics');
+  expect(thirdDiag).not.toHaveProperty('swapSettleKind');
+  expect(thirdDiag).not.toHaveProperty('claimElsewhereExit');
+  expect(thirdDiag).not.toHaveProperty('claimElsewhereNoteState');
+  for (const event of [fourth, fifth, sixth, seventh, eighth]) {
+    const diag = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diag).not.toHaveProperty('claimElsewhereExit');
+    expect(diag).not.toHaveProperty('claimElsewhereNoteState');
+  }
+  expect(objectAt(objectAt(fourth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
+  expect(objectAt(objectAt(fifth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
+  expect(wireText()).not.toContain(noteId);
+  expect(wireText()).not.toContain(orderId);
   expect(leaksIn(wireText())).toEqual([]);
 });

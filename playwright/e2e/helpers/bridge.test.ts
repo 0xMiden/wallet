@@ -161,6 +161,14 @@ describe('bridgedSendRowOf', () => {
     expect(bridgedSendRowOf({ id: 'r1' }).status).toBe(-1);
     expect(bridgedSendRowOf({ id: 'r1' }).extraInputs).toBeUndefined();
   });
+
+  it('preserves restoredFromBackup and recovered flags for fresh-row filtering', () => {
+    expect(bridgedSendRowOf({ id: 'r1', restoredFromBackup: true, recovered: true })).toMatchObject({
+      id: 'r1',
+      restoredFromBackup: true,
+      recovered: true
+    });
+  });
 });
 
 describe('parseBridgeReceiveState', () => {

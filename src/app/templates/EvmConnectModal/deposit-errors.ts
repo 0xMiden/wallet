@@ -69,6 +69,7 @@ export function failureSource(
   return {
     step,
     cause: err,
+    origin: 'deposit_screen',
     ...(balanceCheck === undefined ? {} : { balanceCheck }),
     ...(requestClient === undefined ? {} : { requestClient })
   };

@@ -17,6 +17,7 @@ import { cn } from 'lib/ui/util';
 
 import { type DepositRouteOption, DepositRoutePicker } from './DepositRoutePicker';
 import {
+  DepositAmount,
   depositAmountText,
   DepositFactCard,
   DepositFactRow,
@@ -93,6 +94,11 @@ export interface DepositAmountViewProps {
   received?: DepositAmountValue;
   /** `received` in USD. */
   receivedUsd?: number;
+  /**
+   * The lowest amount that arrives, in `receivedToken` units. When it is set, `received` is an estimate: the total
+   * reads "≈" and this amount has its own row.
+   */
+  receivedMinimum?: DepositAmountValue;
   /** The deposit would take the wallet over its cap: the cap notice shows with the cap in USD. */
   depositCapUsd?: number;
   /**
@@ -113,22 +119,29 @@ export interface DepositAmountViewProps {
 const PLAIN_AMOUNT = /^\d+(?:\.\d+)?$/;
 
 /** The "You receive" figure. Memoized: its digits are measured on each render, so it draws only when its value changes. */
-const ReceivedTotal = React.memo<{ text: string; symbol: string; logoFaucetId: string | undefined }>(
-  ({ text, symbol, logoFaucetId }) => (
+const ReceivedTotal = React.memo<{
+  text: string;
+  symbol: string;
+  logoFaucetId: string | undefined;
+  estimated?: boolean;
+}>(({ text, symbol, logoFaucetId, estimated = false }) => {
+  const displayText = estimated ? `≈ ${text}` : text;
+  return (
     <span className={cn('inline-flex items-center gap-2', text.length > LONG_TOTAL_CHARS && s.TOT_VALUE_LONG)}>
       <TokenLogo faucetId={logoFaucetId} size="sm" className="shrink-0" />
       {PLAIN_AMOUNT.test(text) && (
         <span aria-hidden="true" className="inline-flex items-center gap-[0.25em]">
+          {estimated && '≈ '}
           <AnimatedAmountText value={text} group={null} caret={null} />
           {symbol}
         </span>
       )}
       <span className={cn(PLAIN_AMOUNT.test(text) && 'sr-only')} data-testid="deposit-receipt-total-amount">
-        {`${text} ${symbol}`}
+        {`${displayText} ${symbol}`}
       </span>
     </span>
-  )
-);
+  );
+});
 
 /**
  * The deposit amount screen: the amount centered with the token-and-network button under it, as Send's amount step,
@@ -158,6 +171,7 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   relayFeeEstimate,
   received,
   receivedUsd,
+  receivedMinimum,
   depositCapUsd,
   depositCapUnpriced,
   field,
@@ -279,6 +293,15 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
                     <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
                   </DepositFactRow>
                 )}
+                {receivedMinimum !== undefined && (
+                  <DepositFactRow
+                    label={t('oneClickMinimumReceived')}
+                    token={{ faucetId: receivedToken.logoFaucetId }}
+                    data-testid="deposit-receipt-received-minimum"
+                  >
+                    <DepositAmount value={receivedMinimum} symbol={receivedToken.symbol} rounding="down" />
+                  </DepositFactRow>
+                )}
               </>
             }
             total={
@@ -289,6 +312,7 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
                     text={totalText}
                     symbol={receivedToken.symbol}
                     logoFaucetId={receivedToken.logoFaucetId}
+                    estimated={received !== undefined && receivedMinimum !== undefined}
                   />
                   <small className={s.TOT_SMALL}>{receivedUsdText}</small>
                 </b>

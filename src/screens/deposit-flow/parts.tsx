@@ -46,22 +46,29 @@ export function depositExactText(value: DepositAmountValue): string {
   return formatAmountDisplay(value.amount, { decimals: value.decimals, formatting: 'exact', grouping: false });
 }
 
+/** The text of an estimated amount ("≈ 1.71"). */
+const estimatedText = (text: string): string => `≈ ${text}`;
+
 /** An amount with its symbol, through `TokenAmount`. `exact` shows every digit (an amount the user must send). */
 export const DepositAmount: React.FC<{
   value: DepositAmountValue;
   symbol: string;
   rounding: DepositRounding | 'exact';
+  /** The amount is an estimate: it reads "≈ 1.71 USDCx". */
+  estimated?: boolean;
   className?: string;
   symbolClassName?: string;
   'data-testid'?: string;
-}> = ({ value, symbol, rounding, className, symbolClassName, 'data-testid': dataTestId }) => {
+}> = ({ value, symbol, rounding, estimated = false, className, symbolClassName, 'data-testid': dataTestId }) => {
   const options: Pick<AmountDisplayOptions, 'formatting' | 'rounding'> =
     rounding === 'exact' ? { formatting: 'exact' } : { formatting: 'adaptive', rounding };
+  const renderText = estimated ? estimatedText : undefined;
   return value.decimals === undefined ? (
     <TokenAmount
       amount={value.amount}
       symbol={symbol}
       {...options}
+      renderText={renderText}
       className={className}
       symbolClassName={symbolClassName}
       data-testid={dataTestId}
@@ -72,6 +79,7 @@ export const DepositAmount: React.FC<{
       decimals={value.decimals}
       symbol={symbol}
       {...options}
+      renderText={renderText}
       className={className}
       symbolClassName={symbolClassName}
       data-testid={dataTestId}

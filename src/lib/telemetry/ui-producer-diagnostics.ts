@@ -1,3 +1,4 @@
+import type { PerpsErrorCode } from 'lib/perps/errors';
 import { BURN_FEE_FAILURES, type BurnFeeFailure } from 'lib/usdcx/burn-fee-failure';
 
 import { classifyError } from './classify';
@@ -183,6 +184,51 @@ export const BACKUP_NETWORK_FAILURE_STAGES = ['declared_network', 'genesis_heade
 export type BackupNetworkFailureStage = (typeof BACKUP_NETWORK_FAILURE_STAGES)[number];
 export const BACKUP_EXPORT_FAILURE_STAGES = ['snapshot', 'file_preparation', 'browser_handoff'] as const;
 export type BackupExportFailureStage = (typeof BACKUP_EXPORT_FAILURE_STAGES)[number];
+export const PERPS_ORDER_SUBMIT_ORIGINS = [
+  'partial_errors',
+  'ensure_agent_approved',
+  'update_leverage',
+  'prepare_order',
+  'approve_builder_fee',
+  'place_order'
+] as const;
+export type PerpsOrderSubmitOrigin = (typeof PERPS_ORDER_SUBMIT_ORIGINS)[number];
+export const PERPS_ORDER_ERROR_CODES = [
+  'insufficient_margin',
+  'would_match',
+  'invalid_tick',
+  'min_notional',
+  'agent_unapproved',
+  'oracle_band',
+  'close_only',
+  'stale_price',
+  'nonce_rejected',
+  'rate_limited',
+  'network',
+  'user_rejected',
+  'unknown'
+] as const;
+export type PerpsOrderErrorCode = (typeof PERPS_ORDER_ERROR_CODES)[number];
+const PERPS_ERROR_CODE_MAP: Readonly<Record<PerpsErrorCode, PerpsOrderErrorCode>> = {
+  INSUFFICIENT_MARGIN: 'insufficient_margin',
+  WOULD_MATCH: 'would_match',
+  INVALID_TICK: 'invalid_tick',
+  MIN_NOTIONAL: 'min_notional',
+  AGENT_UNAPPROVED: 'agent_unapproved',
+  ORACLE_BAND: 'oracle_band',
+  CLOSE_ONLY: 'close_only',
+  STALE_PRICE: 'stale_price',
+  NONCE_REJECTED: 'nonce_rejected',
+  RATE_LIMITED: 'rate_limited',
+  NETWORK: 'network',
+  USER_REJECTED: 'user_rejected',
+  UNKNOWN: 'unknown'
+};
+export function toPerpsOrderErrorCode(code: unknown): PerpsOrderErrorCode {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(PERPS_ERROR_CODE_MAP, code)
+    ? PERPS_ERROR_CODE_MAP[code as PerpsErrorCode]
+    : 'unknown';
+}
 export type FeatureUnavailableFeature = (typeof FEATURE_UNAVAILABLE_FEATURES)[number];
 export type FeatureUnavailableReason = (typeof FEATURE_UNAVAILABLE_REASONS)[number];
 export type SubmissionFeedbackBranch = (typeof SUBMISSION_FEEDBACK_BRANCHES)[number];
@@ -194,6 +240,27 @@ type InvalidAmountProducer = (typeof INVALID_AMOUNT_PRODUCERS)[number];
 export type GuardianOutageReason = (typeof GUARDIAN_OUTAGE_REASONS)[number];
 const ONE_CLICK_QUOTE_FAILURES = ['no_liquidity', 'invalid_recipient', 'http_refused', 'upstream', 'other'] as const;
 export type OneClickQuoteFailure = (typeof ONE_CLICK_QUOTE_FAILURES)[number];
+
+export const BRIDGE_DEPOSIT_NOTICE_STEPS = ['amount', 'address'] as const;
+export type BridgeDepositNoticeStep = (typeof BRIDGE_DEPOSIT_NOTICE_STEPS)[number];
+export const BRIDGE_DEPOSIT_NOTICE_ROUTES = ['agglayer', 'epoch', 'usdcx'] as const;
+export type BridgeDepositNoticeRoute = (typeof BRIDGE_DEPOSIT_NOTICE_ROUTES)[number];
+export const BRIDGE_DEPOSIT_NOTICE_REASONS = [
+  'amount_below_fee',
+  'relayer_unfunded',
+  'config_mismatch',
+  'reserve_unavailable',
+  'epoch_quote_failed',
+  'chain_not_served',
+  'arrival_funds_short',
+  'arrival_pricing_failed',
+  'terms_missing_reserve',
+  'terms_epoch_changed',
+  'terms_circle_changed',
+  'epoch_requote_unavailable',
+  'epoch_requote_failed'
+] as const;
+export type BridgeDepositNoticeReason = (typeof BRIDGE_DEPOSIT_NOTICE_REASONS)[number];
 
 export type UiEvidenceInput =
   | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
@@ -242,7 +309,18 @@ export type UiEvidenceInput =
     }
   | { kind: 'note_claim'; noteClaimFailureOrigin: NoteClaimFailureOrigin; uiFailureKind: UiFailureKind }
   | { kind: 'backup_network_failure'; backupNetworkFailureStage: BackupNetworkFailureStage }
-  | { kind: 'backup_export_failure'; backupExportFailureStage: BackupExportFailureStage };
+  | { kind: 'backup_export_failure'; backupExportFailureStage: BackupExportFailureStage }
+  | {
+      kind: 'perps_order_submit';
+      perpsOrderSubmitOrigin: PerpsOrderSubmitOrigin;
+      perpsOrderErrorCode: PerpsOrderErrorCode;
+    }
+  | {
+      kind: 'bridge_deposit_notice';
+      bridgeDepositNoticeStep: BridgeDepositNoticeStep;
+      bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
+      bridgeDepositNoticeReason: BridgeDepositNoticeReason;
+    };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
   guardianOutageReason?: GuardianOutageReason;
@@ -271,6 +349,11 @@ export type UiProducerDiagnostics = {
   uiFailureKind?: UiFailureKind;
   backupNetworkFailureStage?: BackupNetworkFailureStage;
   backupExportFailureStage?: BackupExportFailureStage;
+  perpsOrderSubmitOrigin?: PerpsOrderSubmitOrigin;
+  perpsOrderErrorCode?: PerpsOrderErrorCode;
+  bridgeDepositNoticeStep?: BridgeDepositNoticeStep;
+  bridgeDepositNoticeRoute?: BridgeDepositNoticeRoute;
+  bridgeDepositNoticeReason?: BridgeDepositNoticeReason;
 };
 export const UI_PRODUCER_KEYS = [
   'confirmApprovalFailureOrigin',
@@ -299,7 +382,12 @@ export const UI_PRODUCER_KEYS = [
   'noteClaimFailureOrigin',
   'uiFailureKind',
   'backupNetworkFailureStage',
-  'backupExportFailureStage'
+  'backupExportFailureStage',
+  'perpsOrderSubmitOrigin',
+  'perpsOrderErrorCode',
+  'bridgeDepositNoticeStep',
+  'bridgeDepositNoticeRoute',
+  'bridgeDepositNoticeReason'
 ] as const;
 const groups = {
   confirm_approval_failure: {
@@ -430,6 +518,23 @@ const groups = {
     id: 'invalidAmount',
     surface: 'field',
     fields: { invalidAmountProducer: INVALID_AMOUNT_PRODUCERS }
+  },
+  perps_order_submit: {
+    id: 'perpsOrderSubmitFailed',
+    surface: 'inline',
+    fields: {
+      perpsOrderSubmitOrigin: PERPS_ORDER_SUBMIT_ORIGINS,
+      perpsOrderErrorCode: PERPS_ORDER_ERROR_CODES
+    }
+  },
+  bridge_deposit_notice: {
+    id: 'raw_bridge_deposit_failed',
+    surface: 'notice',
+    fields: {
+      bridgeDepositNoticeStep: BRIDGE_DEPOSIT_NOTICE_STEPS,
+      bridgeDepositNoticeRoute: BRIDGE_DEPOSIT_NOTICE_ROUTES,
+      bridgeDepositNoticeReason: BRIDGE_DEPOSIT_NOTICE_REASONS
+    }
   }
 } as const;
 export function validateUiEvidence(id: unknown, surface: unknown, value: unknown): UiEvidenceInput | undefined {

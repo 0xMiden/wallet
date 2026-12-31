@@ -167,7 +167,7 @@ describe('an AggLayer row that holds a relay job', () => {
       {
         error: `text:${key}`,
         errorId: 'raw_bridge_deposit_failed',
-        failure: { step: 'wallet_deposit', cause, requestClient: 'relay' }
+        failure: { step: 'wallet_deposit', cause, requestClient: 'relay', origin: 'reconciler' }
       },
       undefined,
       expect.objectContaining({ canUpdate: expect.any(Function) })
@@ -233,7 +233,21 @@ describe('an AggLayer row that holds a relay job', () => {
     expect(updatePhase).toHaveBeenCalledWith(
       'agglayer-relayed',
       'failed',
-      expect.objectContaining({ failure: { step: 'delivery_timed_out' } })
+      expect.objectContaining({
+        failure: {
+          step: 'delivery_timed_out',
+          origin: 'reconciler',
+          timeout: {
+            bridgeTimeoutPhase: 'submitting',
+            bridgeTimeoutCutoffBasis: 'initiated_at',
+            bridgeTimeoutMintClaim: 'not_checked',
+            bridgeTimeoutSourceHash: 'absent',
+            bridgeTimeoutOwned: 'no'
+          }
+        }
+      }),
+      undefined,
+      { canUpdate: expect.any(Function) }
     );
   });
 
@@ -350,7 +364,7 @@ describe('an Epoch row that holds a relay job', () => {
       'failed',
       {
         error: 'Bridge submission was interrupted before an intent was recorded.',
-        failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle' }
+        failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle', origin: 'reconciler' }
       },
       undefined,
       expect.objectContaining({ canUpdate: expect.any(Function) })
@@ -374,7 +388,7 @@ describe('an Epoch row that holds a relay job', () => {
     expect(checkJob).not.toHaveBeenCalled();
     expect(updatePhase).toHaveBeenCalledWith('epoch-relayed', 'failed', {
       error: 'Bridge submission was interrupted before an intent was recorded.',
-      failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle' }
+      failure: { step: 'submission_interrupted', orphanCheck: 'realm_idle', origin: 'reconciler' }
     });
   });
 });
@@ -451,7 +465,7 @@ describe('a Circle (USDCx) row that holds a relay job', () => {
       expect.objectContaining({
         error: `text:${key}`,
         errorId: 'raw_bridge_deposit_failed',
-        failure: expect.objectContaining({ step: 'wallet_deposit', requestClient: 'relay' })
+        failure: expect.objectContaining({ step: 'wallet_deposit', requestClient: 'relay', origin: 'reconciler' })
       }),
       undefined,
       expect.objectContaining({ canUpdate: expect.any(Function) })

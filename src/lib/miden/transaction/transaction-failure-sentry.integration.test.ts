@@ -531,7 +531,9 @@ describe('committed terminal transaction failure reports', () => {
       delegateTransaction: true,
       diagnostics: undefined,
       error: 'relay timeout',
-      ...(type === 'bridged-receive' ? { bridgeReceive: { route: undefined, step: undefined, cause: undefined } } : {})
+      ...(type === 'bridged-receive'
+        ? { bridgeReceive: { route: undefined, step: undefined, cause: undefined, sourceNetwork: 'unrecorded' } }
+        : {})
     });
   });
 
@@ -560,7 +562,7 @@ describe('committed terminal transaction failure reports', () => {
       expect.objectContaining({
         point: 'bridge_receive_settlement',
         error: 'User rejected the request.',
-        bridgeReceive: { route: 'epoch', step: 'epoch_execute', cause }
+        bridgeReceive: { route: 'epoch', step: 'epoch_execute', cause, sourceNetwork: 'unrecorded' }
       })
     );
   });
@@ -591,8 +593,56 @@ describe('committed terminal transaction failure reports', () => {
           step: 'submission_interrupted',
           balanceCheck: 'read_failed',
           orphanCheck: 'origin_lock',
-          sourceRoute: 'cctp_executor'
+          sourceRoute: 'cctp_executor',
+          sourceNetwork: 'unrecorded'
         }
+      })
+    );
+  });
+
+  it.each([
+    ['maps usdcxSource.chain.id to base', 'usdcx', { sourceChainId: 1, usdcxSource: { chain: { id: 8453 } } }, 'base'],
+    ['falls back to sourceChainId for ethereum', 'usdcx', { sourceChainId: 1 }, 'ethereum'],
+    [
+      'maps agglayerRoute.chainId to optimism when sourceChainId is absent',
+      'agglayer',
+      { agglayerRoute: { chainId: 10 } },
+      'optimism'
+    ],
+    [
+      'prefers agglayerRoute.chainId over sourceChainId on agglayer rows',
+      'agglayer',
+      { sourceChainId: 1, agglayerRoute: { chainId: 137 } },
+      'polygon'
+    ],
+    [
+      'ignores stray usdcxSource.chain.id on non-usdcx rows',
+      'epoch',
+      { sourceChainId: 1, usdcxSource: { chain: { id: 8453 } } },
+      'ethereum'
+    ],
+    ['maps unknown chain ids to other', 'usdcx', { sourceChainId: 999999 }, 'other'],
+    ['maps missing chain ids to unrecorded', 'usdcx', {}, 'unrecorded']
+  ] as const)('%s on terminal bridge failure reports', async (_name, provider, extra, expectedNetwork) => {
+    await Repo.transactions.put({
+      ...row({
+        type: 'bridged-receive',
+        status: ITransactionStatus.Completed,
+        extraInputs: { phase: 'submitting', provider, ...extra }
+      })
+    });
+
+    await updateBridgedReceivePhase('tx', 'failed', {
+      error: 'Wallet deposit request failed',
+      failure: { step: 'wallet_deposit', requestClient: 'relay', origin: 'deposit_screen' }
+    });
+
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bridgeReceive: expect.objectContaining({
+          sourceNetwork: expectedNetwork,
+          origin: 'deposit_screen'
+        })
       })
     );
   });
@@ -641,7 +691,8 @@ describe('committed terminal transaction failure reports', () => {
           step: 'wallet_deposit',
           requestClient: 'wagmi',
           cause,
-          ...(expected === undefined ? {} : { sourceRoute: expected })
+          ...(expected === undefined ? {} : { sourceRoute: expected }),
+          sourceNetwork: 'unrecorded'
         }
       });
     }
@@ -2160,5 +2211,112 @@ it('skips persistQueueSightings Dexie transactions for Queued rows with non-fini
   } finally {
     txSpy.mockRestore();
     clock.mockRestore();
+  }
+});
+
+it.each<[string, ITransaction['extraInputs'], string]>([
+  ['settle', { swapOrderTxId: 'swap-1', swapSettleKind: 'settle' }, 'settle'],
+  ['reclaim', { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }, 'reclaim'],
+  ['absent extraInputs', undefined, 'none'],
+  ['absent swapSettleKind', { swapOrderTxId: 'swap-1' }, 'none'],
+  ['unrecognized swapSettleKind', { swapSettleKind: 'other' as 'settle' }, 'unavailable']
+])(
+  'reports closed swapSettleKind (%s) on committed swap_settlement consume failures',
+  async (_label, extraInputs, expected) => {
+    const report = reportTransactionFailure as jest.Mock;
+    report.mockClear();
+    const tx = row({
+      id: `swap-settle-${expected}-${Math.random()}`,
+      type: 'consume',
+      status: ITransactionStatus.GeneratingTransaction,
+      consumeEntryPoint: 'swap_settlement',
+      extraInputs
+    });
+    await Repo.transactions.put(tx);
+    await cancelTransaction(tx, new Error('boom'));
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ swapSettleKind: expected }));
+  }
+);
+
+it('omits swapSettleKind for non-swap_settlement and non-consume failures in cancelTransaction', async () => {
+  const report = reportTransactionFailure as jest.Mock;
+  for (const [id, overrides] of [
+    [
+      'auto-consume-no-settle-kind',
+      {
+        type: 'consume' as const,
+        consumeEntryPoint: 'auto_consume' as const,
+        extraInputs: { swapSettleKind: 'reclaim' as const }
+      }
+    ],
+    [
+      'send-swap-entry-no-settle-kind',
+      {
+        type: 'send' as const,
+        consumeEntryPoint: 'swap_settlement' as const,
+        extraInputs: { swapSettleKind: 'reclaim' as const }
+      }
+    ]
+  ] as const) {
+    report.mockClear();
+    const tx = row({ id, status: ITransactionStatus.GeneratingTransaction, ...overrides });
+    await Repo.transactions.put(tx);
+    await cancelTransaction(tx, new Error('boom'));
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0]).not.toHaveProperty('swapSettleKind');
+  }
+});
+
+it.each<[string, ITransaction['extraInputs'], string]>([
+  ['settle', { swapOrderTxId: 'swap-1', swapSettleKind: 'settle' }, 'settle'],
+  ['reclaim', { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }, 'reclaim'],
+  ['absent extraInputs', undefined, 'none'],
+  ['absent swapSettleKind', { swapOrderTxId: 'swap-1' }, 'none'],
+  ['unrecognized swapSettleKind', { swapSettleKind: 'other' as 'settle' }, 'unavailable']
+])(
+  'reports closed swapSettleKind (%s) on updateTransactionStatus swap_settlement consume failures',
+  async (_label, extraInputs, expected) => {
+    const report = reportTransactionFailure as jest.Mock;
+    report.mockClear();
+    const id = `helper-swap-settle-${expected}-${Math.random()}`;
+    await Repo.transactions.put(
+      row({
+        id,
+        type: 'consume',
+        status: ITransactionStatus.GeneratingTransaction,
+        consumeEntryPoint: 'swap_settlement',
+        extraInputs
+      })
+    );
+    await updateTransactionStatus(id, ITransactionStatus.Failed, { error: 'boom' });
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ swapSettleKind: expected }));
+  }
+);
+
+it('omits swapSettleKind on updateTransactionStatus auto_consume and non-consume failures', async () => {
+  const report = reportTransactionFailure as jest.Mock;
+  for (const [id, overrides] of [
+    [
+      'helper-auto-consume-no-settle-kind',
+      {
+        type: 'consume' as const,
+        consumeEntryPoint: 'auto_consume' as const,
+        extraInputs: { swapSettleKind: 'reclaim' as const }
+      }
+    ],
+    [
+      'helper-send-swap-entry-no-settle-kind',
+      {
+        type: 'send' as const,
+        consumeEntryPoint: 'swap_settlement' as const,
+        extraInputs: { swapSettleKind: 'reclaim' as const }
+      }
+    ]
+  ] as const) {
+    report.mockClear();
+    await Repo.transactions.put(row({ id, status: ITransactionStatus.GeneratingTransaction, ...overrides }));
+    await updateTransactionStatus(id, ITransactionStatus.Failed, { error: 'boom' });
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0]).not.toHaveProperty('swapSettleKind');
   }
 });

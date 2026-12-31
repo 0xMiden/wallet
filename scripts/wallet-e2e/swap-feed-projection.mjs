@@ -30,7 +30,11 @@ const operations = {
   'swap-reverse': ['swap-reverse', 'swap'],
   'swap-recover': ['swap-recovery', 'recovery'],
   'swap-recovery-grant': ['swap-recovery', 'recovery'],
-  'swap-recovered-return': ['swap-recovery', 'recovery']
+  'swap-recovered-return': ['swap-recovery', 'recovery'],
+  'swap-nightly': [
+    ['swap-forward', 'swap'],
+    ['swap-reverse', 'swap']
+  ]
 };
 
 function requireValid(condition) {
@@ -58,8 +62,11 @@ function fields(record, ...keys) {
 }
 
 function projectOperation(op, invocationId) {
-  const [key, kind] = operations[invocationId];
-  requireValid(op.key === key && op.kind === kind && op.outcome !== 'bridge_completion_asserted');
+  const allowed = operations[invocationId];
+  const pairs = Array.isArray(allowed[0]) ? allowed : [allowed];
+  requireValid(
+    pairs.some(([key, kind]) => op.key === key && op.kind === kind) && op.outcome !== 'bridge_completion_asserted'
+  );
   return {
     ...fields(op, 'key', 'kind', 'surface', 'sourceRunId', 'recoveryEffect', 'outcome', ...amounts),
     stages: op.stages.map(stage => {
@@ -133,7 +140,7 @@ export function summarizeSwap(report) {
   let recovery = false;
   for (const inv of report.invocations) {
     if (!inv.tests.some(test => ran.has(test.status))) continue;
-    if (inv.id === 'swap-forward' || inv.id === 'swap-reverse') {
+    if (inv.id === 'swap-forward' || inv.id === 'swap-reverse' || inv.id === 'swap-nightly') {
       const start = inv.startAt.value;
       if (start !== null && (testedAt === null || Date.parse(start) < Date.parse(testedAt))) testedAt = start;
     } else if (inv.id === 'swap-recovery-grant' || inv.id === 'swap-recovered-return') {
