@@ -1360,7 +1360,6 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     delete inherited.reownPublished;
     delete inherited.reownBackgrounded;
     delete inherited.proofWaitAvailability;
-    delete inherited.earnAction;
     annotateCrash(report, inherited);
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
@@ -1413,13 +1412,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ? TX_GUARDIAN_ACTIONS.find(action => action === type)
         : undefined;
     const earnAction: EarnAction | undefined =
-      operation === 'tx_earn'
-        ? type === 'earn-deposit'
-          ? 'deposit'
-          : type === 'earn-withdraw'
-            ? 'withdraw'
-            : undefined
-        : undefined;
+      type === 'earn-deposit' ? 'deposit' : type === 'earn-withdraw' ? 'withdraw' : undefined;
     if (earnAction !== undefined) annotateEarnAction(report, earnAction);
     const stateConflictNode = parsedRefusal?.node === 'state_conflict';
     const authFailedNode = parsedRefusal?.node === 'authentication_failed';
