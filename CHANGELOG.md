@@ -2,6 +2,7 @@
 
 ## 1.19.10 (TBD)
 
+- [FIX][mobile] Replace the `scale-[100]` background `<img>` inside Explore `AppIcon` tiles with a cached `1x1` center-pixel canvas color sampler so WebKit no longer promotes rows, cards, and frosted bars into oversized compositing layers (`500+ MB` on Mainnet Explore) that trigger iOS WKWebView termination when switching between Home and Explore.
 - [FIX][extension] Attach a closed-enum `offscreenGuardianSubmitGateReason` diagnostic on offscreen `guardianPipeline` `submit_gate_refused` failures without changing submit-gate behavior, error messages, or sending raw error text or identifiers.
 
 ## 1.19.9 (2026-12-30)
