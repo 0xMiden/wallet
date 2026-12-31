@@ -23,7 +23,7 @@ const RootSuspenseFallback: FC<{ 'data-testid'?: string }> = ({ 'data-testid': t
   }, [forceUpdate]);
 
   return (
-    <div className="flex items-center justify-center h-screen bg-app-bg" data-testid={testId}>
+    <div className="flex items-center justify-center h-screen bg-app-bg" data-app-loading="" data-testid={testId}>
       <div>
         <Spinner />
       </div>

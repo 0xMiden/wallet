@@ -12,6 +12,7 @@ import { FlowStepStage } from 'components/flow/FlowStepStage';
 import { InPlaceAnimationConfig, Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
 import { SpendingLimitChallenge, SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import { Notice } from 'components/ui/Notice';
+import { amountFromQuery } from 'lib/amount-query';
 import { confirmSensitiveAction } from 'lib/biometric';
 import { amountExceedsTokenDecimals, formatBigInt, stringToBigInt, typedAmountExceedsBalance } from 'lib/i18n/numbers';
 import { resolveSwapQueryPair } from 'lib/markets/swap-query';
@@ -127,7 +128,9 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const [requestToken, setRequestToken] = useState<SwapToken>(
     () => initialQueryPair?.request ?? getSwapTokenByFaucetId(savedSwap?.receiveTokenId) ?? defaultPair.request
   );
-  const [offerAmount, setOfferAmount] = useState(() => (initialQueryPair ? '' : (savedSwap?.payAmount ?? '')));
+  const [offerAmount, setOfferAmount] = useState(() =>
+    initialQueryPair ? amountFromQuery(search) : (savedSwap?.payAmount ?? '')
+  );
   const [requestAmount, setRequestAmount] = useState('');
 
   const prices = useWalletStore(state => state.tokenPrices);
@@ -411,7 +414,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     autoReviewPending.current = false;
     setOfferToken(pair.offer);
     setRequestToken(pair.request);
-    setOfferAmount('');
+    setOfferAmount(amountFromQuery(search));
     setRequestAmount('');
     setRequestEdited(false);
     setSubmitWarning(null);

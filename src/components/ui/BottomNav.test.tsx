@@ -214,12 +214,12 @@ describe('BottomNav — sizing shared with the action bar', () => {
     }
   });
 
-  it('draws one raised bubble in the tab row, filling the active tab, under the icons', () => {
+  it('draws one soft bubble in the tab row, filling the active tab, under the icons', () => {
     const { container } = renderNav({ activeId: 'activity' });
 
     const bubble = bubbleOf(container)!;
     expect(container.querySelectorAll('[data-slot="motion-highlight"]')).toHaveLength(1);
-    expect(bubble).toHaveClass('rounded-full', 'bg-raised', 'shadow-raised', 'data-[pressed]:shadow-raised-pressed');
+    expect(bubble).toHaveClass('rounded-full', 'bg-raised', 'shadow-soft', 'data-[pressed]:shadow-soft-pressed');
     expect(bubble).not.toHaveClass('bg-fill');
     // Outside every tab, positioned in the row: the tabs paint above it.
     expect(bubble.closest('button')).toBeNull();

@@ -1,7 +1,7 @@
 import { swapMinimumError } from 'lib/miden/swap/minimum';
 import { quotedPrice } from 'lib/prices/binance';
 
-import { USD_QUOTE_MAX_AGE_MS, tokenToUsd, usdToToken, usdQuoteStatus, usdEstimateText } from './amount';
+import { holdingValue, USD_QUOTE_MAX_AGE_MS, tokenToUsd, usdToToken, usdQuoteStatus, usdEstimateText } from './amount';
 import type { TokenPriceInfo } from './binance';
 import { fixedQuote } from './fixed';
 jest.mock('lib/prices/unquoted-default', () => ({ hasUnquotedDefaultPrice: () => true }));
@@ -12,6 +12,10 @@ const quote = (price = 2, observedAt = Date.now()): TokenPriceInfo => ({
   change24h: 0,
   percentageChange24h: 0,
   kind: 'market' as const
+});
+
+it('values a holding in decimals, so rounding down cannot lose a cent', () => {
+  expect(holdingValue(4.35, 100)).toBe(435);
 });
 
 describe('exact amount conversion', () => {

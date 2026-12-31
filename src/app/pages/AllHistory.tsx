@@ -177,21 +177,16 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
 
   useCloseOnBack(searchOpen && !command, closeSearch);
 
-  const actionButtons = (
-    <>
-      <TabHeaderAction label={t('activitySearch')} icon={IconName.Search} active={searchOpen} onClick={toggleSearch} />
-      {SHOW_VIEW_SWITCHER && (
-        <TabHeaderAction
-          ref={menuAnchorRef}
-          label={t('activityViewOptions')}
-          icon={IconName.List}
-          active={menuOpen}
-          onClick={() => setMenuOpen(open => !open)}
-          data-testid="activity-view-button"
-        />
-      )}
-    </>
-  );
+  const viewButton = SHOW_VIEW_SWITCHER ? (
+    <TabHeaderAction
+      ref={menuAnchorRef}
+      label={t('activityViewOptions')}
+      icon={IconName.List}
+      active={menuOpen}
+      onClick={() => setMenuOpen(open => !open)}
+      data-testid="activity-view-button"
+    />
+  ) : undefined;
 
   const filterControl =
     view === 'list'
@@ -228,7 +223,15 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
               />
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-2">{actionButtons}</div>
+          <div className="flex shrink-0 items-center gap-2">
+            <TabHeaderAction
+              label={t('activitySearch')}
+              icon={IconName.Search}
+              active={searchOpen}
+              onClick={toggleSearch}
+            />
+            {viewButton}
+          </div>
         </div>
       ) : (
         <TabRootHeader
@@ -238,10 +241,12 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
             open: searchOpen,
             value: search,
             onChange: setSearch,
+            onToggle: toggleSearch,
+            toggleLabel: t('activitySearch'),
             onEscape: closeSearch,
             placeholder: t('searchByNameOrSymbol')
           }}
-          actions={actionButtons}
+          actions={viewButton}
           // The filter row belongs to the feed. The Groups view rolls the history up by counterparty,
           // which is its own filtering, so it carries no row — and no filter anywhere else either:
           // a narrowing with no visible control saying so is worse than none. The feed's choice is

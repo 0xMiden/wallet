@@ -1,9 +1,8 @@
 import React, { FC, useEffect, useId, useMemo, useRef, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import classNames from 'clsx';
-import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
-import { Area, AreaChart, ReferenceLine, Tooltip, YAxis } from 'recharts';
 
 import { useAppEnv } from 'app/env';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
@@ -16,6 +15,7 @@ import History from 'app/templates/history/History';
 import type { PendingActivityItem, PendingActivityStatus } from 'app/templates/history/PendingActivityCard';
 import { useActivityClaimList } from 'app/templates/history/useActivityClaimList';
 import { BasketComposition } from 'components/BasketComposition';
+import { FlowFooter } from 'components/flow/FlowFooter';
 import {
   useCommandWorkbenchHeaderSlots,
   useFlowPresentation,
@@ -24,28 +24,21 @@ import {
 } from 'components/flow/FlowPresentation';
 import { NetworkChip } from 'components/NetworkChip';
 import { PageHeader } from 'components/PageHeader';
-import { TokenLogo } from 'components/TokenLogo';
-import { AnimatedNumber } from 'components/ui/AnimatedNumber';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { CopyButton } from 'components/ui/CopyButton';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { ErrorLine } from 'components/ui/ErrorLine';
-import { Hero } from 'components/ui/Hero';
 import { Notice } from 'components/ui/Notice';
-import { Pill, PillTone } from 'components/ui/Pill';
 import { SectionHeader } from 'components/ui/SectionHeader';
-import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedControl';
-import { Skeleton } from 'components/ui/Skeleton';
 import { TextAction } from 'components/ui/TextAction';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
-import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { isSwapEnabled } from 'lib/feature-flags';
-import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
-import { classifyMarketDelta, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
+import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import { buildSpotCatalog } from 'lib/markets/spot-catalog';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { canOverrideMetadata } from 'lib/miden/metadata/overrides';
@@ -54,18 +47,16 @@ import type { AssetMetadata } from 'lib/miden/metadata/types';
 import { getSwapPartners, normalizedFaucetId, priceSymbolFor, quoteMayArrive } from 'lib/miden/swap/tokens';
 import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
 import { getExplorerAccountUrl } from 'lib/miden-chain/constants';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { provenBadgeNetwork, getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
 import { pricesLoaded, quotedPrice } from 'lib/prices';
-import type { BasketComponent, KlinePoint, Timeframe, TokenPriceInfo, TokenPrices } from 'lib/prices';
+import type { TokenPriceInfo } from 'lib/prices';
 import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
-import { basketChange24h, basketKlines } from 'lib/prices/basket';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
 import { DISPLAY_QUOTE_MAX_AGE_MS } from 'lib/prices/display-feed';
-import { useDisplayKlines } from 'lib/prices/display-klines';
 import type { PriceProvider } from 'lib/prices/source';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { isRetiredTransferToken } from 'lib/remote-config/token-availability';
@@ -73,9 +64,7 @@ import { midenTokenLabel, testnetTokenInfo } from 'lib/remote-config/token-label
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
 import { useTokenVerification } from 'lib/token-list/useTokenVerification';
-import { ChartContainer } from 'lib/ui/charts';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
-import { formatRulePriceDisplay } from 'screens/alerts/alert-formatting';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
 import { useAlertLocation } from 'screens/alerts/useAlertLocation';
@@ -85,41 +74,19 @@ import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 import { truncateHash } from 'utils/string';
 
 import { EditTokenDetailsDrawer, TokenDetailsValues } from './EditTokenDetailsDrawer';
-import { TokenDetailPosition } from './TokenDetailPosition';
+import {
+  TokenDetailBalanceLines,
+  TokenDetailCell,
+  TokenDetailFigure,
+  TokenDetailIdentity,
+  TokenDetailUnder,
+  TokenDetailUnverified
+} from './TokenDetailParts';
+import { TokenDetailHoldingsGate, TokenDetailPosition } from './TokenDetailPosition';
+import { TokenDetailPrice } from './TokenDetailPrice';
 
 /** How many of the token's latest rows the page lists before "See all". */
 const RECENT_ACTIVITY_COUNT = 5;
-
-const ALERT_LINE_LABEL_PROPS = {
-  position: 'insideTopRight' as const,
-  fill: 'var(--ds-pending-ink)',
-  fontSize: 10
-};
-
-const TIMEFRAMES: Timeframe[] = ['1H', '1D', '1W', '1M', 'YTD'];
-
-// Timeframe codes read the same in every language, so they are their own labels.
-const TIMEFRAME_ITEMS: SegmentedControlItem<Timeframe>[] = TIMEFRAMES.map(tf => ({
-  id: tf,
-  label: tf,
-  'data-testid': `token-detail-timeframe-${tf}`
-}));
-
-// The chart draws in the brand accent through the chart container's `--color-price`, so the line
-// follows the token rather than a hex literal.
-const CHART_CONFIG = { price: { color: 'var(--accent-primary)' } };
-const CHART_STROKE = 'var(--color-price)';
-
-// The fewest decimals the unit price shows, by price symbol. A stablecoin moves in its fourth to
-// sixth decimal, which three would round away (#1239).
-const PRICE_MINIMUM_DECIMALS: Record<string, number> = { USDC: 6 };
-const DEFAULT_PRICE_MINIMUM_DECIMALS = 3;
-
-function formatTooltipTime(timestamp: number, tf: Timeframe): string {
-  const date = new Date(timestamp);
-  if (tf === '1H' || tf === '1D') return format(date, 'HH:mm');
-  return format(date, 'HH:mm, dd MMM');
-}
 
 type TokenDetailProps = {
   tokenId: string;
@@ -127,11 +94,8 @@ type TokenDetailProps = {
 
 type DisplayQuoteState = 'ready' | 'loading' | 'stale' | 'unavailable';
 
-const BALANCE_STATE_KEYS = {
-  unavailable: 'tokenDetailBalanceUnavailable',
-  updating: 'tokenDetailBalanceUpdating',
-  refreshFailed: 'tokenDetailBalanceRefreshFailed'
-} as const;
+// Rounded down, so the page never shows more than there is to send.
+const BALANCE_DISPLAY = { rounding: 'down', trimTrailingZeros: false } as const;
 
 function findByFaucetId<T>(map: Record<string, T>, tokenId: string, canonicalId: string): T | undefined {
   if (map[tokenId] !== undefined) return map[tokenId];
@@ -244,11 +208,6 @@ function resolveSendDisabledReason(params: {
   }
   return null;
 }
-
-/** A hairline between two of the page's sections, with the body's 20px either side. */
-const SectionDivider: FC = () => (
-  <div aria-hidden="true" className="h-px shrink-0 bg-hairline" data-testid="token-detail-section-divider" />
-);
 
 /**
  * The summed amount of one token's claim notes in the given states, each note once. A note whose
@@ -388,7 +347,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const scaleIsKnown = hasKnownScale(metadata);
   const rawFiatValue =
     scaleIsKnown && balance !== null && balance >= 0 && Number.isFinite(balance) && quoteVisible && quote
-      ? balance * quote.price
+      ? // Decimal, not float: 4.35 at $100 is 434.99999999999994 in floats, which rounds down to $434.99.
+        new BigNumber(balance).times(quote.price).toNumber()
       : null;
   const fiatValue = rawFiatValue !== null && Number.isFinite(rawFiatValue) ? rawFiatValue : null;
   // Profit and loss is recorded on mainnet only, for a priced token this account holds.
@@ -472,7 +432,6 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     tokenPricesStatus,
     t
   );
-  const showInlineQuoteNotice = Boolean(quoteContext && (!fromMarkets || quoteContext.tone === 'warning'));
   const sendReason = resolveSendDisabledReason({
     retired: isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId),
     balance,
@@ -489,17 +448,6 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const hasPendingClaims = Boolean(toClaim || claiming);
   const retired = isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId);
   const marketDiscovery = fromMarkets && zeroBalance && !hasPendingClaims && !retired;
-  const rawChange24h =
-    quoteVisible && quote
-      ? quote.kind === 'basket' && quote.composition && !showingLastKnown
-        ? basketChange24h(quote.composition, tokenPrices)
-        : quote.percentageChange24h
-      : undefined;
-  const change24hPct = typeof rawChange24h === 'number' && Number.isFinite(rawChange24h) ? rawChange24h : null;
-  const marketDeltaClass = classifyMarketDelta(change24hPct ?? undefined);
-  const marketDeltaTone: PillTone =
-    marketDeltaClass === 'positive' ? 'positive' : marketDeltaClass === 'negative' ? 'negative' : 'neutral';
-  const marketDeltaText = change24hPct !== null ? formatSignedDeltaPct(change24hPct, 2) : null;
   const watchRow = spotRows.find(row => row.canonicalTokenId === canonicalTokenId);
   const watchVenue = t('marketsVenueSpot');
   const watchSnapshot = watchRow
@@ -542,277 +490,255 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const showSwap = fromMarkets && swappable && !retired;
   const hasThreeActions = showSend && showSwap;
 
-  const sendActionBtn = showSend ? (
-    <Button
-      key="send"
-      variant={ButtonVariant.Primary}
-      accent="send"
-      disabled={balance === null || sendReason !== null}
-      aria-describedby={sendReason ? sendReasonId : undefined}
-      onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
-      data-testid="token-detail-send"
-      className={hasThreeActions ? 'min-w-0 max-w-none' : 'min-w-0 flex-1 max-w-none'}
-    >
-      <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
-      <span className="truncate">{t('send')}</span>
-    </Button>
-  ) : null;
-
-  const swapActionBtn = showSwap ? (
-    <Button
-      key="swap"
-      variant={ButtonVariant.Primary}
-      accent="swap"
-      onClick={() => navigate(`/swap?to=${encodeURIComponent(tokenId)}`)}
-      data-testid="token-detail-swap"
-      className={hasThreeActions ? 'col-span-2 min-w-0 max-w-none md:col-span-1' : 'min-w-0 flex-1 max-w-none'}
-    >
-      <Icon name={IconName.Convert} size="sm" className="shrink-0" />
-      <span className="truncate">{t('swap')}</span>
-    </Button>
-  ) : null;
-
-  const receiveActionBtn = (
-    <Button
-      key="receive"
-      variant={ButtonVariant.Primary}
-      accent="receive"
-      onClick={() => navigate('/receive')}
-      data-testid="token-detail-receive"
-      className={hasThreeActions ? 'min-w-0 max-w-none' : 'min-w-0 flex-1 max-w-none'}
-    >
-      <ReceiveIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
-      <span className="truncate">{t('receive')}</span>
-    </Button>
+  // Three labels share one row, so each gives up its side padding; two keep the usual gap.
+  const actionClass = hasThreeActions ? 'min-w-0 flex-1 max-w-none px-0' : 'min-w-0 flex-1 max-w-none';
+  const actions = (
+    <>
+      {sendReason && !marketDiscovery && (
+        <Notice
+          id={sendReasonId}
+          variant="inline"
+          tone={sendReason.tone}
+          errorId={null}
+          role="status"
+          className="mb-3"
+          data-testid="token-detail-send-reason"
+        >
+          {t(sendReason.messageKey)}
+        </Notice>
+      )}
+      <div className={classNames('flex', hasThreeActions ? 'gap-2' : 'gap-2.5')}>
+        {showSend && (
+          <Button
+            variant={ButtonVariant.Primary}
+            accent="send"
+            disabled={balance === null || sendReason !== null}
+            aria-describedby={sendReason ? sendReasonId : undefined}
+            onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
+            data-testid="token-detail-send"
+            className={actionClass}
+          >
+            <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
+            <span className="truncate">{t('send')}</span>
+          </Button>
+        )}
+        {showSwap && (
+          <Button
+            variant={ButtonVariant.Primary}
+            accent="swap"
+            onClick={() => navigate(`/swap?to=${encodeURIComponent(tokenId)}`)}
+            data-testid="token-detail-swap"
+            className={actionClass}
+          >
+            <Icon name={IconName.Convert} size="sm" className="shrink-0" />
+            <span className="truncate">{t('swap')}</span>
+          </Button>
+        )}
+        <Button
+          variant={ButtonVariant.Primary}
+          accent="receive"
+          onClick={() => navigate('/receive')}
+          data-testid="token-detail-receive"
+          className={actionClass}
+        >
+          <ReceiveIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
+          <span className="truncate">{t('receive')}</span>
+        </Button>
+      </div>
+    </>
   );
 
-  // Keep the JSX branches out of the hooks checker's path count.
+  // The price is the page's hero while there is a line to draw for it, or when the user came to look at a token they do
+  // not hold. Otherwise the balance is.
+  const composition = quoteVisible && quote?.kind === 'basket' ? quote.composition : undefined;
+  const charted =
+    quoteVisible &&
+    priceSymbol !== undefined &&
+    (quote?.kind === 'market' || quote?.kind === 'fixed' || composition !== undefined);
+  const priceIsHero = charted || marketDiscovery;
+  // A warning is always said on the page; a plain source waits behind the price's (i), or in Token info.
+  const quoteWarning = quoteContext?.tone === 'warning' ? quoteContext : null;
+  const quoteSource = quoteContext?.tone === 'neutral' ? quoteContext : null;
+
+  const unverified = verification === 'unverified';
+  const identity = (
+    <TokenDetailIdentity tokenId={tokenId} title={title} heading={command ? 'h2' : 'h1'} unverified={unverified} />
+  );
+  const unverifiedMark = unverified && (
+    <TokenDetailUnverified open={unverifiedSheetOpen} onOpenChange={setUnverifiedSheetOpen} />
+  );
+  const balanceLines = <TokenDetailBalanceLines toClaim={toClaim} claiming={claiming} state={balanceState} />;
+
+  const shownBalance = scaleIsKnown ? balance : null;
+  // The hero, the holdings and the page are drawn by functions: their JSX branches would overflow the hooks checker's
+  // path count.
+  const renderHero = () =>
+    charted && quote && priceSymbol ? (
+      <TokenDetailPrice
+        key={`${scopeKey}:${priceSymbol}`}
+        symbol={priceSymbol}
+        tokenId={canonicalTokenId}
+        priceInfo={quote}
+        identity={identity}
+        flag={unverifiedMark}
+        bleed={!command}
+        basket={
+          // A basket priced from its vault: its line and move are its tokens', weighted by the vault's mix.
+          composition && {
+            composition,
+            prices: showingLastKnown ? displayPrices : tokenPrices,
+            lastKnown: showingLastKnown
+          }
+        }
+      />
+    ) : (
+      <div className="flex flex-col items-center" data-testid="token-detail-hero">
+        {identity}
+        {marketDiscovery ? (
+          <>
+            <TokenDetailFigure text={quoteVisible && quote ? formatUsdDisplay(quote.price) : EMPTY_METRIC_DASH}>
+              <UsdAmount
+                amount={quoteVisible && quote ? quote.price : null}
+                placeholder={EMPTY_METRIC_DASH}
+                data-testid="token-detail-market-price"
+              />
+            </TokenDetailFigure>
+            <TokenDetailUnder>{t('tokenDetailMarketPrice')}</TokenDetailUnder>
+          </>
+        ) : (
+          <>
+            <TokenDetailFigure
+              text={shownBalance === null ? EMPTY_METRIC_DASH : formatAmountDisplay(shownBalance, BALANCE_DISPLAY)}
+            >
+              <TokenAmount amount={shownBalance} animated {...BALANCE_DISPLAY} />
+            </TokenDetailFigure>
+            <TokenDetailUnder>
+              {fiatValue !== null
+                ? t('tokenDetailAvailableValue', { value: formatUsdDisplay(fiatValue, { rounding: 'down' }) })
+                : t('available')}
+            </TokenDetailUnder>
+            {balanceLines}
+          </>
+        )}
+        {unverifiedMark}
+      </div>
+    );
+
+  // The balance's page says its price here, unless a warning above already says why there is none.
+  const priceCell = !priceIsHero && !quoteWarning;
+  const positionQuote = liveQuote?.kind === 'nominal' ? undefined : liveQuote;
+  const positionIsBasket = positionQuote?.kind === 'basket';
+  const canTrackPosition =
+    positionHeld !== undefined &&
+    metadata !== undefined &&
+    !positionIsBasket &&
+    provenBadgeNetwork() === MIDEN_NETWORK_NAME.MAINNET;
+  const hasBaseCells = charted || priceCell;
+  const holdingsClass = classNames('grid grid-cols-2 gap-2', !command && '-mt-3');
+  const holdingsCells = (
+    <>
+      {charted && (
+        <>
+          <TokenDetailCell label={t('available')} sub={balanceLines} data-testid="token-detail-available">
+            {/* The unit is text, not the formatter's symbol, which pads ETH to six decimals. */}
+            <TokenAmount amount={shownBalance} animated rounding="down" renderText={text => `${text} ${symbol}`} />
+          </TokenDetailCell>
+          <TokenDetailCell label={t('tokenDetailValue')} data-testid="token-detail-value">
+            <UsdAmount amount={fiatValue} animated rounding="down" />
+          </TokenDetailCell>
+        </>
+      )}
+      {priceCell && (
+        <TokenDetailCell
+          label={t('marketsColPrice')}
+          hint={quoteSource?.body}
+          hintTestId="token-detail-quote-context"
+          data-testid="token-detail-unit-price"
+        >
+          {quoteVisible && quote ? (
+            <UsdAmount amount={quote.price} />
+          ) : displayQuoteState === 'loading' ? (
+            EMPTY_METRIC_DASH
+          ) : (
+            t('tokenDetailPnlUnknown')
+          )}
+        </TokenDetailCell>
+      )}
+    </>
+  );
+  const renderHoldings = () => {
+    if (marketDiscovery) return null;
+    if (canTrackPosition && positionHeld !== undefined && metadata !== undefined) {
+      return (
+        <TokenDetailHoldingsGate
+          key={scopeKey}
+          accountId={account.publicKey}
+          network={effectiveNetwork}
+          faucetId={canonicalTokenId}
+          held={positionHeld}
+          decimals={metadata.decimals}
+          quote={positionQuote}
+          cellsBefore={charted ? 2 : priceCell ? 1 : 0}
+          hasBaseCells={hasBaseCells}
+          className={holdingsClass}
+        >
+          {holdingsCells}
+        </TokenDetailHoldingsGate>
+      );
+    }
+    const showBasket = positionHeld !== undefined && metadata !== undefined && positionIsBasket;
+    if (!hasBaseCells && !showBasket) return null;
+    return (
+      // Closer to the price above than a section of its own: 20px, not the page's 32.
+      <div className={holdingsClass} data-testid="token-detail-holdings">
+        {holdingsCells}
+        {showBasket && (
+          <TokenDetailPosition
+            key={scopeKey}
+            accountId={account.publicKey}
+            network={effectiveNetwork}
+            faucetId={canonicalTokenId}
+            held={positionHeld}
+            decimals={metadata.decimals}
+            quote={positionQuote}
+            cellsBefore={charted ? 2 : priceCell ? 1 : 0}
+          />
+        )}
+      </div>
+    );
+  };
+
   const renderContent = () => (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
       {command ? (
         commandHeaderSlot.node
       ) : (
-        <PageHeader className="px-4" title={title} onBack={handleBack} actions={headerActions} />
+        <PageHeader className="px-4" onBack={handleBack} actions={headerActions} rule={false} />
       )}
 
-      <div className="flex-1 min-h-0 overflow-y-auto" ref={scrollParentRef}>
-        <div className={classNames('flex flex-col gap-5 pb-6', command ? 'px-6' : 'px-4')}>
-          <Hero
-            data-testid="token-detail-hero"
-            valueClassName="font-extrabold"
-            visual={
-              <TokenLogo
-                faucetId={tokenId}
-                size="2xl"
-                // An unverified token carries the warning on its own mark, where the eye already is.
-                badge={
-                  verification === 'unverified' ? (
-                    <span
-                      className="flex size-7 items-center justify-center rounded-full bg-page"
-                      data-testid="token-detail-unverified-badge"
-                    >
-                      <Icon
-                        name={IconName.WarningFill}
-                        size="sm"
-                        fill="currentColor"
-                        className="text-pending-tint-ink"
-                      />
-                    </span>
-                  ) : undefined
-                }
-              />
-            }
-            value={
-              marketDiscovery ? (
-                <div className="flex flex-col items-center gap-1">
-                  <span className="text-caption font-normal text-muted">{t('tokenDetailMarketPrice')}</span>
-                  {quoteVisible && quote ? (
-                    <UsdAmount amount={quote.price} className="tabular-nums" data-testid="token-detail-market-price" />
-                  ) : (
-                    <span className="tabular-nums" data-testid="token-detail-market-price">
-                      {EMPTY_METRIC_DASH}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-1">
-                  <span className="text-caption font-normal text-muted">{t('available')}</span>
-                  <TokenAmount
-                    amount={scaleIsKnown ? balance : null}
-                    animated
-                    rounding="down"
-                    trimTrailingZeros={false}
-                  />
-                </div>
-              )
-            }
-            subtitle={
-              marketDiscovery ? (
-                marketDeltaText !== null ? (
-                  <Pill size="sm" tone={marketDeltaTone} className="tabular-nums">
-                    {marketDeltaText}
-                  </Pill>
-                ) : undefined
-              ) : scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
-                <UsdAmount amount={fiatValue} animated grouping={false} className="font-medium" />
-              ) : undefined
-            }
-          />
-
-          {(balanceState || toClaim || claiming) && (
-            // Pending amounts are their own lines, never added to Available.
-            <div className="-mt-3 flex flex-col items-center gap-1 text-caption text-muted">
-              {toClaim && (
-                <p data-testid="token-detail-pending-claim">
-                  {t('tokenDetailToClaim', {
-                    amount: toClaim.amount,
-                    symbol: toClaim.symbol
-                  })}
-                </p>
-              )}
-              {claiming && (
-                <p data-testid="token-detail-pending-claiming">
-                  {t('tokenDetailClaiming', {
-                    amount: claiming.amount,
-                    symbol: claiming.symbol
-                  })}
-                </p>
-              )}
-              {balanceState && (
-                <p
-                  role="status"
-                  className={balanceState === 'refreshFailed' ? 'text-center text-pending-tint-ink' : undefined}
-                  data-testid="token-detail-balance-state"
-                >
-                  {t(BALANCE_STATE_KEYS[balanceState])}
-                </p>
-              )}
-            </div>
-          )}
-
-          {verification === 'unverified' && (
-            // A token's name and logo are whatever its creator chose; only the list vouches for it. One
-            // outline pill names it, and opens the sheet that says why.
-            // 8px closer to the hero than the body's gap, so the pill reads as part of the figure above.
-            <div className="-mt-2 flex justify-center" data-testid="token-detail-unverified">
-              <Pill
-                size="md"
-                tone="warning"
-                onClick={() => setUnverifiedSheetOpen(true)}
-                aria-haspopup="dialog"
-                aria-expanded={unverifiedSheetOpen}
-                icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}
-                trailingIcon={<Icon name={IconName.Information} size="xs" fill="currentColor" />}
-                data-testid="token-detail-unverified-pill"
-              >
-                {t('unverifiedTokenTitle')}
-              </Pill>
-              <UnverifiedTokenSheet open={unverifiedSheetOpen} onOpenChange={setUnverifiedSheetOpen} />
-            </div>
-          )}
-
-          {showInlineQuoteNotice && quoteContext && (
-            <Notice
-              variant="inline"
-              tone={quoteContext.tone}
-              errorId={null}
-              role={quoteContext.role}
-              title={quoteContext.title}
-              className="-mt-2"
-              data-testid="token-detail-quote-context"
-            >
-              {quoteContext.body}
-            </Notice>
-          )}
-
-          {hasThreeActions ? (
-            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
-              {swapActionBtn}
-              {sendActionBtn}
-              {receiveActionBtn}
-            </div>
-          ) : (
-            <div className="flex gap-2.5">
-              {sendActionBtn}
-              {swapActionBtn}
-              {receiveActionBtn}
-            </div>
-          )}
-
-          {sendReason && !marketDiscovery && (
-            <Notice
-              id={sendReasonId}
-              variant="inline"
-              tone={sendReason.tone}
-              errorId={null}
-              role="status"
-              className="-mt-3"
-              data-testid="token-detail-send-reason"
-            >
-              {t(sendReason.messageKey)}
-            </Notice>
-          )}
-
-          <SectionDivider />
-
+      {/* The header has no title, so the token's logo starts in the 8px under its buttons. */}
+      <div className={classNames('flex-1 min-h-0 overflow-y-auto', !command && '-mt-2')} ref={scrollParentRef}>
+        <div className={classNames('flex flex-col gap-8 pb-8', command ? 'px-6 pt-4' : 'px-4')}>
           {(() => {
-            const chartNode = (
+            const leadNode = (
               <>
-                {quoteVisible && quote?.kind === 'market' && priceSymbol && (
-                  <>
-                    <PriceChart
-                      key={`${scopeKey}:${priceSymbol}`}
-                      symbol={priceSymbol}
-                      tokenId={canonicalTokenId}
-                      priceInfo={quote}
-                      hideHeader={marketDiscovery}
-                      marketsStyle={fromMarkets}
-                    />
-                    <SectionDivider />
-                  </>
+                {renderHero()}
+                {quoteWarning && (
+                  <Notice
+                    variant="inline"
+                    tone={quoteWarning.tone}
+                    errorId={null}
+                    role={quoteWarning.role}
+                    title={quoteWarning.title}
+                    data-testid="token-detail-quote-context"
+                  >
+                    {quoteWarning.body}
+                  </Notice>
                 )}
-
-                {/* A basket priced from its vault: its line and move are its tokens', weighted by the vault's mix, and the
-                    mix itself follows. */}
-                {quoteVisible && quote?.kind === 'basket' && quote.composition && priceSymbol && (
-                  <>
-                    <PriceChart
-                      key={`${scopeKey}:${priceSymbol}`}
-                      symbol={priceSymbol}
-                      tokenId={canonicalTokenId}
-                      priceInfo={quote}
-                      hideHeader={marketDiscovery}
-                      marketsStyle={fromMarkets}
-                      basket={{
-                        composition: quote.composition,
-                        prices: showingLastKnown ? displayPrices : tokenPrices,
-                        lastKnown: showingLastKnown
-                      }}
-                    />
-                    <SectionDivider />
-                    <BasketComposition components={quote.composition} />
-                    <SectionDivider />
-                  </>
-                )}
+                {command && <div>{actions}</div>}
               </>
             );
-
-            const positionNode =
-              positionHeld !== undefined && metadata ? (
-                <>
-                  <TokenDetailPosition
-                    key={scopeKey}
-                    accountId={account.publicKey}
-                    network={effectiveNetwork}
-                    faucetId={canonicalTokenId}
-                    held={positionHeld}
-                    decimals={metadata.decimals}
-                    symbol={metadata.symbol}
-                    quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
-                  />
-                  <SectionDivider />
-                </>
-              ) : null;
+            const compositionNode = composition && charted ? <BasketComposition components={composition} /> : null;
 
             const infoNode = (
               <TokenInfo
@@ -820,7 +746,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                 tokenId={tokenId}
                 address={account.publicKey}
                 metadata={metadata}
-                quoteSource={fromMarkets && !showInlineQuoteNotice ? quoteContext : undefined}
+                quoteSource={priceIsHero ? quoteSource : undefined}
+                startOpen={verification === 'unverified' || !scaleIsKnown}
               />
             );
 
@@ -831,15 +758,16 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                 symbol={symbol}
                 priceSymbol={priceSymbol}
                 spotRows={spotRows}
+                appearance="rows"
               />
             );
 
             const activityNode = (
-              <section data-testid="token-detail-activity">
+              // See all's 44px target makes the heading's row taller than its text: this takes the extra back.
+              <section className="-mt-2.5" data-testid="token-detail-activity">
                 <SectionHeader
-                  size="2xl"
-                  tone="muted"
-                  className="px-0 pb-3"
+                  size="lg"
+                  className="px-0 pb-1"
                   action={
                     <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
                       {t('seeAll')}
@@ -853,8 +781,10 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                   tokenId={tokenId}
                   fullHistory={true}
                   numItems={RECENT_ACTIVITY_COUNT}
-                  // The section's heading names the list; each day is a quiet caption under it.
-                  dateStyle="caption"
+                  // The page spaces its own sections.
+                  className="pb-0!"
+                  // One card of rows, each with its own date.
+                  dateStyle="row"
                   scrollParentRef={scrollParentRef}
                   pendingItems={representedItems}
                   drawnPendingItems={drawnTokenPendingItems}
@@ -864,50 +794,36 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               </section>
             );
 
-            if (command && fromMarkets) {
+            if (!command) {
               return (
-                <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:items-start">
-                  <div className="flex min-w-0 flex-col gap-5">
-                    {chartNode}
-                    {relatedNode}
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-5">
-                    {positionNode}
-                    {infoNode}
-                    {activityNode}
-                  </div>
-                </div>
+                <>
+                  {leadNode}
+                  {renderHoldings()}
+                  {compositionNode}
+                  {activityNode}
+                  {relatedNode}
+                  {infoNode}
+                </>
               );
             }
-
-            const primarySections = (
-              <>
-                {chartNode}
-                {positionNode}
-                {infoNode}
-              </>
-            );
-            const secondarySections = (
-              <>
-                {relatedNode}
-                {activityNode}
-              </>
-            );
-
-            return command ? (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <div className="flex flex-col gap-5 lg:col-span-7">{primarySections}</div>
-                <div className="flex flex-col gap-5 lg:col-span-5">{secondarySections}</div>
+            return (
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:items-start">
+                <div className="flex min-w-0 flex-col gap-8">
+                  {leadNode}
+                  {compositionNode}
+                  {relatedNode}
+                </div>
+                <div className="flex min-w-0 flex-col gap-8">
+                  {renderHoldings()}
+                  {activityNode}
+                  {infoNode}
+                </div>
               </div>
-            ) : (
-              <>
-                {primarySections}
-                {secondarySections}
-              </>
             );
           })()}
         </div>
       </div>
+      {!command && <FlowFooter className="px-4">{actions}</FlowFooter>}
       {priceSymbol && (
         <QuickAlertDrawer
           open={alertDrawerOpen}
@@ -928,208 +844,15 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
 export default TokenDetail;
 
-/**
- * The 24h change as a status pill. Toned by the change as it is SHOWN (one decimal), so a move
- * that rounds to 0.0% reads neutral, not as a green "+0.0%" or a red "-0.0%". The sign carries the
- * direction too, so it is never color alone.
- *
- * The input is the quote's PERCENT change (`percentageChange24h`), never its `change24h`: that
- * field is the change in USD, so a BTC move of -$335 read as "-335.3%".
- */
-function priceChange(percentageChange24h: number): { tone: PillTone; label: string } {
-  const shown = Number(percentageChange24h.toFixed(1));
-  if (shown > 0) return { tone: 'positive', label: `+${shown.toFixed(1)}` };
-  if (shown < 0) return { tone: 'negative', label: shown.toFixed(1) };
-  return { tone: 'neutral', label: (0).toFixed(1) };
-}
-
-const PriceChart: FC<{
-  symbol: string;
-  tokenId?: string;
-  priceInfo: TokenPriceInfo;
-  hideHeader?: boolean;
-  marketsStyle?: boolean;
-  basket?: { composition: BasketComponent[]; prices: TokenPrices; lastKnown: boolean };
-}> = ({ symbol, tokenId, priceInfo, hideHeader = false, marketsStyle = false, basket }) => {
-  const { t } = useTranslation();
-  const [timeframe, setTimeframe] = useState<Timeframe>('1D');
-  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
-  const rulesByScope = useAlertsStore(s => s.rulesByScope);
-  const alertScope = buildAlertScopeKey(accountPublicKey, getEffectiveNetworkName());
-  const spotAlertTargets = useMemo(
-    () =>
-      (rulesByScope[alertScope] ?? []).flatMap(r => {
-        if (r.status !== 'active' || r.kind !== 'spot_price_target') return [];
-        const matches =
-          (tokenId && r.params.tokenId === tokenId) || r.params.symbol.toUpperCase() === symbol.toUpperCase();
-        if (!matches) return [];
-        const price = Number(r.params.targetPrice);
-        if (!Number.isFinite(price) || price <= 0) return [];
-        const arrow = r.params.direction === 'above' ? '↑' : '↓';
-        return [{ id: r.id, price, label: `${arrow} $${formatRulePriceDisplay(price)}` }];
-      }),
-    [alertScope, rulesByScope, symbol, tokenId]
-  );
-
-  const symbols = basket ? [...new Set(basket.composition.map(component => component.priceSymbol))].sort() : [symbol];
-  const candles = useDisplayKlines(symbols, timeframe, basket?.prices ?? { [symbol]: priceInfo });
-  const chartData: KlinePoint[] = useMemo(
-    () =>
-      basket
-        ? basketKlines(
-            basket.composition,
-            basket.composition.flatMap(component => candles?.get(component.priceSymbol) ?? []),
-            priceInfo.price,
-            basket.prices
-          )
-        : (candles?.get(symbol)?.points ?? []),
-    [basket, candles, priceInfo.price, symbol]
-  );
-  const loading = candles === undefined;
-  const hasChartData = chartData.length > 0;
-  const visibleSpotAlertTargets = useMemo(() => {
-    if (!hasChartData || spotAlertTargets.length === 0) return [];
-    const values = chartData.map(d => d.value);
-    const low = Math.min(...values) * 0.7;
-    const high = Math.max(...values) * 1.35;
-    return spotAlertTargets.filter(target => target.price >= low && target.price <= high);
-  }, [chartData, hasChartData, spotAlertTargets]);
-  const yDomain: [number, number] | undefined = hasChartData
-    ? (() => {
-        const values = chartData.map(d => d.value);
-        for (const target of visibleSpotAlertTargets) {
-          values.push(target.price);
-        }
-        const minVal = Math.min(...values);
-        const maxVal = Math.max(...values);
-        const padding = (maxVal - minVal) * 0.05 || maxVal * 0.01;
-        return [minVal - padding, maxVal + padding] as [number, number];
-      })()
-    : undefined;
-
-  const percentage =
-    basket && !basket.lastKnown ? basketChange24h(basket.composition, basket.prices) : priceInfo.percentageChange24h;
-  const change = percentage !== undefined && Number.isFinite(percentage) ? priceChange(percentage) : undefined;
-  // Pinned to the destination so the count keeps one shape.
-  const minimumFormatDecimals = PRICE_MINIMUM_DECIMALS[symbol] ?? DEFAULT_PRICE_MINIMUM_DECIMALS;
-
-  // Sits on `page`, not a `Card`: the chart reads better at the full content width than inset in a
-  // card, and a neutral `Pill` on a `fill` card would not show at all.
-  return (
-    <section data-testid="token-detail-price">
-      {!hideHeader && (
-        <>
-          <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
-            {t('tokenPrice')}
-          </SectionHeader>
-          <div className="flex items-center justify-between gap-3 px-1">
-            <UsdAmount
-              className="min-w-0 truncate text-hero-value text-ink"
-              amount={priceInfo.price}
-              minimumFractionDigits={minimumFormatDecimals}
-              grouping={false}
-              animated
-            />
-            {/* The tone is the SHOWN change's, read once from the destination, so the pill does not
-                change colour on its way there; the label follows each frame. */}
-            {change && percentage !== undefined && (
-              <Pill size="md" tone={change.tone} data-testid="token-detail-price-change">
-                <AnimatedNumber
-                  value={percentage}
-                  format={value => t('tokenDetailChange24h', { change: priceChange(value).label })}
-                />
-              </Pill>
-            )}
-          </div>
-        </>
-      )}
-      <div className={hideHeader ? 'h-32' : 'mt-4 h-28'}>
-        {loading ? (
-          <Skeleton className="h-full w-full rounded-2xl" />
-        ) : !hasChartData ? (
-          <div
-            className="flex h-full items-center justify-center rounded-2xl bg-fill text-sm text-muted"
-            role="status"
-            data-testid="token-detail-chart-unavailable"
-          >
-            {t('unavailable')}
-          </div>
-        ) : (
-          <ChartContainer config={CHART_CONFIG} className="h-full w-full aspect-auto">
-            <AreaChart data={chartData}>
-              <defs>
-                {/* The line's own colour fading to nothing: an area, not a second colour. */}
-                <linearGradient id="token-price-fill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={CHART_STROKE} stopOpacity={0.28} />
-                  <stop offset="100%" stopColor={CHART_STROKE} stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <YAxis domain={yDomain} hide />
-              <Tooltip
-                content={({ active, payload }) => {
-                  if (!active || !payload?.[0]) return null;
-                  const point = payload[0].payload;
-                  return (
-                    <div className="rounded-xl bg-ink px-2 py-1 text-xs text-page">
-                      <div className="text-badge">
-                        <UsdAmount
-                          amount={point.value}
-                          minimumFractionDigits={minimumFormatDecimals}
-                          grouping={false}
-                        />
-                      </div>
-                      {point.time && <div>{formatTooltipTime(point.time, timeframe)}</div>}
-                    </div>
-                  );
-                }}
-              />
-              <Area
-                type="monotone"
-                dataKey="value"
-                stroke={CHART_STROKE}
-                strokeWidth={2}
-                fill="url(#token-price-fill)"
-                dot={false}
-                isAnimationActive={false}
-                activeDot={{ r: 4, stroke: CHART_STROKE, fill: 'var(--ds-page)', strokeWidth: 2 }}
-              />
-              {visibleSpotAlertTargets.map(target => (
-                <ReferenceLine
-                  key={target.id}
-                  y={target.price}
-                  stroke="var(--ds-pending-ink)"
-                  strokeDasharray="4 4"
-                  label={{
-                    ...ALERT_LINE_LABEL_PROPS,
-                    value: target.label
-                  }}
-                />
-              ))}
-            </AreaChart>
-          </ChartContainer>
-        )}
-      </div>
-      <SegmentedControl
-        items={TIMEFRAME_ITEMS}
-        value={timeframe}
-        onChange={setTimeframe}
-        size={marketsStyle ? 'lg' : 'md'}
-        bubble={marketsStyle ? 'tint' : 'solid'}
-        layout="fill"
-        aria-label={t('chartTimeframe')}
-        className="mt-2"
-      />
-    </section>
-  );
-};
-
 type TokenInfoProps = {
   tokenId: string;
   address: string;
   /** The metadata the page shows: the faucet's, with the user's override applied. The page resolves it once. */
   metadata?: AssetMetadata;
-  /** Optional market quote attribution rendered quietly inside the Info card on Market Discovery views. */
+  /** Where the page's price comes from, when the price is its hero. */
   quoteSource?: { title?: string; body: string } | null;
+  /** Open until the user folds it: an unverified token's details are what tells it from the real one. */
+  startOpen: boolean;
 };
 
 /** The decimals are the user's to set while the faucet's scale is unknown: no known scale, or one the user stated. */
@@ -1146,7 +869,7 @@ function tokenDetailsValues(metadata: AssetMetadata | undefined): TokenDetailsVa
   };
 }
 
-const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource }) => {
+const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource, startOpen }) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   // Testnet iETH is a test asset, not ETH: the wallet says so itself instead of trusting its faucet's words.
@@ -1163,6 +886,9 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource
   const edited = canEdit && hasOverride;
   const [editOpen, setEditOpen] = useState(false);
   const [editSession, setEditSession] = useState(0);
+  // Null until the user folds or unfolds it, so a token found unverified after mount still opens.
+  const [openChoice, setOpenChoice] = useState<boolean | null>(null);
+  const open = openChoice ?? startOpen;
   const [faucetOpen, setFaucetOpen] = useState(false);
   // Undefined on a build with no explorer configured for the effective network (e.g. a custom
   // dev-settings override with a blank explorer URL) — the row below degrades by not rendering,
@@ -1194,117 +920,126 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource
   };
 
   return (
-    <section data-testid="token-detail-info">
-      <SectionHeader
-        size="2xl"
-        tone="muted"
-        className="px-0 pb-3"
-        action={
-          // On the page, not in the card: a neutral pill on the `fill` card would not show.
-          // It says that the name, symbol and decimals on this page are the user's, not the faucet's.
-          edited ? (
-            <Pill size="sm" tone="neutral" data-testid="token-detail-edited">
-              {t('tokenMetadataEdited')}
-            </Pill>
-          ) : undefined
-        }
-      >
-        {t('tokenInfo')}
-      </SectionHeader>
-      <DetailCard>
-        {metadata?.name && metadata.name !== metadata.symbol && (
-          <DetailRow label={t('tokenNameLabel')} stacked data-testid="token-detail-name">
-            <span className="break-normal wrap-break-word">{metadata.name}</span>
-          </DetailRow>
-        )}
-        {description && (
-          <DetailRow label={t('tokenDescription')} stacked data-testid="token-detail-description">
-            <span className="break-normal wrap-break-word">{description}</span>
-          </DetailRow>
-        )}
+    // Half the page's gap from the activity card above: the two read as a pair.
+    <section className="-mt-4" data-testid="token-detail-info">
+      <DetailCard surface="outline" face="heading">
         <DetailDisclosure
-          title={t('faucetId')}
-          summary={truncateHash(tokenId, 8)}
-          open={faucetOpen}
-          onOpenChange={setFaucetOpen}
-          data-testid="token-detail-contract"
+          title={t('tokenInfo')}
+          // It says that the name, symbol and decimals on this page are the user's, not the faucet's.
+          summary={edited ? t('tokenMetadataEdited') : truncateHash(tokenId, 8)}
+          summaryPlacement="end"
+          titleStyle="row"
+          open={open}
+          onOpenChange={setOpenChoice}
+          data-testid="token-detail-info-fold"
         >
-          <DetailRow label={t('faucetId')} stacked>
-            <div className="flex min-w-0 w-full flex-col gap-2">
-              <span dir="ltr" className="select-text break-all" data-testid="token-detail-full-faucet-id">
-                {tokenId}
+          {metadata?.name && metadata.name !== metadata.symbol && (
+            <DetailRow label={t('tokenNameLabel')} stacked data-testid="token-detail-name">
+              <span className="break-normal wrap-break-word">{metadata.name}</span>
+            </DetailRow>
+          )}
+          {description && (
+            <DetailRow label={t('tokenDescription')} stacked data-testid="token-detail-description">
+              <span className="break-normal wrap-break-word">{description}</span>
+            </DetailRow>
+          )}
+          <DetailDisclosure
+            title={t('faucetId')}
+            summary={truncateHash(tokenId, 8)}
+            summaryPlacement="end"
+            open={faucetOpen}
+            onOpenChange={setFaucetOpen}
+            data-testid="token-detail-contract"
+          >
+            <DetailRow label={t('faucetId')} stacked>
+              <div className="flex min-w-0 w-full flex-col gap-2">
+                <span dir="ltr" className="select-text break-all" data-testid="token-detail-full-faucet-id">
+                  {tokenId}
+                </span>
+                <CopyButton
+                  text={tokenId}
+                  aria-label={copied => (copied ? t('copied') : t('copyToClipboard'))}
+                  icon="leading"
+                  className="min-h-11 self-start text-ink"
+                  contentClassName="text-value"
+                  data-testid="token-detail-copy-contract"
+                />
+              </div>
+            </DetailRow>
+          </DetailDisclosure>
+          <DetailRow label={t('type')}>{t('fungible')}</DetailRow>
+          {/* Centred on the chip, which is taller than the label's line. */}
+          <DetailRow label={t('network')} className="items-center">
+            {/* The effective network, not the legacy selection, which never names mainnet. */}
+            <NetworkChip kind="miden" label={t(getEffectiveNetworkName())} />
+          </DetailRow>
+          {quoteSource && (
+            <DetailRow
+              label={quoteSource.title ?? t('marketsColPrice')}
+              stacked
+              data-testid="token-detail-quote-context"
+            >
+              <span className="text-caption text-muted">{quoteSource.body}</span>
+            </DetailRow>
+          )}
+          {explorerUrl && (
+            // An `accent-tint-ink` text action, not a nested `ListRow`: a `ListRow` draws its own
+            // hairline via a `before:` pseudo-element, which would double up with `DetailCard`'s
+            // `divide-y` on every row after the first. This reuses the same action styling as the
+            // "Copy" row above and the success receipt's "View on Midenscan" link
+            // (`generating-transaction/success/TransactionSuccessLayout.tsx`).
+            <button
+              type="button"
+              onClick={handleViewExplorer}
+              data-testid="token-detail-explorer"
+              className="flex w-full items-center justify-between px-4 py-4 text-left text-action text-accent-tint-ink"
+            >
+              {t('viewOnMidenscan')}
+              <Icon name={IconName.ArrowRightUp} fill="currentColor" aria-hidden className="h-4 w-4 shrink-0" />
+            </button>
+          )}
+          {canEdit && (
+            // The explorer row's text action. It opens a sheet, so it says so to assistive technology.
+            <button
+              type="button"
+              onClick={handleEdit}
+              aria-haspopup="dialog"
+              aria-expanded={editOpen}
+              data-testid="token-detail-edit"
+              className="flex w-full items-center justify-between px-4 py-4 text-left text-action text-accent-tint-ink"
+            >
+              <span>
+                {t('editTokenDetails')}
+                {edited && (
+                  <span className="text-muted" data-testid="token-detail-edited">
+                    {' · '}
+                    {t('tokenMetadataEdited')}
+                  </span>
+                )}
               </span>
-              <CopyButton
-                text={tokenId}
-                aria-label={copied => (copied ? t('copied') : t('copyToClipboard'))}
-                icon="leading"
-                className="min-h-11 self-start text-ink"
-                contentClassName="text-value"
-                data-testid="token-detail-copy-contract"
+              <Icon name={IconName.Edit} fill="currentColor" aria-hidden className="h-4 w-4 shrink-0" />
+            </button>
+          )}
+          {canHide && (
+            // The explorer row's text action. Disabled only until the set is read (or when it cannot
+            // be): a rolled-back save leaves it usable, so the user can try again.
+            <button
+              type="button"
+              onClick={handleToggleHidden}
+              disabled={!hiddenTokens.loaded}
+              data-testid="token-detail-hide-toggle"
+              className="flex w-full items-center justify-between px-4 py-4 text-left text-action text-accent-tint-ink disabled:opacity-50"
+            >
+              {hidden ? t('unhideToken') : t('hideToken')}
+              <Icon
+                name={hidden ? IconName.Eye : IconName.EyeOff}
+                fill="currentColor"
+                aria-hidden
+                className="h-4 w-4 shrink-0"
               />
-            </div>
-          </DetailRow>
+            </button>
+          )}
         </DetailDisclosure>
-        <DetailRow label={t('type')}>{t('fungible')}</DetailRow>
-        {/* Centred on the chip, which is taller than the label's line. */}
-        <DetailRow label={t('network')} className="items-center">
-          {/* The effective network, not the legacy selection, which never names mainnet. */}
-          <NetworkChip kind="miden" label={t(getEffectiveNetworkName())} />
-        </DetailRow>
-        {quoteSource && (
-          <DetailRow label={quoteSource.title ?? t('marketsColPrice')} stacked data-testid="token-detail-quote-context">
-            <span className="text-caption text-muted">{quoteSource.body}</span>
-          </DetailRow>
-        )}
-        {explorerUrl && (
-          // An `accent-tint-ink` text action, not a nested `ListRow`: a `ListRow` draws its own
-          // hairline via a `before:` pseudo-element, which would double up with `DetailCard`'s
-          // `divide-y` on every row after the first. This reuses the same action styling as the
-          // "Copy" row above and the success receipt's "View on Midenscan" link
-          // (`generating-transaction/success/TransactionSuccessLayout.tsx`).
-          <button
-            type="button"
-            onClick={handleViewExplorer}
-            data-testid="token-detail-explorer"
-            className="flex w-full items-center justify-between px-4 py-3 text-left text-action text-accent-tint-ink"
-          >
-            {t('viewOnMidenscan')}
-            <Icon name={IconName.ArrowRightUp} fill="currentColor" aria-hidden className="h-4 w-4 shrink-0" />
-          </button>
-        )}
-        {canEdit && (
-          // The explorer row's text action. It opens a sheet, so it says so to assistive technology.
-          <button
-            type="button"
-            onClick={handleEdit}
-            aria-haspopup="dialog"
-            aria-expanded={editOpen}
-            data-testid="token-detail-edit"
-            className="flex w-full items-center justify-between px-4 py-3 text-left text-action text-accent-tint-ink"
-          >
-            {t('editTokenDetails')}
-            <Icon name={IconName.Edit} fill="currentColor" aria-hidden className="h-4 w-4 shrink-0" />
-          </button>
-        )}
-        {canHide && (
-          // The explorer row's text action. Disabled only until the set is read (or when it cannot
-          // be): a rolled-back save leaves it usable, so the user can try again.
-          <button
-            type="button"
-            onClick={handleToggleHidden}
-            disabled={!hiddenTokens.loaded}
-            data-testid="token-detail-hide-toggle"
-            className="flex w-full items-center justify-between px-4 py-3 text-left text-action text-accent-tint-ink disabled:opacity-50"
-          >
-            {hidden ? t('unhideToken') : t('hideToken')}
-            <Icon
-              name={hidden ? IconName.Eye : IconName.EyeOff}
-              fill="currentColor"
-              aria-hidden
-              className="h-4 w-4 shrink-0"
-            />
-          </button>
-        )}
       </DetailCard>
       {canHide && hidden && (
         <Notice variant="inline" role="status" className="mt-2" data-testid="token-detail-hidden-notice">

@@ -93,7 +93,7 @@ export const MarketDepositSuccess: FC<MarketDepositSuccessProps> = ({
       testId="market-deposit-success"
       headerTitle=""
       accent={marketDeposit.venue}
-      title={t('marketDepositSuccessTitle', { defaultValue: 'Deposit Complete!' })}
+      title={t('marketDepositSuccessTitle', { defaultValue: 'Deposit complete!' })}
       footerDescription={t('marketDepositAvailableDescription', {
         defaultValue: 'Your funds are now available on Hyperliquid.'
       })}

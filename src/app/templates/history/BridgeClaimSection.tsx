@@ -3,7 +3,6 @@ import React, { FC, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useNetworkFeeEstimate } from 'app/hooks/useNetworkFeeEstimate';
-import { TokenValue } from 'components/TokenValue';
 import { Button } from 'components/ui/Button';
 import { DetailRow } from 'components/ui/DetailCard';
 import { StatusBadge } from 'components/ui/StatusBadge';
@@ -17,7 +16,6 @@ import {
   useBridgeTracker
 } from 'lib/agglayer';
 import { getCurrentMidenBlock, pollEpochIntentFill } from 'lib/epoch';
-import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import {
   initiateConsumeTransactionFromId,
   pinAgglayerDeposit,
@@ -32,7 +30,7 @@ import { isExtension } from 'lib/platform';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
-import { USDCX_DECIMALS } from 'lib/usdcx/constant';
+import { cn } from 'lib/ui/util';
 import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { nativeSigningErrorId, nativeSigningErrorMessage } from 'lib/walletconnect/signing-error';
@@ -40,10 +38,12 @@ import { useEvmWalletProvider } from 'lib/walletconnect/useEvmWalletProvider';
 import { navigate } from 'lib/woozie';
 
 import HashChip from '../HashChip';
+import { CLAIM_STATUS_LABEL } from './BridgeOutDetails';
 import { DetailSection } from './DetailSection';
 import { IHistoryEntry } from './IHistoryEntry';
 import { ExternalLinkValue } from './TransactionStatus';
 import { bridgeBadgeStatusOf, BridgeStatus } from './transactionUtils';
+import { UsdcxBurnErrorRow, UsdcxBurnRows } from './UsdcxBurnRows';
 import { epochReturnNote, EpochReturnState } from './useEpochReturnState';
 
 const SEPOLIA_TX_URL = (hash: string) => `https://sepolia.etherscan.io/tx/${hash}`;
@@ -56,21 +56,14 @@ const EPOCH_STATUS_LABEL: Record<BridgeStatus, string> = {
   expired: 'statusExpired'
 };
 
-const CLAIM_STATUS_LABEL: Record<IBridgeClaimStatus, string> = {
-  'not-applicable': 'noManualClaimRequired',
-  pending: 'claimPending',
-  ready: 'claimable',
-  claiming: 'claiming',
-  claimed: 'claimed',
-  failed: 'claimFailedStatus'
-};
-
 interface BridgeClaimSectionProps {
   entry: IHistoryEntry;
   epochReturn?: EpochReturnState;
   destinationTxHash?: string;
   /** The row's sent amount in base units, which the payout's Circle fee is measured against. */
   sentAmount?: bigint;
+  /** The page shows the bridge's rows itself, so only its notices and its claim and return actions show here. */
+  actionsOnly?: boolean;
   /**
    * Whether the row came from a restored backup, read straight off the
    * transaction rather than off `entry`.
@@ -98,7 +91,8 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   restoredFromBackup,
   destinationTxHash,
   sentAmount,
-  epochReturn
+  epochReturn,
+  actionsOnly = false
 }) => {
   const { t } = useTranslation();
   const maxNetworkFee = useNetworkFeeEstimate();
@@ -111,7 +105,6 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   const isUsdcx = entry.bridgeProvider === 'usdcx';
   const payoutFailed = isUsdcx && isUsdcxPayoutFailed(entry.usdcxBurn);
   const destination = entry.bridgeDestinationAddress ?? '';
-  const payoutValue = isUsdcx && isUsdcxPayoutConfirmed(entry.usdcxBurn) ? entry.usdcxBurn?.payout?.value : undefined;
   const destinationChain = getChain(
     entry.bridgeAgglayerRoute?.chainId ?? entry.bridgeDestinationNetwork ?? DEFAULT_CHAIN_ID
   );
@@ -382,141 +375,113 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   }, [reclaimNoteId, reclaimAccountSelected, entry.address, t]);
 
   return (
-    <div className="mb-4">
-      <DetailSection title={t('bridgeDetails')}>
-        <DetailRow label={t('route')}>
-          {isUsdcx ? t('usdcxRouteLabel') : isEpoch ? t('fastRouteLabel') : t('slowRouteLabel')}
-        </DetailRow>
-        {destination && (
-          <DetailRow label={t('to')}>
-            <ExternalLinkValue
-              displayValue={<HashChip hash={destination} trimHash className="ml-2" />}
-              href={evmExplorerUrl(destinationChain, 'address', destination)}
-            />
+    // With no notice and no action there is nothing to space.
+    <div className="mb-4 empty:hidden">
+      {!actionsOnly && (
+        <DetailSection title={t('bridgeDetails')}>
+          <DetailRow label={t('route')}>
+            {isUsdcx ? t('usdcxRouteLabel') : isEpoch ? t('fastRouteLabel') : t('slowRouteLabel')}
           </DetailRow>
-        )}
-        {/* eslint-disable-next-line i18next/no-literal-string -- network's proper name, not translatable copy */}
-        <DetailRow label={t('destinationNetwork')}>
-          {destinationChain?.name ?? entry.bridgeDestinationNetwork}
-        </DetailRow>
-        <DetailRow label={isEpoch || isUsdcx ? t('status') : t('claimStatus')}>
-          {/* Not confirmed only while the panel has no evidence of its own: once the tracker finds a
+          {destination && (
+            <DetailRow label={t('to')}>
+              <ExternalLinkValue
+                displayValue={<HashChip hash={destination} trimHash className="ml-2" />}
+                href={evmExplorerUrl(destinationChain, 'address', destination)}
+              />
+            </DetailRow>
+          )}
+          {/* eslint-disable-next-line i18next/no-literal-string -- network's proper name, not translatable copy */}
+          <DetailRow label={t('destinationNetwork')}>
+            {destinationChain?.name ?? entry.bridgeDestinationNetwork}
+          </DetailRow>
+          <DetailRow label={isEpoch || isUsdcx ? t('status') : t('claimStatus')}>
+            {/* Not confirmed only while the panel has no evidence of its own: once the tracker finds a
               deposit, a claim runs, or the Epoch fill poll reports, that state wins instead (#1250).
               A USDCx burn reads its own phase badge. */}
-          {nodeReturnStatus ? (
-            <StatusBadge status={nodeReturnStatus} live />
-          ) : isUsdcx ? (
-            <StatusBadge status={bridgeBadgeStatusOf(entry)} live />
-          ) : transactionFailed && !entry.isUnconfirmed ? (
-            t('bridgeFailed')
-          ) : isEpoch ? (
-            entry.isUnconfirmed && epochStatus === 'pending' ? (
+            {nodeReturnStatus ? (
+              <StatusBadge status={nodeReturnStatus} live />
+            ) : isUsdcx ? (
+              <StatusBadge status={bridgeBadgeStatusOf(entry)} live />
+            ) : transactionFailed && !entry.isUnconfirmed ? (
+              t('bridgeFailed')
+            ) : isEpoch ? (
+              entry.isUnconfirmed && epochStatus === 'pending' ? (
+                t('notConfirmed')
+              ) : (
+                t(EPOCH_STATUS_LABEL[epochStatus])
+              )
+            ) : entry.isUnconfirmed && (status === 'pending' || status === 'not-applicable') ? (
               t('notConfirmed')
             ) : (
-              t(EPOCH_STATUS_LABEL[epochStatus])
-            )
-          ) : entry.isUnconfirmed && (status === 'pending' || status === 'not-applicable') ? (
-            t('notConfirmed')
-          ) : (
-            t(CLAIM_STATUS_LABEL[status])
+              t(CLAIM_STATUS_LABEL[status])
+            )}
+          </DetailRow>
+          {isUsdcx && entry.usdcxBurn && (
+            <>
+              {entry.usdcxBurn.phase === 'confirmed' &&
+                (nodeReturnStatus !== undefined || bridgeBadgeStatusOf(entry) !== 'burnConfirmed') && (
+                  <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
+                )}
+              <UsdcxBurnRows burn={entry.usdcxBurn} faucetId={entry.faucetId} sentAmount={sentAmount} />
+              <UsdcxBurnErrorRow burn={entry.usdcxBurn} />
+            </>
           )}
-        </DetailRow>
-        {isUsdcx && entry.usdcxBurn && (
-          <>
-            {entry.usdcxBurn.phase === 'confirmed' &&
-              (nodeReturnStatus !== undefined || bridgeBadgeStatusOf(entry) !== 'burnConfirmed') && (
-                <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
-              )}
-            {payoutValue && (
-              <DetailRow label={t('usdcxPayoutReceived')}>
-                <TokenValue faucetId={entry.faucetId}>
-                  {t('usdcxPayoutAmount', {
-                    amount: formatAmountDisplay(BigInt(payoutValue), { decimals: USDCX_DECIMALS, rounding: 'down' })
-                  })}
-                </TokenValue>
-              </DetailRow>
-            )}
-            {payoutValue && sentAmount !== undefined && sentAmount > BigInt(payoutValue) && (
-              <DetailRow label={t('usdcxCircleFee')}>
-                <TokenValue faucetId={entry.faucetId}>
-                  {t('usdcxPayoutAmount', {
-                    amount: formatAmountDisplay(sentAmount - BigInt(payoutValue), {
-                      decimals: USDCX_DECIMALS,
-                      rounding: 'up'
-                    })
-                  })}
-                </TokenValue>
-              </DetailRow>
-            )}
-            <DetailRow label={t('usdcxBurnNoteId')}>
-              <HashChip hash={entry.usdcxBurn.noteId} trimHash />
+          {isUsdcx && !payoutFailed && destinationTxHash && destinationChain && (
+            <DetailRow label={t('receivingTx')}>
+              <ExternalLinkValue
+                displayValue={<HashChip hash={destinationTxHash} trimHash className="ml-2" />}
+                href={evmExplorerUrl(destinationChain, 'tx', destinationTxHash)}
+              />
             </DetailRow>
-            <DetailRow label={t('usdcxDestinationDomain')}>{entry.usdcxBurn.destinationDomain}</DetailRow>
-            {entry.usdcxBurn.attemptCount !== undefined && (
-              <DetailRow label={t('usdcxProcessingAttempts')}>{entry.usdcxBurn.attemptCount}</DetailRow>
-            )}
-            {/* The node keeps the error of a failed attempt after a later attempt consumes the note. */}
-            {entry.usdcxBurn.lastError && entry.usdcxBurn.phase !== 'confirmed' && (
-              <DetailRow label={t('usdcxLastProcessingError')} stacked>
-                <span className="break-all text-body-sm text-muted">{entry.usdcxBurn.lastError}</span>
-              </DetailRow>
-            )}
-          </>
-        )}
-        {isUsdcx && !payoutFailed && destinationTxHash && destinationChain && (
-          <DetailRow label={t('receivingTx')}>
-            <ExternalLinkValue
-              displayValue={<HashChip hash={destinationTxHash} trimHash className="ml-2" />}
-              href={evmExplorerUrl(destinationChain, 'tx', destinationTxHash)}
-            />
-          </DetailRow>
-        )}
-        {isEpoch && fillTxHash && (
-          <DetailRow label={t('receivingTx')}>
-            <ExternalLinkValue
-              displayValue={<HashChip hash={fillTxHash} trimHash className="ml-2" />}
-              href={SEPOLIA_TX_URL(fillTxHash)}
-            />
-          </DetailRow>
-        )}
-      </DetailSection>
-      {isUsdcx && !payoutFailed && (
-        <p className="mt-3 px-4 text-caption text-muted">{t('usdcxCircleWithdrawalNotice')}</p>
+          )}
+          {isEpoch && fillTxHash && (
+            <DetailRow label={t('receivingTx')}>
+              <ExternalLinkValue
+                displayValue={<HashChip hash={fillTxHash} trimHash className="ml-2" />}
+                href={SEPOLIA_TX_URL(fillTxHash)}
+              />
+            </DetailRow>
+          )}
+        </DetailSection>
+      )}
+      {isUsdcx && !payoutFailed && !(actionsOnly && isUsdcxPayoutConfirmed(entry.usdcxBurn)) && (
+        <p className={cn('mt-3 text-caption text-muted', !actionsOnly && 'px-4')}>{t('usdcxCircleWithdrawalNotice')}</p>
       )}
       {isUsdcx &&
         !transactionFailed &&
         !entry.isUnconfirmed &&
         isUsdcxPayoutDelayed(entry.usdcxBurn, entry.bridgeSettledAt, Date.now(), restoredFromBackup) && (
-          <p className="mt-3 px-4 text-caption text-muted">{t('usdcxPayoutVerificationDelayedNotice')}</p>
+          <p className={cn('mt-3 text-caption text-muted', !actionsOnly && 'px-4')}>
+            {t('usdcxPayoutVerificationDelayedNotice')}
+          </p>
         )}
 
       {/* Claim UI is Agglayer-only — Epoch (Fast) auto-settles, so it shows none. */}
       {isAgglayer &&
         mayStillClaim &&
-        (status !== 'claimed' ? (
-          !!exitTxHash && (
-            <div className="mt-3 flex flex-col gap-2">
-              {error && (
-                <p className="text-negative-ink text-xs" role="alert">
-                  {error}
-                </p>
-              )}
-              {!isConnected ? (
-                <Button size="sm" onClick={() => connect(destinationChain?.id)}>
-                  {t('connectEvmWallet')}
-                </Button>
-              ) : !connectedMatchesDestination ? (
-                <p className="text-xs text-muted">{t('connectDestinationWalletToClaim')}</p>
-              ) : (
-                <Button size="sm" onClick={handleClaim} disabled={!claimable || claimInFlight}>
-                  {claimInFlight ? t('claiming') : !claimable ? t('claimPending') : t('claimAsset')}
-                </Button>
-              )}
-            </div>
-          )
-        ) : (
-          <div className="mt-3 text-xs text-[#1A9C52]">{t('claimAssetSubmitted')}</div>
-        ))}
+        (status !== 'claimed'
+          ? !!exitTxHash && (
+              <div className="mt-3 flex flex-col gap-2">
+                {error && (
+                  <p className="text-negative-ink text-xs" role="alert">
+                    {error}
+                  </p>
+                )}
+                {!isConnected ? (
+                  <Button size="sm" onClick={() => connect(destinationChain?.id)}>
+                    {t('connectEvmWallet')}
+                  </Button>
+                ) : !connectedMatchesDestination ? (
+                  <p className="text-xs text-muted">{t('connectDestinationWalletToClaim')}</p>
+                ) : (
+                  <Button size="sm" onClick={handleClaim} disabled={!claimable || claimInFlight}>
+                    {claimInFlight ? t('claiming') : !claimable ? t('claimPending') : t('claimAsset')}
+                  </Button>
+                )}
+              </div>
+            )
+          : // On a page of its own rows, Confirmed and the destination transaction say it.
+            !actionsOnly && <div className="mt-3 text-xs text-[#1A9C52]">{t('claimAssetSubmitted')}</div>)}
 
       {nodeReturnStatus && epochReturn?.messageKey && (
         <p className="mt-3 text-sm text-muted" role="status">

@@ -50,7 +50,7 @@ export interface CommandAiPlanState {
   handoff?: CommandPrefillHandoff;
 }
 
-interface PlanContextValue {
+export interface CommandAiPlanControls {
   plan: CommandAiPlanState | null;
   startPlan: (
     steps: HydratedIntentDraft[],
@@ -65,7 +65,7 @@ interface PlanContextValue {
   dismissPlan: () => void;
 }
 
-const Context = createContext<PlanContextValue | null>(null);
+const Context = createContext<CommandAiPlanControls | null>(null);
 
 function extractHandoffAmount(handoff: CommandPrefillHandoff): string | undefined {
   switch (handoff.action) {
@@ -329,7 +329,7 @@ export function CommandAiPlanProvider({
     setPlanState(null);
   }, [setPlanState]);
 
-  const value = useMemo<PlanContextValue>(
+  const value = useMemo<CommandAiPlanControls>(
     () => ({ plan, startPlan, selectPlanChip, advanceToNextStep, reopenActiveStep, stopPlan, dismissPlan }),
     [plan, startPlan, selectPlanChip, advanceToNextStep, reopenActiveStep, stopPlan, dismissPlan]
   );
@@ -337,7 +337,7 @@ export function CommandAiPlanProvider({
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
-export function useOptionalCommandAiPlan(): PlanContextValue | null {
+export function useOptionalCommandAiPlan(): CommandAiPlanControls | null {
   return useContext(Context);
 }
 

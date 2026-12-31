@@ -44,6 +44,8 @@ export interface EarnSubjectSummary {
   id: string;
   name: string;
   symbol: string;
+  /** Tells two vaults of one name apart. */
+  network?: string;
   collateralFaucetId?: string;
   withdrawable?: string;
   decimals?: number;
@@ -1090,7 +1092,7 @@ function resolveEarnFlow(
     const chips: ClarificationChip[] = subjects.slice(0, 5).map(item => ({
       id: item.id,
       label: item.name,
-      subtitle: item.symbol,
+      subtitle: item.network ? `${item.symbol} · ${item.network}` : item.symbol,
       patch: { earnSubjectId: item.id, earnOp: mode }
     }));
     return {

@@ -1,7 +1,9 @@
-import React, { FC } from 'react';
+import React, { FC, useState } from 'react';
 
+import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import { useTabBarMotion, useTabIconPop } from 'lib/animation';
 import type { MarketKind, WatchlistSnapshot } from 'lib/markets/types';
 import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -41,10 +43,17 @@ export const WatchlistStarButton: FC<WatchlistStarButtonProps> = ({
   const toggleWatchlist = useMarketsWatchlistStore(s => s.toggleWatchlist);
   const removeMany = useMarketsWatchlistStore(s => s.removeMany);
 
+  // The state the last tap here asked for, so only that change moves: a change made on another screen, or one a
+  // row scrolls in with, is drawn at once.
+  const [tappedTo, setTappedTo] = useState<boolean | null>(null);
+  const tapped = tappedTo === starred;
+  const pop = useTabIconPop(starred, !tapped);
+  const { press } = useTabBarMotion();
+
   const ariaLabel = starred ? t('marketsUnwatchAria', { name: label }) : t('marketsWatchAria', { name: label });
 
   return (
-    <button
+    <motion.button
       type="button"
       aria-label={ariaLabel}
       aria-pressed={starred}
@@ -52,6 +61,7 @@ export const WatchlistStarButton: FC<WatchlistStarButtonProps> = ({
       onClick={e => {
         e.stopPropagation();
         hapticLight();
+        setTappedTo(!starred);
         if (starred && groupIds.length > 1) {
           void removeMany(kind, groupIds);
         } else {
@@ -60,12 +70,21 @@ export const WatchlistStarButton: FC<WatchlistStarButtonProps> = ({
       }}
       className={cn(
         'flex size-11 shrink-0 items-center justify-center rounded-full',
-        'motion-safe:transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/70 motion-safe:active:scale-95',
+        'motion-safe:transition-colors [@media(hover:hover)]:hover:bg-fill-pressed/70',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40',
         className
       )}
+      {...press}
     >
-      <WatchlistStarIcon filled={starred} className={starred ? ACCENT_BY_KIND[kind] : undefined} />
-    </button>
+      <motion.span
+        className="flex"
+        initial={false}
+        animate={pop.animate}
+        transition={pop.transition}
+        onAnimationComplete={pop.onAnimationComplete}
+      >
+        <WatchlistStarIcon filled={starred} tapped={tapped} className={ACCENT_BY_KIND[kind]} />
+      </motion.span>
+    </motion.button>
   );
 };

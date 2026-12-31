@@ -41,7 +41,7 @@ export const MidenNameSuccess: FC<TransactionSuccessProps> = ({ transaction, txH
   const rows = useMemo(() => {
     const receiptRows = buildReceiptRows(t, {
       amountText: priceText,
-      amountLabel: t('totalPaid', { defaultValue: 'Total Paid' }),
+      amountLabel: t('totalPaid', { defaultValue: 'Total paid' }),
       feeText,
       txHash,
       onViewExplorer,

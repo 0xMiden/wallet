@@ -125,6 +125,7 @@ const AdvancedSettings: FC = () => {
         <ListGroup surface="plain">
           <ListRow
             title={t('devNominalUnquotedPrice')}
+            subtitle={t('devNominalUnquotedPriceHint')}
             data-testid="advanced-nominal-unquoted-price"
             onClick={() => setNominalUnquotedPriceSetting(!nominalUnquotedPrice)}
             pressed={nominalUnquotedPrice}

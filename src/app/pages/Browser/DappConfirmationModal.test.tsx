@@ -58,6 +58,8 @@ jest.mock('lib/miden-chain/effective-endpoints', () => {
 });
 
 jest.mock('lib/animation', () => ({
+  durations: { fast: 0, normal: 0 },
+  easings: {},
   installSheetKeyframes: () => {},
   sheetMotionVars: {},
   useSprings: () => ({ overlay: {}, modal: {}, reduceMotion: false }),

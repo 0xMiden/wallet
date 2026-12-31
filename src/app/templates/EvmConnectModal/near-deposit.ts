@@ -7,7 +7,7 @@ import BigNumber from 'bignumber.js';
 
 import { isValidNearIntentsRefundAddress } from 'lib/one-click/address';
 import type { NearIntentsAddressKind, OneClickQuoteRequest, OneClickQuoteResponse } from 'lib/one-click/types';
-import type { DepositRouteOption } from 'screens/deposit-flow/DepositRouteSheet';
+import type { DepositRouteOption } from 'screens/deposit-flow/DepositRoutePicker';
 import type { DepositAmountValue, DepositFee } from 'screens/deposit-flow/types';
 import { isPreviewRefundAddress } from 'screens/near-intents-flow/preview-refund';
 
@@ -118,24 +118,22 @@ export interface NearRouteRowInput {
   /** The route's name and arrival time, translated. */
   name: string;
   arrivesIn: string;
-  /** The text of a fee that is on its way. */
-  loadingText: string;
   quote: OneClickQuoteResponse | undefined;
   /** True while a quote for a typed amount is on its way. */
   waiting: boolean;
-  sourceDecimals: number;
+  /** Why the last quote failed. */
+  error: Error | undefined;
   outputDecimals: number;
   selected: boolean;
 }
 
-/** The NEAR Intents row of the route sheet, from its real quote. The sheet sets the tags. */
+/** The NEAR Intents row of the list of routes, from its real quote. */
 export function nearRouteOption({
   name,
   arrivesIn,
-  loadingText,
   quote,
   waiting,
-  sourceDecimals,
+  error,
   outputDecimals,
   selected
 }: NearRouteRowInput): DepositRouteOption {
@@ -144,9 +142,8 @@ export function nearRouteOption({
     name,
     arrivesIn,
     received: quote === undefined ? undefined : nearQuoteReceived(quote, outputDecimals),
-    fee: nearFeeOf(quote, sourceDecimals, waiting, loadingText),
-    best: false,
-    fastest: false,
+    loading: quote === undefined && waiting,
+    unavailable: quote === undefined && !waiting && isNearNoLiquidity(error),
     selected
   };
 }

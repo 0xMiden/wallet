@@ -358,8 +358,7 @@ export const RedPacketsScreen: FC = () => {
         <div className="flex items-center gap-3">
           <RedPacketOpening open={false} busy={false} compact />
           <div className="min-w-0 flex-1">
-            <div className="text-title-section font-extrabold text-pure-white">{t('redPacketsTitle')}</div>
-            <p className="mt-0.5 text-caption text-pure-white/85">{t('redPacketsHomeHint')}</p>
+            <div className="text-title-section font-extrabold text-pure-white">{t('redPacketsHomeHint')}</div>
           </div>
         </div>
         <div className="mt-3.5 grid grid-cols-2 gap-2">
@@ -395,7 +394,6 @@ export const RedPacketsScreen: FC = () => {
         value={tab}
         onChange={setTab}
         accent="packet"
-        bubble="tint"
         layout="fill"
         size="lg"
         items={PACKET_TABS.map(item => {
@@ -436,9 +434,10 @@ export const RedPacketsScreen: FC = () => {
       ) : visiblePackets.length === 0 ? (
         <EmptyState
           data-testid="red-packets-empty"
+          surface="dashed"
           icon={tab === 'sent' ? IconName.Add : IconName.Download}
           title={t(tab === 'sent' ? 'redPacketsEmptySent' : 'redPacketsEmptyReceived')}
-          description={t('redPacketsHomeHint')}
+          description={t(tab === 'sent' ? 'redPacketsEmptySentHint' : 'redPacketsEmptyReceivedHint')}
           secondaryAction={{
             label: t(tab === 'sent' ? 'redPacketsCreateCta' : 'redPacketsClaimCta'),
             onClick: () => navigate(tab === 'sent' ? '/red-packets/create' : '/red-packets/claim')

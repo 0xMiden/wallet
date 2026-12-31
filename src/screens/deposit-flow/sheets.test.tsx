@@ -2,11 +2,10 @@ import React from 'react';
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import { hapticLight, hapticSelection } from 'lib/mobile/haptics';
+import { hapticLight } from 'lib/mobile/haptics';
 import type { WalletPaymentLink } from 'lib/one-click/payment-links';
 
 import { DepositQrSheet } from './DepositQrSheet';
-import { DepositRouteSheet, type DepositRouteOption } from './DepositRouteSheet';
 import { OpenWalletSheet } from './OpenWalletSheet';
 
 jest.mock('react-i18next', () => ({
@@ -14,7 +13,7 @@ jest.mock('react-i18next', () => ({
     t: (key: string, params?: Record<string, string>) => (params ? `${key} ${JSON.stringify(params)}` : key)
   })
 }));
-jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
+jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
   DrawerContent: ({ children, overlayClassName }: { children: React.ReactNode; overlayClassName?: string }) => (
@@ -105,107 +104,5 @@ describe('OpenWalletSheet', () => {
       fireEvent.click(screen.getByTestId('deposit-open-wallet-metamask'));
     });
     expect(screen.getByTestId('deposit-open-wallet-failed')).toBeInTheDocument();
-  });
-});
-
-const ROUTES: DepositRouteOption[] = [
-  {
-    id: 'agglayer',
-    name: 'Agglayer',
-    arrivesIn: 'About 30 minutes',
-    received: { amount: '70.25' },
-    fee: { kind: 'none' },
-    best: true,
-    fastest: false,
-    selected: false
-  },
-  {
-    id: 'epoch',
-    name: 'Epoch',
-    arrivesIn: 'About 2 minutes',
-    received: { amount: '70.04' },
-    fee: { kind: 'amount', value: { amount: 210000n, decimals: 6 } },
-    best: false,
-    fastest: true,
-    selected: true
-  }
-];
-
-describe('DepositRouteSheet', () => {
-  it('shows each route with what arrives, its fee, its time, its tags and the chosen mark', () => {
-    render(
-      <DepositRouteSheet
-        open
-        onOpenChange={jest.fn()}
-        routes={ROUTES}
-        receivedSymbol="USDCx"
-        feeSymbol="USDC"
-        onSelect={jest.fn()}
-      />
-    );
-    expect(screen.getByRole('heading', { name: 'depositFlowChooseRoute' })).toBeInTheDocument();
-    const agglayer = screen.getByTestId('deposit-route-agglayer');
-    const epoch = screen.getByTestId('deposit-route-epoch');
-    expect(agglayer).toHaveTextContent('70.25 USDCx');
-    expect(agglayer).toHaveTextContent('depositFlowNoFee');
-    expect(agglayer).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('deposit-route-agglayer-best')).toHaveTextContent('depositFlowMostReceived');
-    expect(epoch).toHaveTextContent('depositFlowRouteFee {"fee":"0.21 USDC"}');
-    expect(epoch).toHaveTextContent('About 2 minutes');
-    expect(epoch).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('deposit-route-epoch-fastest')).toHaveTextContent('depositFlowFastest');
-  });
-
-  it('leads with the fee before an amount, and shows how much less an untagged route delivers', () => {
-    const routes: DepositRouteOption[] = [
-      {
-        id: 'a',
-        name: 'A',
-        arrivesIn: 'Soon',
-        fee: { kind: 'rate', text: '0.3%' },
-        best: false,
-        fastest: false,
-        selected: false
-      },
-      {
-        id: 'b',
-        name: 'B',
-        arrivesIn: 'Later',
-        received: { amount: '9' },
-        less: { amount: '1' },
-        best: false,
-        fastest: false,
-        selected: false
-      }
-    ];
-    render(
-      <DepositRouteSheet
-        open
-        onOpenChange={jest.fn()}
-        routes={routes}
-        receivedSymbol="ETH"
-        feeSymbol="ETH"
-        onSelect={jest.fn()}
-      />
-    );
-    expect(screen.getByTestId('deposit-route-a')).toHaveTextContent('depositFlowRouteFee {"fee":"0.3%"}');
-    expect(screen.getByTestId('deposit-route-b')).toHaveTextContent('depositFlowRouteLess {"amount":"1 ETH"}');
-  });
-
-  it('reports the chosen route with the selection haptic', () => {
-    const onSelect = jest.fn();
-    render(
-      <DepositRouteSheet
-        open
-        onOpenChange={jest.fn()}
-        routes={ROUTES}
-        receivedSymbol="USDCx"
-        feeSymbol="USDC"
-        onSelect={onSelect}
-      />
-    );
-    fireEvent.click(screen.getByTestId('deposit-route-agglayer'));
-    expect(onSelect).toHaveBeenCalledWith('agglayer');
-    expect(hapticSelection).toHaveBeenCalledTimes(1);
   });
 });

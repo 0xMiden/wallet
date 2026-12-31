@@ -45,7 +45,9 @@ const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = 
         formatPerpLeverage: leverage => t('marketsMaxLeverageBadge', { leverage }),
         spotTitleMode: 'symbol',
         formatSpotHeldSubtitle: s =>
-          typeof s.balanceUsd === 'number' && s.balanceUsd > 0 ? formatUsdDisplay(s.balanceUsd) : undefined,
+          typeof s.balanceUsd === 'number' && s.balanceUsd > 0
+            ? formatUsdDisplay(s.balanceUsd, { rounding: 'down' })
+            : undefined,
         includePerpsVenueInSubtitle: true,
         limit: 4
       }),

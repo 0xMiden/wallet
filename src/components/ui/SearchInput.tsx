@@ -23,6 +23,8 @@ export interface SearchInputProps {
   size?: 'md' | 'sm';
   /** The accent ring while typing. Off for a tab header's field, whose search button already shows it is open. */
   focusRing?: boolean;
+  /** The text alone, for an owner that draws the pill, its glyph and its clear action itself (`TabHeader`). */
+  bare?: boolean;
   /** Optional external ref forwarded to the underlying input element. */
   inputRef?: { readonly current: HTMLInputElement | null };
   'data-testid'?: string;
@@ -39,6 +41,7 @@ export const SearchInput: FC<SearchInputProps> = ({
   inputMode,
   size = 'md',
   focusRing = true,
+  bare = false,
   inputRef: externalInputRef,
   'data-testid': dataTestId
 }) => {
@@ -69,7 +72,7 @@ export const SearchInput: FC<SearchInputProps> = ({
       className={classNames(
         // No fill: the page under a grey hairline edge; an accent ring while typing.
         'relative flex w-full items-center rounded-full',
-        outlineSurfaceClassName,
+        !bare && outlineSurfaceClassName,
         // Typing turns the edge accent, drawn inside: a ring outside was clipped where the field opens a scrolling body.
         focusRing &&
           'focus-within:border-accent-primary focus-within:ring-[0.5px] focus-within:ring-inset focus-within:ring-accent-primary',
@@ -77,13 +80,18 @@ export const SearchInput: FC<SearchInputProps> = ({
         className
       )}
     >
-      <Icon
-        name={IconName.Search}
-        size="sm"
-        fill="currentColor"
-        aria-hidden="true"
-        className={classNames('pointer-events-none absolute shrink-0 text-muted', size === 'sm' ? 'left-3' : 'left-4')}
-      />
+      {!bare && (
+        <Icon
+          name={IconName.Search}
+          size="sm"
+          fill="currentColor"
+          aria-hidden="true"
+          className={classNames(
+            'pointer-events-none absolute shrink-0 text-muted',
+            size === 'sm' ? 'left-3' : 'left-4'
+          )}
+        />
+      )}
       <input
         ref={inputRef}
         type="text"
@@ -106,12 +114,14 @@ export const SearchInput: FC<SearchInputProps> = ({
           'h-full w-full min-w-0 bg-transparent text-body text-ink outline-none',
           size === 'sm' ? 'pl-9' : 'pl-11',
           // Room for the clear button only while it shows.
-          value ? 'pr-11' : 'pr-4',
+          value && !bare ? 'pr-11' : 'pr-4',
           // #503: the placeholder reads as a hint, `muted` against the typed `ink`, and gives way to the caret.
           'placeholder:text-muted focus:placeholder:text-transparent'
         )}
       />
-      {value && <ClearFieldButton onClear={handleClear} className="absolute right-0 top-1/2 -translate-y-1/2" />}
+      {value && !bare && (
+        <ClearFieldButton onClear={handleClear} className="absolute right-0 top-1/2 -translate-y-1/2" />
+      )}
     </div>
   );
 };

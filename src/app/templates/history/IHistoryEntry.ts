@@ -208,6 +208,8 @@ export interface IHistoryEntry {
   bridgeAgglayerRoute?: AgglayerRecoveryConfig;
   bridgeEpochAllocatorUrl?: string;
   bridgeClaimStatus?: IBridgeClaimStatus;
+  /** agglayer: the transaction that claimed it on the destination chain. */
+  bridgeClaimTxHash?: string;
   // Epoch (Fast) route: quoted destination output + intent-status tracking.
   bridgeOutputAmount?: string;
   bridgeOutputSymbol?: string;

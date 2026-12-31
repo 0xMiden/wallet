@@ -23,7 +23,7 @@ describe('NetworkChip', () => {
 
     expect(chip.tagName).toBe('BUTTON');
     expect(chip).toHaveAttribute('aria-pressed', 'true');
-    expect(chip).toHaveClass('rounded-xl', 'bg-fill-pressed', 'min-h-11');
+    expect(chip).toHaveClass('rounded-full', 'bg-fill-pressed', 'min-h-11');
     expect(chip).not.toHaveClass('bg-network-ethereum-tint');
     expect(onClick).toHaveBeenCalledTimes(1);
   });
@@ -31,7 +31,7 @@ describe('NetworkChip', () => {
 
 it('uses one neutral network tag treatment for both network families', () => {
   const { rerender } = render(<NetworkChip kind="miden" label="Miden" data-testid="chip" />);
-  expect(screen.getByTestId('chip')).toHaveClass('bg-fill', 'text-ink', 'rounded-xl', 'border-transparent');
+  expect(screen.getByTestId('chip')).toHaveClass('bg-fill', 'text-ink', 'rounded-full', 'border-transparent');
   rerender(<NetworkChip kind="ethereum" label="Sepolia" data-testid="chip" />);
-  expect(screen.getByTestId('chip')).toHaveClass('bg-fill', 'text-ink', 'rounded-xl', 'border-transparent');
+  expect(screen.getByTestId('chip')).toHaveClass('bg-fill', 'text-ink', 'rounded-full', 'border-transparent');
 });

@@ -130,13 +130,12 @@ describe('near deposit helpers', () => {
     expect(nearCapInput(quote({ amountOutUsd: '-1' }))).toEqual({ depositAmount: 1, depositPriceUsd: undefined });
   });
 
-  it('builds the NEAR Intents row of the route sheet from its quote', () => {
+  it('builds the NEAR Intents row of the list of routes from its quote', () => {
     const base = {
       name: 'NEAR Intents',
       arrivesIn: '2 to 3 minutes',
-      loadingText: 'loading',
       waiting: false,
-      sourceDecimals: 6,
+      error: undefined,
       outputDecimals: 6,
       selected: false
     };
@@ -145,14 +144,14 @@ describe('near deposit helpers', () => {
       name: 'NEAR Intents',
       arrivesIn: '2 to 3 minutes',
       received: { amount: 9_800_000n, decimals: 6 },
-      fee: { kind: 'amount', value: { amount: 200_000n, decimals: 6 } },
-      best: false,
-      fastest: false,
+      loading: false,
+      unavailable: false,
       selected: false
     });
     expect(nearRouteOption({ ...base, quote: undefined, waiting: true })).toMatchObject({
       received: undefined,
-      fee: { kind: 'rate', text: 'loading' }
+      loading: true,
+      unavailable: false
     });
   });
 });

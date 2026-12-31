@@ -1,5 +1,6 @@
-import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { openInFullPage, useAppEnv } from 'app/env';
@@ -8,16 +9,18 @@ import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import SimplePageLayout from 'app/layouts/SimplePageLayout';
 import unlockArt from 'app/misc/unlock-art.webp';
-import { armHomeReveal } from 'app/pages/home-reveal';
+import { armHomeReveal, dropWalletOpening, offerWalletOpening } from 'app/pages/home-reveal';
 import { Button, ButtonVariant } from 'components/Button';
 import { PasscodeScreen } from 'components/PasscodeScreen';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { TextField, type TextFieldElement } from 'components/ui/TextField';
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
+import { joinDots, startWalletOpening } from 'lib/animation';
 import type { BiometricAvailability } from 'lib/biometric';
 import { readLocalStorage, useLocalStorage, useMidenContext, writeLocalStorage } from 'lib/miden/front';
 import { MidenSharedStorageKey } from 'lib/miden/types';
 import { hapticLight } from 'lib/mobile/haptics';
+import { claimLoadScreen, LOAD_SCREEN_ART } from 'lib/mobile/load-screen';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -142,7 +145,12 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   // The wallet is locked: Home plays its load-in again on the next unlock.
   useEffect(() => {
     armHomeReveal();
+    dropWalletOpening();
   }, []);
+  const reduceMotion = useReducedMotion();
+  const passcodeRef = useRef<HTMLDivElement>(null);
+  // Takes the dots apart again; set while they are one.
+  const partDotsRef = useRef<(() => void) | null>(null);
   const { t } = useTranslation();
   const { unlock, platformUnlock } = useMidenContext();
   const { compact, sidePanel, confirmWindow } = useAppEnv();
@@ -212,6 +220,21 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   // The passcode path's share of the guard: the tick leaves a guess to its own catch or success, while a
   // hardware attempt in flight leaves the tick as it was.
   const guessInFlightRef = useRef(false);
+  const reduceMotionRef = useRef(reduceMotion);
+  reduceMotionRef.current = reduceMotion;
+  const leavingForRecoveryRef = useRef(false);
+  // An unlock takes this screen away as the vault opens, often before the call returns. Its last picture stays
+  // for Home to open out of. Any other way off this screen (Forgot passcode) leaves nothing.
+  useLayoutEffect(
+    () => () => {
+      const screen = passcodeRef.current;
+      const unlocking = unlockInFlightRef.current || nativeUnlockRoutedRef.current;
+      if (screen && unlocking && !leavingForRecoveryRef.current && !reduceMotionRef.current) {
+        offerWalletOpening(startWalletOpening(screen));
+      }
+    },
+    []
+  );
   // The ref is the synchronous check-and-set; this is what the screen reads. Every path sets it
   // with the guard and clears it on every exit that does not navigate away, so the keypad, the
   // auto-submit and the password form all wait for the attempt in flight instead of starting one
@@ -374,6 +397,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       }
       if (!beginUnlock()) return;
       guessInFlightRef.current = true;
+      if (passcodeRef.current && !reduceMotion) partDotsRef.current = joinDots(passcodeRef.current);
       setIsSubmitting(true);
       setIsError(false);
       setBiometricError(false);
@@ -387,6 +411,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         // checking while this guess is in flight finds it counted, and at the threshold locked out (#1192).
         const preUnlock = readStoredLockout(floorRef.current);
         if (preUnlock.locked) {
+          partDotsRef.current?.();
           adoptLockout(preUnlock);
           setCode('');
           setIsSubmitting(false);
@@ -432,6 +457,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
         console.error(err);
 
+        partDotsRef.current?.();
         await new Promise(res => setTimeout(res, 300));
         setIsError(true);
         setErrorCount(count => count + 1);
@@ -442,7 +468,17 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         endUnlock();
       }
     },
-    [isSubmitting, unlock, setAttempt, beginUnlock, endUnlock, adoptLockout, confirmWindow, routeNativeUnlock]
+    [
+      isSubmitting,
+      unlock,
+      setAttempt,
+      beginUnlock,
+      endUnlock,
+      adoptLockout,
+      confirmWindow,
+      routeNativeUnlock,
+      reduceMotion
+    ]
   );
 
   useEffect(() => {
@@ -473,6 +509,8 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   }, [isDisabled, isSubmitting, isError, biometricError]);
 
   const onForgotPasswordClick = useCallback(() => {
+    leavingForRecoveryRef.current = true;
+    dropWalletOpening();
     if (openForgotPasswordInFullPage) {
       navigate('/forgot-password-info');
       openInFullPage();
@@ -612,12 +650,20 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     'passcode'
   );
 
+  const showsPasscode = isMobile() && hardwareUnlockChecked && !isHardwareOnlyWallet;
+  // On a cold start the load screen is still up: its art moves to its place here as the keys come in.
+  useLayoutEffect(() => {
+    if (showsPasscode && passcodeRef.current) claimLoadScreen(passcodeRef.current);
+  }, [showsPasscode]);
+
   // Wait for hardware unlock check to complete before showing passcode UI
   if (!hardwareUnlockChecked && !isExtension()) {
     return (
-      <SimplePageLayout icon={<BrandIcon />}>
-        <div className="flex items-center justify-center h-32" />
-      </SimplePageLayout>
+      <div className="h-full" data-app-loading="unlock">
+        <SimplePageLayout icon={<BrandIcon />}>
+          <div className="flex items-center justify-center h-32" />
+        </SimplePageLayout>
+      </div>
     );
   }
 
@@ -769,7 +815,9 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
   return (
     <PasscodeScreen
+      screenRef={passcodeRef}
       data-testid="unlock-passcode"
+      art={LOAD_SCREEN_ART}
       title={t('enterYourPasscode')}
       message={subtitle}
       announcement={announcement}

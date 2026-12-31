@@ -94,7 +94,8 @@ import {
   hasSendDraft,
   readCompactSendAdmission,
   sameSendDraft,
-  setSendDraft
+  setSendDraft,
+  subscribeCompactSendHandoff
 } from './send-draft';
 import { sendNetworkKind } from './send-network-kind';
 import {
@@ -2026,12 +2027,22 @@ const SendFlowHost: React.FC<{ isLoading: boolean }> = props => {
   const [visit, setVisit] = useState(0);
   useEffect(() => {
     const left = wasOnSendPathRef.current && !onSendPath;
+    const arrived = !wasOnSendPathRef.current && onSendPath;
     wasOnSendPathRef.current = onSendPath;
+    // The helper fills the form in before it opens Send, and a form that stayed mounted has already read its draft.
+    if (arrived && !commandDrafts && hasSendDraft()) setVisit(current => current + 1);
     // The review page clears its own draft when it closes or sends, so also clear any unconsumed draft left here.
     if (!left || commandDrafts) return;
     if (hasSendDraft()) clearSendDraft();
     setVisit(current => current + 1);
   }, [commandDrafts, onSendPath]);
+
+  useEffect(() => {
+    if (commandDrafts) return;
+    return subscribeCompactSendHandoff(() => {
+      if (wasOnSendPathRef.current && hasSendDraft()) setVisit(current => current + 1);
+    });
+  }, [commandDrafts]);
 
   return <NavigatorWrapper key={visit} {...props} />;
 };

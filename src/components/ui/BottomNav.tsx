@@ -2,7 +2,7 @@ import React, { FC, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo,
 
 import { useReducedMotion } from 'framer-motion';
 
-import { raisedBubbleClassName } from 'components/ui/animate/raised-bubble';
+import { softBubbleClassName } from 'components/ui/animate/raised-bubble';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import {
   cancelSpring,
@@ -32,6 +32,8 @@ export interface BottomNavProps {
   onChange: (id: string) => void;
   className?: string;
   presentation?: 'expanded' | 'condensed';
+  /** A button shares the bar's row: the tabs narrow on small phones so both fit. */
+  shared?: boolean;
 }
 
 // One shape on every platform: a floating capsule. The tabs are 64 x 48 (a 56 x 40 highlight plus
@@ -53,7 +55,7 @@ export interface BottomNavProps {
 // The blur is written as plain values, not a Tailwind backdrop utility: Tailwind v4 composes those
 // from @property variables read with an empty fallback, which an Android WebView at Chrome 113
 // computes to none, and iOS before 18 reads only the -webkit- property.
-const BAR_GLASS_CLASS_NAME = [
+const barGlassClassName = [
   'overflow-hidden border border-pure-white/30 bg-pure-white/2 dark:border-pure-white/10',
   '[backdrop-filter:blur(6px)] [-webkit-backdrop-filter:blur(6px)]',
   'shadow-[0_8px_32px_rgba(0,0,0,0.1),inset_0_1px_0_rgba(255,255,255,0.5),inset_0_-1px_0_rgba(255,255,255,0.1),inset_0_0_12px_2px_rgba(255,255,255,0.12)]',
@@ -66,7 +68,7 @@ const BAR_GLASS_CLASS_NAME = [
   'dark:after:from-pure-white/25 dark:after:to-pure-white/10'
 ].join(' ');
 
-const BAR_CLASS_NAME = cn('relative flex items-center justify-center rounded-full', BAR_GLASS_CLASS_NAME);
+const BAR_CLASS_NAME = cn('relative flex items-center justify-center rounded-full', barGlassClassName);
 
 /**
  * The bubble fills its tab (64 x 48), so its ends are concentric with the bar's and the label sits inside
@@ -86,6 +88,7 @@ interface BottomNavTabProps {
   item: BottomNavItem;
   active: boolean;
   compact: boolean;
+  shared: boolean;
   onSelect: (id: string) => void;
   bubble: BubblePress;
   registerTab: (id: string, el: HTMLButtonElement | null) => void;
@@ -95,7 +98,7 @@ interface BottomNavTabProps {
  * One tab: a 64 x 48 hit area over the bubble (compact 60 / 56px at 5+ tabs), with a 24px icon that
  * pops when the tab becomes active. A pressed tab dips, and the bubble dips with it while the tab is the active one.
  */
-const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, compact, onSelect, bubble, registerTab }) => {
+const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, compact, shared, onSelect, bubble, registerTab }) => {
   const reduceMotion = useReducedMotion();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const iconRef = useRef<HTMLSpanElement>(null);
@@ -158,6 +161,7 @@ const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, compact, onSelect, 
       className={cn(
         'relative flex h-12 items-center justify-center rounded-full p-1 transition-colors',
         compact ? 'w-15 max-[359px]:w-14' : 'w-16',
+        shared && 'max-[379px]:w-15 max-[359px]:w-14 max-[343px]:w-[50px]',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/30',
         active ? 'text-accent-primary' : 'text-muted'
       )}
@@ -201,7 +205,14 @@ function slideFrame(first: DOMRect, last: { x: number; y: number; width: number;
   return { travel, frame };
 }
 
-export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, className, presentation }) => {
+export const BottomNav: FC<BottomNavProps> = ({
+  items,
+  activeId,
+  onChange,
+  className,
+  presentation,
+  shared = false
+}) => {
   const reduceMotion = useReducedMotion();
   const tabs = useRef(new Map<string, HTMLButtonElement>());
   const navRowRef = useRef<HTMLDivElement>(null);
@@ -225,7 +236,7 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
   });
   const bubble = useMemo(
     (): BubblePress => ({
-      // The pressed shadow: `raisedBubbleClassName`'s group-active needs the bubble inside the pressed tab.
+      // The pressed shadow: `softBubbleClassName`'s group-active needs the bubble inside the pressed tab.
       press: () => {
         slotPress.onPointerDown();
         bubbleRef.current?.setAttribute('data-pressed', '');
@@ -326,7 +337,7 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
           <span
             ref={bubbleRef}
             data-slot="motion-highlight"
-            className={cn('absolute inset-0', raisedBubbleClassName, 'data-[pressed]:shadow-raised-pressed')}
+            className={cn('absolute inset-0', softBubbleClassName, 'data-[pressed]:shadow-soft-pressed')}
           />
         </span>
         {items.map(item => (
@@ -337,6 +348,7 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
             item={item}
             active={item.id === activeId}
             compact={items.length >= 5}
+            shared={shared}
             onSelect={onChange}
             bubble={bubble}
             registerTab={registerTab}

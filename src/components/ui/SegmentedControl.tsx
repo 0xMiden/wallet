@@ -231,7 +231,8 @@ function Segment<T extends string>({
           onAnimationComplete={pop.onAnimationComplete}
           className={content({ size })}
         >
-          <span className="min-w-0 truncate">{item.label}</span>
+          {/* `text-pill` sets a line as tall as its letters, and `truncate` would cut the g, p and j at it. */}
+          <span className="min-w-0 truncate leading-snug">{item.label}</span>
         </motion.span>
       </motion.button>
     </HighlightItem>

@@ -538,3 +538,22 @@ it('hands its ref to a row without its own press, so a dropdown can hang from it
   expect(ref.current?.tagName).toBe('DIV');
   expect(ref.current).toContainElement(screen.getByRole('button', { name: 'Edit' }));
 });
+
+it('sets a fold that is a card of its own as a list row, with a quiet summary', () => {
+  render(
+    <DetailCard surface="outline" face="heading">
+      <DetailDisclosure
+        title="Token info"
+        summary="mm1a"
+        summaryPlacement="end"
+        titleStyle="row"
+        open={false}
+        onOpenChange={jest.fn()}
+      >
+        <DetailRow label="Type">Fungible</DetailRow>
+      </DetailDisclosure>
+    </DetailCard>
+  );
+  expect(screen.getByText('Token info')).toHaveClass('text-row-title', 'text-ink');
+  expect(screen.getByText('mm1a')).toHaveClass('text-caption-heading', 'text-muted');
+});

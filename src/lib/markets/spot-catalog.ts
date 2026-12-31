@@ -5,6 +5,7 @@ import type { AssetMetadata } from 'lib/miden/metadata/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { getSwapPartners, priceSymbolFor, type SwapToken } from 'lib/miden/swap/tokens';
 import { quotedPrice } from 'lib/prices';
+import { holdingValue } from 'lib/prices/amount';
 import { basketChange24h } from 'lib/prices/basket';
 import type { TokenPrices } from 'lib/prices/binance';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
@@ -111,7 +112,8 @@ export function buildSpotCatalog({
     const change24hPct = typeof rawChange === 'number' && Number.isFinite(rawChange) ? rawChange : undefined;
 
     const balance = entry.balanceRow ? parseFiniteNumber(entry.balanceRow.balance) : balances ? 0 : null;
-    const rawBalanceUsd = scaleKnown && balance !== null && priceUsd !== undefined ? balance * priceUsd : null;
+    const rawBalanceUsd =
+      scaleKnown && balance !== null && priceUsd !== undefined ? holdingValue(balance, priceUsd) : null;
     const balanceUsd = !scaleKnown
       ? null
       : rawBalanceUsd !== null && Number.isFinite(rawBalanceUsd)

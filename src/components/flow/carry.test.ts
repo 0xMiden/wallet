@@ -81,6 +81,63 @@ describe('carry', () => {
     expect(to.querySelector<HTMLElement>('[data-carry]')?.style.opacity).toBe('');
   });
 
+  it('keeps the size a picture has on the page, not the size of its image file', () => {
+    const icon = () =>
+      screenWith('<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>');
+    const to = icon();
+    const end = to.querySelector<HTMLElement>('[data-carry]');
+    if (!end) throw new Error('no picture');
+    Object.defineProperty(end, 'offsetWidth', { value: 72 });
+    Object.defineProperty(end, 'offsetHeight', { value: 72 });
+
+    flyCarried(snapshotCarried(icon()), to);
+
+    expect(layer()?.querySelector<HTMLElement>('.size-full')).toHaveStyle({ width: '72px', height: '72px' });
+  });
+
+  it('flies a drawn icon only between two that name the same value', () => {
+    const icon = (value: string) =>
+      screenWith(`<div data-carry="transaction-icon" data-carry-value="${value}"><svg></svg></div>`);
+    const to = icon('tx-1');
+
+    flyCarried(snapshotCarried(icon('tx-2')), to);
+    expect(layer()).toBeNull();
+    // With no value to compare, two drawings are not known to be the same one.
+    flyCarried(
+      snapshotCarried(screenWith('<div data-carry="transaction-icon"><svg></svg></div>')),
+      screenWith('<div data-carry="transaction-icon"><svg></svg></div>')
+    );
+    expect(layer()).toBeNull();
+
+    flyCarried(snapshotCarried(icon('tx-1')), to);
+    expect(layer()?.querySelector('svg')).not.toBeNull();
+  });
+
+  it("changes a number's own colour to the other side's on the way", () => {
+    const played: Array<{ text: string | null; keyframes: Keyframe[] }> = [];
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value(this: HTMLElement, keyframes: Keyframe[]) {
+        played.push({ text: this.textContent, keyframes });
+        return { finished: new Promise<void>(() => {}), cancel: jest.fn() };
+      }
+    });
+    const from = screenWith(
+      '<span data-carry="amount" data-carry-value="tx-1"><span data-carry-tint style="color: rgb(200, 0, 0)">-0.5</span> MDN</span>'
+    );
+    const to = screenWith(
+      '<p data-carry="amount" data-carry-value="tx-1" style="color: rgb(0, 0, 0); font-size: 32px">0.5 MDN</p>'
+    );
+
+    flyCarried(snapshotCarried(from), to);
+
+    expect(layer()).toHaveTextContent('0.5 MDN');
+    expect(played.find(({ keyframes }) => keyframes[0]?.color)).toEqual({
+      text: '0.5',
+      keyframes: [{ color: 'rgb(200, 0, 0)' }, { color: 'rgb(0, 0, 0)' }]
+    });
+  });
+
   it('draws the values in flight above the fading picture of the screen they left', () => {
     const from = screenWith('<span data-carry="amount">0.5</span>');
     const to = screenWith('<span data-carry="amount">0.5</span>');
@@ -143,6 +200,58 @@ describe('carry', () => {
     expect(layer()).toBeNull();
     expect(from.querySelector('span')?.style.opacity).toBe('');
     expect(to.querySelector('span')?.style.opacity).toBe('');
+  });
+
+  it('detaches KeyframeEffect when carried animations finish or cancel', async () => {
+    const effects: Array<{ effect: unknown }> = [];
+    Object.defineProperty(HTMLElement.prototype, 'animate', {
+      configurable: true,
+      value: () => {
+        const anim = {
+          effect: { kind: 'keyframe' },
+          finished: new Promise<void>(resolve => finish.push(resolve)),
+          cancel: jest.fn()
+        };
+        effects.push(anim);
+        return anim;
+      }
+    });
+    const from = screenWith('<span data-carry="amount">0.5</span>');
+    const to = screenWith('<span data-carry="amount">0.5</span>');
+
+    flyCarried(snapshotCarried(from), to);
+    finish.forEach(done => done());
+    await new Promise(resolve => setTimeout(resolve));
+
+    expect(effects.length).toBeGreaterThan(0);
+    expect(effects.every(a => a.effect === null)).toBe(true);
+  });
+
+  it('uses snapshot dimensions when the source picture disconnects before flyCarried', () => {
+    const from = screenWith(
+      '<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>'
+    );
+    const start = from.querySelector<HTMLElement>('[data-carry]');
+    if (!start) throw new Error('no picture');
+    Object.defineProperty(start, 'offsetWidth', { configurable: true, value: 64 });
+    Object.defineProperty(start, 'offsetHeight', { configurable: true, value: 48 });
+    const snapshot = snapshotCarried(from);
+    // Simulate disconnect/shrink on the source element after snapshot.
+    from.remove();
+    Object.defineProperty(start, 'offsetWidth', { configurable: true, value: 0 });
+    Object.defineProperty(start, 'offsetHeight', { configurable: true, value: 0 });
+
+    const to = screenWith(
+      '<span class="size-full" data-carry="transaction-icon"><img src="/guardian.webp" alt=""></span>'
+    );
+    const end = to.querySelector<HTMLElement>('[data-carry]');
+    if (!end) throw new Error('no end');
+    jest.spyOn(end, 'getBoundingClientRect').mockReturnValue(box(16, 30, 24, 24));
+    jest.spyOn(start, 'getBoundingClientRect').mockReturnValue(box(16, 30, 64, 48));
+
+    flyCarried(snapshot, to);
+
+    expect(layer()?.querySelector<HTMLElement>('.size-full')).toHaveStyle({ width: '64px', height: '48px' });
   });
 
   it('pictures a leaving screen inertly, without the value and button that carry on', () => {

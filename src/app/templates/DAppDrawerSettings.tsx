@@ -2,7 +2,6 @@ import React, { FC, useCallback, useRef } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { Icon, IconName } from 'app/icons/v2';
 import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
 import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
@@ -53,11 +52,8 @@ const DAppDrawerSettings: FC = () => {
       {/* One group: the toggle and the page it leads to are the same subject, and a lone row in a
           `plain` group of its own would have neither a surface nor a hairline to sit on. The
           copy moves above the group for the same reason — it introduces the section. */}
-      <SubPageSection
-        title={t('authorizedDApps')}
-        icon={<Icon name={IconName.Apps} fill="currentColor" />}
-        description={t('dAppsToggleDescription')}
-      >
+      <SubPageSection>
+        <p className="pb-3 text-body text-muted">{t('dAppsToggleDescription')}</p>
         <ListGroup surface="plain">
           <SettingToggle
             checked={dAppEnabled}

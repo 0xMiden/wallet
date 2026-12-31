@@ -53,6 +53,8 @@ export interface CompactSendAdmission {
 const admissions = new Map<string, CompactSendAdmission>();
 const admissionListeners = createListenerSet();
 export const subscribeCompactSendAdmissions = admissionListeners.subscribe;
+const handoffListeners = createListenerSet();
+export const subscribeCompactSendHandoff = handoffListeners.subscribe;
 
 export function compactSendAdmissionKey(reviewEntry: string, scope: AccountScope): string {
   return JSON.stringify([reviewEntry, scope.accountId, scope.network, scope.rpcUrl]);
@@ -88,6 +90,11 @@ export function sameSendDraft(first: SendDraft, second: SendDraft): boolean {
 
 export function setSendDraft(next: SendDraft): void {
   draft = next;
+}
+
+/** Tell an already-mounted Send flow to read the freshly written draft. */
+export function notifyCompactSendHandoff(): void {
+  handoffListeners.notify();
 }
 
 export function retainSendDraftForReview(reviewEntry: string, reviewed: SendDraft): void {

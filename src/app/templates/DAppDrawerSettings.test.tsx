@@ -141,9 +141,9 @@ describe('DAppDrawerSettings', () => {
     expect(row.parentElement).toHaveClass('[&>*]:px-0', '[&>*]:before:left-0');
     expect(row.parentElement).not.toHaveClass('bg-fill');
     // The copy introduces the section now, above the group, on the same margin as its rows.
-    expect(screen.getByText('dAppsToggleDescription')).toHaveClass('text-body', 'text-muted', 'px-0');
-    // The section carries the Settings-root header: the 20px title behind its glyph.
-    expect(screen.getByRole('heading', { name: 'authorizedDApps' })).toHaveClass('text-title-section', 'text-ink');
+    expect(screen.getByText('dAppsToggleDescription')).toHaveClass('text-body', 'text-muted');
+    // The page's own header names it, so the section does not say it again.
+    expect(screen.queryByText('authorizedDApps')).not.toBeInTheDocument();
   });
 
   it('wires useStorage with the DAppEnabled key defaulting to enabled and useRetryableSWR with the sessions loader', () => {

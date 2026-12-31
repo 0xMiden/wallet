@@ -44,6 +44,7 @@ import { isEndpointOverrideActive } from 'lib/miden-chain/effective-endpoints';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import { useEdgeSwipePageBack, useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { isExtension } from 'lib/platform';
 import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
@@ -562,6 +563,8 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
     enabled: Boolean(activeTab) && !childEdgeSwipePaused,
     tier: 'pageFallback'
   });
+  // A swipe down leaves by the same rule: never from a step inside the sub-page.
+  useSwipeDownToClose({ onClose: handleSubPageBack, enabled: Boolean(activeTab) && !childEdgeSwipePaused });
   const languageLabel = getCurrentLanguageLabel();
   const waitingForPlatform = tabSlug === 'passkey-unlock' && platformLoading;
   const invalidTab = Boolean(tabSlug) && !activeTab && !waitingForPlatform;

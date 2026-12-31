@@ -31,6 +31,8 @@ jest.mock('react-i18next', () => ({
 // below tell the two apart by name, not by duration.
 const MOCK_REVEAL_TRANSITION = { type: 'spring', preset: 'reveal' };
 jest.mock('lib/animation', () => ({
+  durations: { fast: 0, normal: 0 },
+  easings: {},
   springs: { standard: {}, settle: {} },
   useMotion: () => ({ duration: 0 }),
   usePreset: (name: string) => ({

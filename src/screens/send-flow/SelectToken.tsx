@@ -120,7 +120,8 @@ export const SelectTokenDrawer: React.FC<SelectTokenDrawerProps> = ({
           {t('sendTokenAvailabilityChecking')}
         </Notice>
       )}
-      <div className={anchorRef ? 'pt-2' : 'no-scrollbar min-h-0 overflow-y-auto pt-5'}>
+      {/* The rows' press highlight reaches 8px past them; without room for it the list slides sideways. */}
+      <div className={anchorRef ? 'pt-2' : 'no-scrollbar -mx-4 min-h-0 overflow-x-hidden overflow-y-auto px-4 pt-5'}>
         <div className="flex flex-col divide-y divide-rule-default">
           {balancesLoading ? (
             <AssetListItemSkeleton data-testid="send-token-skeleton" />
@@ -161,7 +162,9 @@ export const SelectTokenDrawer: React.FC<SelectTokenDrawerProps> = ({
                     )
                   }
                   price={
-                    fiatValue === undefined ? undefined : <UsdAmount amount={fiatValue} animated grouping={false} />
+                    fiatValue === undefined ? undefined : (
+                      <UsdAmount amount={fiatValue} rounding="down" animated grouping={false} />
+                    )
                   }
                   priceStatus={priceStatus}
                   data-testid={`send-token-${b.metadata.symbol}`}

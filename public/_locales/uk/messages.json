@@ -283,28 +283,6 @@
     "message": "Генерування адреси для депозиту",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "Кошти надсилаються до NEAR Intents. Передача до $network$ триває. Слідкуйте за її статусом у розділі «Активність».",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents здійснив платіж у мережі $network$.",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "Одержувач отримує (орієнтовно)",
-    "englishSource": "Recipient gets (estimate)"
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "Статус доставки",
     "englishSource": "Delivery status"
@@ -348,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "Одержувач отримав",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "Переглянути в експлорері $network$",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "Цей маршрут недоступний для цього переказу. Ви можете продовжити, вибравши інший доступний маршрут. З цього екрана не було подано жодної транзакції.",
@@ -843,15 +812,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "Переглянути все",
     "englishSource": "See all"
@@ -879,6 +839,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "Вартість",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD доступно",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "Графік ціни",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "За годину",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "За день",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "За тиждень",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "За місяць",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "Від початку року",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "Оновлення балансу",
@@ -1095,15 +1092,15 @@
   },
   "earnMetricTotalEarned": {
     "message": "Загальна сума заробленого",
-    "englishSource": "Total Earned"
+    "englishSource": "Total earned"
   },
   "earnMetricDailyAvg": {
     "message": "Середнє значення за день",
-    "englishSource": "Daily Avg"
+    "englishSource": "Daily avg"
   },
   "earnMetricTimeActive": {
     "message": "Час активності",
-    "englishSource": "Time Active"
+    "englishSource": "Time active"
   },
   "earnMetricStarted": {
     "message": "Розпочато",
@@ -1151,7 +1148,7 @@
   },
   "earnWithdrawAmount": {
     "message": "Сума виведення",
-    "englishSource": "Withdraw Amount"
+    "englishSource": "Withdraw amount"
   },
   "earnWithdrawalLabel": {
     "message": "Виведення коштів",
@@ -1227,7 +1224,7 @@
   },
   "earnDepositAmountTitle": {
     "message": "Сума депозиту",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnOpenPosition": {
     "message": "Відкрита позиція",
@@ -1357,11 +1354,11 @@
   },
   "earnTotalDeposited": {
     "message": "Загальна сума внесків",
-    "englishSource": "Total Deposited"
+    "englishSource": "Total deposited"
   },
   "earnEstimatedRewards": {
     "message": "Орієнтовні винагороди",
-    "englishSource": "Estimated Rewards"
+    "englishSource": "Estimated rewards"
   },
   "earnPositionsTitle": {
     "message": "Мої позиції",
@@ -1406,11 +1403,11 @@
   },
   "earnDepositAmountLabel": {
     "message": "Сума депозиту",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnSeeAll": {
     "message": "Переглянути все",
-    "englishSource": "See All"
+    "englishSource": "See all"
   },
   "earnNoActivePositionsTitle": {
     "message": "Відсутність активних позицій",
@@ -1420,9 +1417,13 @@
     "message": "Здійсніть депозит у сховище нижче, щоб почати отримувати винагороди.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Здійсніть депозит у сховище, щоб почати отримувати винагороди.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Доступні сховища",
-    "englishSource": "Available Vaults"
+    "englishSource": "Available vaults"
   },
   "earnApyLabel": {
     "message": "APY",
@@ -1457,7 +1458,7 @@
   },
   "earnCurrentPositionsTitle": {
     "message": "Поточні позиції",
-    "englishSource": "Current Positions"
+    "englishSource": "Current positions"
   },
   "advanced": {
     "message": "Для досвідчених користувачів",
@@ -1473,7 +1474,7 @@
   },
   "createAccount": {
     "message": "Створити обліковий запис",
-    "englishSource": "Create Account"
+    "englishSource": "Create account"
   },
   "me": {
     "message": "Я",
@@ -1599,7 +1600,7 @@
   },
   "badgeFirstDeposit": {
     "message": "Перше поповнення",
-    "englishSource": "First Deposit"
+    "englishSource": "First deposit"
   },
   "badgeFirstDepositDescription": {
     "message": "Додайте кошти й дочекайтеся, коли їх можна буде витратити.",
@@ -1607,7 +1608,7 @@
   },
   "badgeFirstReceive": {
     "message": "Перше отримання",
-    "englishSource": "First Receive"
+    "englishSource": "First receive"
   },
   "badgeFirstReceiveDescription": {
     "message": "Прийміть і заберіть переказ на цей обліковий запис.",
@@ -1615,7 +1616,7 @@
   },
   "badgeFirstSend": {
     "message": "Перше надсилання",
-    "englishSource": "First Send"
+    "englishSource": "First send"
   },
   "badgeFirstSendDescription": {
     "message": "Підтвердьте вихідний переказ Miden.",
@@ -1623,7 +1624,7 @@
   },
   "badgeFirstSwap": {
     "message": "Перший обмін",
-    "englishSource": "First Swap"
+    "englishSource": "First swap"
   },
   "badgeFirstSwapDescription": {
     "message": "Завершіть обмін і отримайте доступні для витрачання кошти.",
@@ -1631,7 +1632,7 @@
   },
   "badgeRecoveryChecked": {
     "message": "Відновлення перевірено",
-    "englishSource": "Recovery Checked"
+    "englishSource": "Recovery checked"
   },
   "badgeRecoveryCheckedDescription": {
     "message": "Перевірте резервну копію для відновлення цього облікового запису.",
@@ -1639,7 +1640,7 @@
   },
   "badgeMiniappExplorer": {
     "message": "Дослідник мінізастосунків",
-    "englishSource": "Miniapp Explorer"
+    "englishSource": "Miniapp explorer"
   },
   "badgeMiniappExplorerDescription": {
     "message": "Завершіть дію в підтримуваному мінізастосунку.",
@@ -1677,11 +1678,11 @@
   },
   "cardColor": {
     "message": "Колір картки",
-    "englishSource": "Card Color"
+    "englishSource": "Card color"
   },
   "cardDesign": {
     "message": "Дизайн картки",
-    "englishSource": "Card Design"
+    "englishSource": "Card design"
   },
   "cardDesignBlank": {
     "message": "Без візерунка",
@@ -2032,7 +2033,7 @@
   },
   "resetExtension": {
     "message": "Скинути розширення",
-    "englishSource": "Reset Extension"
+    "englishSource": "Reset extension"
   },
   "resetExtensionConfirmation": {
     "message": "Ви впевнені, що хочете скинути налаштування Bread?\nУ результаті всі ваші дані будуть видалені.",
@@ -2060,7 +2061,7 @@
   },
   "editAccountName": {
     "message": "Редагувати назву облікового запису",
-    "englishSource": "Edit Account Name"
+    "englishSource": "Edit account name"
   },
   "delegate": {
     "message": "Делегат",
@@ -2104,11 +2105,11 @@
   },
   "fastTransaction": {
     "message": "Швидкість транзакцій",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "generatingTransaction": {
     "message": "Створення транзакції",
-    "englishSource": "Generating Transaction"
+    "englishSource": "Generating transaction"
   },
   "generatingTransactionDescription": {
     "message": "Це може зайняти деякий час, залежно від завантаженості мережі. Ви можете закрити це вікно — ми повідомимо вас, коли процес завершиться.",
@@ -2120,11 +2121,11 @@
   },
   "transactionTitleSend": {
     "message": "Відправлення платежу",
-    "englishSource": "Sending Payment"
+    "englishSource": "Sending payment"
   },
   "transactionTitleSwap": {
     "message": "Створення свопу",
-    "englishSource": "Generating Swap"
+    "englishSource": "Generating swap"
   },
   "transactionStepGuardianApproved": {
     "message": "Guardian затверджено",
@@ -2362,9 +2363,139 @@
     "message": "Ви надіслали",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "Ви замінили",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "Ви додали",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "Ви видалили",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "Ви оновили",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "Ви схвалили",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "Ключ пристрою",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "Налаштування безпеки",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "Транзакція застосунку",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "Надсилання",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "Не вдалося надіслати",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "Ваші кошти не переміщено",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "Ви перевели через міст",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "Ви заробляєте на",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "Ви внесли",
+    "englishSource": "You deposited"
+  },
+  "depositYouSentFrom": {
+    "message": "Ви надіслали <b>$amount$</b> з мережі $network$",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "bridging": {
+    "message": "Переказ через міст",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "Ви надіслали <b>$amount$</b> до $network$",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "Надіслана сума",
+    "englishSource": "Amount sent"
+  },
+  "depositSendFrom": {
+    "message": "Надішліть <b>$amount$</b> з мережі $network$",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "earnInMarket": {
+    "message": "у $market$",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "youWithdrew": {
+    "message": "Ви вивели",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Виконується виведення",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "з $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Виведено",
+    "englishSource": "Withdrawn"
+  },
+  "earnDepositTransaction": {
+    "message": "Транзакція депозиту",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "до $network$",
@@ -2390,7 +2521,7 @@
   },
   "privateKey": {
     "message": "Приватний ключ",
-    "englishSource": "Private Key"
+    "englishSource": "Private key"
   },
   "mnemonic": {
     "message": "Мнемоніка",
@@ -2510,11 +2641,11 @@
   },
   "revealPrivateKey": {
     "message": "Відкрити приватний ключ",
-    "englishSource": "Reveal Private Key"
+    "englishSource": "Reveal private key"
   },
   "advancedSettings": {
     "message": "Розширені налаштування",
-    "englishSource": "Advanced Settings"
+    "englishSource": "Advanced settings"
   },
   "resync": {
     "message": "Повторна синхронізація",
@@ -2554,11 +2685,11 @@
   },
   "privacyPolicy": {
     "message": "Політика конфіденційності",
-    "englishSource": "Privacy Policy"
+    "englishSource": "Privacy policy"
   },
   "termsOfService": {
     "message": "Умови надання послуг",
-    "englishSource": "Terms of Service"
+    "englishSource": "Terms of service"
   },
   "support": {
     "message": "Підтримка",
@@ -2570,11 +2701,11 @@
   },
   "termsOfUse": {
     "message": "Умови використання",
-    "englishSource": "Terms of Use"
+    "englishSource": "Terms of use"
   },
   "recoveryPhrase": {
     "message": "Фраза для відновлення",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "viewThisInPrivatePlace": {
     "message": "Переглянути це в усамітненому місці",
@@ -2594,11 +2725,11 @@
   },
   "hideRecoveryPhrase": {
     "message": "Приховати фразу для відновлення",
-    "englishSource": "Hide Recovery Phrase"
+    "englishSource": "Hide recovery phrase"
   },
   "dAppsInteraction": {
     "message": "Взаємодія з DApps",
-    "englishSource": "DApps Interaction"
+    "englishSource": "DApps interaction"
   },
   "none": {
     "message": "Немає",
@@ -2673,7 +2804,7 @@
   },
   "termsOfUsage": {
     "message": "Умови використання",
-    "englishSource": "Terms of Usage"
+    "englishSource": "Terms of usage"
   },
   "file": {
     "message": "Файл",
@@ -2681,7 +2812,7 @@
   },
   "filePassword": {
     "message": "Пароль файлу",
-    "englishSource": "File Password"
+    "englishSource": "File password"
   },
   "create": {
     "message": "Створити",
@@ -2711,6 +2842,35 @@
     "message": "Наразі у вас немає жодних транзакцій.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "Нічого не очікує обробки",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "Переказів поки немає",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "Обмінів поки немає",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "В Earn поки нічого немає",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "Тут поки нічого немає",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "Нічого не знайдено за запитом «$query$»",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "Видалити",
     "englishSource": "Remove"
@@ -2725,7 +2885,7 @@
   },
   "seedPhrase": {
     "message": "Фраза відновлення",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "keepSeedPhraseSecret": {
     "message": "Тримай це в таємниці.",
@@ -2840,7 +3000,7 @@
   },
   "delegateProofSettings": {
     "message": "Генерування доказів делегата",
-    "englishSource": "Delegate Proof Generation"
+    "englishSource": "Delegate proof generation"
   },
   "delegateProofSettingsDescription": {
     "message": "Увімкнено за замовчуванням. Коли ця функція увімкнена, гаманець надсилає деталі транзакцій до віддаленого сервісу для генерації підтверджень. Коли вимкнена, гаманець підтверджує транзакції локально на вашому пристрої, за винятком виведення коштів через міст та депозитів у програмі «Earn», для яких все одно використовується цей віддалений сервіс. Якщо сервіс недоступний, доступне локальне підтвердження.",
@@ -2935,7 +3095,7 @@
   },
   "addressBook": {
     "message": "Адресна книга",
-    "englishSource": "Address Book"
+    "englishSource": "Address book"
   },
   "paste": {
     "message": "Вставити",
@@ -2979,7 +3139,7 @@
   },
   "selectAmount": {
     "message": "Виберіть суму",
-    "englishSource": "Select Amount"
+    "englishSource": "Select amount"
   },
   "enterAmount": {
     "message": "Введіть суму",
@@ -3025,7 +3185,7 @@
   },
   "reviewDetails": {
     "message": "Деталі огляду",
-    "englishSource": "Review Details"
+    "englishSource": "Review details"
   },
   "swap": {
     "message": "Обмін",
@@ -3041,19 +3201,19 @@
   },
   "reviewSwap": {
     "message": "Обмін відгуками",
-    "englishSource": "Review Swap"
+    "englishSource": "Review swap"
   },
   "youPay": {
     "message": "Ви платите",
-    "englishSource": "You Pay"
+    "englishSource": "You pay"
   },
   "youReceive": {
     "message": "Ви отримуєте",
-    "englishSource": "You Receive"
+    "englishSource": "You receive"
   },
   "youSend": {
     "message": "Ви надсилаєте",
-    "englishSource": "You Send"
+    "englishSource": "You send"
   },
   "youAreSending": {
     "message": "Ви надсилаєте",
@@ -3288,7 +3448,7 @@
   },
   "expirationDate": {
     "message": "Термін придатності",
-    "englishSource": "Expiration Date"
+    "englishSource": "Expiration date"
   },
   "recallEstimated": {
     "message": "Орієнтовна",
@@ -3339,7 +3499,7 @@
   },
   "addContact": {
     "message": "Додати контакт",
-    "englishSource": "Add Contact"
+    "englishSource": "Add contact"
   },
   "contactNamePlaceholder": {
     "message": "Хто це?",
@@ -3372,7 +3532,7 @@
   },
   "currentContacts": {
     "message": "Поточні контакти",
-    "englishSource": "Current Contacts"
+    "englishSource": "Current contacts"
   },
   "searchContacts": {
     "message": "Пошук",
@@ -4057,7 +4217,7 @@
   },
   "selectTheDefaultTransactionType": {
     "message": "Виберіть тип транзакції за замовчуванням",
-    "englishSource": "Select the Default Transaction Type"
+    "englishSource": "Select the default transaction type"
   },
   "popular": {
     "message": "Популярні",
@@ -4453,7 +4613,7 @@
   },
   "additionalDownloads": {
     "message": "Додаткові матеріали для завантаження",
-    "englishSource": "Additional Downloads"
+    "englishSource": "Additional downloads"
   },
   "600megabytes": {
     "message": "понад 600 мегабайтів",
@@ -4461,7 +4621,7 @@
   },
   "transactionSpeed": {
     "message": "Швидкість транзакцій",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "transactionSpeedMins": {
     "message": "1–10 хвилин",
@@ -4469,7 +4629,7 @@
   },
   "maximumPrivacy": {
     "message": "Максимальна конфіденційність",
-    "englishSource": "Maximum Privacy"
+    "englishSource": "Maximum privacy"
   },
   "vpnLevelPrivacy": {
     "message": "Захист конфіденційності на рівні VPN",
@@ -4489,11 +4649,11 @@
   },
   "delegateTransactions": {
     "message": "Делегувати\nТранзакції",
-    "englishSource": "Delegate\nTransactions"
+    "englishSource": "Delegate\ntransactions"
   },
   "generateTransactionsLocally": {
     "message": "Створення транзакцій\nЛокально",
-    "englishSource": "Generate Transactions\nLocally"
+    "englishSource": "Generate transactions\nlocally"
   },
   "resetRequired": {
     "message": "Необхідно скинути налаштування гаманця",
@@ -4525,7 +4685,7 @@
   },
   "biometricUnlockRequired": {
     "message": "Потрібне біометричне розблокування",
-    "englishSource": "Biometric Unlock Required"
+    "englishSource": "Biometric unlock required"
   },
   "biometricUnlockRequiredDescription": {
     "message": "Цей гаманець використовує виключно біометричну автентифікацію. Для розблокування використовуйте Face ID, Touch ID або пароль вашого пристрою. Щоб отримати доступ до гаманця на іншому пристрої, використовуйте свою 12-слівну фразу відновлення.",
@@ -4533,7 +4693,7 @@
   },
   "resetWallet": {
     "message": "Скинути налаштування гаманця",
-    "englishSource": "Reset Wallet"
+    "englishSource": "Reset wallet"
   },
   "signOut": {
     "message": "Вийти",
@@ -4545,7 +4705,7 @@
   },
   "encryptedWalletFile": {
     "message": "Зашифрований файл гаманця",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "guardianBadge": {
     "message": "Guardian",
@@ -4553,7 +4713,7 @@
   },
   "guardianSettings": {
     "message": "Guardian Налаштування",
-    "englishSource": "Guardian Settings"
+    "englishSource": "Guardian settings"
   },
   "currentLabel": {
     "message": "Поточний",
@@ -4561,7 +4721,7 @@
   },
   "newGuardianEndpoint": {
     "message": "Нова кінцева точка Guardian",
-    "englishSource": "New Guardian Endpoint"
+    "englishSource": "New Guardian endpoint"
   },
   "guardianEndpointUnchanged": {
     "message": "Це вже ваш поточний «Guardian».",
@@ -4629,7 +4789,7 @@
   },
   "signatureSchemeChecking": {
     "message": "Перевірка ключів вашого гаманця…",
-    "englishSource": "Checking your Wallet keys…"
+    "englishSource": "Checking your wallet keys…"
   },
   "signatureSchemeGuardianRequired": {
     "message": "Переключення на тій самій адресі доступне для відповідних рахунків Guardian.",
@@ -5216,15 +5376,19 @@
   },
   "encryptedWalletFileDescription": {
     "message": "Введіть свій пароль, щоб отримати доступ до зашифрованого файлу гаманця.",
-    "englishSource": "Enter your password to access your Encrypted Wallet File."
+    "englishSource": "Enter your password to access your encrypted wallet file."
   },
   "encryptedWalletFileDescriptionHardware": {
     "message": "Розблокуйте за допомогою пароля, щоб отримати доступ до зашифрованого файлу гаманця.",
-    "englishSource": "Unlock with your passcode to access your Encrypted Wallet File."
+    "englishSource": "Unlock with your passcode to access your encrypted wallet file."
+  },
+  "encryptedWalletFilePasscodeNeeded": {
+    "message": "Щоб продовжити, знадобиться ваш код доступу.",
+    "englishSource": "You will need your passcode to continue."
   },
   "encryptedWalletFileConfirmation": {
     "message": "Я нікому не буду надавати доступ до свого зашифрованого файлу гаманця, у тому числі й компанії Bread.",
-    "englishSource": "I will not share my Encrypted Wallet File with anyone, including Bread."
+    "englishSource": "I will not share my encrypted wallet file with anyone, including Bread."
   },
   "encryptedWalletFileGuardianTitle": {
     "message": "Стан рахунку $accountNames$ міститься в цьому файлі",
@@ -5237,7 +5401,7 @@
   },
   "encryptedWalletFileGuardianDesc": {
     "message": "Файл містить вашу фразу відновлення та стан облікового запису, які в іншому випадку зберігає для вас оператор Guardian, тому будь-хто, хто має цей файл та його пароль, може переглянути обидва. Він не містить повсякденного ключа: після відновлення гаманець замінює його через вашого оператора Guardian, або ви можете використати збережену пару повсякденних ключів (Налаштування → Ключі → Показати приватний ключ). Цей файл є знімком стану: після відправлення або отримання коштів збережіть новий файл, оскільки старий файл не зможе відновити те, що відбулося після його створення.",
-    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal Private Key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
+    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal private key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
   },
   "hotKeyRotationImportBusy": {
     "message": "Зараз триває ротація. Дочекайтеся її завершення, а потім спробуйте ще раз.",
@@ -5258,7 +5422,7 @@
   },
   "encryptedWalletFileExcludedDesc": {
     "message": "Guardian Акаунти, імпортовані з приватними ключами, не можна відновити з файлу гаманця, а гаманець, відновлений з цього файлу, не може їх додати. Вони відновлюються як окремий гаманець, налаштований за допомогою «Імпортувати приватні ключі» та їхніх щоденних ключів Miden і приватних ключів EVM. Зберігайте ці ключі в безпеці: розкривайте їх у «Налаштування» → «Ключі» → «Розкрити приватний ключ», вибравши цей акаунт.",
-    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal Private Key with that account selected."
+    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal private key with that account selected."
   },
   "enterPasswordToEncrypt": {
     "message": "Введіть пароль для шифрування файлу гаманця.",
@@ -5325,8 +5489,8 @@
     "englishSource": "New recipient"
   },
   "networkFee": {
-    "message": "Network Fee",
-    "englishSource": "Network Fee"
+    "message": "Network fee",
+    "englishSource": "Network fee"
   },
   "sendFee": {
     "message": "Комісія",
@@ -5386,7 +5550,7 @@
   },
   "encryptedWalletFileExportFailedTitle": {
     "message": "Експорт не вдався",
-    "englishSource": "Export Failed"
+    "englishSource": "Export failed"
   },
   "encryptedWalletFileExportFailedDesc": {
     "message": "Файл вашого гаманця не вдалося створити, тому нічого не було збережено. Спробуйте експортувати ще раз.",
@@ -5403,7 +5567,7 @@
   },
   "encryptedWalletFileNotSavedTitle": {
     "message": "Ще не збережено",
-    "englishSource": "Not Saved Yet"
+    "englishSource": "Not saved yet"
   },
   "encryptedWalletFileNotSavedDesc": {
     "message": "Файл вашого гаманця готовий, але ви закрили вікно спільного доступу, не встигнувши вибрати місце для його збереження.",
@@ -5411,11 +5575,11 @@
   },
   "encryptedWalletFileSaveAgain": {
     "message": "Виберіть, де зберігати",
-    "englishSource": "Choose Where to Save"
+    "englishSource": "Choose where to save"
   },
   "encryptedWalletFileExportedTitle1": {
     "message": "Зашифрований файл гаманця",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "encryptedWalletFileExportedTitle2": {
     "message": "Експортовано!",
@@ -5435,11 +5599,11 @@
   },
   "saveEncryptedWalletFile": {
     "message": "Зберегти зашифрований файл гаманця",
-    "englishSource": "Save Encrypted Wallet File"
+    "englishSource": "Save encrypted wallet file"
   },
   "permissionLabel": {
     "message": "Дозвіл на використання особистих даних",
-    "englishSource": "Private Data Permission"
+    "englishSource": "Private data permission"
   },
   "confirmPrivateDataPermissionDescription": {
     "message": "Це надає сайту постійний доступ до даних вашого облікового запису без повторного запиту. Ви можете скасувати цей доступ у будь-який час у розділі «Налаштування» → «Авторизовані DApps».",
@@ -5467,11 +5631,11 @@
   },
   "privateDataAccessAuto": {
     "message": "Доступ до приватних даних: автоматичний",
-    "englishSource": "Private Data Access: Automatic"
+    "englishSource": "Private data access: Automatic"
   },
   "privateDataAccessUponRequest": {
     "message": "Доступ до персональних даних: за запитом",
-    "englishSource": "Private Data Access: Upon Request"
+    "englishSource": "Private data access: Upon request"
   },
   "accessWillBeGranted": {
     "message": "Буде надано доступ до таких даних",
@@ -5483,11 +5647,11 @@
   },
   "transactionCompleted": {
     "message": "Транзакція завершена",
-    "englishSource": "Transaction Completed"
+    "englishSource": "Transaction completed"
   },
   "transactionFailed": {
     "message": "Операція не вдалася",
-    "englishSource": "Transaction Failed"
+    "englishSource": "Transaction failed"
   },
   "doNotCloseWindowNavigateHome": {
     "message": "Не закривайте це вікно, доки транзакція не буде сформована",
@@ -5515,7 +5679,7 @@
   },
   "paymentSent": {
     "message": "Платіж відправлено!",
-    "englishSource": "Payment Sent!"
+    "englishSource": "Payment sent!"
   },
   "bridgeWithdrawalSuccessful": {
     "message": "Виведення коштів успішно здійснено",
@@ -5533,21 +5697,13 @@
     "message": "Через Agglayer",
     "englishSource": "Via Agglayer"
   },
-  "bridgeRouteViaOneClick": {
-    "message": "Через 1Click",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "Швидко",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "Повільно",
-    "englishSource": "Slow"
+  "bridgeRouteViaCircle": {
+    "message": "Через Circle",
+    "englishSource": "Via Circle"
   },
   "swapOrderCreated": {
     "message": "Замовлення на обмін створено!",
-    "englishSource": "Swap Order Created!"
+    "englishSource": "Swap order created!"
   },
   "swapReviewHeadline": {
     "message": "Обміняти $offer$ приблизно на $request$",
@@ -5563,7 +5719,7 @@
   },
   "swapReviewHeadlinePrivate": {
     "message": "Обміняти $offer$ приблизно на $request$ приватно",
-    "englishSource": "Swap Privately $offer$ for about $request$",
+    "englishSource": "Swap privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -5593,14 +5749,29 @@
     "message": "Ордер на обмін створено",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "приблизно за $amount$",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "Ви обміняли",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "Ордер на обмін",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "Сплачено",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "Запропоновано",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "Запитано",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "Оцінка до виконання ордера",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "Виконується",
@@ -5618,17 +5789,13 @@
     "message": "Зазвичай виконується приблизно за 30 секунд.",
     "englishSource": "It usually fills in about 30 seconds."
   },
-  "youreEarning": {
-    "message": "Ви заробляєте!",
-    "englishSource": "You're Earning!"
-  },
   "viewInActivities": {
     "message": "Переглянути в розділі «Діяльність»",
     "englishSource": "View in Activities"
   },
   "viewDetails": {
     "message": "Переглянути деталі",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "chooseRecoveryMethod": {
     "message": "Налаштувати відновлення облікового запису",
@@ -5814,7 +5981,7 @@
   },
   "inProgress": {
     "message": "У процесі виконання",
-    "englishSource": "In Progress"
+    "englishSource": "In progress"
   },
   "you": {
     "message": "Ви",
@@ -5830,7 +5997,7 @@
   },
   "downloadPrivateNoteData": {
     "message": "Завантажити приватні дані з сайту «Note»",
-    "englishSource": "Download Private Note Data"
+    "englishSource": "Download private note data"
   },
   "failedToParseSigningPayload": {
     "message": "Не вдалося проаналізувати дані підпису",
@@ -6013,11 +6180,11 @@
   },
   "signArbitraryPayload": {
     "message": "Підписати довільний корисний вантаж?",
-    "englishSource": "Sign the Arbitrary payload?"
+    "englishSource": "Sign the arbitrary payload?"
   },
   "signBlindCommitment": {
     "message": "Підписати зобов’язання «Blind»?",
-    "englishSource": "Sign the Blind commitment?"
+    "englishSource": "Sign the blind commitment?"
   },
   "signMessageTitle": {
     "message": "Запит на підпис повідомлення",
@@ -6050,7 +6217,7 @@
   },
   "requestPrivateNotes": {
     "message": "Замовити приватний Notes",
-    "englishSource": "Request Private Notes"
+    "englishSource": "Request private notes"
   },
   "requestsPrivateNotes": {
     "message": "Запити надсилайте на приватну адресу notes",
@@ -6058,7 +6225,7 @@
   },
   "confirmSignature": {
     "message": "Підтвердити підпис",
-    "englishSource": "Confirm Signature"
+    "englishSource": "Confirm signature"
   },
   "requestsYourSignature": {
     "message": "Просить вас поставити підпис",
@@ -6084,7 +6251,7 @@
   },
   "requestAssets": {
     "message": "Замовити матеріали",
-    "englishSource": "Request Assets"
+    "englishSource": "Request assets"
   },
   "requestsAssets": {
     "message": "Запитує ресурси",
@@ -6092,7 +6259,7 @@
   },
   "requestImportPrivateNote": {
     "message": "Запит на імпорт приватних даних Note",
-    "englishSource": "Request Import Private Note"
+    "englishSource": "Request import private note"
   },
   "importPrivateNote": {
     "message": "Імпортувати приватні note",
@@ -6100,7 +6267,7 @@
   },
   "requestConsumableNotes": {
     "message": "Замовити витратні матеріали Notes",
-    "englishSource": "Request Consumable Notes"
+    "englishSource": "Request consumable notes"
   },
   "requestsConsumableNotes": {
     "message": "Замовити витратні матеріали notes",
@@ -6200,7 +6367,7 @@
   },
   "sendPayment": {
     "message": "Відправити платіж",
-    "englishSource": "Send Payment"
+    "englishSource": "Send payment"
   },
   "pendingAssetsCount": {
     "message": "активи",
@@ -6219,16 +6386,16 @@
     "englishSource": "Get tokens"
   },
   "midenFaucet": {
-    "message": "Miden Faucet",
-    "englishSource": "Miden Faucet"
+    "message": "Miden faucet",
+    "englishSource": "Miden faucet"
   },
   "accountPublicKey": {
     "message": "Відкритий ключ облікового запису",
-    "englishSource": "Account Public Key"
+    "englishSource": "Account public key"
   },
   "editMidenFaucetId": {
     "message": "Редагувати ідентифікатор Miden Faucet",
-    "englishSource": "Edit Miden Faucet ID"
+    "englishSource": "Edit Miden faucet ID"
   },
   "faucetId": {
     "message": "Faucet Ідентифікатор",
@@ -6236,11 +6403,11 @@
   },
   "faucetIdOffered": {
     "message": "Запропонований Faucet Ідентифікатор",
-    "englishSource": "Offered Faucet ID"
+    "englishSource": "Offered faucet ID"
   },
   "faucetIdRequested": {
     "message": "Запитуваний Faucet Ідентифікатор",
-    "englishSource": "Requested Faucet ID"
+    "englishSource": "Requested faucet ID"
   },
   "faucetIds": {
     "message": "Faucet IDs",
@@ -6248,7 +6415,7 @@
   },
   "setNewFaucetId": {
     "message": "Встановити новий ідентифікатор «Faucet»",
-    "englishSource": "Set new Faucet ID"
+    "englishSource": "Set new faucet ID"
   },
   "setNewFaucetIdDescription": {
     "message": "Введіть ідентифікатор «miden» faucet",
@@ -6256,15 +6423,15 @@
   },
   "addAccount": {
     "message": "Додати обліковий запис",
-    "englishSource": "Add Account"
+    "englishSource": "Add account"
   },
   "addAccountComingSoon": {
     "message": "Додати обліковий запис (скоро)",
-    "englishSource": "Add Account (Coming Soon)"
+    "englishSource": "Add account (coming soon)"
   },
   "faucetIdUpdated": {
     "message": "Faucet Оновлено ідентифікатор",
-    "englishSource": "Faucet ID Updated"
+    "englishSource": "Faucet ID updated"
   },
   "connectivityNetworkTitle": {
     "message": "Схоже, ви перебуваєте в режимі офлайн",
@@ -6406,7 +6573,7 @@
   },
   "dappBrowser": {
     "message": "Браузер DApp",
-    "englishSource": "DApp Browser"
+    "englishSource": "DApp browser"
   },
   "go": {
     "message": "Перейти",
@@ -6720,11 +6887,11 @@
   },
   "continueWithPassword": {
     "message": "Продовжити, ввівши пароль",
-    "englishSource": "Continue with Password"
+    "englishSource": "Continue with password"
   },
   "tryBiometricAgain": {
     "message": "Спробуйте знову скористатися біометричною аутентифікацією",
-    "englishSource": "Try Biometric Again"
+    "englishSource": "Try biometric again"
   },
   "fingerprint": {
     "message": "Відбиток пальця",
@@ -6792,7 +6959,7 @@
   },
   "hapticFeedback": {
     "message": "Тактильний зворотний зв'язок",
-    "englishSource": "Haptic Feedback"
+    "englishSource": "Haptic feedback"
   },
   "noteReceivedTitle": {
     "message": "У вас вхідний переказ",
@@ -6845,7 +7012,7 @@
   },
   "faucetRequest": {
     "message": "Faucet Запит",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "activityGroupsUnavailable": {
     "message": "Groups could not be displayed",
@@ -6856,8 +7023,8 @@
     "englishSource": "Try again or return to List to view your activity."
   },
   "activityReturnToList": {
-    "message": "Return to List",
-    "englishSource": "Return to List"
+    "message": "Return to list",
+    "englishSource": "Return to list"
   },
   "activity": {
     "message": "Діяльність",
@@ -6873,7 +7040,7 @@
   },
   "permissionUponRequest": {
     "message": "За запитом",
-    "englishSource": "Upon Request"
+    "englishSource": "Upon request"
   },
   "permissionAutomatic": {
     "message": "Автоматичний",
@@ -6897,7 +7064,7 @@
   },
   "transferDetails": {
     "message": "Деталі переказу",
-    "englishSource": "Transfer Details"
+    "englishSource": "Transfer details"
   },
   "advancedDetails": {
     "message": "Додаткова інформація",
@@ -6921,7 +7088,7 @@
   },
   "enterAddress": {
     "message": "Введіть адресу",
-    "englishSource": "Enter Address"
+    "englishSource": "Enter address"
   },
   "testnet": {
     "message": "Тестова мережа",
@@ -6935,10 +7102,6 @@
     "message": "Неправильна сума",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "Ціна токена",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "Інформація про токен",
     "englishSource": "Token info"
@@ -6946,10 +7109,6 @@
   "tokenDetailPnlTitle": {
     "message": "Прибуток і збиток",
     "englishSource": "Profit and loss"
-  },
-  "tokenDetailPnlUnrealized": {
-    "message": "Нереалізовані",
-    "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
     "message": "Вартість на момент надходження",
@@ -6959,20 +7118,8 @@
     "message": "Середнє значення на момент надходження",
     "englishSource": "Average value at arrival"
   },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ за $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
-  },
   "tokenDetailPnlPercent": {
-    "message": "$percent$",
+    "message": "$percent$%",
     "englishSource": "$percent$%",
     "placeholders": {
       "percent": {
@@ -7051,7 +7198,7 @@
   },
   "orderTracking": {
     "message": "Відстеження замовлення",
-    "englishSource": "Order Tracking"
+    "englishSource": "Order tracking"
   },
   "orderStatus": {
     "message": "Статус",
@@ -7321,7 +7468,7 @@
   },
   "faucetRequestTitle": {
     "message": "Faucet Запит",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "share": {
     "message": "Поділитися",
@@ -7447,7 +7594,7 @@
   },
   "confirmDeposit": {
     "message": "Підтвердити депозит",
-    "englishSource": "Confirm Deposit"
+    "englishSource": "Confirm deposit"
   },
   "bridgeDepositProcessing": {
     "message": "Підтвердження депозиту через міст",
@@ -7519,10 +7666,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Міст ініційовано!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Транзакція-джерело підтверджена. Ваші кошти з’являться на Miden після завершення передачі через міст.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."
@@ -7564,7 +7707,7 @@
   },
   "claimAsset": {
     "message": "Отримати актив",
-    "englishSource": "Claim Asset"
+    "englishSource": "Claim asset"
   },
   "claimAssetSubmitted": {
     "message": "Заявка подана — кошти знаходяться на підключеному гаманці EVM.",
@@ -7847,7 +7990,7 @@
   },
   "receivingTx": {
     "message": "Прийом Tx",
-    "englishSource": "Receiving Tx"
+    "englishSource": "Receiving tx"
   },
   "preparing": {
     "message": "Підготовка до з'єднання…",
@@ -7922,14 +8065,6 @@
     "message": "Власник позиції",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "Реквізити рахунку для внесення депозиту",
-    "englishSource": "Deposit details"
-  },
-  "earnWithdrawDetailsTitle": {
-    "message": "Деталі виведення коштів",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Намір внести депозит",
     "englishSource": "Deposit intent"
@@ -7958,17 +8093,13 @@
     "message": "Доставка",
     "englishSource": "Delivering"
   },
-  "withdrawalStarted": {
-    "message": "Виведення коштів розпочато!",
-    "englishSource": "Withdrawal Started!"
-  },
   "withdrawalStartedDescription": {
     "message": "Ваші кошти переносяться назад до Miden. Відстежуйте переказ у розділі «Активність».",
     "englishSource": "Your funds are being bridged back to Miden. Track delivery in Activity."
   },
   "withdrawalProcessing": {
     "message": "Обробка виведення коштів",
-    "englishSource": "Processing Withdrawal"
+    "englishSource": "Processing withdrawal"
   },
   "withdrawalProcessingDescription": {
     "message": "Підписання та надсилання наміру виведення без газу до Epoch. Зазвичай це займає кілька секунд.",
@@ -7976,19 +8107,19 @@
   },
   "withdrawalFailed": {
     "message": "Виведення коштів не вдалося",
-    "englishSource": "Withdrawal Failed"
+    "englishSource": "Withdrawal failed"
   },
   "transactionComplete": {
     "message": "Транзакція завершена!",
-    "englishSource": "Transaction Complete!"
+    "englishSource": "Transaction complete!"
   },
   "totalPaid": {
     "message": "Загальна сума виплат",
-    "englishSource": "Total Paid"
+    "englishSource": "Total paid"
   },
   "totalConsumed": {
     "message": "Усього прийнято",
-    "englishSource": "Total Accepted"
+    "englishSource": "Total accepted"
   },
   "notesConsumed": {
     "message": "ID переказів",
@@ -8000,7 +8131,7 @@
   },
   "noteTypeLabel": {
     "message": "Note Тип",
-    "englishSource": "Note Type"
+    "englishSource": "Note type"
   },
   "sourceTx": {
     "message": "Ідентифікатор транзакції",
@@ -8008,7 +8139,7 @@
   },
   "developerSettingsTitle": {
     "message": "Налаштування розробника",
-    "englishSource": "Developer Settings"
+    "englishSource": "Developer settings"
   },
   "developerSettingsWarningTitle": {
     "message": "Для досвідчених користувачів",
@@ -8079,8 +8210,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Вартість токенів без лапок — 1 долар (лише для тестових мереж)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Оцінювати токени без котирування в 1 $",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Лише тестові мережі",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Перевірка…",
@@ -8331,7 +8466,7 @@
   },
   "activityAcceptTransfer": {
     "message": "Прийняти переказ",
-    "englishSource": "Accept Transfer"
+    "englishSource": "Accept transfer"
   },
   "activityDateUnavailable": {
     "message": "Дата недоступна",
@@ -8375,7 +8510,7 @@
   },
   "acceptAll": {
     "message": "Прийняти все",
-    "englishSource": "Accept All"
+    "englishSource": "Accept all"
   },
   "networkNoticeBody": {
     "message": "Це середовище призначене для тестування. Усе, що ви тут маєте, — це тестові токени, які не мають грошової вартості.",
@@ -8654,7 +8789,7 @@
   },
   "pendingNotesPromptAction": {
     "message": "Переглянути зараз",
-    "englishSource": "See Now"
+    "englishSource": "See now"
   },
   "updateNotificationTitle": {
     "message": "Update available",
@@ -8934,7 +9069,7 @@
   },
   "earnTitle": {
     "message": "Ваш дохід",
-    "englishSource": "Your Earnings"
+    "englishSource": "Your earnings"
   },
   "moreInfoAbout": {
     "message": "Докладніше про $label$",
@@ -9213,6 +9348,10 @@
     "message": "Перше підтвердження виконано. Ваш гаманець попросить вас підтвердити ще раз — залиште цей екран відкритим.",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
   },
+  "moreDetails": {
+    "message": "Докладніше",
+    "englishSource": "More details"
+  },
   "advancedOptions": {
     "message": "Додаткові параметри",
     "englishSource": "Advanced options"
@@ -9383,7 +9522,7 @@
   },
   "bridgeRankBestPrice": {
     "message": "Найкраща ціна",
-    "englishSource": "Best Price"
+    "englishSource": "Best price"
   },
   "bridgeRankBestValue": {
     "message": "Найкраща вартість",
@@ -9806,10 +9945,6 @@
     "message": "Комісія за зняття коштів",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Інструкції щодо депозиту",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Надішліть точну суму, вказану нижче, через обрану мережу. Обмін розпочнеться лише після того, як переказ надійде на адресу депозиту.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9913,10 +10048,6 @@
   "oneClickDeliveryStatus": {
     "message": "Доставка гаманця",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Отримано в гаманці",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Надходження в гаманець Miden",
@@ -10023,6 +10154,15 @@
   "nearIntentsRefundAddress": {
     "message": "Адреса для повернення коштів",
     "englishSource": "Refund address"
+  },
+  "depositFlowRefundPlaceholder": {
+    "message": "Адреса повернення $chain$",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
   },
   "nearIntentsRefundPlaceholder": {
     "message": "Ваша адреса $chain$",
@@ -10433,6 +10573,89 @@
     "message": "Ігри, які варто спробувати",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "Швидкі дії",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread допоможе",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "Що ви хочете зробити зі своїми грошима?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "Запитуйте як завгодно.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Повідомлення для Bread",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "Говорити",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "Слухаю…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "Припинити слухати",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Дозвольте мікрофон і розпізнавання мовлення в Налаштуваннях, щоб говорити з Bread.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "Не розчув. Повторіть або напишіть.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "Зараз не можу відповісти. Спробуйте трохи пізніше.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "Не зрозумів. Скажіть інакше.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "Обміняти $amount$ $from$ на $to$",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "Як змінилися мої гроші за тиждень?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "Скільки я надіслав цього місяця?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "Ось план. Відкрийте кожен крок.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "Введіть ім’я або вставте адресу.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "quickActionsHoldHint": {
+    "message": "Утримуйте, щоб відкрити швидкі дії",
+    "englishSource": "Hold for quick actions"
+  },
   "arcadeQuickActions": {
     "message": "Скорочення в Arcade",
     "englishSource": "Arcade shortcuts"
@@ -10684,19 +10907,19 @@
   },
   "epochAwaitingReturn": {
     "message": "Очікування повернення",
-    "englishSource": "Awaiting Return"
+    "englishSource": "Awaiting return"
   },
   "epochReadyToClaim": {
     "message": "Готові до отримання",
-    "englishSource": "Ready to Claim"
+    "englishSource": "Ready to claim"
   },
   "epochReturningFunds": {
     "message": "Повернення коштів",
-    "englishSource": "Returning Funds"
+    "englishSource": "Returning funds"
   },
   "epochFundsReturned": {
     "message": "Повернення коштів",
-    "englishSource": "Funds Returned"
+    "englishSource": "Funds returned"
   },
   "epochReturnWaiting": {
     "message": "Ваші кошти залишаються на Miden. Ви можете отримати їх після блоку $block$.",
@@ -11798,10 +12021,6 @@
     "message": "Поповнено мінус отримано",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "Зміна",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "Надходить у",
     "englishSource": "Arrives in"
@@ -11968,36 +12187,6 @@
   "depositFlowChooseRoute": {
     "message": "Оберіть маршрут",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "Комісія $fee$",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "Без комісії",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "Найпопулярніші",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "Найшвидше",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$ менше",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "Депозит отримано. Натисніть, щоб завершити.",
@@ -12351,7 +12540,7 @@
   },
   "transactionTitleRegisterName": {
     "message": "Реєстрація імені",
-    "englishSource": "Registering Name"
+    "englishSource": "Registering name"
   },
   "historyRegisteredName": {
     "message": "Зареєстровано на $name$",
@@ -12594,7 +12783,7 @@
     "englishSource": "Agglayer"
   },
   "depositFlowRouteEpoch": {
-    "message": "Епоха",
+    "message": "Epoch",
     "englishSource": "Epoch"
   },
   "depositFlowRouteCircle": {
@@ -12657,6 +12846,36 @@
   "depositFlowArrivesEpoch": {
     "message": "Приблизно 2 хвилини",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "Приблизно 2 хвилини",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "Приблизно 1 хвилина",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "Недоступно для цієї суми",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "Маршрут $route$ недоступний для цієї суми. Оберіть інший маршрут.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "Маршрут $route$ недоступний для цієї суми. Спробуйте вказати іншу суму.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "Міст не запустився",
@@ -12762,7 +12981,7 @@
   },
   "perpsOnboardingContinue": {
     "message": "Почати торгівлю",
-    "englishSource": "Start Trading"
+    "englishSource": "Start trading"
   },
   "perpsCloseOnlyTitle": {
     "message": "Режим Тільки Закриття",
@@ -12774,11 +12993,11 @@
   },
   "perpsTotalEquity": {
     "message": "Загальний капітал",
-    "englishSource": "Total Equity"
+    "englishSource": "Total equity"
   },
   "perpsMarginUsed": {
     "message": "Викор. маржа",
-    "englishSource": "Margin Used"
+    "englishSource": "Margin used"
   },
   "perpsWithdrawable": {
     "message": "Доступно до виводу",
@@ -12802,15 +13021,15 @@
   },
   "perpsOpenPositions": {
     "message": "Відкриті позиції",
-    "englishSource": "Open Positions"
+    "englishSource": "Open positions"
   },
   "perpsOpenOrders": {
     "message": "Активні ордери",
-    "englishSource": "Open Orders"
+    "englishSource": "Open orders"
   },
   "perpsOpenOrdersCount": {
     "message": "$count$ активних ордерів",
-    "englishSource": "$count$ Open Orders",
+    "englishSource": "$count$ open orders",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -12831,7 +13050,7 @@
   },
   "perpsReduceOnlyTag": {
     "message": "Тільки зменшення",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsMarkets": {
     "message": "Ринки",
@@ -12888,7 +13107,7 @@
   },
   "perpsSettingsTitle": {
     "message": "Налаштування Perps",
-    "englishSource": "Perps Settings"
+    "englishSource": "Perps settings"
   },
   "perpsSettingsButton": {
     "message": "Налаштування Perps",
@@ -12896,7 +13115,7 @@
   },
   "perpsProModeLabel": {
     "message": "Про-режим",
-    "englishSource": "Pro Mode"
+    "englishSource": "Pro mode"
   },
   "perpsProModeDescription": {
     "message": "Свічки, книга ордерів L2, ліміт/стоп-ордери та TIF.",
@@ -12904,11 +13123,11 @@
   },
   "perpsSlippageLabel": {
     "message": "Макс. проковзування",
-    "englishSource": "Default Max Slippage"
+    "englishSource": "Default max slippage"
   },
   "perpsBuilderFeeLabel": {
     "message": "Комісія Builder гаманця",
-    "englishSource": "Wallet Builder Fee"
+    "englishSource": "Wallet builder fee"
   },
   "perpsBuilderFeeValue": {
     "message": "$bps$ bps",
@@ -12921,7 +13140,7 @@
   },
   "perpsRecoveryLinkTitle": {
     "message": "Відновлення адрес",
-    "englishSource": "Address Recovery"
+    "englishSource": "Address recovery"
   },
   "perpsRecoveryLinkSubtitle": {
     "message": "Сканувати детерміновані адреси на наявність коштів.",
@@ -12929,7 +13148,7 @@
   },
   "perpsTradingAddressTitle": {
     "message": "Торгові адреси",
-    "englishSource": "Trading Addresses"
+    "englishSource": "Trading addresses"
   },
   "perpsSwitchAddressLabel": {
     "message": "Змінити торгову адресу",
@@ -12937,7 +13156,7 @@
   },
   "perpsDefaultAddressName": {
     "message": "Торгова адреса #$num$",
-    "englishSource": "Trading Address #$num$",
+    "englishSource": "Trading address #$num$",
     "placeholders": {
       "num": {
         "content": "$1"
@@ -12966,7 +13185,7 @@
   },
   "perpsCreateAddress": {
     "message": "Створити адресу",
-    "englishSource": "Create New Address"
+    "englishSource": "Create new address"
   },
   "perpsCreateAddressCapReached": {
     "message": "Вже 5 порожніх адрес поспіль. Поповніть одну перед створенням.",
@@ -12974,7 +13193,7 @@
   },
   "perpsCreateWarningTitle": {
     "message": "Комісія активації HyperCore 1,00 $",
-    "englishSource": "HyperCore $1.00 Activation Fee"
+    "englishSource": "HyperCore $1.00 activation fee"
   },
   "perpsCreateWarningBody": {
     "message": "Нова адреса розділяє позиції в мережі, але HyperCore бере разово 1,00 $ USDC при першому депозиті. Активовані адреси мають 0 $ комісії.",
@@ -13071,7 +13290,7 @@
   },
   "perps24hChange": {
     "message": "Зміна 24г",
-    "englishSource": "24h Change"
+    "englishSource": "24h change"
   },
   "perpsFundingRate": {
     "message": "Фандинг / год",
@@ -13079,7 +13298,7 @@
   },
   "perpsOpenInterest": {
     "message": "Відкр. інтерес",
-    "englishSource": "Open Interest"
+    "englishSource": "Open interest"
   },
   "perpsChartTab": {
     "message": "Графік",
@@ -13087,7 +13306,7 @@
   },
   "perpsOrderBookTab": {
     "message": "Книга L2",
-    "englishSource": "Order Book"
+    "englishSource": "Order book"
   },
   "perpsPriceColumn": {
     "message": "Ціна",
@@ -13178,11 +13397,11 @@
   },
   "perpsOrderTypeStopMarket": {
     "message": "Стоп-Рин",
-    "englishSource": "Stop Mkt"
+    "englishSource": "Stop mkt"
   },
   "perpsOrderTypeStopLimit": {
     "message": "Стоп-Лім",
-    "englishSource": "Stop Lmt"
+    "englishSource": "Stop lmt"
   },
   "perpsMarginCross": {
     "message": "Крос",
@@ -13239,15 +13458,15 @@
   },
   "perpsReduceOnlyLabel": {
     "message": "Тільки зменшення",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsTpLabel": {
     "message": "Take Profit (опц.)",
-    "englishSource": "Take Profit (optional)"
+    "englishSource": "Take profit (optional)"
   },
   "perpsSlLabel": {
     "message": "Stop Loss (опц.)",
-    "englishSource": "Stop Loss (optional)"
+    "englishSource": "Stop loss (optional)"
   },
   "perpsPricePlaceholder": {
     "message": "0.00",
@@ -13379,11 +13598,11 @@
   },
   "perpsSwipeLong": {
     "message": "Свайп для Лонга",
-    "englishSource": "Swipe to Long"
+    "englishSource": "Swipe to long"
   },
   "perpsSwipeShort": {
     "message": "Свайп для Шорта",
-    "englishSource": "Swipe to Short"
+    "englishSource": "Swipe to short"
   },
   "perpsSwipeSubmitting": {
     "message": "Надсилання…",
@@ -13399,7 +13618,7 @@
   },
   "perpsQuickFundTitle": {
     "message": "Поповнити адресу",
-    "englishSource": "Fund Trading Address"
+    "englishSource": "Fund trading address"
   },
   "perpsFundingRailNear": {
     "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
@@ -13490,7 +13709,7 @@
   },
   "perpsClosePositionCta": {
     "message": "Закрити",
-    "englishSource": "Close Position"
+    "englishSource": "Close position"
   },
   "perpsReversePositionCta": {
     "message": "Розвернути",
@@ -13539,7 +13758,7 @@
   },
   "perpsMarginDrawerTitle": {
     "message": "Маржа ($coin$)",
-    "englishSource": "Adjust Margin ($coin$)",
+    "englishSource": "Adjust margin ($coin$)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13560,11 +13779,11 @@
   },
   "perpsMarginConfirmCta": {
     "message": "Оновити маржу",
-    "englishSource": "Update Margin"
+    "englishSource": "Update margin"
   },
   "perpsReverseDrawerTitle": {
     "message": "Розвернути $coin$",
-    "englishSource": "Reverse $coin$ Position",
+    "englishSource": "Reverse $coin$ position",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13611,7 +13830,7 @@
   },
   "perpsShareModalTitle": {
     "message": "Картка PnL",
-    "englishSource": "Share Position PnL"
+    "englishSource": "Share position PnL"
   },
   "perpsShareShowDollarLabel": {
     "message": "Показати суму PnL у $",
@@ -13623,7 +13842,7 @@
   },
   "perpsShareCopyCta": {
     "message": "Копіювати",
-    "englishSource": "Copy Image"
+    "englishSource": "Copy image"
   },
   "perpsShareCopied": {
     "message": "Скопійовано",
@@ -13643,7 +13862,7 @@
   },
   "perpsDepositConfirmCta": {
     "message": "Надіслати депозит",
-    "englishSource": "Submit Deposit"
+    "englishSource": "Submit deposit"
   },
   "perpsDepositSubmitted": {
     "message": "Депозит надіслано",
@@ -13720,7 +13939,7 @@
   },
   "perpsHistoryTitle": {
     "message": "Історія Perps",
-    "englishSource": "Perps History"
+    "englishSource": "Perps history"
   },
   "perpsHistoryTabFills": {
     "message": "Угоди",
@@ -13762,7 +13981,7 @@
   },
   "perpsRecoveryTitle": {
     "message": "Відновлення адрес",
-    "englishSource": "Trading Address Recovery"
+    "englishSource": "Trading address recovery"
   },
   "perpsRecoveryDescription": {
     "message": "Сканує детерміновані адреси з лімітом розриву 5 на баланси HyperCore.",
@@ -13770,7 +13989,7 @@
   },
   "perpsRecoveryRunScan": {
     "message": "Запустити скан",
-    "englishSource": "Run Gap-Limit Scan"
+    "englishSource": "Run gap-limit scan"
   },
   "perpsRecoveryScanNext": {
     "message": "Наступні 10",
@@ -14027,7 +14246,7 @@
   },
   "predictionsCloseOnlyBadge": {
     "message": "Лише закриття",
-    "englishSource": "Close-Only"
+    "englishSource": "Close-only"
   },
   "predictionsCloseOnlyBannerBody": {
     "message": "Нові депозити й покупки вимкнені у вашому регіоні. Продаж і виведення USDC доступні.",
@@ -14186,7 +14405,7 @@
   },
   "predictionsFundingRailCctp": {
     "message": "Міст USDC Arbitrum",
-    "englishSource": "Arbitrum USDC Bridge"
+    "englishSource": "Arbitrum USDC bridge"
   },
   "predictionsFundingRailLabel": {
     "message": "Канал переказу",
@@ -15157,7 +15376,7 @@
   },
   "perpsOpenOrdersCountOne": {
     "message": "1 відкритий ордер",
-    "englishSource": "1 Open Order"
+    "englishSource": "1 open order"
   },
   "marketsSearchAllVenues": {
     "message": "Шукати на всіх ринках ($count$)",
@@ -15191,7 +15410,7 @@
   },
   "redPacketsClaimCta": {
     "message": "Отримати за посиланням",
-    "englishSource": "Claim Link"
+    "englishSource": "Claim link"
   },
   "redPacketsClaimFailed": {
     "message": "Не вдалося отримати червоний конверт",
@@ -15223,7 +15442,7 @@
   },
   "redPacketsCreateSubmit": {
     "message": "Створити й поділитися конвертом",
-    "englishSource": "Create & Share Red Packet"
+    "englishSource": "Create & share Red Packet"
   },
   "redPacketsCreateTitle": {
     "message": "Новий червоний конверт",
@@ -15233,9 +15452,17 @@
     "message": "Ще немає отриманих червоних конвертів",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Отримані конверти зʼявляться тут.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Ще немає надісланих червоних конвертів",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Надіслані конверти зʼявляться тут.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Усі подарунки в цьому червоному конверті вже отримано.",
@@ -15413,7 +15640,7 @@
   },
   "redPacketsReclaimLockedUntil": {
     "message": "Заблоковано до блоку #$block$ (~$duration$)",
-    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "englishSource": "Locked until block #$block$ (~$duration$)",
     "placeholders": {
       "block": {
         "content": "$1"
@@ -15441,7 +15668,7 @@
   },
   "redPacketsSealedGiftFallback": {
     "message": "Запечатаний подарунок Miden",
-    "englishSource": "Sealed Miden Gift"
+    "englishSource": "Sealed Miden gift"
   },
   "redPacketsSealedOnboardingHint": {
     "message": "Створіть або імпортуйте гаманець, щоб відкрити подарунок — він чекає тут.",
@@ -15493,7 +15720,7 @@
   },
   "redPacketsSendIMessageLink": {
     "message": "Надіслати посилання в Повідомленнях",
-    "englishSource": "Send Link in Messages"
+    "englishSource": "Send link in Messages"
   },
   "redPacketsIMessageCardReady": {
     "message": "Картка готова. Відкрийте розмову в Повідомленнях, торкніться +, а потім Bread Red Packet. Виберіть подарунок, щоб додати його до чернетки.",
@@ -15513,7 +15740,7 @@
   },
   "redPacketsShareCopy": {
     "message": "Копіювати посилання",
-    "englishSource": "Copy Link"
+    "englishSource": "Copy link"
   },
   "redPacketsShareFailed": {
     "message": "Не вдалося відкрити ціль поширення",
@@ -15533,7 +15760,7 @@
   },
   "redPacketsShareQr": {
     "message": "QR-код",
-    "englishSource": "QR Code"
+    "englishSource": "QR code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
@@ -15573,11 +15800,11 @@
   },
   "redPacketsSplitEqual": {
     "message": "Порівну",
-    "englishSource": "Equal Split"
+    "englishSource": "Equal split"
   },
   "redPacketsSplitLucky": {
     "message": "Випадковий розподіл",
-    "englishSource": "Lucky Random"
+    "englishSource": "Lucky random"
   },
   "redPacketsSplitModeLabel": {
     "message": "Розподіл суми",
@@ -15593,7 +15820,7 @@
   },
   "redPacketsTapToUnwrap": {
     "message": "Торкніться, щоб відкрити конверт",
-    "englishSource": "Tap to Unwrap Envelope"
+    "englishSource": "Tap to unwrap envelope"
   },
   "redPacketsTitle": {
     "message": "Червоні конверти",
@@ -15609,7 +15836,7 @@
   },
   "redPacketsUnwrappedBadge": {
     "message": "Конверт відкрито",
-    "englishSource": "Envelope Unwrapped"
+    "englishSource": "Envelope unwrapped"
   },
   "alertsActionAddMargin": {
     "message": "Додати маржу",
@@ -15617,7 +15844,7 @@
   },
   "alertsActionReview": {
     "message": "Переглянути деталі",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "alertsActionTrade": {
     "message": "Торгувати",
@@ -15625,15 +15852,15 @@
   },
   "alertsActionViewMarket": {
     "message": "Переглянути ринок",
-    "englishSource": "View Market"
+    "englishSource": "View market"
   },
   "alertsAddRuleCta": {
     "message": "Додати сповіщення",
-    "englishSource": "Add Alert"
+    "englishSource": "Add alert"
   },
   "alertsBellMutedAria": {
     "message": "Сповіщення (без звуку)",
-    "englishSource": "Alerts (Muted)"
+    "englishSource": "Alerts (muted)"
   },
   "alertsBellUnreadAria": {
     "message": "Сповіщення (непрочитаних: $count$)",
@@ -15646,7 +15873,7 @@
   },
   "alertsBridgeSettlementRuleTitle": {
     "message": "Оновлення розрахунку за переказом між мережами",
-    "englishSource": "Bridge Settlement Update"
+    "englishSource": "Bridge settlement update"
   },
   "alertsBurnerWatchDesc": {
     "message": "Відстежуйте відкриті позиції за безстроковими контрактами й на ринках прогнозів, коли застосунок закрито.",
@@ -15654,11 +15881,11 @@
   },
   "alertsBurnerWatchTitle": {
     "message": "Відстежувати торгові рахунки",
-    "englishSource": "Watch Trading Accounts"
+    "englishSource": "Watch trading accounts"
   },
   "alertsCategoriesSectionTitle": {
     "message": "Категорії сповіщень",
-    "englishSource": "Alert Categories"
+    "englishSource": "Alert categories"
   },
   "alertsCategoryPerps": {
     "message": "Perps",
@@ -15686,19 +15913,19 @@
   },
   "alertsCreateCta": {
     "message": "Створити сповіщення",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCreateRuleCta": {
     "message": "Створити сповіщення",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCrossMarginCloseCta": {
     "message": "Зменшити або закрити позицію",
-    "englishSource": "Reduce or Close Position"
+    "englishSource": "Reduce or close position"
   },
   "alertsCrossMarginDepositCta": {
     "message": "Внести забезпечення",
-    "englishSource": "Deposit Collateral"
+    "englishSource": "Deposit collateral"
   },
   "alertsCrossMarginRescueBody": {
     "message": "Для позиції $coin$-USD використовується крос-маржа зі спільним забезпеченням рахунку. Внесіть забезпечення або зменште позицію.",
@@ -15711,11 +15938,11 @@
   },
   "alertsCrossMarginRescueNoticeTitle": {
     "message": "Захист крос-маржі",
-    "englishSource": "Cross-Margin Protection"
+    "englishSource": "Cross-margin protection"
   },
   "alertsCrossMarginRescueTitle": {
     "message": "Захист маржі позиції $coin$-USD",
-    "englishSource": "$coin$-USD Margin Rescue",
+    "englishSource": "$coin$-USD margin rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15724,7 +15951,7 @@
   },
   "alertsCrossMarginTpSlCta": {
     "message": "Редагувати Take Profit / Stop Loss",
-    "englishSource": "Edit Take Profit / Stop Loss"
+    "englishSource": "Edit take profit / stop loss"
   },
   "alertsCurrentOddsLabel": {
     "message": "Поточна ймовірність результату $side$",
@@ -15790,7 +16017,7 @@
   },
   "alertsEnableOsNotifications": {
     "message": "Увімкнути сповіщення",
-    "englishSource": "Enable Notifications"
+    "englishSource": "Enable notifications"
   },
   "alertsExistingForTarget": {
     "message": "Сповіщення для цього активу",
@@ -15818,7 +16045,7 @@
   },
   "alertsFocusMuteLabel": {
     "message": "Зосередження без сповіщень",
-    "englishSource": "Focus Mute"
+    "englishSource": "Focus mute"
   },
   "alertsFocusMutedBannerBody": {
     "message": "Звук і банери сповіщень призупинено.",
@@ -15826,7 +16053,7 @@
   },
   "alertsFocusMutedBannerTitle": {
     "message": "Увімкнено режим зосередження",
-    "englishSource": "Focus Mute active"
+    "englishSource": "Focus mute active"
   },
   "alertsFocusOff": {
     "message": "Вимкнено",
@@ -15875,7 +16102,7 @@
   },
   "alertsMasterToggleTitle": {
     "message": "Увімкнути сповіщення про події",
-    "englishSource": "Enable Alerts"
+    "englishSource": "Enable alerts"
   },
   "alertsMismatchBody": {
     "message": "Це сповіщення стосується рахунку $account$. Перемкніть рахунок, щоб переглянути всі деталі.",
@@ -15897,11 +16124,11 @@
   },
   "alertsModePctMove": {
     "message": "Зміна у % за 24 год",
-    "englishSource": "24h % Move"
+    "englishSource": "24h % move"
   },
   "alertsModePriceTarget": {
     "message": "Цільова ціна",
-    "englishSource": "Price Target"
+    "englishSource": "Price target"
   },
   "alertsNoteTagWakeupDesc": {
     "message": "Приватні сповіщення про вхідні Notes із 14-бітним префіксом.",
@@ -15909,11 +16136,11 @@
   },
   "alertsNoteTagWakeupTitle": {
     "message": "Push-сповіщення про Notes",
-    "englishSource": "Note Wakeup Push"
+    "englishSource": "Note wakeup push"
   },
   "alertsNoteWakeupRuleTitle": {
     "message": "Пробудження за вхідним Note",
-    "englishSource": "Incoming Note Wakeup"
+    "englishSource": "Incoming note wakeup"
   },
   "alertsOsPermissionLabel": {
     "message": "Дозвіл системи",
@@ -15984,7 +16211,7 @@
   },
   "alertsPermissionDeniedTitle": {
     "message": "Системні сповіщення заблоковано",
-    "englishSource": "OS Notifications Blocked"
+    "englishSource": "OS notifications blocked"
   },
   "alertsPermissionPrimerBody": {
     "message": "Дозвольте системні сповіщення, щоб Bread міг сповіщати вас навіть у згорнутому стані або коли пристрій заблоковано.",
@@ -16000,7 +16227,7 @@
   },
   "alertsPerpsFillsRuleTitle": {
     "message": "Виконання ордерів на безстрокові контракти",
-    "englishSource": "Perps Order Fills"
+    "englishSource": "Perps order fills"
   },
   "alertsPickAssetEmpty": {
     "message": "Відповідних токенів або ринків не знайдено.",
@@ -16012,19 +16239,19 @@
   },
   "alertsPickAssetTitle": {
     "message": "Вибрати актив",
-    "englishSource": "Choose Asset"
+    "englishSource": "Choose asset"
   },
   "alertsPredictionFillsRuleTitle": {
     "message": "Виконання ордерів на ринках прогнозів",
-    "englishSource": "Prediction Order Fills"
+    "englishSource": "Prediction order fills"
   },
   "alertsPredictionSettlementRuleTitle": {
     "message": "Розрахунки ринків прогнозів",
-    "englishSource": "Prediction Settlements"
+    "englishSource": "Prediction settlements"
   },
   "alertsPreviewLockscreenBadge": {
     "message": "Попередній перегляд екрана блокування",
-    "englishSource": "Lockscreen Preview"
+    "englishSource": "Lockscreen preview"
   },
   "alertsPreviewRedactedBody": {
     "message": "Відкрийте Bread, щоб безпечно переглянути деталі.",
@@ -16060,7 +16287,7 @@
   },
   "alertsPrivacyRichTitle": {
     "message": "Докладний перегляд",
-    "englishSource": "Rich Preview"
+    "englishSource": "Rich preview"
   },
   "alertsPrivacySectionSubtitle": {
     "message": "Виберіть, як сповіщення відображатимуться на заблокованому пристрої",
@@ -16068,7 +16295,7 @@
   },
   "alertsPrivacySectionTitle": {
     "message": "Конфіденційність на екрані блокування",
-    "englishSource": "Lockscreen Privacy"
+    "englishSource": "Lockscreen privacy"
   },
   "alertsQuickTitleOdds": {
     "message": "Сповістити, коли $side$ досягне цілі",
@@ -16081,7 +16308,7 @@
   },
   "alertsQuickTitlePrice": {
     "message": "Сповіщення про ціну $asset$",
-    "englishSource": "$asset$ Price Alert",
+    "englishSource": "$asset$ price alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -16094,7 +16321,7 @@
   },
   "alertsQuietAllowUrgentTitle": {
     "message": "Дозволити термінові сповіщення",
-    "englishSource": "Allow Urgent Alerts"
+    "englishSource": "Allow urgent alerts"
   },
   "alertsQuietEndLabel": {
     "message": "Закінчення",
@@ -16102,7 +16329,7 @@
   },
   "alertsQuietHoursSectionTitle": {
     "message": "Тихі години",
-    "englishSource": "Quiet Hours"
+    "englishSource": "Quiet hours"
   },
   "alertsQuietHoursToggleDesc": {
     "message": "Вимкніть звук нетермінових сповіщень у визначений час.",
@@ -16110,7 +16337,7 @@
   },
   "alertsQuietHoursToggleTitle": {
     "message": "Увімкнути тихі години",
-    "englishSource": "Enable Quiet Hours"
+    "englishSource": "Enable quiet hours"
   },
   "alertsQuietStartLabel": {
     "message": "Почати",
@@ -16126,7 +16353,7 @@
   },
   "alertsRemotePushSectionTitle": {
     "message": "Фонові push-сповіщення",
-    "englishSource": "Background Push Relay"
+    "englishSource": "Background push relay"
   },
   "alertsRemotePushToggleDesc": {
     "message": "Синхронізуйте цінові правила й отримуйте наскрізно зашифровані push-сповіщення для пробудження.",
@@ -16134,7 +16361,7 @@
   },
   "alertsRemotePushToggleTitle": {
     "message": "Увімкнути наскрізно зашифровані push-сповіщення",
-    "englishSource": "Enable E2EE Push Notifications"
+    "englishSource": "Enable E2EE push notifications"
   },
   "alertsRemotePushUnavailableDesc": {
     "message": "У цій версії службу push-сповіщень не налаштовано. Локальні сповіщення залишаються активними.",
@@ -16146,7 +16373,7 @@
   },
   "alertsRepeatLabel": {
     "message": "Повторювати сповіщення",
-    "englishSource": "Repeat Alert"
+    "englishSource": "Repeat alert"
   },
   "alertsResumeAlerts": {
     "message": "Відновити",
@@ -16166,7 +16393,7 @@
   },
   "alertsRuleSavedTitle": {
     "message": "Сповіщення створено",
-    "englishSource": "Alert Created"
+    "englishSource": "Alert created"
   },
   "alertsRulesEmptyDesc": {
     "message": "Установлюйте цілі для будь-якого токена, безстрокового контракту або результату на ринку прогнозів.",
@@ -16182,7 +16409,7 @@
   },
   "alertsSendTestCta": {
     "message": "Надіслати тестове сповіщення",
-    "englishSource": "Send Test Notification"
+    "englishSource": "Send test notification"
   },
   "alertsSettingsTitle": {
     "message": "Сповіщення",
@@ -16222,7 +16449,7 @@
   },
   "alertsSwitchAccount": {
     "message": "Перемкнути рахунок",
-    "englishSource": "Switch Account"
+    "englishSource": "Switch account"
   },
   "alertsTabInbox": {
     "message": "Вхідні",
@@ -16358,7 +16585,7 @@
   },
   "alertsClearConfirmCta": {
     "message": "Очистити вхідні",
-    "englishSource": "Clear Inbox"
+    "englishSource": "Clear inbox"
   },
   "alertsClearConfirmTitle": {
     "message": "Очистити всі сповіщення?",
@@ -16570,7 +16797,7 @@
   },
   "alertsEnginePredictionsBatchFillTitle": {
     "message": "Виконано ордерів на ринках прогнозів: $count$",
-    "englishSource": "$count$ Prediction orders filled",
+    "englishSource": "$count$ prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -16736,7 +16963,7 @@
   },
   "alertsSaveChangesCta": {
     "message": "Зберегти зміни",
-    "englishSource": "Save Changes"
+    "englishSource": "Save changes"
   },
   "alertsTestPushAccepted": {
     "message": "Постачальник push-сповіщень прийняв тестове сповіщення.",
@@ -17044,7 +17271,7 @@
   },
   "rewardsQuestCtaBridge": {
     "message": "Внести / Міст",
-    "englishSource": "Deposit / Bridge"
+    "englishSource": "Deposit / bridge"
   },
   "rewardsQuestCtaEarn": {
     "message": "Відкрити Earn",
@@ -17052,11 +17279,11 @@
   },
   "rewardsQuestCtaExplore": {
     "message": "До винагород",
-    "englishSource": "View Rewards"
+    "englishSource": "View rewards"
   },
   "rewardsQuestCtaName": {
     "message": "Отримати ім'я",
-    "englishSource": "Claim Name"
+    "englishSource": "Claim name"
   },
   "rewardsQuestCtaPerps": {
     "message": "Торгівля Perps",
@@ -17401,7 +17628,7 @@
   },
   "rewardsRecapTitle": {
     "message": "Підсумки сезону $number$",
-    "englishSource": "Season $number$ Recap",
+    "englishSource": "Season $number$ recap",
     "placeholders": {
       "number": {
         "content": "$1"
@@ -17857,7 +18084,7 @@
   },
   "rewardsTierUpTitle": {
     "message": "Відкрито рівень «$tier$»",
-    "englishSource": "$tier$ Tier Unlocked",
+    "englishSource": "$tier$ tier unlocked",
     "placeholders": {
       "tier": {
         "content": "$1"
@@ -17972,7 +18199,7 @@
   },
   "marketDepositSuccessTitle": {
     "message": "Депозит виконано!",
-    "englishSource": "Deposit Complete!"
+    "englishSource": "Deposit complete!"
   },
   "marketDepositAvailableDescription": {
     "message": "Ваші кошти вже доступні на Hyperliquid.",
@@ -17980,7 +18207,7 @@
   },
   "marketDepositFailedTitle": {
     "message": "Помилка депозиту",
-    "englishSource": "Deposit Failed"
+    "englishSource": "Deposit failed"
   },
   "marketDepositStartNew": {
     "message": "Почати новий депозит",
@@ -18261,11 +18488,11 @@
   },
   "shieldBurnAndRetire": {
     "message": "Вивести й архівувати",
-    "englishSource": "Burn & Retire"
+    "englishSource": "Burn & retire"
   },
   "shieldBurnSweepButton": {
     "message": "Вивести все",
-    "englishSource": "Burn & Sweep"
+    "englishSource": "Burn & sweep"
   },
   "shieldBurnSweepSubtitle": {
     "message": "Поверніть активи $site$ ($address$) у приватний Miden",
@@ -18281,7 +18508,7 @@
   },
   "shieldBurnSweepTitle": {
     "message": "Повернення в Miden",
-    "englishSource": "Burn & Sweep to Miden"
+    "englishSource": "Burn & sweep to Miden"
   },
   "shieldBurnerActive": {
     "message": "Активний",
@@ -18289,7 +18516,7 @@
   },
   "shieldBurnerAddressLabel": {
     "message": "EVM-адреса",
-    "englishSource": "EVM Address"
+    "englishSource": "EVM address"
   },
   "shieldBurnerEpochLabel": {
     "message": "Слот ідентичності",
@@ -18415,7 +18642,7 @@
   },
   "shieldFundFirstButton": {
     "message": "Спочатку поповнити",
-    "englishSource": "Fund First"
+    "englishSource": "Fund first"
   },
   "shieldFundGaslessNote": {
     "message": "Безгазовий релей увімкнено: комісії EVM сплачуються в USDC без нативного ETH.",
@@ -18435,7 +18662,7 @@
   },
   "shieldFundSubmit": {
     "message": "Поповнити burner",
-    "englishSource": "Fund Burner"
+    "englishSource": "Fund burner"
   },
   "shieldFundSubmitted": {
     "message": "Поповнення надіслано до Miden Transit",
@@ -18491,7 +18718,7 @@
   },
   "shieldModeOneShot": {
     "message": "Одноразовий",
-    "englishSource": "One-Shot"
+    "englishSource": "One-shot"
   },
   "shieldModeSticky": {
     "message": "Постійний",
@@ -18562,7 +18789,7 @@
   },
   "shieldRecoveryScanButton": {
     "message": "Сканувати",
-    "englishSource": "Scan Recovery"
+    "englishSource": "Scan recovery"
   },
   "shieldRecoveryScanFailed": {
     "message": "Не вдалося просканувати слоти. Перевірте RPC-з’єднання та повторіть спробу.",
@@ -18570,7 +18797,7 @@
   },
   "shieldRecoveryScanMore": {
     "message": "Сканувати наступні $count$",
-    "englishSource": "Scan Next $count$",
+    "englishSource": "Scan next $count$",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -18607,7 +18834,7 @@
   },
   "shieldRevokeAndFund": {
     "message": "Відкликати й поповнити",
-    "englishSource": "Revoke & Fund"
+    "englishSource": "Revoke & fund"
   },
   "shieldRotateButton": {
     "message": "Змінити",
@@ -18667,7 +18894,7 @@
   },
   "shieldSweepAndRotate": {
     "message": "Вивести і змінити",
-    "englishSource": "Sweep & Rotate"
+    "englishSource": "Sweep & rotate"
   },
   "shieldSweepIlliquidBlocked": {
     "message": "Перекажіть NFT/LP-активи або підтвердьте архівування перед закриттям.",
@@ -18736,7 +18963,7 @@
   },
   "shieldZonePublicLabel": {
     "message": "Публічний burner",
-    "englishSource": "Public Burner"
+    "englishSource": "Public burner"
   },
   "shieldZonePublicShort": {
     "message": "Публічн.",

@@ -6,14 +6,7 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { IconName } from 'app/icons/v2';
 import { usePageActive, useTabActive } from 'app/layouts/page-active';
 import { useFlowPresentation, useCommandWorkbenchHeaderSlots } from 'components/flow/FlowPresentation';
-import {
-  HeaderRule,
-  MarketsLensRail,
-  type MarketLensOption,
-  SearchInput,
-  TabHeader,
-  TabHeaderAction
-} from 'components/ui';
+import { HeaderRule, MarketsLensRail, type MarketLensOption, SearchInput, TabHeader } from 'components/ui';
 import { useMarketsCatalog, useMarketsPublicFeeds } from 'lib/markets/hooks';
 import { selectUnifiedSearchResults } from 'lib/markets/selectors';
 import type { MarketLensId } from 'lib/markets/types';
@@ -21,6 +14,7 @@ import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
 import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
 import { cn } from 'lib/ui/util';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
@@ -124,6 +118,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   // Markets is pushed from the Home top bar, so it carries a back button and the edge swipe.
   const handleBack = useBackWithFallback('/');
   useEdgeSwipePageBack(handleBack, { enabled: !searchActive && !isCommand });
+  useSwipeDownToClose({ onClose: handleBack, enabled: !searchActive });
 
   // Sync explicit route lenses on mount/revisit and publish active route lens override for PageRouter PerpsRuntimeProvider
   const routeLensOverrideCleared = routeLensOverride === null;
@@ -394,25 +389,13 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
             title={t('markets')}
             onBack={handleBack}
             focusTitleOnMount
-            actions={
-              <TabHeaderAction
-                icon={IconName.Search}
-                label={t('marketsSearchPlaceholder')}
-                active={searchOpen}
-                data-testid="markets-search-toggle"
-                onClick={() => {
-                  if (searchOpen) {
-                    updateSearch(false, '');
-                  } else {
-                    updateSearch(true, searchQuery);
-                  }
-                }}
-              />
-            }
             search={{
               open: searchOpen,
               value: searchQuery,
               onChange: v => updateSearch(searchOpen, v),
+              onToggle: () => (searchOpen ? updateSearch(false, '') : updateSearch(true, searchQuery)),
+              toggleLabel: t('marketsSearchPlaceholder'),
+              toggleTestId: 'markets-search-toggle',
               onEscape: handleSearchEscape,
               placeholder: t('marketsSearchPlaceholder'),
               'data-testid': 'markets-search-input'

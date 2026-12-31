@@ -260,6 +260,13 @@ describe('BalanceCard states, delta, and interactions', () => {
     expect(footer).not.toHaveClass('border-t');
   });
 
+  it('draws its outline and ledge last, over the footer, out of the way of taps', () => {
+    const { container } = render(<BalanceCard accountNumber={ADDRESS} amount="1.00" />);
+    const ledge = container.firstElementChild?.lastElementChild;
+    expect(ledge).toHaveClass('shadow-balance-ledge', 'pointer-events-none', 'rounded-[inherit]');
+    expect(ledge).toHaveAttribute('aria-hidden', 'true');
+  });
+
   it('dips the card while its options button is held, and not for a press on the copy control', () => {
     const { container } = render(<BalanceCard accountNumber={ADDRESS} amount="123.45" onMore={jest.fn()} />);
     const card = container.firstElementChild;

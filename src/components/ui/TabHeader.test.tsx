@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { IconName } from 'app/icons/v2';
 import { durations, easings, reducedMotionTransition } from 'lib/animation';
@@ -32,9 +32,13 @@ jest.mock('react-i18next', () => ({
 // element's own `data-testid` so a test can inspect what TabHeader asked for
 // without a real animation clock. Same shape as the `framer-motion` mock in
 // `src/components/Navigator.test.tsx`.
-const motionCaptures: Record<string, { initial?: unknown; animate?: unknown; exit?: unknown; transition?: unknown }> =
-  {};
+const motionCaptures: Record<
+  string,
+  { initial?: unknown; animate?: unknown; exit?: unknown; transition?: unknown; onAnimationComplete?: () => void }
+> = {};
 let mockReduceMotion = false;
+let mockMobile = false;
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => mockMobile }));
 
 jest.mock('framer-motion', () => {
   const react = require('react');
@@ -46,11 +50,13 @@ jest.mock('framer-motion', () => {
       {
         get: (_target: unknown, tag: string) =>
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          react.forwardRef(({ children, initial, animate, exit, transition, ...rest }: any, ref: unknown) => {
-            const key = rest['data-testid'] ?? tag;
-            motionCaptures[key] = { initial, animate, exit, transition };
-            return react.createElement(tag, { ...rest, ref }, children);
-          })
+          react.forwardRef(
+            ({ children, initial, animate, exit, transition, onAnimationComplete, ...rest }: any, ref: unknown) => {
+              const key = rest['data-testid'] ?? tag;
+              motionCaptures[key] = { initial, animate, exit, transition, onAnimationComplete };
+              return react.createElement(tag, { ...rest, ref }, children);
+            }
+          )
       }
     ),
     useReducedMotion: () => mockReduceMotion
@@ -60,6 +66,7 @@ jest.mock('framer-motion', () => {
 beforeEach(() => {
   for (const key of Object.keys(motionCaptures)) delete motionCaptures[key];
   mockReduceMotion = false;
+  mockMobile = false;
 });
 
 describe('TabHeader — exports', () => {
@@ -274,7 +281,14 @@ describe('TabHeaderAction', () => {
 });
 
 describe('TabHeader — search swap animation', () => {
-  const search = { open: true, value: '', onChange: jest.fn(), placeholder: 'Search' };
+  const search = {
+    open: true,
+    value: '',
+    onChange: jest.fn(),
+    onToggle: jest.fn(),
+    toggleLabel: 'Search activity',
+    placeholder: 'Search'
+  };
 
   it('keeps the header at its fixed height whichever side is showing', () => {
     const { container, rerender } = render(<TabHeader title="Activity" />);
@@ -288,7 +302,7 @@ describe('TabHeader — search swap animation', () => {
     expect(open).toContain('h-14');
   });
 
-  it('gives the title and the search field the same 36px box, and the row no padding to grow by', () => {
+  it('gives the title and the search one 44px slot, and the row no padding to grow by', () => {
     const { container, rerender } = render(<TabHeader title="Activity" />);
 
     // No vertical padding: in a column flex parent a padded row's automatic minimum size is its
@@ -297,12 +311,12 @@ describe('TabHeader — search swap animation', () => {
     const header = container.querySelector('header')!;
     expect(header.className).not.toMatch(/\b(py|pt|pb)-/);
     const slot = screen.getByTestId('tab-header-title').parentElement!;
-    expect(slot).toHaveClass('relative', 'h-9');
-    expect(screen.getByTestId('tab-header-title')).toHaveClass('absolute', 'inset-0');
+    expect(slot).toHaveClass('relative', 'h-11');
+    expect(screen.getByTestId('tab-header-title')).toHaveClass('absolute', 'inset-y-1');
 
     rerender(<TabHeader title="Activity" search={search} />);
     expect(screen.getByTestId('tab-header-search').parentElement).toBe(slot);
-    expect(screen.getByTestId('tab-header-search')).toHaveClass('absolute', 'inset-0');
+    expect(screen.getByTestId('tab-header-search')).toHaveClass('absolute', 'inset-y-0');
   });
 
   it('opens the search field under the title, which stays mounted but hidden, and closes it again', () => {
@@ -355,42 +369,111 @@ describe('TabHeader — search swap animation', () => {
     expect(screen.getByPlaceholderText('Search')).toHaveFocus();
   });
 
-  it('slides the title off to the left over a search field that is in place from its first frame', () => {
+  it('on a phone raises the keyboard once the field has arrived', () => {
+    mockMobile = true;
+    render(<TabHeader title="Activity" search={search} />);
+    expect(screen.getByPlaceholderText('Search')).not.toHaveFocus();
+    act(() => motionCaptures['tab-header-search']!.onAnimationComplete?.());
+    // Read again: this file's motion mock is a new component on every render.
+    expect(screen.getByPlaceholderText('Search')).toHaveFocus();
+  });
+
+  it('opens the button into the field: the pill slides across, and the input only fades in where it sits', () => {
     render(<TabHeader title="Activity" search={search} />);
 
+    expect(screen.getByTestId('tab-header-search-pill').style.transform).toBe('translateX(0px)');
+
+    // A focused field that starts off to one side makes the browser scroll its container to it.
     const field = motionCaptures['tab-header-search']!;
-    expect(field.initial).toEqual({ opacity: 1 });
+    expect(field.initial).toEqual({ opacity: 0 });
     expect(field.animate).toEqual({ opacity: 1 });
-    // The field only fades, on the way out, while the title slides back over it.
     expect(field.exit).toEqual({
       opacity: 0,
-      transition: { duration: durations.fast, ease: easings.easeOutCubic }
+      transition: { duration: durations.exit, ease: easings.easeOutCubic }
     });
 
-    const title = motionCaptures['tab-header-title']!;
-    expect(title.initial).toBe(false);
-    expect(title.animate).toEqual({ transform: 'translateX(-100%)' });
-    expect(title.transition).toEqual({ duration: durations.normal, ease: easings.easeOutCubic });
+    expect(motionCaptures['tab-header-title']!.animate).toEqual({ opacity: 0, transform: 'translateX(-12px)' });
   });
 
-  it('slides the title back into place, quicker than it left', () => {
+  describe('the pill on its way across', () => {
+    const played: Array<{ keyframes: Keyframe[]; options: KeyframeAnimationOptions }> = [];
+    beforeEach(() => {
+      played.length = 0;
+      // The pill is drawn 300px further right while it is the button.
+      jest.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        const closed = this instanceof HTMLElement && this.style.transform.includes('100%');
+        return new DOMRect(closed ? 300 : 0, 0, 344, 44);
+      });
+      Object.defineProperty(HTMLElement.prototype, 'animate', {
+        configurable: true,
+        value: (keyframes: Keyframe[], options: KeyframeAnimationOptions) => {
+          played.push({ keyframes, options });
+          return { cancel: jest.fn() };
+        }
+      });
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    });
+
+    it('slides from where it is drawn on the settle spring, by transform alone, and not on mount', () => {
+      const { rerender } = render(<TabHeader title="Activity" search={{ ...search, open: false }} />);
+      expect(played).toHaveLength(0);
+
+      rerender(<TabHeader title="Activity" search={search} />);
+      expect(played).toHaveLength(1);
+      const { keyframes, options } = played[0]!;
+      expect(keyframes[0]).toEqual({ offset: 0, transform: 'translateX(0px) translateX(300px)' });
+      expect(keyframes.at(-1)).toEqual({ offset: 1, transform: 'translateX(0px) translateX(0px)' });
+      expect(options).toMatchObject({ easing: 'linear' });
+    });
+
+    it('is put in place at once under reduced motion', () => {
+      mockReduceMotion = true;
+      const { rerender } = render(<TabHeader title="Activity" search={{ ...search, open: false }} />);
+      rerender(<TabHeader title="Activity" search={search} />);
+      expect(played).toHaveLength(0);
+    });
+  });
+
+  it('folds the field back into the button and brings the title back', () => {
     render(<TabHeader title="Activity" search={{ ...search, open: false }} />);
 
-    const title = motionCaptures['tab-header-title']!;
-    expect(title.initial).toBe(false);
-    expect(title.animate).toEqual({ transform: 'translateX(0%)' });
-    expect(title.transition).toEqual({ duration: durations.fast, ease: easings.easeOutCubic });
+    expect(screen.getByTestId('tab-header-search-pill').style.transform).toBe('translateX(calc(100% - 22px))');
+    expect(motionCaptures['tab-header-title']!.animate).toEqual({ opacity: 1, transform: 'translateX(0px)' });
   });
 
-  it('collapses the title slide and the search fade-out to instant transitions under reduced motion', () => {
+  it('is one button, open or closed, that says which and draws no second magnifier or clear button', () => {
+    const onToggle = jest.fn();
+    const { container, rerender } = render(
+      <TabHeader title="Activity" search={{ ...search, open: false, onToggle, toggleTestId: 'toggle' }} />
+    );
+    const toggle = screen.getByRole('button', { name: 'Search activity' });
+    expect(toggle).toHaveAttribute('data-testid', 'toggle');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    const glyphs = container.querySelectorAll('svg').length;
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TabHeader title="Activity" search={{ ...search, open: true, value: 'zzz', onToggle, toggleTestId: 'toggle' }} />
+    );
+    expect(screen.getAllByRole('button')).toEqual([toggle]);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(container.querySelectorAll('svg')).toHaveLength(glyphs);
+  });
+
+  it('collapses every part of the swap to an instant transition under reduced motion', () => {
     mockReduceMotion = true;
-    const { rerender } = render(<TabHeader title="Activity" search={search} />);
+    render(<TabHeader title="Activity" search={search} />);
 
-    expect(motionCaptures['tab-header-title']!.transition).toEqual(reducedMotionTransition);
+    expect(motionCaptures['tab-header-title']!.transition).toEqual({
+      ...reducedMotionTransition,
+      opacity: reducedMotionTransition
+    });
+    expect(motionCaptures['tab-header-search']!.transition).toEqual(reducedMotionTransition);
     expect(motionCaptures['tab-header-search']!.exit).toEqual({ opacity: 0, transition: reducedMotionTransition });
-
-    rerender(<TabHeader title="Activity" search={{ ...search, open: false }} />);
-    expect(motionCaptures['tab-header-title']!.transition).toEqual(reducedMotionTransition);
   });
 
   it("the search action's active-color swap animates via the shared color-transition utility, not a snap", () => {

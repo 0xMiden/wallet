@@ -23,6 +23,8 @@ const ALLOWED: Record<string, string> = {
 
 /** Exact design-matched classes permitted in an otherwise-guarded file. */
 const ALLOWED_TOKENS: Record<string, readonly string[]> = {
+  // The menu's 50px names, larger than any text role.
+  'components/ui/FloatingActionMenu.tsx': ['tracking-[-0.03em]'],
   'screens/onboarding/common/OnboardingStepLayout.tsx': ['tracking-[-0.5px]', 'leading-[21px]']
 };
 

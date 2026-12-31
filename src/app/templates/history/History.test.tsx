@@ -4889,6 +4889,31 @@ describe('History on the real SWR cache', () => {
     await waitFor(() => expect(mockGetUncompletedTransactions).toHaveBeenCalledTimes(2));
   }, 10_000);
 
+  it('pages to the end of the history when it opens on a page another list already read', async () => {
+    const lists = (activityOpen: boolean) =>
+      inCache(
+        <>
+          {page(true, { numItems: 3 })}
+          {activityOpen && page(true, { fullHistory: true, filter: 'swap' })}
+        </>
+      );
+    let utils: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      utils = render(lists(false));
+    });
+    await waitFor(() => expect(mockHistoryViewProps.initialLoading).toBe(false));
+
+    await act(async () => {
+      utils?.rerender(lists(true));
+    });
+    mockGetCompletedTransactions.mockResolvedValue([]);
+    await act(async () => {
+      await visibleView()?.loadMore(0);
+    });
+    // Left true, a filter with no rows shows its spinner for good instead of its empty state.
+    await waitFor(() => expect(visibleView()?.hasMore).toBe(false));
+  });
+
   it('reads settled history again when the filter leaves Pending', async () => {
     let utils: ReturnType<typeof render> | undefined;
     await act(async () => {

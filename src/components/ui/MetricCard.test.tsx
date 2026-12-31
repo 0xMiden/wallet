@@ -21,4 +21,15 @@ describe('MetricCard', () => {
     expect(container.firstChild).toHaveClass('mt-2', 'bg-fill');
     expect(screen.getByText('+$140.00')).toHaveClass('text-positive-tint-ink');
   });
+
+  it('draws a line under the value and lets a page quiet the fill', () => {
+    render(
+      <MetricCard label="Available" value="12.5 ETH" sub={<p>To claim</p>} className="bg-metric" data-testid="metric" />
+    );
+
+    const card = screen.getByTestId('metric');
+    expect(card).toHaveClass('bg-metric');
+    expect(card).not.toHaveClass('bg-fill');
+    expect(card.lastElementChild).toHaveTextContent('To claim');
+  });
 });
