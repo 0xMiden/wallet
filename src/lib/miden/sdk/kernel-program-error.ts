@@ -13,7 +13,9 @@ const EVENT_SLUG_BY_NAME = new Map<string, KernelProgramEvent>(Object.entries(PR
 const KERNEL_TEXT_LIMIT = 8192;
 const KERNEL_PROGRAM_MARKER = /failed to execute transaction kernel program/g;
 const ANSI_CSI = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]{0,32}m`, 'g');
-const LINE_OR_MIETTE_PREFIX = '(?:^|[\\r\\n]\\s{0,32}(?:[x×|╰├`─▶>-]{1,4}\\s{0,8})?|:\\s{1,8})';
+// Compact miette reports wrap the event, assertion or opaque error in a Debug struct.
+const LINE_OR_MIETTE_PREFIX =
+  '(?:^|[\\r\\n]\\s{0,32}(?:[x×|╰├`─▶>-]{1,4}\\s{0,8})?|:\\s{1,8})(?:Diagnostic \\{ message: ")?';
 const EVENT_ERROR_PATTERN = new RegExp(
   `${LINE_OR_MIETTE_PREFIX}error during processing of event(?:\\s+'([^'\\n]{1,160})'(?:\\s+\\(ID:\\s*\\d{1,20}\\))?|\\s+with ID:\\s*\\d{1,20})?`
 );

@@ -11,6 +11,7 @@ import {
 import { isGuardianRequestTimeout } from 'lib/miden/guardian/serialize';
 import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
+import { classifyKernelProgramDiagnostics } from 'lib/miden/sdk/kernel-program-error';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
@@ -26,6 +27,7 @@ import {
 } from '../db/types';
 import {
   causeChain,
+  hasErrorBeforeSubmit,
   isKilledPipeline,
   isRequestNoteConsumedError,
   isSubmitCrossingUnrecorded,
@@ -804,7 +806,8 @@ export const EXECUTION_FAILURE_MESSAGES: ReadonlySet<string> = new Set([
 ]);
 
 export const isExecutionFailureMessage = (message: string | undefined): boolean =>
-  message !== undefined && EXECUTION_FAILURE_MESSAGES.has(message);
+  message !== undefined &&
+  (EXECUTION_FAILURE_MESSAGES.has(message) || message === getMessage('transactionAccountReadFailed'));
 
 /**
  * The copy for a kernel failure this module reads by its code or text, or undefined for any other text. A Failed row
@@ -906,6 +909,14 @@ function classifyTransactionError(
   // there is provably pre-submit — safe to reassure "no funds moved".
   // A re-execution's sync or execute also fails at that stage, and no prover ran (#2060).
   const proverRan = !isFailedReexecution(error);
+  // Offscreen stages are timing-only. Only a tagged pre-submit reply narrows its broad 'sending' stage.
+  const executing =
+    stage === 'executing' ||
+    (stage === 'proving' && !proverRan) ||
+    (stage === 'sending' && hasErrorBeforeSubmit(error));
+  if (executing && classifyKernelProgramDiagnostics(error)?.kernelProgramEvent === 'account_storage_before_get_map') {
+    return getMessage('transactionAccountReadFailed');
+  }
   if (proverRan && stage === 'proving') {
     return delegateTransaction ? REMOTE_PROVER_FAILED_ERROR : LOCAL_PROVER_FAILED_ERROR;
   }

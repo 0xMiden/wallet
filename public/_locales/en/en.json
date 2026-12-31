@@ -1200,6 +1200,7 @@
   "transactionSubmittedUnconfirmedDescription": "Your transaction was submitted, but this device couldn't confirm it on the network.",
   "transactionSuccessDescription": "Your transaction was successfully processed and confirmed on the network.",
   "transactionErrorDescription": "There was an error processing your transaction. Please try again.",
+  "transactionAccountReadFailed": "The wallet couldn’t read the account data needed for this transaction. Try again later.",
   "transactionRoute": "Route",
   "paymentSent": "Payment Sent!",
   "bridgeWithdrawalSuccessful": "Withdrawal successful",

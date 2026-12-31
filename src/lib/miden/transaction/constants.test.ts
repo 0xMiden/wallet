@@ -4,7 +4,11 @@ import { ProposalChainSyncError } from 'lib/miden/guardian';
 import { GUARDIAN_REQUEST_TIMEOUT_MS, GuardianRequestTimeoutError } from 'lib/miden/guardian/native-http';
 import { markFailedReexecution, ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
-import { ApplyAfterSubmitError, SubmitCrossingUnrecordedError } from 'lib/miden/sdk/sdk-error-code';
+import {
+  ApplyAfterSubmitError,
+  markErrorBeforeSubmit,
+  SubmitCrossingUnrecordedError
+} from 'lib/miden/sdk/sdk-error-code';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } from 'lib/one-click/deadline';
 import { annotateOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
@@ -110,6 +114,22 @@ describe('isProverProcedureMismatch', () => {
 });
 
 describe('resolveTransactionErrorMessage', () => {
+  it('names a map read only for execution failures before submission', () => {
+    const error = new Error(
+      "Offscreen call 'guardianPipeline' failed: failed to execute transaction: transaction execution failed: " +
+        'failed to execute transaction kernel program: Diagnostic { message: "error during processing of event ' +
+        "'miden::protocol::account::storage_before_get_map_item' (ID: 1)\" }"
+    );
+    const copy = getMessage('transactionAccountReadFailed');
+    expect(resolveTransactionErrorMessage(error, 'sending')).toBe(formatRawTransactionError(error));
+    expect(resolveTransactionErrorMessage(error, 'proving', true)).toBe(REMOTE_PROVER_FAILED_ERROR);
+    expect(resolveTransactionErrorMessage(markErrorBeforeSubmit(error), 'sending')).toBe(copy);
+    const reexecution = markFailedReexecution(new Error(error.message));
+    expect(resolveTransactionErrorMessage(reexecution, 'proving', true)).toBe(copy);
+    const later = new Error('submit failed', { cause: reexecution });
+    expect(resolveTransactionErrorMessage(later, 'submitting')).toBe(formatRawTransactionError(later));
+  });
+
   it('surfaces the real cause for a native-prover procedure mismatch instead of a remote-timeout relabel (#487)', () => {
     // On the delegated proving stage a generic failure is rewritten to
     // REMOTE_PROVER_FAILED_ERROR ("please try again"); a deterministic procedure

@@ -1200,6 +1200,7 @@
   "transactionSubmittedUnconfirmedDescription": "Tu transacción se envió, pero este dispositivo no pudo confirmarla en la red.",
   "transactionSuccessDescription": "Tu transacción se ha procesado correctamente y se ha confirmado en la red.",
   "transactionErrorDescription": "Se ha producido un error al procesar tu transacción. Inténtalo de nuevo.",
+  "transactionAccountReadFailed": "No se pudieron leer los datos de la cuenta para esta transacción. Vuelve a intentarlo más tarde.",
   "transactionRoute": "Ruta",
   "paymentSent": "¡Pago enviado!",
   "bridgeWithdrawalSuccessful": "Retirada realizada con éxito",

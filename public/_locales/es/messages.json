@@ -5505,6 +5505,10 @@
     "message": "Se ha producido un error al procesar tu transacción. Inténtalo de nuevo.",
     "englishSource": "There was an error processing your transaction. Please try again."
   },
+  "transactionAccountReadFailed": {
+    "message": "No se pudieron leer los datos de la cuenta para esta transacción. Vuelve a intentarlo más tarde.",
+    "englishSource": "The wallet couldn’t read the account data needed for this transaction. Try again later."
+  },
   "transactionRoute": {
     "message": "Ruta",
     "englishSource": "Route"
