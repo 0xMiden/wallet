@@ -3181,6 +3181,15 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     expect(signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE' }, ownSender, jest.fn())).toBe(false);
   });
 
+  it('routes the final Sepolia recheck to the existing live operation', async () => {
+    const reply = jest.fn();
+    const message = { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate', action: 'recheck' };
+    expect(signListener()(message, ownSender, reply)).toBe(true);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).toHaveBeenCalledWith(message);
+    expect(reply).toHaveBeenCalledWith({ ok: true });
+  });
+
   it('answers an OFFSCREEN_SUBMIT_GATE with reason storage_unavailable when assertWalletStorageAvailable rejects', async () => {
     const storageHealth = await import('lib/miden/storage-health');
     const storageSpy = jest.mocked(storageHealth.assertWalletStorageAvailable);

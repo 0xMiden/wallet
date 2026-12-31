@@ -17,7 +17,7 @@ import { createBridgeP2IDENote, type CreateBridgeP2IDENoteArgs } from './miden-n
 const ORIGINAL_BYTES = new Uint8Array([81, 82]);
 const REBASED_BYTES = new Uint8Array([91, 92]);
 const COMMITMENT = `0x${'5e'.repeat(32)}`;
-const mockOwnNotes = [{ id: 'original-note' }];
+const mockOwnNotes = [{ id: 'original-note', metadata: () => ({ tag: () => ({ asU32: () => 0 }) }) }];
 const mockCreateProposal = jest.fn();
 const mockWithOwnOutputNotes = jest.fn();
 const mockWait = jest.fn();
@@ -253,7 +253,7 @@ it('keeps the winning collateral handoff after the real Guardian owner legitimat
   });
   const result = await createBridgeP2IDENote(noteInput());
   const row = await Repo.transactions.get(rebasedId);
-  expect(mockWithOwnOutputNotes).toHaveBeenCalledWith({ notes: [{ id: 'original-note' }] });
+  expect(mockWithOwnOutputNotes).toHaveBeenCalledWith({ notes: mockOwnNotes });
   expect(mockCreateProposal).toHaveBeenCalledWith(
     41,
     expect.any(String),

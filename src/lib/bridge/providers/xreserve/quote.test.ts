@@ -6,7 +6,9 @@ import { circleSnapshot, reviewedOwnedCircleTransfer } from 'lib/bridge/testing/
 import { accounts, native, now } from 'lib/bridge/testing/fixtures';
 import { quoteBridgeTransfer } from 'lib/bridge/wallet-transport';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { readUsdcxMinimumBurn } from 'lib/usdcx/burn';
 
 import { quoteXReserve } from './quote';
 
@@ -21,6 +23,11 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: jest.fn(() => 'https://wallet-rpc.example/private')
 }));
+jest.mock('lib/miden-chain/native-asset', () => ({
+  ...jest.requireActual('lib/miden-chain/native-asset'),
+  getNativeAssetIdSync: jest.fn()
+}));
+jest.mock('lib/usdcx/burn', () => ({ readUsdcxMinimumBurn: jest.fn() }));
 const read = jest.fn();
 const fetchMock = jest.fn();
 const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
@@ -33,7 +40,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(Date, 'now').mockReturnValue(now);
   jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://wallet-rpc.example/private');
+  jest.mocked(getNativeAssetIdSync).mockReturnValue(native.faucetId);
   jest.mocked(getBridgeConfigSnapshot).mockReturnValue(circleSnapshot());
+  jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(1_000_000n);
   read.mockImplementation(async ({ functionName }: { functionName: string }) => {
     if (functionName === 'isRemoteDomainRegistered') return true;
     if (functionName === 'getRemoteToken') return `0x${'0'.repeat(32)}${native.faucetId.slice(2)}00`;
@@ -173,4 +182,87 @@ it('discards a quote when the wallet RPC leaves during live preflight', async ()
     return functionName === 'getRemoteToken' ? `0x${'0'.repeat(32)}${native.faucetId.slice(2)}00` : true;
   });
   await expect(quoteXReserve(input, new AbortController().signal)).rejects.toThrow();
+});
+
+function sendRequest() {
+  const review = reviewedOwnedCircleTransfer();
+  review.route = {
+    ...review.route,
+    mode: 'send',
+    source: review.route.destination,
+    destination: review.route.source
+  };
+  return { route: review.route, amount: '6.000001', ...accounts };
+}
+
+it('aborts after dynamic import of lib/usdcx/burn without reading the minimum burn or posting to Circle', async () => {
+  const controller = new AbortController();
+  const reason = new Error('superseded keystroke');
+  const pending = quoteXReserve(sendRequest(), controller.signal);
+  controller.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+  expect(readUsdcxMinimumBurn).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('forwards AbortSignal to readUsdcxMinimumBurn and aborts the in-flight Circle withdrawal POST', async () => {
+  const controller = new AbortController();
+  const reason = new Error('user changed amount');
+  let capturedSignal: AbortSignal | undefined;
+  let rejectFetch!: (err: unknown) => void;
+  let markFetchStarted!: () => void;
+  const fetchStarted = new Promise<void>(resolve => {
+    markFetchStarted = resolve;
+  });
+  fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
+    capturedSignal = init.signal ?? undefined;
+    markFetchStarted();
+    return new Promise((_resolve, reject) => {
+      rejectFetch = reject;
+      capturedSignal?.addEventListener('abort', () => rejectFetch(capturedSignal?.reason), { once: true });
+    });
+  });
+
+  const pending = quoteXReserve(sendRequest(), controller.signal);
+  await fetchStarted;
+
+  expect(readUsdcxMinimumBurn).toHaveBeenCalledWith({ requireProof: false, signal: controller.signal });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(capturedSignal).toBeDefined();
+  expect(capturedSignal?.aborted).toBe(false);
+
+  controller.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+  expect(capturedSignal?.aborted).toBe(true);
+  expect(capturedSignal?.reason).toBe(reason);
+});
+
+it('surfaces signal.reason when Circle POST resolves after abort', async () => {
+  const controller = new AbortController();
+  const reason = new Error('late abort');
+  let resolveFetch!: (value: unknown) => void;
+  let markFetchStarted!: () => void;
+  const fetchStarted = new Promise<void>(resolve => {
+    markFetchStarted = resolve;
+  });
+  fetchMock.mockImplementationOnce(() => {
+    markFetchStarted();
+    return new Promise(resolve => {
+      resolveFetch = resolve;
+    });
+  });
+
+  const pending = quoteXReserve(sendRequest(), controller.signal);
+  await fetchStarted;
+
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  controller.abort(reason);
+  resolveFetch({ ok: true, status: 200, json: async () => ({}) });
+  await expect(pending).rejects.toBe(reason);
+});
+
+it('maps Circle quote outages to usdcxPayoutQuoteUnavailable on Sepolia routes', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
+  const err = await quoteXReserve(sendRequest(), new AbortController().signal).catch((e: unknown) => e);
+  expect(err).toMatchObject({ translationKey: 'usdcxPayoutQuoteUnavailable' });
 });

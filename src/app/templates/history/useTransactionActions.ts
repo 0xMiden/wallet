@@ -18,6 +18,7 @@ import { cancelSwapOrder } from 'lib/miden/swap/cancel-order';
 import { getPaybackClaimState, retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
+import { isDefinitivelyUnretryableSepoliaBurn } from 'lib/miden/transaction/uncertain-burn';
 import { isExtension } from 'lib/platform';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
@@ -307,6 +308,7 @@ export const useTransactionActions = (
     entry !== null &&
     !entry.isCancelled &&
     !transaction?.restoredFromBackup &&
+    !isDefinitivelyUnretryableSepoliaBurn(transaction) &&
     (entry.txType === 'earn-withdraw'
       ? earnRetryKind !== undefined
       : isRequeueableTransaction({

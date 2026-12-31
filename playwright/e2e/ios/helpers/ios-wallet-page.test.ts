@@ -13,7 +13,7 @@ import { buildClickAcceptAllScript } from '../../helpers/claim-drain';
 import { fakeConfirmationApp, type CreateAttemptOutcome } from '../../helpers/confirmation-app-fake';
 import { readTransactionRowsInPage } from '../../helpers/history';
 import { BRIDGE_SOURCE_NETWORK_JS } from '../../helpers/send-flow-scripts';
-import { BASE_SEPOLIA_PAYOUT } from '../../helpers/usdcx-constants';
+import { BASE_SEPOLIA_PAYOUT, ETHEREUM_SEPOLIA_PAYOUT } from '../../helpers/usdcx-constants';
 
 describe('IosWalletPage.screenshot', () => {
   it('runs the before-capture hook before it shoots', async () => {
@@ -807,10 +807,14 @@ function burnPage(
 }
 
 describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
-  it('reads the measured maximum and sponsorship helper from the current review before submitting', async () => {
+  it('reads the Sepolia quote and the measured network fee from the ready review before submitting', async () => {
     // DetailRow's captured review shape: label span, value column with amount and helper, never a caption-only fee.
+    const chain = ETHEREUM_SEPOLIA_PAYOUT;
+    const href = HREF.replace('arc-testnet', chain.reviewNetwork).replace('amount=10', 'amount=5');
+    let ready = false;
+    let readNet = false;
     const spans = [
-      ['Network', 'Arc Testnet'],
+      ['Network', chain.networkName],
       ['Max network fee', '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship']
     ].map(([label, value]) => ({ textContent: label, nextElementSibling: { tagName: 'DIV', textContent: value } }));
     const root = {
@@ -819,19 +823,28 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
         if (selector === '[data-testid="usdcx-burn-notice"]')
           return { textContent: enText('usdcxCircleWithdrawalNotice') };
         if (selector === '[data-testid="usdcx-payout-fee"]')
-          return { querySelector: () => ({ textContent: 'Deducted from the payout. Varies with network fees.' }) };
+          return { querySelector: () => ({ textContent: ready ? '1.234567 USDC' : enText('usdcxPayoutFeeVaries') }) };
+        if (selector === '[data-testid="usdcx-payout-net"]' && ready) {
+          readNet = true;
+          return { querySelector: () => ({ textContent: '3.765433 USDC' }) };
+        }
         return null;
       }
     };
-    const { page, selectors } = burnPage((js, sheetOpen) =>
-      js.includes('function row(')
-        ? vm.runInNewContext(`(function () { ${js} })()`, {
-            document: { querySelector: (selector: string) => (selector === REVIEW ? root : null) }
-          })
-        : spikeAnswer(js, { sheetOpen })
-    );
+    const { page, selectors } = burnPage((js, sheetOpen) => {
+      if (js.includes('location.href')) return { href, hash: href.slice(href.indexOf('#')), submit: true };
+      if (js.includes("state: 'enabled'")) ready = true;
+      if (js.includes('function row('))
+        return vm.runInNewContext(`(function () { ${js} })()`, {
+          document: { querySelector: (selector: string) => (selector === REVIEW ? root : null) }
+        });
+      return spikeAnswer(js, { sheetOpen, summary: chain.networkName });
+    });
 
-    await expect(page.burnUsdcxViaSendFlow(BURN)).resolves.toMatchObject({ rowId: 'row-1' });
+    await expect(page.burnUsdcxViaSendFlow({ ...BURN, payout: chain, amount: '5' })).resolves.toMatchObject({
+      rowId: 'row-1'
+    });
+    expect(readNet).toBe(true);
     expect(selectors.filter(selector => selector === SUBMIT)).toHaveLength(1);
   }, 30_000);
 

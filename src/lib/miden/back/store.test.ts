@@ -211,6 +211,52 @@ describe('back/store', () => {
       authScheme: 'ecdsa'
     });
 
+    it('publishes a fresh Sepolia review session for each unlock, never the vault or a locked session', () => {
+      const currentAccount = makeTestAccount('same');
+      const unlock = () =>
+        unlocked({
+          vault: {} as Vault,
+          accounts: [currentAccount],
+          settings: { contacts: [] },
+          currentAccount,
+          ownMnemonic: true
+        });
+      unlock();
+      const first = toFront(store.getState());
+      expect(first.unlockId).toBeTruthy();
+      expect(first).not.toHaveProperty('vault');
+      currentAccountUpdated(currentAccount);
+      expect(store.getState().unlockId).toBe(first.unlockId);
+      locked();
+      expect(toFront(store.getState()).unlockId).toBeUndefined();
+      unlock();
+      const second = toFront(store.getState());
+      expect(second.unlockId).toBeTruthy();
+      expect(second.unlockId).not.toBe(first.unlockId);
+      inited(true);
+      expect(toFront(store.getState()).unlockId).toBeUndefined();
+    });
+
+    it('invalidates Sepolia reviews on an account switch via either event, preserving a same-key sync', () => {
+      const currentAccount = makeTestAccount('original');
+      const other = makeTestAccount('other');
+      const accounts = [currentAccount, other];
+      unlocked({ vault: {} as Vault, accounts, settings: { contacts: [] }, currentAccount, ownMnemonic: true });
+      const first = store.getState().unlockId;
+      accountsUpdated({ accounts });
+      accountsUpdated({ accounts, currentAccount: { ...currentAccount, name: 'Updated' } });
+      expect(toFront(store.getState()).unlockId).toBe(first);
+      currentAccountUpdated(other);
+      const second = toFront(store.getState()).unlockId;
+      expect(second).toBeTruthy();
+      expect(second).not.toBe(first);
+      accountsUpdated({ accounts, currentAccount });
+      const third = toFront(store.getState()).unlockId;
+      expect(third).toBeTruthy();
+      expect(third).not.toBe(first);
+      expect(third).not.toBe(second);
+    });
+
     it('ignores currentAccountUpdated, seedPhraseStatusUpdated, and settingsUpdated when locked or vault is null', () => {
       const staleAcc = makeTestAccount('stale');
       locked();

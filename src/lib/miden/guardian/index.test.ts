@@ -1358,6 +1358,23 @@ describe('MultisigService', () => {
         return { service, builder, createProposal };
       };
 
+      it.each(['burn', 'other'])('checks the reviewed Sepolia note before proposing rebased bytes (%s)', async id => {
+        const { service, builder, createProposal } = arrange();
+        builder.build.mockReturnValueOnce({
+          serialize: () => rebasedBytes,
+          ...{ expectedOutputOwnNotes: () => [{ id: () => ({ toString: () => id }) }] }
+        });
+        const proposing = service.createRebasedCustomProposal(originalBytes, 'agglayer_bridged_send', 180, {
+          reviewedBurnNote: 'burn'
+        });
+        const outcome = await proposing.then(
+          result => result.requestBytes,
+          error => error.message
+        );
+        expect(outcome).toEqual(id === 'burn' ? rebasedBytes : 'Bridge burn note changed');
+        expect(createProposal).toHaveBeenCalledTimes(id === 'burn' ? 1 : 0);
+      });
+
       it('rebuilds the request from its own output notes on the fee-aware builder and proposes exactly those bytes', async () => {
         const { service, builder, createProposal } = arrange();
 
@@ -1853,6 +1870,144 @@ describe('MultisigService', () => {
         await signing;
       }
       await expect(creationResult).resolves.toBe('created-account');
+    });
+
+    it('vetoes the hot signature at the Sepolia review deadline inside the acquired lock', async () => {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(1000);
+      const signProposal = jest.fn(async () => ({ metadata: { proposalType: 'send' } }));
+      const service = new MultisigService(makeMultisig({ signProposal }) as never, {} as never, 'https://x');
+      const check = jest.fn(() => {
+        expect(currentWasmHold).not.toBeNull();
+        if (Date.now() >= 2000) throw new Error('Review expired');
+      });
+      beforeWasmHold = () => now.mockReturnValue(2000);
+      try {
+        const signing = service.signAndCreateTransactionRequest('p', new Uint8Array([1]), undefined, check);
+        await expect(signing).rejects.toThrow('Review expired');
+        expect(signProposal).not.toHaveBeenCalled();
+        expect(check).toHaveBeenCalledTimes(1);
+      } finally {
+        beforeWasmHold = undefined;
+        now.mockRestore();
+      }
+    });
+
+    it.each([
+      ['SDK', 0, []],
+      ['hot key', 0, []],
+      ['authentication', 1, ['0x5678']],
+      ['retry authentication', 2, ['0x1234', '0x5678']],
+      ['relay', 2, ['0x1234', '0x5678']],
+      ['acknowledgment', 2, ['0x1234', '0x5678']],
+      ['authorized retry', 0, ['0x1234', '0x1234', 'ack']]
+    ] as const)('checks Sepolia consent through Guardian dispatch: %s', async (stage, expireOnAuth, sent) => {
+      // Keep the installed SDK's authentication and replay loop. Only the final HTTP handoff is stubbed.
+      const { GuardianHttpClient: HttpClient, GuardianHttpError } = jest.requireActual<
+        typeof import('@openzeppelin/guardian-client')
+      >('../../../../node_modules/@openzeppelin/guardian-client/dist/index.js');
+      const guardian = new HttpClient('https://guardian.example');
+      const dispatches: string[] = [];
+      Reflect.set(guardian, 'fetch', async (path: string, init: RequestInit) => {
+        const ack = path === '/delta';
+        expect(path).toBe(ack ? '/delta' : '/delta/proposal');
+        expect(init).toMatchObject({ method: ack ? 'POST' : 'PUT', headers: { 'x-signature': '0xauth' } });
+        const body = JSON.parse(String(init.body));
+        const signed = ack ? body.status.cosigner_sigs[0] : body;
+        expect(signed.signature.signature).toBe(body.commitment === '0x5678' ? '0xother' : '0xsig');
+        dispatches.push(ack ? 'ack' : body.commitment);
+        if (ack) return { json: async () => ({ ack_sig: '0xack' }) };
+        if (stage.includes('retry') && dispatches.length === 1) {
+          const error = { code: 'authentication_replay', message: 'retry', meta: { retryable: true } };
+          throw new GuardianHttpError(401, 'Unauthorized', JSON.stringify(error));
+        }
+        return { json: async () => ({ delta_payload: { data: '' }, status: { status: 'candidate' } }) };
+      });
+      let now = 1000;
+      const signWord = jest.fn(async () => {
+        await Promise.resolve();
+        if (stage === 'hot key') now = 2000;
+        return '0xsig';
+      });
+      const signer = new WalletSigner('pub', '0xcommit', signWord);
+      guardian.setSigner(signer);
+      const signature = { scheme: 'ecdsa' as const, publicKey: signer.publicKey, signature: '0xsig' };
+      let authCalls = 0;
+      jest.spyOn(signer, 'signRequest').mockImplementation(async () => {
+        await Promise.resolve();
+        authCalls++;
+        if (authCalls === expireOnAuth) {
+          now = 2000;
+          // An unrelated signed proposal on the very same client remains independent.
+          await guardian.signDeltaProposal({
+            accountId: 'acc-id',
+            commitment: '0x5678',
+            signature: { ...signature, signature: '0xother' }
+          });
+        }
+        return '0xauth';
+      });
+      const multisig = makeMultisig({
+        guardian,
+        async signProposal(this: { guardian: typeof guardian }, commitment: string) {
+          if (stage === 'SDK') now = 2000;
+          const signed = await signer.signCommitment(commitment);
+          await this.guardian.signDeltaProposal({
+            accountId: 'acc-id',
+            commitment,
+            signature: { ...signature, signature: signed }
+          });
+          return { metadata: { proposalType: 'custom' } };
+        },
+        async prepareCustomExecution(this: { guardian: typeof guardian }, commitment: string) {
+          // A missing stored approval is relayed. A pending one is sent in the acknowledgment's status.
+          if (stage === 'relay') return this.guardian.signDeltaProposal({ accountId: 'acc-id', commitment, signature });
+          return this.guardian.pushDelta({
+            accountId: 'acc-id',
+            nonce: 1,
+            prevCommitment: '0xprev',
+            deltaPayload: { data: '' },
+            status: {
+              status: 'pending',
+              timestamp: '',
+              proposerId: 'pub',
+              cosignerSigs: [{ signerId: signer.commitment, signature, timestamp: '' }]
+            }
+          });
+        }
+      });
+      mockTransactionRequestDeserialize.mockReturnValue({ extendAdviceMap: () => 'tx-req' });
+      const service = new MultisigService(multisig as never, {} as never, guardian.endpoint, signer);
+      const signing = service.signAndCreateTransactionRequest('0x1234', new Uint8Array([1]), undefined, () => {
+        if (now >= 2000) throw new Error('Review expired');
+      });
+      const result = await signing.catch((error: unknown) => error);
+      expect(dispatches).toEqual(sent);
+      expect(result).toEqual(stage === 'authorized retry' ? 'tx-req' : new Error('Review expired'));
+      expect(signWord).toHaveBeenCalledTimes(stage === 'SDK' ? 0 : 1);
+      await signer.signCommitment('0x5678');
+      expect(signWord).toHaveBeenCalledWith('pub', '0x5678');
+    });
+
+    it('normalizes unpadded approval ids and uppercase 0X commitments in WalletSigner.signCommitment', async () => {
+      const signWord = jest.fn(async () => '0xsig');
+      const { WalletSigner } = await import('./signer');
+      const signer = new WalletSigner('pub', '0xcommit', signWord);
+      const padded = `0X${'1234'.padStart(64, '0')}`;
+      await expect(
+        signer.withApprovalGuard(
+          '0x1234',
+          () => undefined,
+          () => signer.signCommitment(padded)
+        )
+      ).resolves.toBe('0xsig');
+      await expect(
+        signer.withApprovalGuard(
+          '0x1234',
+          () => undefined,
+          () => signer.signCommitment(`0x${'5678'.padStart(64, '0')}`)
+        )
+      ).rejects.toThrow('Bridge proposal commitment changed');
+      expect(signWord).toHaveBeenCalledTimes(1);
     });
 
     it('keeps signing and normal request preparation under the same live hold', async () => {

@@ -1,17 +1,28 @@
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { parseBridgeConfig } from 'lib/remote-config/schema';
+import testnetDocument from 'lib/remote-config/testing/testnet.json';
+
 import {
   encodeBurnWithdrawal,
   isUsdcxWithdrawalAvailable,
   isUsdcxWithdrawalNetwork,
+  parseUsdcxAmount,
+  requireUsdcxFaucetId,
+  usdcxBurnAmountIssue,
   usdcxMinimumBurnShortfall,
   validateUsdcxWithdrawal
 } from './withdrawal';
 
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: () => {
+    if (configuredSnapshot) return configuredSnapshot;
     const snapshot = jest
       .requireActual<typeof import('lib/remote-config/testing/fixture')>('lib/remote-config/testing/fixture')
       .testBridgeSnapshot();
     const sepoliaRoute = snapshot.config?.supportedEvmChains.sepolia?.bridges.usdcx;
+    const base = snapshot.config?.supportedEvmChains['base-sepolia']?.bridges.usdcx;
+    if (wrongBaseDomain && base) base.domain = 0;
+    if (wrongDomain && sepoliaRoute) sepoliaRoute.domain = 6;
     if (listsMainnet && snapshot.config && sepoliaRoute) {
       snapshot.config.supportedEvmChains.ethereum = {
         chainId: 1,
@@ -21,6 +32,9 @@ jest.mock('lib/remote-config/runtime', () => ({
     return network === 'testnet' ? snapshot : { ...snapshot, config: null };
   }
 }));
+let configuredSnapshot: BridgeConfigSnapshot | undefined;
+let wrongDomain = false;
+let wrongBaseDomain = false;
 let listsMainnet = false;
 
 const USDCX_FAUCET_ID_BECH32 = 'mtst1native';
@@ -116,17 +130,76 @@ describe('USDCx withdrawal encoding', () => {
     );
   });
 
-  it.each([1_000_000n, 1_500_000n])('requires more than the Ethereum fee allowance for %s base units', amount => {
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, amount)).toThrow(
-      expect.objectContaining({
-        translationKey: 'usdcxSendMoreThanPayoutFee',
-        values: { amount: '1.5', network: 'Sepolia' }
-      })
-    );
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, 1_500_001n)).not.toThrow();
+  it.each([
+    ['1', 'usdcxBelowMinimumBurn'],
+    ['1.500001', 'usdcxBelowMinimumBurn'],
+    ['2.42', 'usdcxBelowMinimumBurn'],
+    ['2.83', 'usdcxBelowMinimumBurn'],
+    ['2.999999', 'usdcxBelowMinimumBurn'],
+    ['3', undefined],
+    ['3.000000', undefined],
+    ['3.000001', undefined],
+    ['0', 'usdcxInvalidAmount'],
+    ['-1', 'usdcxInvalidAmount'],
+    ['3.', 'usdcxInvalidAmount'],
+    ['2.9999999', 'usdcxInvalidAmount'],
+    ['3e0', 'usdcxInvalidAmount'],
+    ['NaN', 'usdcxInvalidAmount']
+  ] as const)('checks Sepolia gross input %s in exact base units', (amount, error) => {
+    const issue = usdcxBurnAmountIssue(parseUsdcxAmount(amount), 1_000_000n, 11155111);
+    expect(issue?.key).toBe(error);
+    expect(issue?.values).toEqual(error === 'usdcxBelowMinimumBurn' ? { amount: '3' } : undefined);
   });
 
-  it('offers withdrawals on testnet only, whatever the token', () => {
+  it('uses the higher faucet minimum on Sepolia', () => {
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, 3_000_000n, 4_000_000n)).toThrow(
+      expect.objectContaining({ translationKey: 'usdcxBelowMinimumBurn', values: { amount: '4' } })
+    );
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, 4_000_000n, 4_000_000n)).not.toThrow();
+  });
+
+  it('rejects a misconfigured Testnet sibling that would encode an Ethereum burn', () => {
+    wrongBaseDomain = true;
+    try {
+      expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 84532, 1_000_000n)).toThrow(
+        'usdcxInvalidDestination'
+      );
+    } finally {
+      wrongBaseDomain = false;
+    }
+  });
+
+  it('rejects a configured Sepolia chain with an inconsistent Circle domain', () => {
+    wrongDomain = true;
+    try {
+      expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, 3_000_000n)).toThrow(
+        'usdcxInvalidDestination'
+      );
+    } finally {
+      wrongDomain = false;
+    }
+  });
+
+  it.each(['devnet', 'localnet'])(
+    'honors an explicitly configured %s Sepolia withdrawal without the Testnet floor',
+    source => {
+      network = source;
+      try {
+        const config = parseBridgeConfig({ ...testnetDocument, network: source }, source);
+        if (!config) throw new Error('Invalid configured network fixture');
+        configuredSnapshot = { network: source, config, status: 'ready', derived: null, lastFetch: null };
+        const chainId = config.supportedEvmChains.sepolia!.chainId;
+        const faucet = requireUsdcxFaucetId();
+        expect(isUsdcxWithdrawalAvailable(faucet, chainId)).toBe(true);
+        expect(() => validateUsdcxWithdrawal(faucet, chainId, 2_000_000n)).not.toThrow();
+      } finally {
+        configuredSnapshot = undefined;
+        network = 'testnet';
+      }
+    }
+  );
+
+  it('offers withdrawals only on a configured network, whatever the token', () => {
     expect(isUsdcxWithdrawalNetwork()).toBe(true);
     network = 'devnet';
     expect(isUsdcxWithdrawalNetwork()).toBe(false);

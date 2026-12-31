@@ -225,7 +225,7 @@ function circleSendReview(): ReviewedTransfer {
         kind: 'withdrawal',
         received: '5.9',
         fee: '0.1',
-        validity: { kind: 'provider' }
+        validity: { kind: 'time', expiresAt: now + 60_000 }
       }
     )
   };
@@ -264,3 +264,31 @@ it.each(['maxAmount', 'faucetId', 'scope'])(
     expect(() => assertReviewedBridge(review, current, now)).toThrow();
   }
 );
+
+it.each([
+  { validity: { kind: 'provider' } },
+  { validity: { kind: 'time', expiresAt: Number.POSITIVE_INFINITY } },
+  { validity: { kind: 'time', expiresAt: now } },
+  { fee: undefined },
+  { fee: '0.1000001' },
+  { fee: '-1', received: '7' },
+  { fee: '6', received: '0' },
+  { fee: '0.1', received: '5.900001' },
+  { fee: '0.1', received: '5.899999' },
+  { fee: '0.1', received: '5.9000001' },
+  { fee: '0.1', received: '-1' },
+  { kind: 'epoch' }
+])('rejects a Sepolia quote with invalid terms %j', changes => {
+  const review = circleSendReview();
+  if (!review.quote) throw new Error('Missing fixture');
+  Object.assign(review.quote, changes);
+  expect(() => assertReviewedBridge(review, structuredClone(review), now)).toThrow();
+});
+
+it('does not accept an otherwise balanced Sepolia quote below the gross floor', () => {
+  const review = circleSendReview();
+  if (!review.quote) throw new Error('Missing fixture');
+  review.amount = review.quote.request.amount = '2.83';
+  review.quote.received = '2.73';
+  expect(() => assertReviewedBridge(review, structuredClone(review), now)).toThrow();
+});

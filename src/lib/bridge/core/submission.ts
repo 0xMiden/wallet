@@ -2,6 +2,8 @@ import { assertReviewedBridge, type BridgeReviewContext, type ReviewedTransfer }
 import type { BridgeRoute } from './routes';
 
 export interface SubmissionChecks {
+  /** Synchronous veto while the queue transaction is open. Never perform I/O here. */
+  assertSessionCurrent?: () => void;
   readCurrent: () => Promise<BridgeReviewContext>;
   verifyBalanceCap?: (route: BridgeRoute, amount: string, account: string) => Promise<void>;
   now: () => number;

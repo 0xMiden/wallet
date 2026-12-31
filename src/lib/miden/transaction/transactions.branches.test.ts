@@ -20,6 +20,7 @@ import { cancelTransactionById } from './cancel';
 import {
   TRANSACTION_ENGINE_RECOVERED_ERROR,
   TRANSACTION_ENGINE_RECOVERED_PRE_WRITE_ERROR,
+  TRANSACTION_EXPIRED_ERROR,
   USER_CANCELLED_TRANSACTION_REASON
 } from './constants';
 import { isLockedError } from './helper';
@@ -54,7 +55,8 @@ const APPLY_AFTER_SUBMIT_ERROR_MESSAGE =
 const _g = globalThis as any;
 _g.__txBrTest = {
   rows: [] as any[],
-  liveQueryCallbacks: [] as Array<(rows: any) => void>
+  liveQueryCallbacks: [] as Array<(rows: any) => void>,
+  isExtension: true
 };
 
 const txStore: any[] = _g.__txBrTest.rows;
@@ -280,7 +282,7 @@ jest.mock('../activity/helpers', () => ({
 jest.mock('lib/platform', () => ({
   isDesktop: () => false,
   isMobile: () => false,
-  isExtension: () => true
+  isExtension: () => (globalThis as any).__txBrTest?.isExtension ?? true
 }));
 
 jest.mock('shared/logger', () => ({
@@ -317,6 +319,22 @@ jest.mock('lib/store', () => ({
     request: jest.fn(() => Promise.resolve({}))
   })
 }));
+
+jest.mock('./sepolia-approval', () => {
+  const actual = jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval');
+  return {
+    ...actual,
+    assertQueuedSepoliaCurrent: jest.fn(actual.assertQueuedSepoliaCurrent)
+  };
+});
+
+jest.mock('lib/bridge/operation', () => {
+  const actual = jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation');
+  return {
+    ...actual,
+    assertBridgeOperationCurrent: jest.fn(actual.assertBridgeOperationCurrent)
+  };
+});
 
 jest.mock('lib/shared/helpers', () => ({
   u8ToB64: (u8: Uint8Array) => Buffer.from(u8).toString('base64')
@@ -1618,6 +1636,28 @@ describe('cancelStaleQueuedTransactions', () => {
     await cancelStaleQueuedTransactions();
     expect(txStore[0]!.status).toBe(ITransactionStatus.Queued);
   });
+
+  it('leaves stale queuedUncertainBurn rows untouched when called directly', async () => {
+    const longAgo = Math.floor(Date.now() / 1000) - 3600;
+    const evidence = [{ attemptId: 'att-1', capturedAt: longAgo, source: 'send', transactionId: '0xtx' }];
+    txStore.push({
+      id: 'tx-uncertain-burn',
+      type: 'bridged-send',
+      status: ITransactionStatus.Queued,
+      initiatedAt: longAgo,
+      completedAt: 123456,
+      accountId: 'acc-1',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 },
+      submitEvidence: evidence
+    });
+
+    await cancelStaleQueuedTransactions();
+
+    expect(txStore[0]!.status).toBe(ITransactionStatus.Queued);
+    expect(txStore[0]!.error).toBeUndefined();
+    expect(txStore[0]!.submitEvidence).toEqual(evidence);
+    expect(txStore[0]!.completedAt).toBe(123456);
+  });
 });
 
 describe('waitForTransactionCompletion — error subscription', () => {
@@ -1758,6 +1798,196 @@ describe('generateTransactionsLoop error paths', () => {
   it('returns void when there are no queued transactions', async () => {
     const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
     expect(result).toBeUndefined();
+  });
+
+  it('restores stale queuedUncertainBurn rows to Unconfirmed before expiry in generateTransactionsLoop even while another tx is in progress', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const longAgo = nowSec - 3600;
+    const evidence = [{ attemptId: 'att-loop', capturedAt: longAgo, source: 'send', transactionId: '0xtx-loop' }];
+    txStore.push(
+      {
+        id: 'tx-in-progress',
+        type: 'send',
+        status: ITransactionStatus.GeneratingTransaction,
+        initiatedAt: nowSec,
+        processingStartedAt: nowSec,
+        accountId: 'acc-2'
+      },
+      {
+        id: 'tx-uncertain-burn-loop',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: longAgo,
+        completedAt: 222222,
+        accountId: 'acc-1',
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 },
+        submitEvidence: evidence
+      }
+    );
+
+    await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+
+    const burn = txStore.find(t => t.id === 'tx-uncertain-burn-loop')!;
+    expect(burn.status).toBe(ITransactionStatus.Unconfirmed);
+    expect(burn.error).toBeUndefined();
+    expect(burn.submitEvidence).toEqual(evidence);
+    expect(burn.completedAt).toBe(222222);
+  });
+
+  it('skips queuedUncertainBurn rows at the stranded-row requeue wake ceiling', async () => {
+    const gm = require('lib/miden/front/guardian-manager');
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    _g.__txBrTest.isExtension = false;
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const longAgo = nowSec - 3600;
+      const evidence = [{ attemptId: 'att-wake', capturedAt: longAgo, source: 'send', transactionId: '0xtx-wake' }];
+      gm.isGuardianAccount.mockImplementationOnce(async () => true);
+      gm.getOrCreateMultisigService.mockImplementationOnce(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+
+      txStore.push({
+        id: 'tx-uncertain-burn-wake',
+        type: 'send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec,
+        completedAt: 333333,
+        accountId: 'guardian-acc'
+      });
+
+      const outcome = await safeGenerateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(outcome).toBe('requeued');
+      const row = txStore.find(t => t.id === 'tx-uncertain-burn-wake')!;
+      // Simulate the loop lock staying held all the way to the absolute ceiling (the real reason
+      // the stranded-row expiry path exists) while the row is a stale queuedUncertainBurn.
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          ...globalThis.navigator,
+          locks: {
+            request: jest.fn(async (_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => cb(null))
+          }
+        }
+      });
+      row.type = 'bridged-send';
+      row.extraInputs = { provider: 'usdcx', destinationNetwork: 11155111 };
+      row.initiatedAt = longAgo;
+      row.submitEvidence = evidence;
+
+      await jest.advanceTimersByTimeAsync(32 * 60 * 1000);
+
+      expect(row.status).toBe(ITransactionStatus.Unconfirmed);
+      expect(row.error).not.toBe(TRANSACTION_EXPIRED_ERROR);
+      expect(row.error).toBeUndefined();
+      expect(row.submitEvidence).toEqual(evidence);
+      expect(row.completedAt).toBe(333333);
+      expect(jest.getTimerCount()).toBe(0);
+      expect(warn.mock.calls.some(call => String(call[0]).includes('expired the row'))).toBe(false);
+    } finally {
+      if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator);
+      warn.mockRestore();
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      _g.__txBrTest.isExtension = true;
+    }
+  });
+
+  it('re-checks queuedUncertainBurn inside the atomic modify guard at the stranded-row wake ceiling', async () => {
+    const gm = require('lib/miden/front/guardian-manager');
+    const repo = require('lib/miden/repo');
+    const origNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const realWhere = repo.transactions.where.getMockImplementation();
+    _g.__txBrTest.isExtension = false;
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const longAgo = nowSec - 3600;
+      const evidence = [{ attemptId: 'att-race', capturedAt: longAgo, source: 'send', transactionId: '0xtx-race' }];
+      gm.isGuardianAccount.mockImplementationOnce(async () => true);
+      gm.getOrCreateMultisigService.mockImplementationOnce(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+
+      txStore.push({
+        id: 'tx-uncertain-burn-race',
+        type: 'send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec,
+        completedAt: 444444,
+        accountId: 'guardian-acc'
+      });
+
+      const startMs = Date.now();
+      const outcome = await safeGenerateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(outcome).toBe('requeued');
+      const row = txStore.find(t => t.id === 'tx-uncertain-burn-race')!;
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          ...globalThis.navigator,
+          locks: {
+            request: jest.fn(async (_name: string, _opts: unknown, cb: (lock: unknown) => unknown) => cb(null))
+          }
+        }
+      });
+      row.initiatedAt = longAgo;
+      let raced = false;
+      const modifyResults: unknown[] = [];
+      repo.transactions.where.mockImplementation((query: { id?: string }) => {
+        const handle = realWhere(query);
+        return {
+          ...handle,
+          first: async () => {
+            const seen = await handle.first();
+            if (!raced && query.id === 'tx-uncertain-burn-race' && Date.now() >= startMs + 31 * 60 * 1000) {
+              raced = true;
+              row.type = 'bridged-send';
+              row.extraInputs = { provider: 'usdcx', destinationNetwork: 11155111 };
+              row.submitEvidence = evidence;
+              return { ...seen, type: 'send', submitEvidence: undefined };
+            }
+            return seen;
+          },
+          modify: async (fn: (dbTx: Record<string, unknown>) => unknown) => {
+            let declined = false;
+            const res = await handle.modify((dbTx: Record<string, unknown>) => {
+              const out = fn(dbTx);
+              if (out === false) declined = true;
+              return out;
+            });
+            modifyResults.push(declined ? false : res);
+            return res;
+          }
+        };
+      });
+
+      await jest.advanceTimersByTimeAsync(32 * 60 * 1000);
+
+      expect(raced).toBe(true);
+      expect(modifyResults).toContain(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('another driver had already taken it'));
+      expect(row.status).toBe(ITransactionStatus.Queued);
+      expect(row.error).toBeUndefined();
+      expect(row.submitEvidence).toEqual(evidence);
+      expect(row.completedAt).toBe(444444);
+
+      await jest.advanceTimersByTimeAsync(32 * 60 * 1000);
+      expect(row.status).toBe(ITransactionStatus.Unconfirmed);
+      expect(row.error).toBeUndefined();
+      expect(row.submitEvidence).toEqual(evidence);
+      expect(row.completedAt).toBe(444444);
+    } finally {
+      if (realWhere) repo.transactions.where.mockImplementation(realWhere);
+      if (origNavigator) Object.defineProperty(globalThis, 'navigator', origNavigator);
+      warn.mockRestore();
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      _g.__txBrTest.isExtension = true;
+    }
   });
 
   it('cancels the tx when generateTransaction throws a generic error', async () => {
@@ -2195,6 +2425,119 @@ describe('generateTransactionsLoop error paths', () => {
     expect(txStore.filter(t => t.status === ITransactionStatus.GeneratingTransaction)).toEqual([]);
 
     sdk.withWasmClientLock = origLock;
+  });
+
+  const makeSepoliaBurnRow = (id: string) => ({
+    id,
+    type: 'bridged-send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: Math.floor(Date.now() / 1000),
+    accountId: 'acc-1',
+    faucetId: 'faucet-usdcx',
+    amount: '1000000',
+    requestBytes: new Uint8Array([1, 2, 3]),
+    approvedOutputNoteIds: ['0xnote-1'],
+    extraInputs: {
+      provider: 'usdcx',
+      destinationNetwork: 11155111,
+      usdcxBurn: { sourceNetwork: 'testnet', destinationDomain: 0, noteId: '0xnote-1' },
+      bridgeOperation: {
+        owner: 'wallet',
+        version: 1,
+        operationId: `op-${id}`,
+        revision: 'rev-1',
+        walletScope: { network: 'testnet', rpcUrl: 'https://rpc.testnet.example' },
+        review: {},
+        sepoliaBurn: {
+          unlockId: 'unlock-1',
+          noteId: '0xnote-1',
+          requestHash: 'hash-1',
+          expiresAt: Date.now() + 60_000
+        }
+      }
+    }
+  });
+
+  it('fails a Sepolia burn immediately without preflight_sync_failed requeue when post-sync assertOwnedNativeBridgeSource vetoes', async () => {
+    const sepoliaApproval = require('./sepolia-approval');
+    const bridgeOperation = require('lib/bridge/operation');
+    const actualAssertQueued =
+      jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').assertQueuedSepoliaCurrent;
+    const actualAssertCurrent =
+      jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
+    sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+    bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+    let syncResolved = false;
+    mockSyncState.mockImplementationOnce(async () => {
+      syncResolved = true;
+      const current = txStore[0]!;
+      txStore[0] = {
+        ...current,
+        extraInputs: {
+          ...current.extraInputs,
+          bridgeOperation: { ...current.extraInputs.bridgeOperation, revision: 'rev-2' }
+        }
+      };
+    });
+    txStore.push(makeSepoliaBurnRow('tx-sepolia-post-sync-veto'));
+
+    try {
+      const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(result).toBe(false);
+      expect(syncResolved).toBe(true);
+      expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
+      expect(txStore[0]!.error).toContain('Bridge operation identity changed');
+      expect(txStore[0]!.lastDeferral).not.toBe('preflight_sync_failed');
+      expect(txStore[0]!.nextEligibleAt).toBeUndefined();
+    } finally {
+      sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
+      bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
+    }
+  });
+
+  it('requeues a transaction with preflight_sync_failed when syncUnderBoundedLock itself rejects', async () => {
+    mockSyncState.mockRejectedValueOnce(new Error('node unavailable'));
+    txStore.push({
+      id: 'tx-sync-rejected',
+      type: 'send',
+      status: ITransactionStatus.Queued,
+      initiatedAt: Math.floor(Date.now() / 1000),
+      accountId: 'acc-1'
+    });
+
+    const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+    expect(result).toBe(false);
+    expect(txStore[0]!.status).toBe(ITransactionStatus.Queued);
+    expect(txStore[0]!.stage).toBe('syncing');
+    expect(txStore[0]!.lastDeferral).toBe('preflight_sync_failed');
+    expect(txStore[0]!.nextEligibleAt).toBeGreaterThan(Math.floor(Date.now() / 1000));
+  });
+
+  it('fails a locked Sepolia burn immediately without wallet_locked requeue', async () => {
+    const sepoliaApproval = require('./sepolia-approval');
+    const bridgeOperation = require('lib/bridge/operation');
+    const actualAssertQueued =
+      jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').assertQueuedSepoliaCurrent;
+    const actualAssertCurrent =
+      jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation').assertBridgeOperationCurrent;
+    sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+    bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+    mockSyncState.mockRejectedValueOnce(
+      Object.assign(new Error('executeTransaction failed: vault is null'), { reason: 'locked' })
+    );
+    txStore.push(makeSepoliaBurnRow('tx-sepolia-locked'));
+
+    try {
+      const result = await generateTransactionsLoop(dummySign, true, stubGuardianProvider);
+      expect(result).toBe(false);
+      expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
+      expect(txStore[0]!.error).toContain('vault is null');
+      expect(txStore[0]!.lastDeferral).not.toBe('wallet_locked');
+      expect(txStore[0]!.nextEligibleAt).toBeUndefined();
+    } finally {
+      sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualAssertQueued);
+      bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualAssertCurrent);
+    }
   });
 
   it('does NOT requeue a lock-recovery eviction that lands alongside a stale locked auth reason (#775)', async () => {

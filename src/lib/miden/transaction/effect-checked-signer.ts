@@ -2,6 +2,7 @@ import { SigningInputs, SigningInputsType, type TransactionSummary } from '@mide
 import { Buffer } from 'buffer';
 
 import { summaryToView } from 'app/confirm/decode';
+import { isSepoliaBurn } from 'lib/bridge/operation';
 import { getMessage } from 'lib/i18n/core';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { sponsorshipApprovalOf } from 'lib/usdcx/sponsorship';
@@ -10,10 +11,16 @@ import { ProposalFeeUnknownError } from './constants';
 import { assertCachedViewEffectApproved, effectRefusal, isEffectChecked } from './proposal-effect-guard';
 import type { ITransaction } from '../db/types';
 import { canonicalWalletAccountId, getBech32AddressFromAccountId } from '../sdk/helpers';
-import { isIndefiniteSubmitOutcomeError, isKilledPipeline } from '../sdk/sdk-error-code';
+import {
+  hasErrorBeforeSubmit,
+  isApplyAfterSubmitError,
+  isIndefiniteSubmitOutcomeError,
+  isKilledPipeline,
+  markErrorBeforeSubmit
+} from '../sdk/sdk-error-code';
 
 /** A keystore signer as the wallet's signing paths take it: hex public key and hex `SigningInputs` in, signature out. */
-export type RawSigner = (publicKey: string, signingInputs: string) => Promise<Uint8Array>;
+export type RawSigner = (publicKey: string, signingInputs: string, beforeSign?: () => void) => Promise<Uint8Array>;
 
 /** Throws why `transaction`'s write may not sign `signingInputsHex`. `feeScope` is the scope of its fee read. */
 async function assertSignable(transaction: ITransaction, signingInputsHex: string, feeScope: string): Promise<void> {
@@ -93,31 +100,49 @@ export async function withEffectCheckedSigner<T>(
   // has emptied or the endpoint has moved since this read.
   const chainFee = await refreshVerificationBaseFee();
   const feeScope = cacheScope();
-  if (chainFee === null && !isVerificationBaseFeeKnownAbsent())
-    throw new ProposalFeeUnknownError(getMessage('chainFeeUnknown'));
+  if (chainFee === null && !isVerificationBaseFeeKnownAbsent()) {
+    const error = new ProposalFeeUnknownError(getMessage('chainFeeUnknown'));
+    throw isSepoliaBurn(transaction) ? markErrorBeforeSubmit(error) : error;
+  }
   const check: { failed?: { error: unknown } } = {};
   const refuseAfterFailure = (): void => {
     if (check.failed) throw check.failed.error;
   };
+  let beforeSign: (() => void) | undefined;
+  if (isSepoliaBurn(transaction)) {
+    try {
+      beforeSign = (await import('./sepolia-approval')).sepoliaApproval(transaction)?.assertCurrent;
+    } catch (error) {
+      throw markErrorBeforeSubmit(error);
+    }
+  }
   const signer: RawSigner = async (publicKey, signingInputs) => {
     refuseAfterFailure();
     try {
       await assertSignable(transaction, signingInputs, feeScope);
+      beforeSign?.();
     } catch (error) {
       check.failed ??= { error };
       throw error;
     }
     // Asked again: a sibling sign of this write can fail while this one waits on its check.
     refuseAfterFailure();
-    return sign(publicKey, signingInputs);
+    return beforeSign ? sign(publicKey, signingInputs, beforeSign) : sign(publicKey, signingInputs);
   };
   let result: T;
   try {
     result = await run(signer);
   } catch (error) {
     // The abandoned-write class the Guardian arms use outranks a recorded refusal. Anything else still throws it.
-    if (isKilledPipeline(error) || isIndefiniteSubmitOutcomeError(error)) throw error;
-    if (check.failed) throw check.failed.error;
+    if (isKilledPipeline(error) || isIndefiniteSubmitOutcomeError(error) || isApplyAfterSubmitError(error)) {
+      throw error;
+    }
+    if (check.failed) {
+      throw isSepoliaBurn(transaction) &&
+        (hasErrorBeforeSubmit(error) || check.failed.error instanceof ProposalFeeUnknownError)
+        ? markErrorBeforeSubmit(check.failed.error)
+        : check.failed.error;
+    }
     throw error;
   }
   if (check.failed) throw check.failed.error;

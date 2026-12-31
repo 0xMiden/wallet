@@ -152,7 +152,11 @@ function sdkLazyMock(harness: Harness, newRemoteProver: jest.Mock = jest.fn(() =
 
 function installMocks(
   harness: Harness,
-  { proverUrl, newRemoteProver }: { proverUrl?: string; newRemoteProver?: jest.Mock } = {}
+  {
+    proverUrl,
+    newRemoteProver,
+    markConnectivityIssue = jest.fn()
+  }: { proverUrl?: string; newRemoteProver?: jest.Mock; markConnectivityIssue?: jest.Mock } = {}
 ) {
   jest.doMock('@miden-sdk/miden-sdk/lazy', () => sdkLazyMock(harness, newRemoteProver));
   jest.doMock('lib/miden-chain/effective-endpoints', () => ({
@@ -174,13 +178,13 @@ function installMocks(
     }))
   }));
   jest.doMock('lib/miden/activity/connectivity-state', () => ({
-    markConnectivityIssue: jest.fn(),
+    markConnectivityIssue,
     clearConnectivityIssue: jest.fn()
   }));
 }
 
-async function load(harness: Harness, withTransport = true) {
-  installMocks(harness);
+async function load(harness: Harness, withTransport = true, markConnectivityIssue: jest.Mock = jest.fn()) {
+  installMocks(harness, { markConnectivityIssue });
   const { MidenClientInterface, proveWithFallback } = await import('./miden-client-interface');
   const { installLocalProveTransport } = await import('./local-prove-transport');
   const { withWasmClientLock } = await import('./miden-client');
@@ -599,6 +603,103 @@ describe('newTransaction (site 6)', () => {
       resume();
       delete process.env.MIDEN_USE_OFFSCREEN_PROVING;
     }
+  });
+
+  it.each(['worker', 'offscreen-prover', 'delegated', 'inline'])(
+    'awaits the last Sepolia veto after client acquisition with no retry (%s)',
+    async mode => {
+      const harness = buildHarness();
+      harness.inRealm.onLocalProve = () => undefined;
+      try {
+        const runtime =
+          mode === 'offscreen-prover' ? await loadOffscreenProved(harness) : await load(harness, mode === 'worker');
+        let innerVisits = 0;
+        harness.fakeClient._withInnerWebClient.mockImplementation(async callback => {
+          innerVisits++;
+          return callback(harness.inner);
+        });
+        const recheck = jest.fn(async () => {
+          await Promise.resolve();
+          throw new Error('Review lapsed');
+        });
+        const guard = Object.assign(
+          jest.fn(() => {
+            throw new Error('Deadline elapsed');
+          }),
+          mode === 'inline' ? {} : { recheck }
+        );
+        const stages: string[] = [];
+        const attempt = runtime.withWasmClientLock(async () =>
+          runtime.client.newTransaction(
+            'acct',
+            new Uint8Array([4]),
+            mode === 'delegated' || mode === 'inline',
+            stage => {
+              stages.push(stage);
+            },
+            guard
+          )
+        );
+        await expect(attempt).rejects.toMatchObject({ errorBeforeSubmit: true });
+        expect(stages.filter(stage => stage === 'submitting')).toHaveLength(1);
+        expect(recheck).toHaveBeenCalledTimes(mode === 'inline' ? 0 : 1);
+        expect(guard).toHaveBeenCalledTimes(mode === 'inline' ? 1 : 0);
+        expect(mode === 'offscreen-prover' ? innerVisits : harness.executeRequest.mock.calls.length).toBe(
+          mode === 'offscreen-prover' ? 2 : 1
+        );
+        expect(harness.submitProven).not.toHaveBeenCalled();
+        expect(harness.inner.submitProvenTransaction).not.toHaveBeenCalled();
+        expect(harness.order.some(step => step.endsWith(' submit'))).toBe(false);
+      } finally {
+        delete process.env.MIDEN_USE_OFFSCREEN_PROVING;
+      }
+    }
+  );
+
+  it('skips local fallback and prove_fallback telemetry for a Sepolia review veto during executeRequest', async () => {
+    const reportProve = jest.fn();
+    jest.doMock('lib/telemetry/report-operation', () => ({
+      ...jest.requireActual<typeof import('lib/telemetry/report-operation')>('lib/telemetry/report-operation'),
+      reportProve
+    }));
+    try {
+      const harness = buildHarness();
+      const veto = new Error('Circle withdrawal requires a new review');
+      harness.executeRequest.mockRejectedValueOnce(veto);
+      const { client, withWasmClientLock } = await load(harness);
+      const stages: string[] = [];
+      const guard = jest.fn();
+      const attempt = withWasmClientLock(async () =>
+        client.newTransaction(
+          'acct',
+          new Uint8Array([4]),
+          true,
+          stage => {
+            stages.push(stage);
+          },
+          guard
+        )
+      );
+      await expect(attempt).rejects.toBe(veto);
+      expect(veto).toMatchObject({ errorBeforeSubmit: true });
+      expect(stages).not.toContain('submitting');
+      expect(harness.executeRequest).toHaveBeenCalledTimes(1);
+      expect(harness.transport.prove).not.toHaveBeenCalled();
+      expect(harness.submitProven).not.toHaveBeenCalled();
+      expect(reportProve.mock.calls.some(([arg]) => arg?.step === 'prove_fallback')).toBe(false);
+    } finally {
+      jest.dontMock('lib/telemetry/report-operation');
+    }
+  });
+
+  it('does not create a self-referential cause cycle when fallback rethrows the same error instance', async () => {
+    const { proveWithFallback, withWasmClientLock } = await load(buildHarness());
+    const shared = new Error('cached signer refusal');
+    const fn = jest.fn().mockRejectedValue(shared);
+    await expect(withWasmClientLock(async () => proveWithFallback(fn, true, { disposed: false }))).rejects.toBe(shared);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(shared).toMatchObject({ errorBeforeSubmit: true });
+    expect(shared.cause).toBeUndefined();
   });
 
   it('an awaited successful submit gate retains exactly one source submission', async () => {
@@ -1689,6 +1790,161 @@ describe('local-prove window markers without a transport', () => {
       { disposed: true }
     );
     expect(trail.filter(line => line.includes('local-prove-window'))).toEqual([]);
+  });
+
+  it.each([
+    ['usdcxBelowMinimumBurn', () => new Error('usdcxBelowMinimumBurn')],
+    ['locked vault', () => Object.assign(new Error('Wallet is locked'), { reason: 'locked' })]
+  ])('skips local fallback for pre-submit %s veto before submitting stage', async (_label, makeErr) => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const fn = jest.fn(async () => {
+      throw makeErr();
+    });
+    await expect(proveWithFallback(fn, true, { disposed: false })).rejects.toThrow();
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips local fallback for any error already tagged errorBeforeSubmit', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const { markErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const fn = jest.fn(async () => {
+      throw markErrorBeforeSubmit(new Error('Epoch reviewed output changed'));
+    });
+    await expect(proveWithFallback(fn, true, { disposed: false })).rejects.toThrow('Epoch reviewed output changed');
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('still falls back locally for non-lock errors mentioning not initialized', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const fn = jest.fn().mockRejectedValueOnce(new Error('prover client not initialized')).mockResolvedValueOnce('ok');
+    await expect(proveWithFallback(fn, true, { disposed: false })).resolves.toBe('ok');
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('handles throwing cause and reason accessors inside proveWithFallback without leaking accessor errors', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const hostile = { message: 'wallet is locked' };
+    Object.defineProperty(hostile, 'cause', {
+      get() {
+        throw new Error('hostile cause getter');
+      }
+    });
+    Object.defineProperty(hostile, 'reason', {
+      get() {
+        throw new Error('hostile reason getter');
+      }
+    });
+    const fn = jest.fn(async () => {
+      throw hostile;
+    });
+    const caught = await proveWithFallback(fn, true, { disposed: false }).catch((err: unknown) => err);
+    expect(caught).toBe(hostile);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      'OperationAbortedError',
+      () => {
+        const { OperationAbortedError } =
+          jest.requireActual<typeof import('../back/offscreen-codec')>('../back/offscreen-codec');
+        return new Error('Wallet is locked', { cause: new OperationAbortedError('op-1', 'deadline') });
+      }
+    ],
+    ['Client terminated', () => new Error('Wallet is locked', { cause: new Error('Client terminated') })]
+  ])('does not treat or retry a killed pipeline cause (%s) with locked text', async (_label, makeErr) => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const wrapped = makeErr();
+    const fn = jest.fn(async () => {
+      throw wrapped;
+    });
+    const caught = await proveWithFallback(fn, true, { disposed: false }).catch((err: unknown) => err);
+    expect(caught).toBe(wrapped);
+    expect(hasErrorBeforeSubmit(caught)).toBe(false);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the original killed error on local-only or post-submit evicted failures', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback } = await load(harness, false);
+    const { OperationAbortedError } =
+      jest.requireActual<typeof import('../back/offscreen-codec')>('../back/offscreen-codec');
+    const { ApplyAfterSubmitError } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const terminated = new Error('Client terminated');
+    const localFn = jest.fn(async () => {
+      throw terminated;
+    });
+    const localCaught = await proveWithFallback(localFn, false, { disposed: true }).catch((err: unknown) => err);
+    expect(localCaught).toBe(terminated);
+    expect(localFn).toHaveBeenCalledTimes(1);
+
+    const applyErr = new ApplyAfterSubmitError(new OperationAbortedError('op-1', 'deadline'), {});
+    const postSubmitFn = jest.fn(async (_prover, attempt) => {
+      attempt.markSubmitting();
+      throw applyErr;
+    });
+    const postCaught = await proveWithFallback(postSubmitFn, true, { disposed: true }).catch((err: unknown) => err);
+    expect(postCaught).toBe(applyErr);
+    expect(postSubmitFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes evicted or killed veto messages through the eviction/kill path instead of errorBeforeSubmit', async () => {
+    const harness = buildHarness();
+    const { proveWithFallback, WasmClientPoisonedError } = await load(harness, false);
+    const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+    const plainVeto = new Error('usdcxBelowMinimumBurn');
+    const evictedFn = jest.fn(async () => {
+      throw plainVeto;
+    });
+    await expect(proveWithFallback(evictedFn, true, { disposed: true })).rejects.toBeInstanceOf(
+      WasmClientPoisonedError
+    );
+    expect(evictedFn).toHaveBeenCalledTimes(1);
+
+    const killedVeto = new Error('usdcxBelowMinimumBurn', { cause: new Error('Client terminated') });
+    const killedFn = jest.fn(async () => {
+      throw killedVeto;
+    });
+    const caught = await proveWithFallback(killedFn, true, { disposed: false }).catch((err: unknown) => err);
+    expect(caught).toBe(killedVeto);
+    expect(hasErrorBeforeSubmit(caught)).toBe(false);
+    expect(killedFn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['ProposalFeeUnknownError', () => new Error('The chain fee is not known yet, so this transaction was not signed.')],
+    ['ProposalEffectRefusedError', () => new Error('Refused to sign this bridged-send transaction: network error')]
+  ])('skips local fallback and prover outage telemetry for sign-time %s', async (_label, makeErr) => {
+    const reportProveMock = jest.fn();
+    const markConnectivityMock = jest.fn();
+    jest.doMock('lib/telemetry/report-operation', () => ({
+      ...jest.requireActual<typeof import('lib/telemetry/report-operation')>('lib/telemetry/report-operation'),
+      reportProve: reportProveMock
+    }));
+    try {
+      const harness = buildHarness();
+      const { proveWithFallback } = await load(harness, false, markConnectivityMock);
+      const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('./sdk-error-code')>('./sdk-error-code');
+      const err = makeErr();
+      const fn = jest.fn(async () => {
+        throw err;
+      });
+      const caught = await proveWithFallback(fn, true, { disposed: false }).catch((e: unknown) => e);
+      expect(caught).toBe(err);
+      expect(hasErrorBeforeSubmit(caught)).toBe(true);
+      expect(fn).toHaveBeenCalledTimes(1);
+      expect(reportProveMock).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+      expect(markConnectivityMock).not.toHaveBeenCalledWith('prover');
+    } finally {
+      jest.dontMock('lib/telemetry/report-operation');
+      jest.dontMock('lib/miden/activity/connectivity-state');
+    }
   });
 });
 

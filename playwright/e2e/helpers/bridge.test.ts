@@ -16,8 +16,10 @@ import {
   enText,
   expectArcPreselected,
   isArcSnapshotFailure,
+  matchesSepoliaReviewPayout,
   parseBridgeReceiveState,
   readNativeDisplaySymbol,
+  reviewPayoutProblem,
   reviewQueryParam,
   usdcxChipsProblem,
   usdcxPayoutRowsText,
@@ -361,14 +363,22 @@ describe('usdcxPayoutRowsText', () => {
     expect(usdcxPayoutRowsText(sepolia.id, '10')).toEqual(VARIES);
   });
 
+  it('checks both ready Sepolia USDC rows against gross without accepting the pending fee text', () => {
+    expect(matchesSepoliaReviewPayout('5', '1.234567 USDC', '3.765433 USDC')).toBe(true);
+    expect(matchesSepoliaReviewPayout('5', VARIES.fee, null)).toBe(false);
+    expect(matchesSepoliaReviewPayout('5', '1.234567 USDC', '3.765432 USDC')).toBe(false);
+    expect(matchesSepoliaReviewPayout('5', '5 USDC', '0 USDC')).toBe(false);
+  });
+
   it('refuses an amount the allowance takes whole, which the wallet refuses, and takes the least amount above it', () => {
     expect(() => usdcxPayoutRowsText(ARC_CHAIN_ID, '0.1')).toThrow(
       '0.1 USDCx does not exceed the 0.1 USDC payout fee allowance on Arc Testnet'
     );
     expect(usdcxPayoutRowsText(ARC_CHAIN_ID, '0.100001')).toEqual(VARIES);
-    expect(() => usdcxPayoutRowsText(ETHEREUM_SEPOLIA_PAYOUT.chainId, '1')).toThrow(
-      '1 USDCx does not exceed the 1.5 USDC payout fee allowance on Sepolia'
+    expect(() => usdcxPayoutRowsText(ETHEREUM_SEPOLIA_PAYOUT.chainId, '2.999999')).toThrow(
+      '2.999999 USDCx is below the 3 USDCx minimum on Sepolia'
     );
+    expect(usdcxPayoutRowsText(ETHEREUM_SEPOLIA_PAYOUT.chainId, '3')).toEqual(VARIES);
   });
 });
 
@@ -549,6 +559,80 @@ describe('waitForReviewSubmitEnabled', () => {
     const page = reviewPage(() => false, refusal);
     await expect(waitForReviewSubmitEnabled(page, 60_000)).rejects.toThrow(
       `the review refused the burn before submit: review-error "${refusal}"`
+    );
+  });
+});
+
+describe('reviewPayoutProblem', () => {
+  const mockPage = (
+    rows: Record<string, { count: number; hidden?: boolean; text?: string | null; throwText?: boolean }>
+  ) => {
+    const timeouts: Array<number | undefined> = [];
+    const page = {
+      getByTestId: (testId: string) => ({
+        locator: () => ({
+          filter: (opts?: { visible?: boolean }) => ({
+            count: async () => {
+              const row = rows[testId];
+              if (!row) return 0;
+              if (opts?.visible && row.hidden) return 0;
+              return row.count;
+            },
+            first: () => ({
+              textContent: async (opts?: { timeout?: number }) => {
+                timeouts.push(opts?.timeout);
+                if (rows[testId]?.throwText) throw new Error('detached');
+                return rows[testId]?.text ?? null;
+              }
+            })
+          })
+        })
+      })
+    } as unknown as Page;
+    return { page, timeouts };
+  };
+
+  it('reports missing net row without blocking when hidden, then returns ok once visible with short timeout', async () => {
+    const first = mockPage({
+      'usdcx-payout-fee': { count: 1, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 1, hidden: true, text: '3.765433 USDC' }
+    });
+    await expect(reviewPayoutProblem(first.page, true, '5', 'ignored')).resolves.toBe(
+      'fee="1.234567 USDC", net=missing'
+    );
+    expect(first.timeouts).toEqual([250]);
+
+    const second = mockPage({
+      'usdcx-payout-fee': { count: 1, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 1, text: '3.765433 USDC' }
+    });
+    await expect(reviewPayoutProblem(second.page, true, '5', 'ignored')).resolves.toBe('ok');
+    expect(second.timeouts).toEqual([250, 250]);
+  });
+
+  it('returns missing when textContent throws on transient detach', async () => {
+    const { page } = mockPage({ 'usdcx-payout-fee': { count: 1, throwText: true } });
+    await expect(reviewPayoutProblem(page, false, '5', 'Varies')).resolves.toBe('fee=missing');
+  });
+
+  it('checks normalized fee copy for non-Sepolia destinations', async () => {
+    const { page } = mockPage({ 'usdcx-payout-fee': { count: 1, text: '  Varies   with fees  ' } });
+    await expect(reviewPayoutProblem(page, false, '5', 'Varies with fees')).resolves.toBe('ok');
+  });
+
+  it('rejects duplicate visible payout rows instead of reading the first one', async () => {
+    const duplicateFee = mockPage({
+      'usdcx-payout-fee': { count: 2, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 1, text: '3.765433 USDC' }
+    });
+    await expect(reviewPayoutProblem(duplicateFee.page, true, '5', 'ignored')).resolves.toBe('fee=multiple');
+
+    const duplicateNet = mockPage({
+      'usdcx-payout-fee': { count: 1, text: '1.234567 USDC' },
+      'usdcx-payout-net': { count: 2, text: '3.765433 USDC' }
+    });
+    await expect(reviewPayoutProblem(duplicateNet.page, true, '5', 'ignored')).resolves.toBe(
+      'fee="1.234567 USDC", net=multiple'
     );
   });
 });
