@@ -3022,6 +3022,40 @@ describe('kernel-program subcause diagnostics', () => {
         kernelProgramEvent: 'none',
         kernelProgramUnknownReason: 'truncated_opaque_data_store'
       }
+    ],
+    [
+      'tx_earn deposit unmatched_text shape',
+      {
+        type: 'earn-deposit' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x unrecognized vm fault private dapp secret 0xdeadbeef'
+        )
+      },
+      'tx_earn',
+      {
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: 'has_miette_chrome',
+        earnAction: 'deposit'
+      }
+    ],
+    [
+      'tx_earn withdraw deferred_unsupported',
+      {
+        type: 'earn-withdraw' as const,
+        stage: 'executing' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program: operation is not supported by this handler'
+        )
+      },
+      'tx_earn',
+      {
+        kernelProgramSubcause: 'deferred_unsupported',
+        kernelProgramEvent: 'none',
+        earnAction: 'withdraw'
+      }
     ]
   ])(
     'attaches closed kernel-program diagnostics for %s without mutating the message',
@@ -3065,6 +3099,42 @@ describe('kernel-program subcause diagnostics', () => {
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
       'kernelProgramSubcause'
     );
+  });
+
+  it('emits earnAction only on tx_earn failures without splitting the message', () => {
+    const messages: string[] = [];
+    for (const [txType, expectedAction] of [
+      ['earn-deposit', 'deposit'],
+      ['earn-withdraw', 'withdraw']
+    ] as const) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: txType,
+        stage: 'sending',
+        error: new Error('failed to execute transaction: invalid transaction request')
+      });
+      const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      messages.push(report.message);
+      expect(report.message).toContain('Transaction failed: tx_earn; stage sending;');
+      expect(snapshotCrashDiagnostics(report)).toEqual({ earnAction: expectedAction });
+    }
+    expect(messages[0]).toBe(messages[1]);
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'send',
+      stage: 'sending',
+      error: new Error('failed to execute transaction: invalid transaction request')
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty('earnAction');
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'earn-deposit ' as never,
+      stage: 'sending',
+      error: new Error('failed to execute transaction: invalid transaction request')
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty('earnAction');
   });
 
   it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {

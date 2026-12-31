@@ -47,7 +47,13 @@ import { classifyError } from './classify';
 import { safeOwnDiagnosticData } from './closed-root-diagnostics';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
-import { annotateCrash, errorChain, snapshotCrashDiagnostics } from './crash-diagnostics';
+import {
+  annotateCrash,
+  annotateEarnAction,
+  errorChain,
+  snapshotCrashDiagnostics,
+  type EarnAction
+} from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
 import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
@@ -1406,6 +1412,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       operation === 'tx_guardian' && inherited.proposalStep !== 'proposal_create'
         ? TX_GUARDIAN_ACTIONS.find(action => action === type)
         : undefined;
+    const earnAction: EarnAction | undefined =
+      type === 'earn-deposit' ? 'deposit' : type === 'earn-withdraw' ? 'withdraw' : undefined;
+    if (earnAction !== undefined) annotateEarnAction(report, earnAction);
     const stateConflictNode = parsedRefusal?.node === 'state_conflict';
     const authFailedNode = parsedRefusal?.node === 'authentication_failed';
     const concurrentActiveTx =
