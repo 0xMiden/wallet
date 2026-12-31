@@ -2135,8 +2135,8 @@
     "englishSource": "Proof generated"
   },
   "transactionStepVerifyingWindow": {
-    "message": "Verifying network window",
-    "englishSource": "(untranslated)"
+    "message": "Janela de verificação da rede",
+    "englishSource": "Verifying network window"
   },
   "transactionStepSubmitting": {
     "message": "Enviando",

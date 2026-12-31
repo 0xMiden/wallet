@@ -423,6 +423,7 @@
   "transactionStepGuardianApproved": "Guardian 承認済み",
   "transactionStepSignedLocally": "このデバイスで署名済み",
   "transactionStepProofGenerated": "証明が生成されました",
+  "transactionStepVerifyingWindow": "ネットワークウィンドウの確認",
   "transactionStepSubmitting": "送信",
   "transactionStepSyncingGuardian": "Guardianとの同期",
   "transactionStepDeliveringNote": "受取人への配送",
