@@ -3699,6 +3699,10 @@ export async function proveWithFallback<T>(
         reportProve({ startedAt, step: 'prove_fallback' });
         return result;
       } catch (fallbackErr) {
+        // A 1Click deadline refusal is pre-submit and deterministic, so it is no failed prove fallback.
+        if (isOneClickDeadlineError(fallbackErr)) {
+          throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);
+        }
         // A tolerant reclaim whose input notes were all dropped fails on every prover, so it is no failed fallback.
         if (fallbackErr instanceof EmptyIgnoredInputNotesError) {
           throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);

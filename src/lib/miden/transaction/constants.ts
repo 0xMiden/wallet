@@ -875,7 +875,7 @@ function classifyTransactionError(
   if (isProofFreshnessUnknownError(error)) {
     return PROOF_FRESHNESS_UNKNOWN_ERROR;
   }
-  if (someInCauseChain(error, isOneClickDeadlineError)) {
+  if (isOneClickDeadlineError(error) || someInCauseChain(error, isOneClickDeadlineError)) {
     return raw;
   }
   // A deterministic native-prover procedure-set mismatch (version/artifact skew)

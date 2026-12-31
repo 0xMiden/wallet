@@ -275,6 +275,34 @@ describe('a trap is not a prover failure', () => {
     });
     expect(remoteProver()).toBeUndefined();
   });
+
+  it('proveWithFallback rethrows OneClickDeadlineError from local fallback without reporting prove_fallback or attaching remote timeout cause', async () => {
+    const reportProve = jest.fn();
+    jest.doMock('lib/telemetry/report-operation', () => ({
+      ...jest.requireActual<typeof import('lib/telemetry/report-operation')>('lib/telemetry/report-operation'),
+      reportProve
+    }));
+    try {
+      const { proveWithFallback, withWasmClientLock } = await load(buildHarness());
+      const { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } = await import('lib/one-click/deadline');
+      const remoteTimeout = new Error(`delegated proving timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms`);
+      const expired = new OneClickDeadlineError(ONE_CLICK_EXPIRED_ERROR);
+      const fn = jest.fn().mockRejectedValueOnce(remoteTimeout).mockRejectedValueOnce(expired);
+      let caught: unknown;
+      try {
+        await withWasmClientLock(async () => proveWithFallback(fn, true, { disposed: false }));
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBe(expired);
+      expect(caught).toMatchObject({ errorBeforeSubmit: true });
+      expect(expired.cause).toBeUndefined();
+      expect(fn).toHaveBeenCalledTimes(2);
+      expect(reportProve).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+    } finally {
+      jest.dontMock('lib/telemetry/report-operation');
+    }
+  });
 });
 
 describe('remoteProver transport deadline (#473)', () => {
