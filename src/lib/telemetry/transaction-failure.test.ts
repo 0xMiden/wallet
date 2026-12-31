@@ -3665,7 +3665,7 @@ describe('reown absence diagnostics', () => {
       reportTransactionFailure({
         type: 'bridged-receive',
         point: 'bridge_receive_settlement',
-        error: 'wagmi error',
+        error: forged,
         bridgeReceive: {
           route: 'usdcx',
           step: 'wallet_deposit',
@@ -3673,14 +3673,75 @@ describe('reown absence diagnostics', () => {
           cause: termsError
         }
       });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
       expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBeUndefined();
+
+      for (const step of ['epoch_solve', 'epoch_execute'] as const) {
+        jest.mocked(captureCrash).mockClear();
+        reportTransactionFailure({
+          type: 'bridged-receive',
+          point: 'bridge_receive_settlement',
+          error: 'epoch native error',
+          bridgeReceive: {
+            route: 'epoch',
+            step,
+            requestClient: 'native_reown',
+            cause: termsError
+          }
+        });
+        expect(captureCrash).toHaveBeenCalledTimes(1);
+        expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBe(
+          'terms_changed'
+        );
+      }
+
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: forged,
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'deposit_receipt',
+          requestClient: 'native_reown',
+          cause: termsError
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBeUndefined();
+
+      let causeReads = 0;
+      const singleWalkBridge: Parameters<typeof reportTransactionFailure>[0]['bridgeReceive'] = {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'native_reown'
+      };
+      Object.defineProperty(singleWalkBridge, 'cause', {
+        enumerable: true,
+        get() {
+          causeReads += 1;
+          return new Error('unmarked');
+        }
+      });
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: 'single walk',
+        bridgeReceive: singleWalkBridge
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(causeReads).toBe(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBe(
+        'unmarked_object'
+      );
 
       nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'mainnet', platform: 'extension' });
       jest.mocked(captureCrash).mockClear();
       reportTransactionFailure({
         type: 'bridged-receive',
         point: 'bridge_receive_settlement',
-        error: 'extension error',
+        error: forged,
         bridgeReceive: {
           route: 'usdcx',
           step: 'wallet_deposit',
@@ -3688,6 +3749,7 @@ describe('reown absence diagnostics', () => {
           cause: termsError
         }
       });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
       expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBeUndefined();
     } finally {
       if (previous) nativeContext.mockImplementation(previous);
