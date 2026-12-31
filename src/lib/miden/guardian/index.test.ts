@@ -999,7 +999,11 @@ describe('MultisigService', () => {
         expect(error).toMatchObject({ expectedId: SUMMARY_COMMITMENT, returnedId: otherId });
         // The message names only the local commitment.
         expect(error).toMatchObject({ message: expect.not.stringContaining(otherId) });
-        expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'proposal_create' });
+        expect(snapshotCrashDiagnostics(error)).toEqual({
+          proposalStep: 'proposal_create',
+          proposalCreateApi: 'custom_proposal',
+          proposalCreateFamily: 'unmatched'
+        });
         expect(multisig.signProposal).not.toHaveBeenCalled();
       });
 
@@ -1103,39 +1107,36 @@ describe('MultisigService', () => {
       {
         label: 'send',
         sdk: 'createP2idProposal',
-        securityChange: undefined,
+        expected: { proposalStep: 'proposal_create' },
         create: (service: MultisigService) => service.createSendProposal('rec', 'fauc', 1000n, 'Private' as never)
       },
       {
         label: 'procedure threshold',
         sdk: 'createUpdateProcedureThresholdProposal',
-        securityChange: 'update-procedure-threshold',
+        expected: { proposalStep: 'proposal_create', securityChange: 'update-procedure-threshold' },
         create: (service: MultisigService) => service.createUpdateProcedureThresholdProposal('update_guardian', 2)
       },
       {
         label: 'custom',
         sdk: 'createProposal',
-        securityChange: undefined,
+        expected: {
+          proposalStep: 'proposal_create',
+          proposalCreateApi: 'custom_proposal',
+          proposalCreateFamily: 'unmatched'
+        },
         create: (service: MultisigService) => service.createCustomProposal(new Uint8Array([1]), 'my_type')
       }
-    ])(
-      'names a rejected $label proposal creation without replacing its Error',
-      async ({ sdk, create, securityChange }) => {
-        const error = new Error('proposal refused');
-        const multisig = makeMultisig({ [sdk]: jest.fn(async () => Promise.reject(error)) });
-        const service = new MultisigService(multisig as never, {} as never, 'https://x');
-        const abandonCandidate = stubAbandon(service);
+    ])('names a rejected $label proposal creation without replacing its Error', async ({ sdk, create, expected }) => {
+      const error = new Error('proposal refused');
+      const multisig = makeMultisig({ [sdk]: jest.fn(async () => Promise.reject(error)) });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const abandonCandidate = stubAbandon(service);
 
-        await expect(create(service)).rejects.toBe(error);
+      await expect(create(service)).rejects.toBe(error);
 
-        expect(abandonCandidate).not.toHaveBeenCalled();
-        expect(snapshotCrashDiagnostics(error)).toEqual(
-          securityChange === undefined
-            ? { proposalStep: 'proposal_create' }
-            : { proposalStep: 'proposal_create', securityChange }
-        );
-      }
-    );
+      expect(abandonCandidate).not.toHaveBeenCalled();
+      expect(snapshotCrashDiagnostics(error)).toEqual(expected);
+    });
 
     // On an id mismatch, every path releases the delta the Guardian holds at the proposal's own nonce, naming the id
     // the Guardian returned for it, and the mismatch error stays the error the caller gets.
@@ -1479,7 +1480,11 @@ describe('MultisigService', () => {
         const error = new Error('proposal refused');
         createProposal.mockRejectedValueOnce(error);
         await expect(service.createRebasedCustomProposal(originalBytes, 'swap')).rejects.toBe(error);
-        expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'proposal_create' });
+        expect(snapshotCrashDiagnostics(error)).toEqual({
+          proposalStep: 'proposal_create',
+          proposalCreateApi: 'swap',
+          proposalCreateFamily: 'unmatched'
+        });
 
         const buildError = new Error('rebuild failed');
         mockFeeAwareRequestBuilder.mockRejectedValueOnce(buildError);
@@ -6831,6 +6836,149 @@ describe('MultisigService', () => {
         mockGetEffectiveRpcUrl.mockReset();
         if (prevAccountRef) mockAccountRefToSdk.mockImplementation(prevAccountRef);
       }
+    });
+  });
+
+  describe('proposeCheckedCustomRequest proposalCreate diagnostics', () => {
+    const fakeNoteId = `0x${'ab'.repeat(32)}`;
+    const fakeAddress = 'mm1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    const fakeAmount = '777666555';
+    const fakeUrl = 'https://rpc.example.invalid/v1';
+
+    it('records closed proposalCreateApi and proposalCreateFamily for non-shortfall custom proposal rejections without leaks', async () => {
+      const slot = {
+        packId: 'pack-diag-1',
+        slotIndex: 0,
+        noteId: fakeNoteId,
+        faucetId: '0xf1',
+        amount: fakeAmount,
+        senderAccountId: fakeAddress,
+        serialHex: `0x${'11'.repeat(32)}`,
+        digestHex: `0x${'22'.repeat(32)}`,
+        tag: 1,
+        createdAtBlock: 10,
+        reclaimHeight: 50
+      };
+
+      const cases: Array<{
+        name: string;
+        api: string;
+        family: string;
+        error: Error;
+        run: (service: MultisigService) => Promise<unknown>;
+      }> = [
+        {
+          name: 'createPswapCancelProposal',
+          api: 'pswap_cancel',
+          family: 'unmatched',
+          error: new Error(`invalid custom note ${fakeNoteId} ${fakeAddress} amount=${fakeAmount} ${fakeUrl}`),
+          run: service => {
+            mockBuildPswapCancelRequest.mockResolvedValueOnce(new Uint8Array([4, 4, 7]));
+            return service.createPswapCancelProposal(fakeNoteId, async () => {});
+          }
+        },
+        {
+          name: 'createPswapConsumeProposal',
+          api: 'pswap_consume',
+          family: 'sdk_request_build',
+          error: new Error(`failed to build transaction request: ${fakeNoteId} ${fakeAddress} ${fakeUrl}`),
+          run: service =>
+            service.createPswapConsumeProposal(
+              { noteId: fakeNoteId, fillAmount: 1n, creatorAccountId: fakeAddress },
+              async () => {}
+            )
+        },
+        {
+          name: 'createClaimPacketConsumeProposal (consume)',
+          api: 'claim_packet_consume',
+          family: 'request_note_consumed',
+          error: new Error(
+            `failed to execute transaction: invalid transaction request: note with details commitment ${fakeNoteId} has already been consumed`
+          ),
+          run: service => {
+            mockBuildClaimPacketConsumeRequest.mockResolvedValueOnce(new Uint8Array([5, 6, 7]));
+            return service.createClaimPacketConsumeProposal([slot]);
+          }
+        },
+        {
+          name: 'createClaimPacketConsumeProposal (reclaim)',
+          api: 'claim_packet_reclaim',
+          family: 'empty_ignored_input_notes',
+          error: Object.assign(
+            new Error('No valid input notes remain to consume; all input notes were already spent or invalid'),
+            { name: 'EmptyIgnoredInputNotesError' }
+          ),
+          run: service => {
+            mockBuildClaimPacketConsumeRequest.mockResolvedValueOnce(new Uint8Array([5, 6, 7]));
+            return service.createClaimPacketConsumeProposal([{ ...slot, isReclaim: true }]);
+          }
+        },
+        {
+          name: 'createCustomProposal',
+          api: 'custom_proposal',
+          family: 'unmatched',
+          error: new Error(`invalid request ${fakeNoteId} ${fakeAddress} ${fakeUrl}`),
+          run: service => service.createCustomProposal(new Uint8Array([1, 2, 3]))
+        },
+        {
+          name: 'createRebasedCustomProposal (swap)',
+          api: 'swap',
+          family: 'unmatched',
+          error: new Error(`invalid swap ${fakeNoteId} ${fakeAddress} ${fakeUrl}`),
+          run: service => {
+            mockTransactionRequestDeserialize.mockReturnValueOnce({
+              expectedOutputOwnNotes: () => [],
+              free: jest.fn()
+            });
+            mockFeeAwareRequestBuilder.mockResolvedValueOnce({
+              withOwnOutputNotes: () => ({
+                build: () => ({
+                  serialize: () => new Uint8Array([9]),
+                  expectedOutputOwnNotes: () => []
+                })
+              })
+            });
+            return service.createRebasedCustomProposal(new Uint8Array([1, 2, 3]), 'swap');
+          }
+        }
+      ];
+
+      for (const testCase of cases) {
+        const createProposal = jest.fn(async () => Promise.reject(testCase.error));
+        const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
+        await expect(testCase.run(service)).rejects.toBe(testCase.error);
+        const snapshot = snapshotCrashDiagnostics(testCase.error);
+        expect(snapshot).toEqual({
+          proposalStep: 'proposal_create',
+          proposalCreateApi: testCase.api,
+          proposalCreateFamily: testCase.family
+        });
+        const serialized = JSON.stringify(snapshot);
+        for (const secret of [fakeNoteId, fakeAddress, fakeAmount, fakeUrl]) {
+          expect(serialized).not.toContain(secret);
+        }
+      }
+    });
+
+    it('replaces a reused proposal_sign Error with custom proposal_create diagnostics', async () => {
+      const reused = new Error(`invalid proposal ${fakeNoteId} ${fakeAddress}`);
+      const signProposal = jest.fn(async () => Promise.reject(reused));
+      const createProposal = jest.fn(async () => Promise.reject(reused));
+      const service = new MultisigService(
+        makeMultisig({ signProposal, createProposal }) as never,
+        {} as never,
+        'https://x'
+      );
+      await expect(service.signAndCreateTransactionRequest('p-reuse')).rejects.toBe(reused);
+      expect(snapshotCrashDiagnostics(reused)).toHaveProperty('proposalStep', 'proposal_sign');
+
+      mockBuildPswapCancelRequest.mockResolvedValueOnce(new Uint8Array([4, 4, 7]));
+      await expect(service.createPswapCancelProposal(fakeNoteId, async () => {})).rejects.toBe(reused);
+      expect(snapshotCrashDiagnostics(reused)).toEqual({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: 'pswap_cancel',
+        proposalCreateFamily: 'unmatched'
+      });
     });
   });
 });

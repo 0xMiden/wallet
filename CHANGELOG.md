@@ -2,6 +2,8 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] Observe closed-enum `proposalCreateApi` and `proposalCreateFamily` diagnostics for rejections inside `proposeCheckedCustomRequest` (adding `pswap_cancel`, `pswap_consume`, `claim_packet_consume`, `claim_packet_reclaim`, and `empty_ignored_input_notes`) without changing error handling, message grouping, or sending raw error text, identifiers, addresses, amounts, or URLs.
+
 - [FIX][all] Classify unmatched `DeferredError::Unsupported` (`deferred_unsupported`) and `PackageDebugInfoError` (`package_debug_info`) kernel-program failures, handle `miette` continuation prefixes, emit closed `kernelProgramTextShape` on `unmatched_text` exits, and attach closed `earnAction` (`deposit` or `withdraw`) on `tx_earn` failure reports without changing message grouping or sending raw error text or identifiers.
 
 - [FIX][all] Attach closed-enum diagnostics (`epochExecutePhase`, `epochExecuteTransportError`, `epochSolveSubstep`, `epochSolveRevertFamily`) and `requestClient` on `epoch_execute` (for non-relay connections) plus `epochSolveSubstep` and `epochSolveRevertFamily` on `epoch_solve` inbound Fast bridge failure reports without sending raw error text, revert data, selectors, addresses, hashes, amounts, URLs, or identifiers.

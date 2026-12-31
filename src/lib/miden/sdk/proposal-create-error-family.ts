@@ -22,6 +22,7 @@ export const PROPOSAL_CREATE_FAMILIES = [
   'sdk_request_build',
   'vault_shortfall',
   'request_note_consumed',
+  'empty_ignored_input_notes',
   'unmatched',
   'unreadable'
 ] as const;
@@ -44,6 +45,14 @@ const typed: ReadonlyArray<readonly [string, string, ProposalCreateFamily]> = [
   ['BoundBlockNotDeclaredError', 'bound_block_not_declared', 'bound_block_not_declared'],
   ['TransactionSummaryLayoutError', 'transaction_summary_layout_unsupported', 'summary_layout_unsupported']
 ];
+const EMPTY_IGNORED_INPUT_NOTES_NAME = 'EmptyIgnoredInputNotesError';
+const EMPTY_IGNORED_INPUT_NOTES_MESSAGE =
+  'No valid input notes remain to consume; all input notes were already spent or invalid';
+function isEmptyIgnoredInputNotes(linkName: unknown, hasOwnCode: boolean, linkMessage: unknown): boolean {
+  return (
+    linkName === EMPTY_IGNORED_INPUT_NOTES_NAME && !hasOwnCode && linkMessage === EMPTY_IGNORED_INPUT_NOTES_MESSAGE
+  );
+}
 const prefixes: ReadonlyArray<readonly [string, ProposalCreateFamily]> = [
   ['failed to get input note: ', 'sdk_input_note_read'],
   ['failed to get account: ', 'sdk_account_read'],
@@ -129,11 +138,17 @@ function inspectLinkPrototypes(
   }
 }
 
-function hasHigherPrecedenceClassification(linkName: unknown, linkCode: unknown, linkMessage: unknown): boolean {
+function hasHigherPrecedenceClassification(
+  linkName: unknown,
+  linkCode: unknown,
+  linkMessage: unknown,
+  hasOwnCode = true
+): boolean {
   if (typed.some(([expectedName, expectedCode]) => linkName === expectedName && linkCode === expectedCode)) return true;
   if (typeof linkMessage !== 'string') return false;
   if (prefixes.some(([prefix]) => linkMessage.startsWith(prefix))) return true;
-  return isVaultShortfallMessage(linkMessage);
+  if (isVaultShortfallMessage(linkMessage)) return true;
+  return isEmptyIgnoredInputNotes(linkName, hasOwnCode, linkMessage);
 }
 
 function isRequestNoteConsumedOwnChain(
@@ -187,7 +202,7 @@ function isRequestNoteConsumedOwnChain(
       ) {
         return false;
       }
-      if (hasHigherPrecedenceClassification(linkName, codeRead.value, messageRead.value)) return false;
+      if (hasHigherPrecedenceClassification(linkName, codeRead.value, messageRead.value, codeRead.exists)) return false;
       if (typeof messageRead.value === 'string' && isRequestNoteConsumedMessage(messageRead.value)) {
         matched = true;
       }
@@ -220,7 +235,7 @@ export function hasOwnPoisonedRequestNoteConsumedText(error: unknown): boolean {
     if (messageRead.value !== undefined && typeof messageRead.value !== 'string') return false;
     const rootMessage = typeof messageRead.value === 'string' ? messageRead.value : '';
     if (isIndefiniteSubmitOutcomeMessage(rootMessage)) return false;
-    if (hasHigherPrecedenceClassification(nameRead.value, codeRead.value, rootMessage)) return false;
+    if (hasHigherPrecedenceClassification(nameRead.value, codeRead.value, rootMessage, codeRead.exists)) return false;
     return isRequestNoteConsumedOwnChain(error, nameRead.exists, nameRead.value, rootMessage, true);
   } catch {
     return false;
@@ -244,6 +259,7 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
       const matched = prefixes.find(([prefix]) => message.startsWith(prefix))?.[1];
       if (matched) return matched;
       if (isVaultShortfallMessage(message)) return 'vault_shortfall';
+      if (isEmptyIgnoredInputNotes(nameRead.value, codeRead.exists, message)) return 'empty_ignored_input_notes';
     } else if (message !== undefined) {
       return 'unmatched';
     }
