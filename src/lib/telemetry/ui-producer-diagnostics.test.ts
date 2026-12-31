@@ -394,24 +394,20 @@ it('accepts only closed bridge deposit notice diagnostics on raw_bridge_deposit_
 
 it('accepts only closed deadletterNoteReason diagnostics on deadletter notice pairs', () => {
   expect(DEADLETTER_NOTE_REASONS).toEqual(['transport', 'malformed', 'rejected', 'unavailable', 'mixed']);
-  const pairs = [
-    ['deadletteredNotesBodyOne', 'deadletter_notes_one'],
-    ['deadletteredNotesBody', 'deadletter_notes']
-  ] as const;
+  const ids = ['deadletteredNotesBodyOne', 'deadletteredNotesBody'] as const;
 
-  for (const [id, kind] of pairs) {
+  for (const id of ids) {
     for (const reason of DEADLETTER_NOTE_REASONS) {
-      const value = { kind, deadletterNoteReason: reason };
+      const value = { kind: 'deadletter_notes', deadletterNoteReason: reason };
       expect(validateUiEvidence(id, 'inline', value)).toEqual(value);
     }
   }
 
-  const single = { kind: 'deadletter_notes_one', deadletterNoteReason: 'malformed' } as const;
-  const plural = { kind: 'deadletter_notes', deadletterNoteReason: 'mixed' } as const;
+  const sample = { kind: 'deadletter_notes', deadletterNoteReason: 'malformed' } as const;
   const canary = '0x1122334455667788 mtst1qsyntheticnote 420.50 attempts=9';
   const root = new Error(canary);
   annotateCrash(root, { userErrorId: 'deadletteredNotesBodyOne', userErrorSurface: 'inline' });
-  annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', single);
+  annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', sample);
   expect(snapshotCrashDiagnostics(root)).toEqual({
     userErrorId: 'deadletteredNotesBodyOne',
     userErrorSurface: 'inline',
@@ -421,29 +417,27 @@ it('accepts only closed deadletterNoteReason diagnostics on deadletter notice pa
     snapshotUiProducer(new Error('wrapper', { cause: root }), 'deadletteredNotesBodyOne', 'inline')
   ).toBeUndefined();
 
-  expect(validateUiEvidence('deadletteredNotesBody', 'inline', single)).toBeUndefined();
-  expect(validateUiEvidence('deadletteredNotesBodyOne', 'inline', plural)).toBeUndefined();
-  expect(validateUiEvidence('deadletteredNotesBodyOne', 'notice', single)).toBeUndefined();
-  expect(validateUiEvidence('deadletteredNotesBody', 'notice', plural)).toBeUndefined();
-  expect(validateUiEvidence('invalidAmount', 'inline', single)).toBeUndefined();
+  expect(validateUiEvidence('deadletteredNotesBodyOne', 'notice', sample)).toBeUndefined();
+  expect(validateUiEvidence('deadletteredNotesBody', 'notice', sample)).toBeUndefined();
+  expect(validateUiEvidence('invalidAmount', 'inline', sample)).toBeUndefined();
 
   const getter = jest.fn(() => 'transport');
   for (const hostile of [
-    { ...single, deadletterNoteReason: canary },
-    { ...single, deadletterNoteReason: 'toString' },
-    { ...single, deadletterNoteReason: '__proto__' },
-    { ...single, deadletterNoteReason: ['transport'] },
-    { ...single, noteId: canary },
-    { ...single, count: 1 },
-    Object.create(single),
-    Object.defineProperty({ kind: single.kind }, 'deadletterNoteReason', { enumerable: true, get: getter }),
-    new Proxy(single, {
+    { ...sample, deadletterNoteReason: canary },
+    { ...sample, deadletterNoteReason: 'toString' },
+    { ...sample, deadletterNoteReason: '__proto__' },
+    { ...sample, deadletterNoteReason: ['transport'] },
+    { ...sample, noteId: canary },
+    { ...sample, count: 1 },
+    Object.create(sample),
+    Object.defineProperty({ kind: sample.kind }, 'deadletterNoteReason', { enumerable: true, get: getter }),
+    new Proxy(sample, {
       ownKeys() {
         throw new Error(canary);
       }
     })
   ]) {
-    annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', single);
+    annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', sample);
     annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', hostile);
     expect(snapshotCrashDiagnostics(root)).toEqual({
       userErrorId: 'deadletteredNotesBodyOne',

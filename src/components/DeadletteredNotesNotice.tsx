@@ -70,7 +70,7 @@ export const DeadletteredNotesNotice: FC<DeadletteredNotesNoticeProps> = ({ clas
     errorId === null
       ? undefined
       : {
-          kind: errorId === 'deadletteredNotesBodyOne' ? 'deadletter_notes_one' : 'deadletter_notes',
+          kind: 'deadletter_notes',
           deadletterNoteReason: summarizeDeadletterReason(data?.reasons)
         };
   useUserVisibleError(errorId, 'inline', undefined, errorDiagnostics);

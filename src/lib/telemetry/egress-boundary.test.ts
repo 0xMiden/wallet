@@ -4692,7 +4692,7 @@ it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics with
   consentOn();
   _resetUserVisibleErrorLimitsForTest();
   reportUserVisibleError('deadletteredNotesBodyOne', 'inline', {
-    kind: 'deadletter_notes_one',
+    kind: 'deadletter_notes',
     deadletterNoteReason: 'rejected',
     noteId: POISON.noteId,
     address: POISON.addressMainnet,
@@ -4721,7 +4721,7 @@ it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics with
     [
       'deadletteredNotesBodyOne',
       'inline',
-      { kind: 'deadletter_notes_one', deadletterNoteReason: 'malformed' },
+      { kind: 'deadletter_notes', deadletterNoteReason: 'malformed' },
       'malformed'
     ],
     ['deadletteredNotesBody', 'inline', { kind: 'deadletter_notes', deadletterNoteReason: 'mixed' }, 'mixed']

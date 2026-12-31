@@ -200,20 +200,12 @@ describe('user-visible dead-letter errors', () => {
     expect(mockReport.mock.calls).toEqual([]);
     act(() => jest.advanceTimersByTime(1));
     expect(mockReport.mock.calls).toEqual([
-      [
-        id,
-        'inline',
-        { kind: count === 1 ? 'deadletter_notes_one' : 'deadletter_notes', deadletterNoteReason: 'transport' }
-      ]
+      [id, 'inline', { kind: 'deadletter_notes', deadletterNoteReason: 'transport' }]
     ]);
     view.rerender(<DeadletteredNotesNotice className="layout-only" />);
     act(() => jest.advanceTimersByTime(1000));
     expect(mockReport.mock.calls).toEqual([
-      [
-        id,
-        'inline',
-        { kind: count === 1 ? 'deadletter_notes_one' : 'deadletter_notes', deadletterNoteReason: 'transport' }
-      ]
+      [id, 'inline', { kind: 'deadletter_notes', deadletterNoteReason: 'transport' }]
     ]);
   });
 
@@ -240,21 +232,21 @@ describe('user-visible dead-letter errors', () => {
   });
 
   it.each([
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['transport'], 'transport'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['malformed'], 'malformed'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['rejected'], 'rejected'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['unavailable'], 'unavailable'],
-    [2, 'deadletteredNotesBody', 'deadletter_notes', ['transport', 'rejected'], 'mixed'],
-    [3, 'deadletteredNotesBody', 'deadletter_notes', ['malformed', 'unavailable'], 'mixed'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', [], 'unavailable']
+    [1, 'deadletteredNotesBodyOne', ['transport'], 'transport'],
+    [1, 'deadletteredNotesBodyOne', ['malformed'], 'malformed'],
+    [1, 'deadletteredNotesBodyOne', ['rejected'], 'rejected'],
+    [1, 'deadletteredNotesBodyOne', ['unavailable'], 'unavailable'],
+    [2, 'deadletteredNotesBody', ['transport', 'rejected'], 'mixed'],
+    [3, 'deadletteredNotesBody', ['malformed', 'unavailable'], 'mixed'],
+    [1, 'deadletteredNotesBodyOne', [], 'unavailable']
   ] as const)(
-    'emits closed deadletterNoteReason for count=%s id=%s kind=%s reasons=%j',
-    (count, expectedId, expectedKind, reasons, expectedReason) => {
+    'emits closed deadletterNoteReason for count=%s id=%s reasons=%j',
+    (count, expectedId, reasons, expectedReason) => {
       mockSummary = { count, reasons: [...reasons] };
       render(<DeadletteredNotesNotice />);
       act(() => jest.advanceTimersByTime(1000));
       expect(mockReport.mock.calls).toEqual([
-        [expectedId, 'inline', { kind: expectedKind, deadletterNoteReason: expectedReason }]
+        [expectedId, 'inline', { kind: 'deadletter_notes', deadletterNoteReason: expectedReason }]
       ]);
     }
   );

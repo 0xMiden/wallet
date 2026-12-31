@@ -298,7 +298,7 @@ const uiCases = [
       bridgeDepositNoticeReason: 'terms_circle_changed'
     }
   ],
-  ['deadletteredNotesBodyOne', 'inline', { kind: 'deadletter_notes_one', deadletterNoteReason: 'transport' }],
+  ['deadletteredNotesBodyOne', 'inline', { kind: 'deadletter_notes', deadletterNoteReason: 'transport' }],
   ['deadletteredNotesBody', 'inline', { kind: 'deadletter_notes', deadletterNoteReason: 'mixed' }]
 ] as const;
 it.each(uiCases)('carries exact UI producer evidence for %s through the reporting root', (id, surface, evidence) => {

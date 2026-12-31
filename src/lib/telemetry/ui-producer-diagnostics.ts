@@ -323,7 +323,6 @@ export type UiEvidenceInput =
       bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
       bridgeDepositNoticeReason: BridgeDepositNoticeReason;
     }
-  | { kind: 'deadletter_notes_one'; deadletterNoteReason: DeadletterNoteReason }
   | { kind: 'deadletter_notes'; deadletterNoteReason: DeadletterNoteReason };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
@@ -542,13 +541,8 @@ const groups = {
       bridgeDepositNoticeReason: BRIDGE_DEPOSIT_NOTICE_REASONS
     }
   },
-  deadletter_notes_one: {
-    id: 'deadletteredNotesBodyOne',
-    surface: 'inline',
-    fields: { deadletterNoteReason: DEADLETTER_NOTE_REASONS }
-  },
   deadletter_notes: {
-    id: 'deadletteredNotesBody',
+    id: ['deadletteredNotesBodyOne', 'deadletteredNotesBody'],
     surface: 'inline',
     fields: { deadletterNoteReason: DEADLETTER_NOTE_REASONS }
   }
@@ -558,9 +552,10 @@ export function validateUiEvidence(id: unknown, surface: unknown, value: unknown
     const kind = ownDiagnosticData(value, 'kind');
     if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(groups, kind)) return undefined;
     const group = groups[kind as keyof typeof groups];
+    const idAllowed = typeof group.id === 'string' ? id === group.id : group.id.some(item => item === id);
     const surfaceAllowed =
       typeof group.surface === 'string' ? surface === group.surface : group.surface.some(item => item === surface);
-    if (id !== group.id || !surfaceAllowed) return undefined;
+    if (!idAllowed || !surfaceAllowed) return undefined;
     return closedDiagnosticPair<UiEvidenceInput>(value, { kind: [kind], ...group.fields });
   } catch {
     return undefined;
