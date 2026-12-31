@@ -2442,6 +2442,7 @@ const runWithClaimPacketSlotRetry = async <T>(
                   return false;
                 }
                 row.attemptId = nextAttemptId;
+                row.stage = 'sending';
                 row.stageTimestamps =
                   row.stageTimestamps?.syncing === undefined ? {} : { syncing: row.stageTimestamps.syncing };
                 row.extraInputs = { ...row.extraInputs, claimPacketClaim: link };
@@ -7819,7 +7820,13 @@ export const generateTransactionsLoop = async (
     }
 
     // Exclude Sepolia burns: unlock rotates `unlockId`, invalidating the burn's review.
-    if (!abandoned && !isSepoliaBurn(nextTransaction) && isLockedError(e)) {
+    // Never requeue an attempt that already crossed submit or kept a Guardian candidate.
+    if (
+      !abandoned &&
+      !attemptHasCrossedOrKeptCandidate(currentRow, nextTransaction.attemptId) &&
+      !isSepoliaBurn(nextTransaction) &&
+      isLockedError(e)
+    ) {
       logger.warning('Wallet locked during tx generation; requeueing tx for retry after unlock');
       // Genuinely RE-QUEUE it. `generateTransaction` already advanced the row to
       // `GeneratingTransaction` (before any signing), and that status is exactly

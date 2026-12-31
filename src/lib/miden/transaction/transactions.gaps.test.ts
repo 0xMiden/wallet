@@ -2419,6 +2419,37 @@ describe('a throw after the leaf resolved', () => {
     }
   });
 
+  it('does not wallet_locked-requeue in generateTransactionsLoop when the current attempt crossed submit or kept a candidate', async () => {
+    const id = 'tx-loop-locked-kept-candidate';
+    queuedRow(id, {
+      type: 'consume',
+      noteId: '0xlock-kept',
+      noteIds: ['0xlock-kept'],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false
+    });
+    const consumeNoteId = jest.fn(async () => {
+      const row = txStore.find(stored => stored.id === id)!;
+      row.submitEvidence = [
+        {
+          attemptId: row.attemptId,
+          source: 'kill',
+          preSubmitEnd: true,
+          candidateKept: true,
+          capturedAt: Math.floor(Date.now() / 1000)
+        }
+      ];
+      throw Object.assign(new Error('Wallet is locked'), { reason: 'locked' });
+    });
+
+    await runLoopAgainstOffscreen({ consumeNoteId });
+    expect(consumeNoteId).toHaveBeenCalledTimes(1);
+    const row = txStore.find(stored => stored.id === id)!;
+    expect(row.status).toBe(ITransactionStatus.Failed);
+    expect(row.lastDeferral).toBeUndefined();
+  });
+
   it.each([
     {
       name: 'crossed submit on current attempt',
@@ -2551,13 +2582,16 @@ describe('a throw after the leaf resolved', () => {
       if (calls === 1) {
         const row = txStore.find(stored => stored.id === id)!;
         slot0AttemptId = row.attemptId;
+        row.stage = 'executing';
         row.stageTimestamps = { syncing: 1000, executing: 1001 };
         row.submitEvidence = [{ attemptId: slot0AttemptId, source: 'pin', preSubmitEnd: true, capturedAt: 1 }];
         throw new Error('input note already spent');
       }
       return new Uint8Array([9, 9]);
     });
+    let slot1Stage: string | undefined;
     const newTransaction = jest.fn(async (...args: unknown[]) => {
+      slot1Stage = txStore.find(stored => stored.id === id)?.stage;
       const gate = args[5] as ((evidence: unknown) => Promise<boolean>) | undefined;
       await askGate(gate, { transactionId: `0x${'aa'.repeat(32)}` });
       return {
@@ -2579,6 +2613,7 @@ describe('a throw after the leaf resolved', () => {
         expect.objectContaining({ attemptId: row.attemptId, source: 'stage', transactionId: `0x${'aa'.repeat(32)}` })
       ]);
       expect(row.submitEvidence?.[1]?.preSubmitEnd).toBeUndefined();
+      expect(slot1Stage).toBe('sending');
       expect(row.stageTimestamps?.syncing).toBe(1000);
       expect(row.stageTimestamps?.executing).toBeUndefined();
     } finally {
@@ -5640,18 +5675,21 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
         initiatedAt: Math.floor(Date.now() / 1000)
       });
       const origWhere = repo.transactions.where;
-      let firstCallsForId2 = 0;
+      let proposalThrew = false;
+      let catchFirstCalls = 0;
       repo.transactions.where = jest.fn((arg: any) => {
         const handle = origWhere(arg);
         if (arg && typeof arg === 'object' && arg.id === id2) {
           return {
             ...handle,
             first: jest.fn(async () => {
-              firstCallsForId2 += 1;
               const row = txStore.find(stored => stored.id === id2);
-              // First read (currentRow) has no kept entry; second read (refreshedRow) sees it.
-              if (firstCallsForId2 === 2 && row) {
-                row.submitEvidence = makeKeptEntry(row.attemptId);
+              if (proposalThrew) {
+                catchFirstCalls += 1;
+                // First catch read (currentRow) has no kept entry; second catch read (refreshedRow) sees it.
+                if (catchFirstCalls === 2 && row) {
+                  row.submitEvidence = makeKeptEntry(row.attemptId);
+                }
               }
               return row;
             })
@@ -5663,12 +5701,13 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
         guardianManager.getOrCreateMultisigService.mockResolvedValue({
           guardianEndpoint: 'https://guardian.test',
           createConsumeNotesProposal: jest.fn(async () => {
+            proposalThrew = true;
             throw new GuardianBackpressureError('guardian-acc', 4);
           }),
           sync: jest.fn(async () => {})
         });
         await generateTransaction(txStore[0], jest.fn(), false, provider as any);
-        expect(firstCallsForId2).toBeGreaterThanOrEqual(2);
+        expect(catchFirstCalls).toBeGreaterThanOrEqual(2);
         expect(txStore[0].status).toBe(ITransactionStatus.Failed);
         expect(txStore[0].lastDeferral).toBeUndefined();
       } finally {
