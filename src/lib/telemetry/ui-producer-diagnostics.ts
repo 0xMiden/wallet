@@ -261,6 +261,8 @@ export const BRIDGE_DEPOSIT_NOTICE_REASONS = [
   'epoch_requote_failed'
 ] as const;
 export type BridgeDepositNoticeReason = (typeof BRIDGE_DEPOSIT_NOTICE_REASONS)[number];
+export const DEADLETTER_NOTE_REASONS = ['transport', 'malformed', 'rejected', 'unavailable', 'mixed'] as const;
+export type DeadletterNoteReason = (typeof DEADLETTER_NOTE_REASONS)[number];
 
 export type UiEvidenceInput =
   | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
@@ -320,7 +322,9 @@ export type UiEvidenceInput =
       bridgeDepositNoticeStep: BridgeDepositNoticeStep;
       bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
       bridgeDepositNoticeReason: BridgeDepositNoticeReason;
-    };
+    }
+  | { kind: 'deadletter_notes_one'; deadletterNoteReason: DeadletterNoteReason }
+  | { kind: 'deadletter_notes'; deadletterNoteReason: DeadletterNoteReason };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
   guardianOutageReason?: GuardianOutageReason;
@@ -354,6 +358,7 @@ export type UiProducerDiagnostics = {
   bridgeDepositNoticeStep?: BridgeDepositNoticeStep;
   bridgeDepositNoticeRoute?: BridgeDepositNoticeRoute;
   bridgeDepositNoticeReason?: BridgeDepositNoticeReason;
+  deadletterNoteReason?: DeadletterNoteReason;
 };
 export const UI_PRODUCER_KEYS = [
   'confirmApprovalFailureOrigin',
@@ -387,7 +392,8 @@ export const UI_PRODUCER_KEYS = [
   'perpsOrderErrorCode',
   'bridgeDepositNoticeStep',
   'bridgeDepositNoticeRoute',
-  'bridgeDepositNoticeReason'
+  'bridgeDepositNoticeReason',
+  'deadletterNoteReason'
 ] as const;
 const groups = {
   confirm_approval_failure: {
@@ -535,6 +541,16 @@ const groups = {
       bridgeDepositNoticeRoute: BRIDGE_DEPOSIT_NOTICE_ROUTES,
       bridgeDepositNoticeReason: BRIDGE_DEPOSIT_NOTICE_REASONS
     }
+  },
+  deadletter_notes_one: {
+    id: 'deadletteredNotesBodyOne',
+    surface: 'inline',
+    fields: { deadletterNoteReason: DEADLETTER_NOTE_REASONS }
+  },
+  deadletter_notes: {
+    id: 'deadletteredNotesBody',
+    surface: 'inline',
+    fields: { deadletterNoteReason: DEADLETTER_NOTE_REASONS }
   }
 } as const;
 export function validateUiEvidence(id: unknown, surface: unknown, value: unknown): UiEvidenceInput | undefined {

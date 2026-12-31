@@ -204,6 +204,8 @@ Crash reports do not include the page you were on, your browser's user-agent str
 
 A Guardian connectivity banner may report `guardianOutageReason` (one of `consecutive_unreachable` or `request_timeout_fuse`). This records the condition that triggered the banner. The account, endpoint and error text are excluded.
 
+A dead-lettered incoming note notice (`deadletteredNotesBodyOne` or `deadletteredNotesBody` on `inline`) may also report `deadletterNoteReason` (one of `transport`, `malformed`, `rejected`, `unavailable` or `mixed`). This records only the closed reason category across dead-lettered incoming notes (`mixed` when more than one distinct category is present). Note bytes, note identifiers, attempt counts, failure timestamps and error text are excluded.
+
 A recognized network rejection notice may also report `submissionRejectedEndpoint` (one of `submit_proven_transaction`, `submit_proven_batch`, `get_transaction_encryption_key` or `other`) and `submissionRejectedStatus` (one of `unavailable`, `internal`, `cancelled`, `aborted`, `data_loss`, `deadline_exceeded`, `unknown`, `not_found`, `invalid_argument`, `permission_denied`, `already_exists`, `resource_exhausted`, `failed_precondition`, `out_of_range`, `unimplemented`, `unauthenticated` or `other`). These closed values identify only the submit method and gRPC status. No endpoint URL, response text, transaction data or account details are sent.
 
 Please read "What scrubbing can and cannot promise" below, which is the honest limit of this.

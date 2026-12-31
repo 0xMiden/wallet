@@ -13,6 +13,7 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import { useRetryableSWR } from 'lib/swr';
+import type { DeadletterNoteReason, UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 export interface DeadletteredNotesNoticeProps {
@@ -34,6 +35,20 @@ const DEADLETTER_REASON_KEYS: Record<NoteDeadletterReasonSummary, string> = {
   rejected: 'deadletteredNotesReasonRejected',
   unavailable: 'deadletteredNotesReasonUnavailable'
 };
+
+function isDeadletterReasonSummary(value: unknown): value is NoteDeadletterReasonSummary {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(DEADLETTER_REASON_KEYS, value);
+}
+
+function summarizeDeadletterReason(reasons: readonly NoteDeadletterReasonSummary[] | undefined): DeadletterNoteReason {
+  if (!Array.isArray(reasons) || reasons.length === 0) return 'unavailable';
+  const unique = new Set<NoteDeadletterReasonSummary>();
+  for (const reason of reasons) {
+    unique.add(isDeadletterReasonSummary(reason) ? reason : 'unavailable');
+    if (unique.size > 1) return 'mixed';
+  }
+  return unique.values().next().value ?? 'unavailable';
+}
 
 /**
  * The drain surface for the note dead-letter store (#788 follow-up): notes the
@@ -57,10 +72,15 @@ export const DeadletteredNotesNotice: FC<DeadletteredNotesNoticeProps> = ({ clas
 
   const count = data?.count ?? 0;
   const reasons = data?.reasons.map(reason => t(DEADLETTER_REASON_KEYS[reason])).join(', ') ?? '';
-  useUserVisibleError(
-    count === 0 ? null : count === 1 ? 'deadletteredNotesBodyOne' : 'deadletteredNotesBody',
-    'inline'
-  );
+  const errorId = count === 0 ? null : count === 1 ? 'deadletteredNotesBodyOne' : 'deadletteredNotesBody';
+  const errorDiagnostics: UiEvidenceInput | undefined =
+    errorId === null
+      ? undefined
+      : {
+          kind: errorId === 'deadletteredNotesBodyOne' ? 'deadletter_notes_one' : 'deadletter_notes',
+          deadletterNoteReason: summarizeDeadletterReason(data?.reasons)
+        };
+  useUserVisibleError(errorId, 'inline', undefined, errorDiagnostics);
   const [retrying, setRetrying] = useState(false);
   // Set in the effect BODY, not just cleared in the cleanup: StrictMode invokes
   // setup, cleanup, setup, so an initializer-only `true` is false forever after

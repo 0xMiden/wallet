@@ -168,7 +168,8 @@ import {
   PERPS_ORDER_SUBMIT_ORIGINS,
   BRIDGE_DEPOSIT_NOTICE_STEPS,
   BRIDGE_DEPOSIT_NOTICE_ROUTES,
-  BRIDGE_DEPOSIT_NOTICE_REASONS
+  BRIDGE_DEPOSIT_NOTICE_REASONS,
+  DEADLETTER_NOTE_REASONS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -377,7 +378,8 @@ it.each([
   ['perpsOrderErrorCode', PERPS_ORDER_ERROR_CODES],
   ['bridgeDepositNoticeStep', BRIDGE_DEPOSIT_NOTICE_STEPS],
   ['bridgeDepositNoticeRoute', BRIDGE_DEPOSIT_NOTICE_ROUTES],
-  ['bridgeDepositNoticeReason', BRIDGE_DEPOSIT_NOTICE_REASONS]
+  ['bridgeDepositNoticeReason', BRIDGE_DEPOSIT_NOTICE_REASONS],
+  ['deadletterNoteReason', DEADLETTER_NOTE_REASONS]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -464,6 +466,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'bridgeDepositNoticeStep',
     'bridgeDepositNoticeRoute',
     'bridgeDepositNoticeReason',
+    'deadletterNoteReason',
     'epochExecutePhase',
     'epochExecuteTransportError',
     'epochSolveSubstep',
@@ -510,6 +513,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...BRIDGE_DEPOSIT_NOTICE_STEPS,
     ...BRIDGE_DEPOSIT_NOTICE_ROUTES,
     ...BRIDGE_DEPOSIT_NOTICE_REASONS,
+    ...DEADLETTER_NOTE_REASONS,
     ...EPOCH_EXECUTE_PHASES,
     ...EPOCH_EXECUTE_TRANSPORT_ERRORS,
     ...EPOCH_SOLVE_SUBSTEPS,

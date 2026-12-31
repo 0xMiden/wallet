@@ -2,6 +2,7 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] Attach a closed-enum `deadletterNoteReason` diagnostic (`transport`, `malformed`, `rejected`, `unavailable`, or `mixed`) inside `extra.walletDiagnostics` on `deadletteredNotesBodyOne` and `deadletteredNotesBody` inline notices without changing tags, grouping, or sending note bytes, note identifiers, attempt counts, failure timestamps, or raw error text.
 - [FIX][all] Attach closed-enum diagnostics (`epochExecutePhase`, `epochExecuteTransportError`, `epochSolveSubstep`, `epochSolveRevertFamily`) and `requestClient` on `epoch_execute` (for non-relay connections) plus `epochSolveSubstep` and `epochSolveRevertFamily` on `epoch_solve` inbound Fast bridge failure reports without sending raw error text, revert data, selectors, addresses, hashes, amounts, URLs, or identifiers.
 - [FIX][all] Circle withdrawals from Miden Testnet to Ethereum Sepolia require at least 3 USDCx. Review shows the estimated Circle fee and recipient amount and requires fresh approval if the terms change or expire. On iOS and Android, the wallet warns before confirmation that native plugin-backed Guardian keys cannot sign these withdrawals at any amount. Software keys remain supported.
 - [FEAT][all] Add a round Bread button, its logo in a thin coloured ring, beside the bottom navigation: a hold turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.

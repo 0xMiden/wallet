@@ -4687,3 +4687,67 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
   expect(wireText()).not.toContain(orderId);
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics without changing tags or grouping', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('deadletteredNotesBodyOne', 'inline', {
+    kind: 'deadletter_notes_one',
+    deadletterNoteReason: 'rejected',
+    noteId: POISON.noteId,
+    address: POISON.addressMainnet,
+    amount: POISON.amount
+  } as never);
+  await flushEgress();
+
+  const rejectedEvents = sentryEvents();
+  expect(rejectedEvents).toHaveLength(1);
+  const rejectedEvent = rejectedEvents[0];
+  if (rejectedEvent === undefined) throw new Error('Expected one Sentry event');
+  const rejectedDiagnostics = objectAt(objectAt(rejectedEvent, 'extra'), 'walletDiagnostics');
+  expect(rejectedDiagnostics).toEqual(
+    expect.objectContaining({
+      userErrorId: 'deadletteredNotesBodyOne',
+      userErrorSurface: 'inline'
+    })
+  );
+  expect(rejectedDiagnostics).not.toHaveProperty('deadletterNoteReason');
+  expect(wireText()).not.toContain(POISON.noteId);
+  expect(wireText()).not.toContain(POISON.addressMainnet);
+  expect(wireText()).not.toContain(POISON.amount);
+  expect(leaksIn(wireText())).toEqual([]);
+
+  for (const [id, surface, payload, expectedReason] of [
+    [
+      'deadletteredNotesBodyOne',
+      'inline',
+      { kind: 'deadletter_notes_one', deadletterNoteReason: 'malformed' },
+      'malformed'
+    ],
+    ['deadletteredNotesBody', 'inline', { kind: 'deadletter_notes', deadletterNoteReason: 'mixed' }, 'mixed']
+  ] as const) {
+    captured.length = 0;
+    _resetUserVisibleErrorLimitsForTest();
+    reportUserVisibleError(id, surface, payload);
+    await flushEgress();
+
+    const validEvent = sentryEvents()[0];
+    if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+    const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+    expect(validDiagnostics).toMatchObject({
+      userErrorId: id,
+      userErrorSurface: surface,
+      deadletterNoteReason: expectedReason
+    });
+    const validTags = objectAt(validEvent, 'tags');
+    expect(validTags).not.toHaveProperty('deadletterNoteReason');
+    expect(validTags).not.toHaveProperty('deadletter_note_reason');
+    expect(validEvent.fingerprint).toEqual(['WalletUserVisibleError', id, surface]);
+    const exception = objectAt(validEvent, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    expect(stringAt(exception.values[0] as Record<string, unknown>, 'value')).toBe(
+      `User-visible error: ${id}; surface ${surface}`
+    );
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+});
