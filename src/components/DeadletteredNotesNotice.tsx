@@ -36,18 +36,11 @@ const DEADLETTER_REASON_KEYS: Record<NoteDeadletterReasonSummary, string> = {
   unavailable: 'deadletteredNotesReasonUnavailable'
 };
 
-function isDeadletterReasonSummary(value: unknown): value is NoteDeadletterReasonSummary {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(DEADLETTER_REASON_KEYS, value);
-}
-
 function summarizeDeadletterReason(reasons: readonly NoteDeadletterReasonSummary[] | undefined): DeadletterNoteReason {
-  if (!Array.isArray(reasons) || reasons.length === 0) return 'unavailable';
-  const unique = new Set<NoteDeadletterReasonSummary>();
-  for (const reason of reasons) {
-    unique.add(isDeadletterReasonSummary(reason) ? reason : 'unavailable');
-    if (unique.size > 1) return 'mixed';
-  }
-  return unique.values().next().value ?? 'unavailable';
+  const list = reasons ?? [];
+  const [first] = list;
+  if (first === undefined) return 'unavailable';
+  return list.length > 1 ? 'mixed' : first;
 }
 
 /**

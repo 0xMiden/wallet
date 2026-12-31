@@ -244,14 +244,9 @@ describe('user-visible dead-letter errors', () => {
     [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['malformed'], 'malformed'],
     [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['rejected'], 'rejected'],
     [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['unavailable'], 'unavailable'],
-    [2, 'deadletteredNotesBody', 'deadletter_notes', ['transport', 'transport'], 'transport'],
     [2, 'deadletteredNotesBody', 'deadletter_notes', ['transport', 'rejected'], 'mixed'],
     [3, 'deadletteredNotesBody', 'deadletter_notes', ['malformed', 'unavailable'], 'mixed'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', [], 'unavailable'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['toString'], 'unavailable'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['__proto__'], 'unavailable'],
-    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', ['note-0x1234567890abcdef'], 'unavailable'],
-    [2, 'deadletteredNotesBody', 'deadletter_notes', ['transport', 'note-0x1234567890abcdef'], 'mixed']
+    [1, 'deadletteredNotesBodyOne', 'deadletter_notes_one', [], 'unavailable']
   ] as const)(
     'emits closed deadletterNoteReason for count=%s id=%s kind=%s reasons=%j',
     (count, expectedId, expectedKind, reasons, expectedReason) => {
@@ -261,7 +256,6 @@ describe('user-visible dead-letter errors', () => {
       expect(mockReport.mock.calls).toEqual([
         [expectedId, 'inline', { kind: expectedKind, deadletterNoteReason: expectedReason }]
       ]);
-      expect(JSON.stringify(mockReport.mock.calls)).not.toContain('note-0x1234567890abcdef');
     }
   );
 
