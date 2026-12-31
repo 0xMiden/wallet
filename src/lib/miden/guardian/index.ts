@@ -980,14 +980,12 @@ export class MultisigService {
     error: unknown,
     hold: WasmLockHold,
     client: MidenClient,
-    api: ProposalCreateApi,
     options?: {
       outgoing?: RebasedShortfallTarget;
       consumeNoteCount?: VaultShortfallNoteCount;
     }
   ): Promise<void> {
     if (!isVaultShortfallErrorValue(error)) return;
-    observeProposalCreateRejection(error, api);
     await observeVaultShortfallInHold({
       error,
       hold,
@@ -1033,15 +1031,20 @@ export class MultisigService {
               noteType
             }
           );
-        const proposal = await this.proposalStep('proposal_create', () =>
-          this.withProposalExecutionMode(modeAtCreate, create)
+        const proposal = await this.proposalStep(
+          'proposal_create',
+          () => this.withProposalExecutionMode(modeAtCreate, create),
+          undefined,
+          error => {
+            if (isVaultShortfallErrorValue(error)) observeProposalCreateRejection(error, 'send_p2id');
+          }
         );
         if (modeAtCreate === 'guardian_executable' && this.executionMode === 'guardian_executable') {
           this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
         }
         return proposal;
       } catch (error) {
-        await this.recordProposalVaultShortfall(error, hold, client, 'send_p2id', {
+        await this.recordProposalVaultShortfall(error, hold, client, {
           outgoing: { faucetId, amount },
           consumeNoteCount: 'not_applicable'
         });
@@ -1083,7 +1086,7 @@ export class MultisigService {
         }
         return proposal;
       } catch (error) {
-        await this.recordProposalVaultShortfall(error, hold, client, 'consume_notes', {
+        await this.recordProposalVaultShortfall(error, hold, client, {
           consumeNoteCount: noteIds.length === 1 ? 'one' : noteIds.length > 1 ? 'multiple' : 'unavailable'
         });
         throw error;
@@ -1230,7 +1233,7 @@ export class MultisigService {
         error => observeProposalCreateRejection(error, api)
       );
     } catch (error) {
-      await this.recordProposalVaultShortfall(error, hold, client, api, {
+      await this.recordProposalVaultShortfall(error, hold, client, {
         outgoing: shortfallTarget,
         consumeNoteCount: 'not_applicable'
       });

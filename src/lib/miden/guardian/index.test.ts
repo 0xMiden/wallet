@@ -79,6 +79,18 @@ const skipRetryBackoffs = () => {
   };
 };
 
+const mockObserveProposalCreateRejection = jest.fn<void, [unknown, string?]>();
+jest.mock('lib/telemetry/proposal-create-diagnostics', () => {
+  const actual = jest.requireActual('lib/telemetry/proposal-create-diagnostics');
+  return {
+    ...actual,
+    observeProposalCreateRejection: (error: unknown, api?: string) => {
+      mockObserveProposalCreateRejection(error, api);
+      return actual.observeProposalCreateRejection(error, api);
+    }
+  };
+});
+
 const mockGetEffectiveRpcUrl = jest.fn<string, []>();
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
@@ -6983,6 +6995,84 @@ describe('MultisigService', () => {
         proposalCreateApi: 'pswap_cancel',
         proposalCreateFamily: 'unmatched'
       });
+    });
+
+    it('observes vault-shortfall rejections once via onReject and rebinds reused proposal_sign errors for send_p2id', async () => {
+      const shortfallMessage = 'assertion failed with error code: 644413868907058392';
+      mockObserveProposalCreateRejection.mockClear();
+
+      // createConsumeNotesProposal
+      const consumeErr = new Error(shortfallMessage);
+      const consumeService = new MultisigService(
+        makeMultisig({ createConsumeNotesProposal: jest.fn(async () => Promise.reject(consumeErr)) }) as never,
+        {} as never,
+        'https://x'
+      );
+      await expect(consumeService.createConsumeNotesProposal([fakeNoteId])).rejects.toBe(consumeErr);
+      expect(mockObserveProposalCreateRejection).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(consumeErr)).toMatchObject({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: 'consume_notes',
+        proposalCreateFamily: 'vault_shortfall'
+      });
+
+      // createPswapConsumeProposal
+      mockObserveProposalCreateRejection.mockClear();
+      const pswapErr = new Error(shortfallMessage);
+      const pswapService = new MultisigService(
+        makeMultisig({ createProposal: jest.fn(async () => Promise.reject(pswapErr)) }) as never,
+        {} as never,
+        'https://x'
+      );
+      await expect(
+        pswapService.createPswapConsumeProposal(
+          { noteId: fakeNoteId, fillAmount: 1n, creatorAccountId: fakeAddress },
+          async () => {}
+        )
+      ).rejects.toBe(pswapErr);
+      expect(mockObserveProposalCreateRejection).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(pswapErr)).toMatchObject({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: 'pswap_consume',
+        proposalCreateFamily: 'vault_shortfall'
+      });
+
+      // createSendProposal vault shortfall (reusing a proposal_sign Error)
+      mockObserveProposalCreateRejection.mockClear();
+      const sendShortfall = new Error(shortfallMessage);
+      const sendService = new MultisigService(
+        makeMultisig({
+          signProposal: jest.fn(async () => Promise.reject(sendShortfall)),
+          createP2idProposal: jest.fn(async () => Promise.reject(sendShortfall))
+        }) as never,
+        {} as never,
+        'https://x'
+      );
+      await expect(sendService.signAndCreateTransactionRequest('p-send-reuse')).rejects.toBe(sendShortfall);
+      expect(snapshotCrashDiagnostics(sendShortfall)).toHaveProperty('proposalStep', 'proposal_sign');
+      await expect(sendService.createSendProposal('rec', 'fauc', 1000n, 'Private' as never)).rejects.toBe(
+        sendShortfall
+      );
+      expect(mockObserveProposalCreateRejection).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(sendShortfall)).toMatchObject({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: 'send_p2id',
+        proposalCreateFamily: 'vault_shortfall'
+      });
+
+      // createSendProposal non-shortfall does not invoke observeProposalCreateRejection
+      mockObserveProposalCreateRejection.mockClear();
+      const sendOther = new Error('proposal refused');
+      const sendOtherService = new MultisigService(
+        makeMultisig({ createP2idProposal: jest.fn(async () => Promise.reject(sendOther)) }) as never,
+        {} as never,
+        'https://x'
+      );
+      await expect(sendOtherService.createSendProposal('rec', 'fauc', 1000n, 'Private' as never)).rejects.toBe(
+        sendOther
+      );
+      expect(mockObserveProposalCreateRejection).not.toHaveBeenCalled();
+      expect(snapshotCrashDiagnostics(sendOther)).toEqual({ proposalStep: 'proposal_create' });
     });
   });
 });
