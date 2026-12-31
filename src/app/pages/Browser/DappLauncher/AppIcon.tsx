@@ -83,7 +83,6 @@ function getSampleContext(): CanvasRenderingContext2D | null {
     if (!sampleContext.isContextLost?.()) return sampleContext;
     resetSampleContext();
   }
-  if (typeof document === 'undefined') return null;
   if (!sampleCanvas) {
     sampleCanvas = document.createElement('canvas');
     sampleCanvas.width = 1;
@@ -99,7 +98,6 @@ function getSampleContext(): CanvasRenderingContext2D | null {
 }
 
 function sampleIconCenterColor(img: HTMLImageElement): string | null | undefined {
-  if (!img.naturalWidth || !img.naturalHeight) return null;
   const ctx = getSampleContext();
   if (!ctx) return undefined;
   const sx = Math.floor(img.naturalWidth / 2);
@@ -149,7 +147,7 @@ export interface AppIconProps {
 
 export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surface = 'page', className }) => {
   const [brokenIcon, setBrokenIcon] = useState<string | null>(null);
-  const [sampled, setSampled] = useState<{ icon: string; color: string | null } | null>(null);
+  const [sampled, setSampled] = useState<{ icon: string; color: string } | null>(null);
   const broken = Boolean(icon) && brokenIcon === icon;
   const showLetter = !icon || broken;
   const cachedColor = icon ? sampledColorCache.get(icon) : undefined;
@@ -201,20 +199,18 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
             referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
             className={imageVariants}
             onLoad={event => {
-              if (!icon) return;
-              if (sampledColorCache.has(icon)) {
-                const cached = sampledColorCache.get(icon) ?? null;
-                if (cached !== null) {
-                  setSampled(prev => (prev?.icon === icon && prev.color === cached ? prev : { icon, color: cached }));
-                }
-                return;
+              let color = sampledColorCache.get(icon);
+              if (color === undefined) {
+                const img = event.currentTarget;
+                if (!img.naturalWidth || !img.naturalHeight) return;
+                color = sampleIconCenterColor(img);
+                if (color === undefined) return;
+                cacheSampledColor(icon, color);
               }
-              const img = event.currentTarget;
-              if (!img.naturalWidth || !img.naturalHeight) return;
-              const color = sampleIconCenterColor(img);
-              if (color === undefined) return;
-              cacheSampledColor(icon, color);
-              if (color !== null) setSampled({ icon, color });
+              if (color !== null) {
+                const resolved = color;
+                setSampled(prev => (prev?.icon === icon && prev.color === resolved ? prev : { icon, color: resolved }));
+              }
             }}
             onError={() => setBrokenIcon(icon)}
             draggable={false}
