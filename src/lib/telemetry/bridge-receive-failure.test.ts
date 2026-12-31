@@ -27,6 +27,14 @@ import {
   REOWN_BACKGROUND_ANSWERS,
   bridgeSourceNetworkOf,
   classifyBridgeRelayError,
+  classifyEpochExecuteTransportError,
+  classifyEpochSolveRevertFamily,
+  classifyEpochSolveSubstep,
+  EPOCH_EXECUTE_PHASES,
+  EPOCH_EXECUTE_TRANSPORT_ERRORS,
+  EPOCH_SOLVE_REVERT_FAMILIES,
+  EPOCH_SOLVE_SUBSTEPS,
+  sanitizeBridgeEpochDiagnostics,
   sanitizeBridgeRelayDiagnostics,
   sanitizeBridgeTimeoutDiagnostics,
   walletRaised
@@ -170,13 +178,55 @@ it('reports the Fast solve request client', () => {
     expect(containsSeedMaterial(message, englishWordlist)).toBe(false);
 });
 
-it('names epoch_solve in the Fast solve request client policy line', () => {
+it('names epoch_solve and epoch_execute in the Fast request client policy line', () => {
   const policyLine = readFileSync(join(REPO_ROOT, 'docs/privacy/index.md'), 'utf8')
     .split('\n')
     .find(line => line.includes('Only inbound bridge failures') && line.includes('wallet request client'));
 
-  expect(policyLine).toContain('`wallet_approve`, `wallet_deposit` or `epoch_solve` carry wallet request client');
+  expect(policyLine).toContain(
+    '`wallet_approve`, `wallet_deposit`, `epoch_solve` or `epoch_execute` carry wallet request client'
+  );
   expect(policyLine).toContain('wallet request client (`native_reown`, `wagmi`, `relay`)');
+});
+
+it('reports the Fast execute request client without creating a seed-phrase match', () => {
+  const native = reportBridge({
+    route: 'epoch',
+    step: 'epoch_execute',
+    requestClient: 'native_reown',
+    epochExecutePhase: 'sdk_init',
+    cause: new TypeError('Failed to fetch')
+  });
+  const wagmi = reportBridge({
+    route: 'epoch',
+    step: 'epoch_execute',
+    requestClient: 'wagmi',
+    epochExecutePhase: 'switch_chain',
+    cause: new Error('HTTP request failed.')
+  });
+  const relay = reportBridge({
+    route: 'epoch',
+    step: 'epoch_execute',
+    requestClient: 'relay',
+    epochExecutePhase: 'build_intent',
+    cause: new Error('socket hang up')
+  });
+  const unlisted = reportBridge({
+    route: 'epoch',
+    step: 'epoch_execute',
+    requestClient: 'unlisted',
+    cause: new Error('socket hang up')
+  } as never);
+  const unset = reportBridge({ route: 'epoch', step: 'epoch_execute', cause: new Error('socket hang up') });
+
+  expect(native).toContain('failed at epoch_execute; wallet request client native_reown; evm error other');
+  expect(wagmi).toContain('wallet request client wagmi');
+  expect(relay).toContain('wallet request client relay');
+  expect(unlisted).toContain('wallet request client other');
+  expect(unset).not.toContain('wallet request client');
+  for (const message of [native, wagmi, relay, unlisted, unset]) {
+    expect(containsSeedMaterial(message, englishWordlist)).toBe(false);
+  }
 });
 
 const OWN_WORDS = 'The Fast route has no quoted deposit.';
@@ -938,4 +988,195 @@ it('classifies bridge source networks, relay revert classes, and failure origins
       bridgeSourceNetwork: '8453'
     })
   ).toEqual({});
+});
+
+it('classifies closed Epoch execute transport, solve sub-step, and revert family values without leaking data', () => {
+  const fakeAddr = `0x${'c3'.repeat(20)}`;
+  const fakeHash = `0x${'d4'.repeat(32)}`;
+  const fakeNote = '0x56789abcdef0123456789abcdef01234';
+  const fakeAccount = 'mtst1qsynthetic000000000000000000000';
+  const fakeUrl = 'https://allocator.invalid/compact?sponsor=secret';
+  const fakeAmount = '9876.54321';
+  const fakeSelector = '0x1234abcd';
+
+  const transportCases: ReadonlyArray<readonly [string, unknown]> = [
+    ['http_4xx', named('APIError', `bad request ${fakeUrl}`, { status: 400 })],
+    ['http_429', named('HttpRequestError', 'HTTP request failed.', { status: 429 })],
+    ['http_5xx', named('APIError', 'API service configuration lookup failed (HTTP 503)', { status: 503 })],
+    ['http_5xx', named('HttpRequestError', 'HTTP request failed.', { status: 504, details: 'Gateway Timeout' })],
+    ['http_5xx', new Error('API service configuration lookup failed (HTTP 502)')],
+    ['http_other', named('HttpRequestError', 'HTTP request failed.', { status: 302 })],
+    ['http_other', named('HttpRequestError', 'HTTP request failed.', { status: 700 })],
+    ['http_other', named('HttpRequestError', 'HTTP request failed.', { status: '429' })],
+    ['http_other', named('HttpRequestError', 'HTTP request failed.')],
+    ['network_fetch', new TypeError(`Failed to fetch ${fakeUrl}`)],
+    ['network_fetch', new TypeError('Load failed')],
+    ['network_fetch', new Error('Failed to fetch configuration from the API service: fetch failed')],
+    ['network_fetch', named('RelayUnavailableError', `down ${fakeUrl}`, { reason: 'network' })],
+    ['network_fetch', named('HttpRequestError', 'HTTP request failed.', { details: 'Failed to fetch' })],
+    ['timeout_abort', named('AbortError', `signal is aborted ${fakeUrl}`)],
+    ['timeout_abort', named('TimeoutError', 'The request took too long to respond.')],
+    ['timeout_abort', named('APIError', 'Timed out after 90000 ms', { status: 504 })],
+    ['timeout_abort', named('RelayUnavailableError', 'timeout', { reason: 'timeout' })],
+    ['json_parse', new SyntaxError(`Unexpected token < in JSON at position 0 ${fakeUrl}`)],
+    ['json_parse', named('APIError', 'API service returned an invalid /health response', { status: 502 })],
+    ['json_parse', named('RelayUnavailableError', 'bad json', { reason: 'bad_response' })],
+    ['relay_unavailable', named('RelayUnavailableError', 'missing url', { reason: 'not_configured' })],
+    ['none', undefined],
+    ['none', walletRaised(new Error('Bridge operation terms changed'))],
+    ['other', new Error(`opaque failure ${fakeAddr} ${fakeAmount}`)],
+    ['other', named('APIError', 'Failed to create allocation')]
+  ];
+  for (const [expected, cause] of transportCases) {
+    expect(classifyEpochExecuteTransportError(cause)).toBe(expected);
+  }
+  const drivenTransport = new Set(transportCases.map(([expected]) => expected));
+  expect(EPOCH_EXECUTE_TRANSPORT_ERRORS.filter(value => !drivenTransport.has(value))).toEqual([]);
+
+  const substepCases: ReadonlyArray<readonly [string, unknown]> = [
+    ['compact_data', `API service configuration lookup failed (HTTP 503) ${fakeUrl}`],
+    ['compact_data', `Failed to get suggested nonce: Internal Server Error ${fakeAddr}`],
+    ['forced_withdrawal_check', 'Cannot solve intent: forced withdrawal status is "Pending".'],
+    ['forced_withdrawal_check', `The contract function "getForcedWithdrawalStatus" reverted.`],
+    ['deposit_needed_check', 'Failed to check if deposit needed: Bad Gateway'],
+    ['compact_address', 'API service /health has no Compact address for chain 11155111'],
+    ['allowance_read', `The contract function "allowance" reverted for ${fakeAddr}`],
+    ['wallet_batch', named('WalletCallBatchFailedError', 'Wallet batch failed with status REVERTED')],
+    ['deposit_simulate', `Transaction simulation failed after 300000ms: execution reverted ${fakeAddr}`],
+    ['deposit_simulate', named('EstimateGasExecutionError', 'Unable to estimate gas')],
+    [
+      'deposit_tx',
+      `The contract function "depositERC20AndRegister" reverted with the following signature:\n${fakeSelector}`
+    ],
+    ['deposit_tx', `The contract function "approve" reverted.`],
+    ['deposit_tx', `Timed out while waiting for transaction with hash "${fakeHash}" to be confirmed.`],
+    ['allocation', `Nonce has already been used; request a fresh nonce ${fakeAccount}`],
+    ['allocation', `Failed to create allocation: Bad Request ${fakeNote}`],
+    ['unknown', 'An unknown RPC error occurred.\n\nDetails: execution reverted']
+  ];
+  for (const [expected, cause] of substepCases) {
+    expect(classifyEpochSolveSubstep(cause)).toBe(expected);
+  }
+  const drivenSubsteps = new Set(substepCases.map(([expected]) => expected));
+  expect(EPOCH_SOLVE_SUBSTEPS.filter(value => !drivenSubsteps.has(value))).toEqual([]);
+
+  const revertCases: ReadonlyArray<readonly [string, unknown]> = [
+    [
+      'contract_custom_error',
+      `The contract function "depositERC20AndRegister" reverted with the following signature:\n${fakeSelector}`
+    ],
+    [
+      'contract_custom_error',
+      `The contract function "depositERC20AndRegister" reverted with the following reason:\nInvalidLockTag`
+    ],
+    [
+      'contract_revert_reason',
+      `The contract function "depositERC20AndRegister" reverted with the following reason:\ncustom ${fakeAddr} ${fakeAmount}`
+    ],
+    ['contract_revert_bare', `The contract function "depositERC20AndRegister" reverted.`],
+    ['execution_reverted_unknown', 'An unknown RPC error occurred.\n\nDetails: execution reverted'],
+    ['execution_reverted_unknown', named('ExecutionRevertedError', 'Execution reverted for an unknown reason.')],
+    ['execution_reverted_reason', `execution reverted: bad input ${fakeAddr} ${fakeAmount} ${fakeNote}`],
+    [
+      'insufficient_balance_or_allowance',
+      `The contract function "depositERC20AndRegister" reverted with the following reason:\nERC20InsufficientAllowance`
+    ],
+    ['insufficient_balance_or_allowance', 'execution reverted: ERC20: transfer amount exceeds balance'],
+    ['receipt_reverted', named('TransactionReceiptRevertedError', `Transaction with hash "${fakeHash}" reverted.`)],
+    ['simulation_reverted', `Transaction simulation failed after 300000ms: Execution reverted for an unknown reason.`],
+    ['batch_reverted', named('WalletCallBatchFailedError', 'Wallet batch failed with status REVERTED')],
+    ['other', `reverted generically ${fakeHash} ${fakeAccount}`]
+  ];
+  for (const [expected, cause] of revertCases) {
+    expect(classifyEpochSolveRevertFamily(cause)).toBe(expected);
+  }
+  const drivenReverts = new Set(revertCases.map(([expected]) => expected));
+  expect(EPOCH_SOLVE_REVERT_FAMILIES.filter(value => !drivenReverts.has(value))).toEqual([]);
+
+  // Emits closed diagnostics on epoch_solve and epoch_execute without leaking synthetic payloads.
+  const solveCause = [
+    `The contract function "depositERC20AndRegister" reverted with the following signature:`,
+    fakeSelector,
+    `from ${fakeAddr} account ${fakeAccount} note ${fakeNote} tx ${fakeHash} amount ${fakeAmount} url ${fakeUrl}`
+  ].join('\n');
+  reportBridge({
+    route: 'epoch',
+    step: 'epoch_solve',
+    requestClient: 'wagmi',
+    origin: 'deposit_screen',
+    sourceNetwork: 'sepolia',
+    cause: solveCause
+  });
+  const solveReport = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(solveReport instanceof Error)) throw new Error('Missing solve report');
+  expect(snapshotCrashDiagnostics(solveReport)).toEqual({
+    bridgeReceiveFailureOrigin: 'deposit_screen',
+    bridgeSourceNetwork: 'sepolia',
+    epochSolveSubstep: 'deposit_tx',
+    epochSolveRevertFamily: 'contract_custom_error'
+  });
+  const solveSent = JSON.stringify([solveReport.message, snapshotCrashDiagnostics(solveReport)]);
+  for (const secret of [fakeAddr, fakeHash, fakeNote, fakeAccount, fakeUrl, fakeAmount, fakeSelector]) {
+    expect(solveSent).not.toContain(secret);
+  }
+
+  const executeCause = new Error('wrapped', {
+    cause: named('APIError', `API service configuration lookup failed (HTTP 503) ${fakeUrl}`, { status: 503 })
+  });
+  reportBridge({
+    route: 'epoch',
+    step: 'epoch_execute',
+    epochExecutePhase: 'build_intent',
+    requestClient: 'wagmi',
+    origin: 'deposit_screen',
+    sourceNetwork: 'base',
+    cause: executeCause
+  });
+  const executeReport = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+  if (!(executeReport instanceof Error)) throw new Error('Missing execute report');
+  expect(snapshotCrashDiagnostics(executeReport)).toEqual({
+    bridgeReceiveFailureOrigin: 'deposit_screen',
+    bridgeSourceNetwork: 'base',
+    epochExecutePhase: 'build_intent',
+    epochExecuteTransportError: 'http_5xx',
+    epochSolveSubstep: 'compact_data'
+  });
+
+  // Non-epoch routes do not emit Epoch diagnostics.
+  reportBridge({
+    route: 'usdcx',
+    step: 'epoch_solve',
+    epochExecutePhase: 'sdk_init',
+    cause: solveCause
+  });
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({});
+
+  // Non-reverted epoch_solve omits epochSolveRevertFamily, and epoch_execute with unknown substep omits epochSolveSubstep.
+  reportBridge({ route: 'epoch', step: 'epoch_solve', cause: new Error('User rejected the request.') });
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+    epochSolveSubstep: 'unknown'
+  });
+  reportBridge({ route: 'epoch', step: 'epoch_execute', epochExecutePhase: 'connection', cause: new Error('opaque') });
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+    epochExecutePhase: 'connection',
+    epochExecuteTransportError: 'other'
+  });
+
+  // Inherited, accessor, and unlisted values are dropped by the sanitizer.
+  const inherited = Object.create({ epochExecutePhase: 'sdk_init' });
+  expect(sanitizeBridgeEpochDiagnostics(inherited)).toEqual({});
+  const getter = jest.fn(() => 'http_5xx');
+  const accessor = {};
+  Object.defineProperty(accessor, 'epochExecuteTransportError', { get: getter, enumerable: true });
+  expect(sanitizeBridgeEpochDiagnostics(accessor)).toEqual({});
+  expect(getter).not.toHaveBeenCalled();
+  expect(
+    sanitizeBridgeEpochDiagnostics({
+      epochExecutePhase: 'bad_phase',
+      epochExecuteTransportError: fakeSelector,
+      epochSolveSubstep: fakeNote,
+      epochSolveRevertFamily: fakeHash
+    })
+  ).toEqual({});
+  expect(EPOCH_EXECUTE_PHASES.length).toBeGreaterThan(0);
 });

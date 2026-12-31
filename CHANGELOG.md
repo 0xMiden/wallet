@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.11 (TBD)
+
+- [FIX][all] Attach closed-enum diagnostics (`epochExecutePhase`, `epochExecuteTransportError`, `epochSolveSubstep`, `epochSolveRevertFamily`) and `requestClient` on `epoch_execute` (for non-relay connections) plus `epochSolveSubstep` and `epochSolveRevertFamily` on `epoch_solve` inbound Fast bridge failure reports without sending raw error text, revert data, selectors, addresses, hashes, amounts, URLs, or identifiers.
+
 ## 1.19.10 (2026-12-31)
 
 - [FIX][all] Tighten `DELEGATED_PROVE_TIMEOUT_MS` from 120s to 30s so stalled remote proves fall back locally before the 48s mainnet proof window closes, give chain-tip freshness checks a 4s per-attempt RPC timeout inside a 9s bound with a 250ms retry backoff so transient node hiccups retry on a fresh `RpcClient`, stop classifying `OneClickDeadlineError` as a prover failure, and show accurate failed step labels when a transaction stops during window verification, syncing, executing, or sending.

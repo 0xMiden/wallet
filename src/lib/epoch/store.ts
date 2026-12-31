@@ -27,7 +27,7 @@ import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
-import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { type EpochExecutePhase, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
@@ -401,6 +401,8 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
     const request = latestRequest;
     let claimedOperation: BridgeOperationSnapshot | undefined;
     let relayWatch: OpenRelayJobWatch | undefined;
+    let activeConnection: EvmConnection | undefined;
+    let epochExecutePhase: EpochExecutePhase = 'precheck';
     const attemptJobIds = new Set<string>();
     try {
       if (tagged && row && operation) {
@@ -442,7 +444,9 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       // A relay source (the relay address of an account of this wallet) has no external wallet and no wallet chain:
       // the relay provider sends on the source chain.
       const reviewedSource = quote.params.evmSourceAddress;
+      epochExecutePhase = 'connection';
       let connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
+      activeConnection = connection;
       // A USDCx deposit switches the web wallet to Arc or Base, so switch it back before the checks below.
       if (
         matchesReviewedAddress(connection.address) &&
@@ -450,8 +454,11 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         !connection.isNative &&
         connection.chainId !== sourceChainId
       ) {
+        epochExecutePhase = 'switch_chain';
         await switchWebWalletChain(sourceChainId);
+        epochExecutePhase = 'connection';
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
+        activeConnection = connection;
       }
       if (!connection.address) {
         throw walletRaised(new Error('Connect an EVM wallet first'));
@@ -465,6 +472,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
           )
         );
       }
+      epochExecutePhase = 'sdk_init';
       const allocatorUrl = inputs?.epochAllocatorUrl ?? getEpochAllocatorUrl();
       let nativeSendFailure: ReownNativeFailure | undefined;
       // Epoch SDK 2.0.1 drops the native rejection's cause when it wraps the error.
@@ -497,6 +505,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       const assertOwnedCurrent = async () => {
         if (!claimedOperation || !row) throw new Error('Bridge operation terms changed');
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
+        activeConnection = connection;
         const currentRow = await Repo.transactions.get(row.id);
         const currentOperation = currentRow && bridgeOperationOf(currentRow);
         const currentInputs: IBridgedReceiveExtraInputs | undefined = currentRow?.extraInputs;
@@ -526,6 +535,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       }
       const assertReviewedSigner = async () => {
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
+        activeConnection = connection;
         if (
           !matchesReviewedAddress(connection.address) ||
           (!connection.isNative && connection.chainId !== sourceChainId)
@@ -533,6 +543,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
           throw walletRaised(new Error('Bridge operation terms changed'));
         }
       };
+      epochExecutePhase = 'build_intent';
       const intent = await buildEVMToMidenIntent(
         sdk,
         buildParams,
@@ -562,6 +573,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
           set({ status: 'failed', intent: unconfirmed ? { ...intent, error, nativeFailure } : intent, error });
         }
         if (bridgeReceiveTxId && !tagged) {
+          epochExecutePhase = 'persist_failure';
           const stranded = intent.strandedDeposit;
           // A relay send whose outcome is not known can still execute, so the row keeps its job and stays open. A
           // deposit that the lock already shows is stranded, and the stranded rule below decides.
@@ -612,6 +624,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       // the consume-completion hook does a one-shot poll against this record
       // and still tags the auto-consumed note as a bridge-in.
       if (bridgeReceiveTxId) {
+        epochExecutePhase = 'persist_delivering';
         await updateBridgedReceivePhase(bridgeReceiveTxId, 'delivering', {
           intentNonce: nonce,
           evmTxHash,
@@ -619,6 +632,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         });
       }
       if (nonce) {
+        epochExecutePhase = 'register_pending';
         // Amount and symbol come from the tracking row, which the deposit screen
         // wrote from the quote (the exact EVM `tokenIn`) and the token the
         // user picked. The quote's `tokenInSymbol` is the allocator's own `name`
@@ -659,7 +673,16 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         }
         await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
           error: message,
-          failure: { step: 'epoch_execute', origin: 'deposit_screen', cause: err }
+          failure: {
+            step: 'epoch_execute',
+            origin: 'deposit_screen',
+            epochExecutePhase,
+            // A relay source has no external wallet request client.
+            ...(activeConnection && !activeConnection.isRelay
+              ? { requestClient: activeConnection.isNative ? 'native_reown' : 'wagmi' }
+              : {}),
+            cause: err
+          }
         }).catch(() => undefined);
       }
     } finally {

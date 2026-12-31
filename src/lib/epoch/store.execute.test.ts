@@ -286,7 +286,131 @@ it('fails the tracking row at the execute, with what failed it, when the deposit
 
   expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
     error: 'Wallet did not switch',
-    failure: { step: 'epoch_execute', cause, origin: 'deposit_screen' }
+    failure: { step: 'epoch_execute', epochExecutePhase: 'connection', cause, origin: 'deposit_screen' }
+  });
+});
+
+it('tracks epochExecutePhase and requestClient across non-relay execute failures', async () => {
+  // precheck: tracking row sourceAddress does not match reviewed source.
+  mockGetRow.mockResolvedValue({
+    id: 'row-1',
+    type: 'bridged-receive',
+    extraInputs: { provider: 'epoch', phase: 'submitting', sourceAddress: '0xother' }
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
+    error: 'Bridge operation terms changed',
+    failure: {
+      step: 'epoch_execute',
+      epochExecutePhase: 'precheck',
+      cause: expect.any(Error),
+      origin: 'deposit_screen'
+    }
+  });
+
+  // switch_chain: wagmi connection resolved before chain switch threw.
+  mockUpdatePhase.mockClear();
+  mockGetRow.mockResolvedValue({
+    id: 'row-1',
+    type: 'bridged-receive',
+    extraInputs: { provider: 'epoch', phase: 'submitting', sourceAddress: '0xowner' }
+  });
+  const switchError = new Error('HTTP request failed.');
+  mockConnection.mockResolvedValue({ address: '0xowner', isNative: false, chainId: 5042002 });
+  mockSwitchWebWalletChain.mockRejectedValueOnce(switchError);
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
+    error: 'HTTP request failed.',
+    failure: {
+      step: 'epoch_execute',
+      epochExecutePhase: 'switch_chain',
+      requestClient: 'wagmi',
+      cause: switchError,
+      origin: 'deposit_screen'
+    }
+  });
+
+  // sdk_init: native_reown connection resolved before getEpochSdk threw.
+  mockUpdatePhase.mockClear();
+  const sdkError = new TypeError('Failed to fetch');
+  mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
+  mockGetEpochSdk.mockRejectedValueOnce(sdkError);
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
+    error: 'Failed to fetch',
+    failure: {
+      step: 'epoch_execute',
+      epochExecutePhase: 'sdk_init',
+      requestClient: 'native_reown',
+      cause: sdkError,
+      origin: 'deposit_screen'
+    }
+  });
+
+  // persist_failure: solve failed and writing the failed phase threw.
+  mockUpdatePhase.mockReset();
+  const persistFailErr = new Error('db write failed');
+  mockUpdatePhase.mockRejectedValueOnce(persistFailErr).mockResolvedValue(undefined);
+  mockConnection.mockResolvedValue({ address: '0xowner', isNative: false, chainId: 11155111 });
+  mockBuildIntent.mockResolvedValueOnce({ taskTypeString: 'bridge', intentData: {}, error: 'solve refused' });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
+    error: 'db write failed',
+    failure: {
+      step: 'epoch_execute',
+      epochExecutePhase: 'persist_failure',
+      requestClient: 'wagmi',
+      cause: persistFailErr,
+      origin: 'deposit_screen'
+    }
+  });
+
+  // persist_delivering: solve succeeded and writing delivering threw.
+  mockUpdatePhase.mockReset();
+  const deliverErr = new Error('deliver write failed');
+  mockUpdatePhase.mockRejectedValueOnce(deliverErr).mockResolvedValue(undefined);
+  mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
+  mockBuildIntent.mockResolvedValueOnce(SOLVED_INTENT);
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
+    error: 'deliver write failed',
+    failure: {
+      step: 'epoch_execute',
+      epochExecutePhase: 'persist_delivering',
+      requestClient: 'native_reown',
+      cause: deliverErr,
+      origin: 'deposit_screen'
+    }
+  });
+
+  // register_pending: reading the tracking row after delivering threw.
+  mockUpdatePhase.mockReset().mockResolvedValue(undefined);
+  const readErr = new Error('tracking read failed');
+  mockGetRow
+    .mockResolvedValueOnce({
+      id: 'row-1',
+      type: 'bridged-receive',
+      extraInputs: { provider: 'epoch', phase: 'submitting', sourceAddress: '0xowner' }
+    })
+    .mockRejectedValueOnce(readErr);
+  mockConnection.mockResolvedValue({ address: '0xowner', isNative: false, chainId: 11155111 });
+  mockBuildIntent.mockResolvedValueOnce(SOLVED_INTENT);
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
+    error: 'tracking read failed',
+    failure: {
+      step: 'epoch_execute',
+      epochExecutePhase: 'register_pending',
+      requestClient: 'wagmi',
+      cause: readErr,
+      origin: 'deposit_screen'
+    }
   });
 });
 
@@ -609,7 +733,12 @@ describe('a relay source', () => {
 
       expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
         error: 'wrapped',
-        failure: { step: 'epoch_execute', cause: expect.any(Error), origin: 'deposit_screen' }
+        failure: {
+          step: 'epoch_execute',
+          epochExecutePhase: 'build_intent',
+          cause: expect.any(Error),
+          origin: 'deposit_screen'
+        }
       });
     });
 
