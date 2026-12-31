@@ -372,7 +372,7 @@ function assertRecoveryContext(bound: RecoveryBoundContext, generation: string |
  * 90s, sized when a local prove could not finish at all (below), and that was
  * shorter than the slowest write the wallet itself allows: a delegated prove
  * may take `DELEGATED_PROVE_TIMEOUT_MS`
- * (120s) and then still has to submit and apply. Once local proving ran in the
+ * (30s) and then still has to submit and apply. Once local proving ran in the
  * prove worker (#945), a legitimate on-device proof of a multi-note claim ran
  * past 90s too, and each cut-off kept a Guardian proposal that blocked the
  * account (#1644). 180s covers the delegated timeout with margin, and the claim
@@ -404,7 +404,7 @@ function assertRecoveryContext(bound: RecoveryBoundContext, generation: string |
  * override could have let such a write through — an earlier 180s value was read as
  * having cut a legitimately-slow local prove short, but that prove had already
  * crashed and was never going to finish at any deadline. The bound that actually
- * binds is the delegated one: `DELEGATED_PROVE_TIMEOUT_MS` (120s), plus the execute,
+ * binds is the delegated one: `DELEGATED_PROVE_TIMEOUT_MS` (30s), plus the execute,
  * submit and apply around it.
  *
  * 240s clears that with margin and stays well under the per-test timeout. It leaves

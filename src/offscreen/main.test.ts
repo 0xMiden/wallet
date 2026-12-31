@@ -28,6 +28,7 @@ import {
   OFFSCREEN_SUBMIT_GATE
 } from 'lib/miden/back/offscreen-codec';
 import { GuardianHistoryDataError } from 'lib/miden/guardian/history-errors';
+import { CHAIN_TIP_READ_TIMEOUT_MS } from 'lib/miden/guardian/proof-freshness';
 
 type Listener = (msg: any, sender: any, sendResponse: (r?: any) => void) => boolean | undefined;
 
@@ -6122,7 +6123,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         }
       });
       expect(sendResponse.mock.calls[0][0].error).toContain('node down');
-      expect(sendResponse.mock.calls[0][0].error).not.toContain('3000 ms');
+      expect(sendResponse.mock.calls[0][0].error).not.toContain(`${CHAIN_TIP_READ_TIMEOUT_MS} ms`);
       expect(events).toEqual(['executing', 'execute', 'proving']);
       expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
       expect(G.__off.guardianSubmitted).toBe(false);
@@ -6143,7 +6144,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         const sendResponse = jest.fn();
         callGuardianPipeline(sendResponse);
         await waitingForTip;
-        await jest.advanceTimersByTimeAsync(3_000);
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
         for (let i = 0; i < 20 && sendResponse.mock.calls.length === 0; i++) {
           // eslint-disable-next-line no-await-in-loop
           await jest.advanceTimersByTimeAsync(0);
@@ -6159,7 +6160,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
             proofFreshnessAttempts: '1',
             proofFreshnessErrorClass: 'none',
             proofFreshnessTimeoutPath: 'timer_fired',
-            proofFreshnessElapsedBucket: '3_to_5s',
+            proofFreshnessElapsedBucket: '5_to_15s',
             proofFreshnessReexecution: '0',
             proofFreshnessUnsettledTipReads: '0'
           }

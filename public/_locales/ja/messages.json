@@ -2134,6 +2134,10 @@
     "message": "証明が生成されました",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "ネットワークウィンドウの確認",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "送信",
     "englishSource": "Submitting"

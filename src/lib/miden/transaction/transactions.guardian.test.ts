@@ -46,6 +46,7 @@ import {
 } from 'lib/miden/guardian/serialize';
 import { APPLY_RETRY_DELAYS_MS, isLandedTailError } from 'lib/miden/sdk/apply-after-submit';
 import type { ConsumableNoteDto } from 'lib/miden/sdk/consumable-notes';
+import { DELEGATED_PROVE_TIMEOUT_MS } from 'lib/miden/sdk/delegated-prove-timeout';
 import { installLandedTrapRetirement, retireLandedTrap } from 'lib/miden/sdk/landed-trap-retirement';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
@@ -59,6 +60,7 @@ import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mobile/background-time';
 import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
+import { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } from 'lib/one-click/deadline';
 import { WalletAccount } from 'lib/shared/types';
 import { captureDiagnosticLog } from 'lib/telemetry/crash';
 import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
@@ -8815,7 +8817,7 @@ describe('generateTransaction - Guardian routing', () => {
 
     // Let the pipeline reach the delegated prove, then expire the client-side
     // deadline. Without it this await would never resolve.
-    await jest.advanceTimersByTimeAsync(120_000);
+    await jest.advanceTimersByTimeAsync(DELEGATED_PROVE_TIMEOUT_MS);
     await pending;
 
     expect(client.transactions.prove).toHaveBeenCalledTimes(2);
@@ -10138,6 +10140,81 @@ describe('generateTransaction - Guardian routing', () => {
     // MAX_QUEUED_AGE terminal cap from original creation, so resetting it would
     // make a persistent outage requeue forever.
     expect(row.initiatedAt).toBe(originalInitiatedAt);
+    warnSpy.mockRestore();
+  });
+
+  it('Guardian send (delegated, legacy NEAR Intents): OneClickDeadlineError at the prove stage does NOT mark prover outage or requeue', async () => {
+    resetConnectivityState();
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const txId = 'send-guardian-one-click-deadline-prove';
+    const result = makeResult();
+    const liveDeadline = new Date(Date.now() + 60_000).toISOString();
+    const extraInputs = {
+      provider: 'near-intents',
+      oneClick: {
+        fundingDeadline: liveDeadline,
+        request: { deadline: liveDeadline },
+        quote: {
+          quoteRequest: { deadline: liveDeadline },
+          quote: { deadline: liveDeadline }
+        }
+      }
+    };
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      secondaryAccountId: 'deposit-address',
+      faucetId: 'faucet',
+      amount: '1000',
+      delegateTransaction: true,
+      initiatedAt: Math.floor(Date.now() / 1000),
+      extraInputs
+    });
+
+    const multisigService = {
+      createSendProposal: jest.fn(async () => ({ id: 'prop-1', nonce: 5 })),
+      signAndCreateTransactionRequest: jest.fn(async () => ({
+        serialize: () => new Uint8Array([1]),
+        authArg: () => undefined
+      })),
+      abandonCandidate: jest.fn(async () => {}),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+
+    const client = makeClientApi(result);
+    client.transactions.prove.mockRejectedValue(new OneClickDeadlineError(ONE_CLICK_EXPIRED_ERROR));
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      client
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'deposit-address',
+        faucetId: 'faucet',
+        amount: '1000',
+        delegateTransaction: true,
+        extraInputs
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    expect(client.transactions.prove).toHaveBeenCalled();
+    expect(getConnectivityState().prover.active).toBe(false);
+    const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
+    expect(row.status).toBe(ITransactionStatus.Failed);
+    expect(row.stage).toBe('proving');
+    expect(row.lastDeferral).not.toBe('delegated_prover_failed');
+    expect(row.error).toBe(`OneClickDeadlineError: ${ONE_CLICK_EXPIRED_ERROR}`);
     warnSpy.mockRestore();
   });
 
