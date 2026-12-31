@@ -63,6 +63,20 @@ describe('classifyKernelProgramDiagnostics', () => {
     });
   });
 
+  it('reads compact SDK events without inferring the cause or trusting quoted errors', () => {
+    const event = "error during processing of event 'miden::protocol::account::storage_before_get_map_item' (ID: 1)";
+    const compact = (message: string) =>
+      new Error(`failed to execute transaction kernel program:\nDiagnostic { message: "${message}", labels: "[]" }`);
+
+    expect(classifyKernelProgramDiagnostics(compact(event))).toEqual({
+      kernelProgramEvent: 'account_storage_before_get_map',
+      kernelProgramSubcause: 'event_other'
+    });
+    for (const prefix of ['assertion failed with error message: ', 'RPC error: ']) {
+      expect(classifyKernelProgramDiagnostics(compact(prefix + event))?.kernelProgramEvent).toBe('none');
+    }
+  });
+
   it('classifies event errors with closed TransactionEventId slugs, unlisted, and unavailable', () => {
     const eventError = (eventDesc: string, inner: string) =>
       new Error(

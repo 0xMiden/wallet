@@ -953,6 +953,15 @@ describe('NEAR Intents delivery', () => {
   describe('getFailedStepLabelKey', () => {
     it.each([
       [
+        'a storage map read failure during re-execution labels the execution step',
+        'generating-proof',
+        'proving',
+        getMessage('transactionAccountReadFailed'),
+        'earn-deposit',
+        undefined,
+        'transactionStageExecuting'
+      ],
+      [
         'verifying window on PROOF_FRESHNESS_UNKNOWN_ERROR',
         'generating-proof',
         'proving',

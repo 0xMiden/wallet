@@ -6104,6 +6104,45 @@ describe('generateTransaction - Guardian routing', () => {
     return Object.assign(new Transaction('guardian-acc', new Uint8Array()), row);
   };
 
+  it('shows an Earn account read failure and keeps the original SDK diagnostic in Activity', async () => {
+    const requestBytes = new Uint8Array([21, 22]);
+    const tx = seedEarnDeposit('earn-guardian-map-read', requestBytes);
+    const failure =
+      'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n' +
+      'Diagnostic { message: "error during processing of event ' +
+      "'miden::protocol::account::storage_before_get_map_item' (ID: 11218463077671809423)" +
+      '", labels: "[LabeledSpan { label: None }]" }\nNOTE: If you\'re looking for the fancy error reports';
+    mockGetOrCreateMultisigService.mockResolvedValue({
+      createRebasedCustomProposal: jest.fn(async () => ({ proposal: { id: 'earn', nonce: 5 }, requestBytes })),
+      signAndCreateTransactionRequest: jest.fn(async () => ({
+        serialize: () => new Uint8Array([1]),
+        authArg: () => undefined
+      })),
+      abandonCandidate: jest.fn(async () => {}),
+      sync: jest.fn(async () => {})
+    });
+    const client = makeClientApi(makeResult());
+    client.transactions.executeRequest.mockRejectedValue(new Error(failure));
+    mockGetMidenClient.mockResolvedValue({ client, syncState: jest.fn(async () => {}) });
+
+    await generateTransaction(
+      tx,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    expect(client.transactions.executeRequest).toHaveBeenCalledTimes(1);
+    expect(client.transactions.prove).not.toHaveBeenCalled();
+    expect(client.transactions.submitProven).not.toHaveBeenCalled();
+    expect(txStore.find(row => row.id === tx.id)).toMatchObject({
+      status: ITransactionStatus.Failed,
+      stage: 'executing',
+      error: getMessage('transactionAccountReadFailed'),
+      rawError: `Error: ${failure}`
+    });
+  });
+
   it('Guardian earn-deposit: a still-pending 409 requeues and KEEPS its request bytes, whose attachment cannot be rebuilt', async () => {
     // The bytes carry the mandate-binding attachment built once at initiate; any rebuild mints a plain P2IDE the
     // allocator refuses to bind. Their frozen reclaim height is safe to reuse (the reclaim buffer outlasts the
