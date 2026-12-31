@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.10 (TBD)
+## 1.19.10 (2026-12-31)
 
 - [FIX][all] Tighten `DELEGATED_PROVE_TIMEOUT_MS` from 120s to 30s so stalled remote proves fall back locally before the 48s mainnet proof window closes, give chain-tip freshness checks a 4s per-attempt RPC timeout inside a 9s bound with a 250ms retry backoff so transient node hiccups retry on a fresh `RpcClient`, stop classifying `OneClickDeadlineError` as a prover failure, and show accurate failed step labels when a transaction stops during window verification, syncing, executing, or sending.
 - [FIX][mobile] Replace the `scale-[100]` background `<img>` inside Explore `AppIcon` tiles with a cached `1x1` center-pixel canvas color sampler so WebKit no longer promotes rows, cards, and frosted bars into oversized compositing layers (`500+ MB` on Mainnet Explore) that trigger iOS WKWebView termination when switching between Home and Explore.
