@@ -3818,6 +3818,58 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends closed kernelProgramTextShape and earnAction through Sentry without changing tx_earn grouping or leaking text', async () => {
+  consentOn();
+  const privateHex = '0x' + 'ab'.repeat(32);
+  const privateAddress = 'mtst1qfakeearn000000000000000000';
+  const privateUrl = 'https://example.invalid/earn/12345';
+  const privateAmount = '987654321';
+  const rawError = new Error(
+    `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program: Error: custom fault ${privateHex} ${privateAddress} ${privateAmount} ${privateUrl}`
+  );
+  reportTransactionFailure({
+    type: 'earn-deposit',
+    stage: 'sending',
+    error: rawError
+  });
+  reportTransactionFailure({
+    type: 'earn-withdraw',
+    stage: 'sending',
+    error: rawError
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(first.fingerprint).toEqual(second.fingerprint);
+  expect(objectAt(first, 'exception')).toEqual(objectAt(second, 'exception'));
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text',
+      kernelProgramTextShape: 'has_error_prefix',
+      earnAction: 'deposit'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text',
+      kernelProgramTextShape: 'has_error_prefix',
+      earnAction: 'withdraw'
+    })
+  );
+  for (const needle of [privateHex, privateAddress, privateUrl, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed timeout_silent proof-freshness diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'cd'.repeat(32);

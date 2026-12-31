@@ -15,6 +15,7 @@ describe('classifyKernelProgramDiagnostics', () => {
       ['merkle_store', 'failed to lookup value in Merkle store'],
       ['cycle_limit', 'exceeded the allowed number of max cycles 64000'],
       ['deferred_error', 'node failed precompile validation'],
+      ['deferred_unsupported', 'operation is not supported by this handler'],
       ['stack_depth_limit', 'operand stack depth 32 exceeds the maximum of 16'],
       ['trace_len_limit', 'trace length exceeded the maximum of 1024 rows'],
       ['prover_memory_limit', 'estimated prover memory of 2048 bytes exceeds the budget of 1024 bytes'],
@@ -46,7 +47,14 @@ describe('classifyKernelProgramDiagnostics', () => {
       ['procedure_not_found', 'procedure with root digest 0xabc could not be found'],
       ['stark_proving_error', 'failed to generate STARK proof: invalid trace'],
       ['host_error', "attempted to add event handler for 'custom::foo' (already registered)"],
-      ['vm_internal', 'failed to execute the program for internal reason: internal bug']
+      ['vm_internal', 'failed to execute the program for internal reason: internal bug'],
+      ['package_debug_info', 'package debug sections are present but are not trusted'],
+      ['package_debug_info', "package contains multiple 'debug_info' debug sections"],
+      ['package_debug_info', "failed to decode 'debug_info' debug section: unexpected eof"],
+      ['package_debug_info', "'debug_info' debug section has trailing bytes"],
+      ['package_debug_info', 'invalid package debug info: missing entry'],
+      ['package_debug_info', 'invalid package debug info value: bad range'],
+      ['package_debug_info', 'invalid optional field discriminant for proc_name: 9']
     ];
     for (const [subcause, body] of cases) {
       expect(classifyKernelProgramDiagnostics(new Error(ansi(body)))).toEqual({
@@ -59,8 +67,84 @@ describe('classifyKernelProgramDiagnostics', () => {
     ).toEqual({
       kernelProgramSubcause: 'unknown',
       kernelProgramEvent: 'none',
-      kernelProgramUnknownReason: 'unmatched_text'
+      kernelProgramUnknownReason: 'unmatched_text',
+      kernelProgramTextShape: 'has_miette_chrome'
     });
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error('failed to execute transaction kernel program: brand new unrecognized vm failure with 0xdeadbeef')
+      )
+    ).toEqual({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text',
+      kernelProgramTextShape: 'plain_other'
+    });
+  });
+
+  it('handles miette unicode continuation prefixes and classifies closed text shapes without leaking raw text', () => {
+    const vbar = '\u2502';
+    const lbotBox = '\u2514';
+    const hbar = '\u2500';
+    const rarrow = '\u25b6';
+    const lbotRound = '\u2570';
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error(
+          `failed to execute transaction kernel program:\n  ${vbar}   error during processing of event 'miden::protocol::auth::request' (ID: 42)\n  ${lbotBox}${hbar}${rarrow} failed to construct transaction summary`
+        )
+      )
+    ).toEqual({
+      kernelProgramSubcause: 'event_summary_build',
+      kernelProgramEvent: 'signer_request'
+    });
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error(
+          `failed to execute transaction kernel program:\n  ${lbotRound}${hbar}${rarrow} error during processing of event 'miden::protocol::auth::request' (ID: 42)\n  ${vbar}   failed to construct transaction summary`
+        )
+      )
+    ).toEqual({
+      kernelProgramSubcause: 'event_summary_build',
+      kernelProgramEvent: 'signer_request'
+    });
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error(
+          "failed to execute transaction kernel program:\n  Error: error during processing of event 'miden::protocol::auth::request' (ID: 42)\n  Error: failed to construct transaction summary"
+        )
+      )
+    ).toEqual({
+      kernelProgramSubcause: 'event_summary_build',
+      kernelProgramEvent: 'signer_request'
+    });
+
+    const fakeSecret =
+      'mtst1qfakeaddr000000000000000000 0x0123456789abcdef0123456789abcdef 4200000 https://example.invalid/note';
+    const shapeCases: ReadonlyArray<readonly [string, string]> = [
+      ['has_event_phrase', `unexpected wrapper error during processing of event 'fake::event' (ID: 99) ${fakeSecret}`],
+      ['has_miette_chrome', `\n  ${vbar}   unrecognized detail ${fakeSecret}`],
+      ['has_error_prefix', `Error: unrecognized wrapper ${fakeSecret}`],
+      ['has_debug_struct', `CustomVmFailure { detail: "${fakeSecret}" }`],
+      ['plain_other', `unrecognized plain message ${fakeSecret}`]
+    ];
+    for (const [expectedShape, body] of shapeCases) {
+      const classified = classifyKernelProgramDiagnostics(
+        new Error(`failed to execute transaction kernel program: ${body}`)
+      );
+      expect(classified).toEqual({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: expectedShape
+      });
+      const serialized = JSON.stringify(classified);
+      expect(serialized).not.toContain('mtst1qfakeaddr');
+      expect(serialized).not.toContain('0x0123456789abcdef');
+      expect(serialized).not.toContain('4200000');
+      expect(serialized).not.toContain('example.invalid');
+      expect(serialized).not.toContain('fake::event');
+    }
   });
 
   it('classifies event errors with closed TransactionEventId slugs, unlisted, and unavailable', () => {

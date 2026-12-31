@@ -8164,6 +8164,23 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     fireReady();
     expect(snapshotKernelProgram(await unknownKernelP)).toEqual(validUnknownKernel);
 
+    const validShapeKernel = {
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text',
+      kernelProgramTextShape: 'has_miette_chrome'
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'failed to execute transaction: failed to execute transaction kernel program',
+      errorKernelProgram: validShapeKernel
+    }));
+    const shapeKernelP = midenClientProxy.call('guardianPipeline', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotKernelProgram(await shapeKernelP)).toEqual(validShapeKernel);
+
     const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
       {
         method: 'guardianPipeline',
@@ -8175,6 +8192,20 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
             kernelProgramSubcause: 'divide_by_zero',
             kernelProgramEvent: 'none',
             kernelProgramUnknownReason: 'unmatched_text'
+          }
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: {
+            kernelProgramSubcause: 'unknown',
+            kernelProgramEvent: 'none',
+            kernelProgramUnknownReason: 'truncated_opaque_rpc',
+            kernelProgramTextShape: 'plain_other'
           }
         })
       },
