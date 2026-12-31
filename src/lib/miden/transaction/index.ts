@@ -2411,13 +2411,14 @@ const runWithClaimPacketSlotRetry = async <T>(
         !isCrossedOrInDoubtClaimPacketError(err) &&
         isNoteAlreadySpentOrNullifiedError(err)
       ) {
+        const prevAttemptId = transaction.attemptId;
         let currentRow: ITransaction | undefined;
         try {
           currentRow = await Repo.transactions.where({ id: transaction.id }).first();
         } catch {
           throw err;
         }
-        if (attemptHasCrossedOrKeptCandidate(currentRow, transaction.attemptId)) {
+        if (attemptHasCrossedOrKeptCandidate(currentRow, prevAttemptId)) {
           throw err;
         }
         const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
@@ -2426,19 +2427,22 @@ const runWithClaimPacketSlotRetry = async <T>(
           const { link } = nextCandidate;
           try {
             const amount = BigInt(link.amount);
+            const nextAttemptId = uuid();
             await Repo.db.transaction('rw', [Repo.transactions, Repo.claimPackets], async () => {
               let applied = false;
               const modified = await Repo.transactions.where({ id: transaction.id }).modify(row => {
                 if (
                   row.type !== 'consume' ||
                   row.status !== ITransactionStatus.GeneratingTransaction ||
-                  transaction.attemptId === undefined ||
-                  row.attemptId !== transaction.attemptId ||
-                  attemptHasCrossedOrKeptCandidate(row, transaction.attemptId) ||
+                  row.attemptId !== prevAttemptId ||
+                  attemptHasCrossedOrKeptCandidate(row, prevAttemptId) ||
                   row.extraInputs?.claimPacketClaim?.noteId !== attemptSlots[0]?.noteId
                 ) {
                   return false;
                 }
+                row.attemptId = nextAttemptId;
+                row.stageTimestamps =
+                  row.stageTimestamps?.syncing === undefined ? {} : { syncing: row.stageTimestamps.syncing };
                 row.extraInputs = { ...row.extraInputs, claimPacketClaim: link };
                 row.noteId = link.noteId;
                 row.noteIds = [link.noteId];
@@ -2456,6 +2460,7 @@ const runWithClaimPacketSlotRetry = async <T>(
               });
             });
             currentSlots = [link];
+            transaction.attemptId = nextAttemptId;
             transaction.extraInputs = { ...transaction.extraInputs, claimPacketClaim: link };
             transaction.noteId = link.noteId;
             transaction.noteIds = [link.noteId];
@@ -3456,6 +3461,8 @@ const generateTransactionWithProvider = async (
               claimPacketSlots,
               isReclaim,
               async (currentSlots, secretBytes32) => {
+                // Re-read per slot so a fallback rotation stamps its own attemptId rather than Slot 0's.
+                const slotAttempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
                 const buildConsume = (assertLive?: (step?: string) => void) =>
                   midenClientProxy.buildClaimPacketConsumeRequest(
                     transaction.accountId,
@@ -3471,7 +3478,7 @@ const generateTransactionWithProvider = async (
                   : await buildConsume();
                 return await runStampedWriteLeaf(
                   transaction.id,
-                  attempt,
+                  slotAttempt,
                   (stamp, submitGate) =>
                     midenClientProxy.newTransaction(
                       transaction.accountId,

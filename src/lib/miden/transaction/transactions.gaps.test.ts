@@ -50,6 +50,7 @@ import { LandedTailError, isLandedTailError } from '../sdk/apply-after-submit';
 import { ApplyAfterSubmitError } from '../sdk/sdk-error-code';
 import { NoteTypeEnum } from '../types';
 import { recordPositionEvents } from './position-recorder';
+import { attemptMayHaveCrossed } from './verdict-rules';
 
 // The lock's HOLD, owned for the duration of the callback: the guardian pipeline
 // re-checks ownership before proving and before submit (#777).
@@ -2335,6 +2336,161 @@ describe('a throw after the leaf resolved', () => {
     } finally {
       deleteEphemeralClaimSecret(id);
     }
+  });
+
+  it('rotates attemptId and resets stageTimestamps on single-key fallback slot retry so Slot 1 stamps its own crossing', async () => {
+    const id = 'tx-single-key-slot-attempt-rotate';
+    const slot0Link = {
+      packId: 'pack-sk-rot',
+      slotIndex: 0,
+      noteId: '0xsknote0',
+      faucetId: '0xf1',
+      amount: '100',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      isReclaim: false
+    };
+    const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xsknote1', amount: '200' };
+    stagePendingPacketSlot(id, slot0Link);
+    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
+      { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
+    ]);
+    queuedRow(id, {
+      type: 'consume',
+      noteId: slot0Link.noteId,
+      noteIds: [slot0Link.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      extraInputs: { claimPacketClaim: slot0Link }
+    });
+
+    let slot0AttemptId: string | undefined;
+    let calls = 0;
+    const buildClaimPacketConsumeRequest = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        const row = txStore.find(stored => stored.id === id)!;
+        slot0AttemptId = row.attemptId;
+        row.stageTimestamps = { syncing: 1000, executing: 1001 };
+        row.submitEvidence = [{ attemptId: slot0AttemptId, source: 'pin', preSubmitEnd: true, capturedAt: 1 }];
+        throw new Error('input note already spent');
+      }
+      return new Uint8Array([9, 9]);
+    });
+    const newTransaction = jest.fn(async (...args: unknown[]) => {
+      const gate = args[5] as ((evidence: unknown) => Promise<boolean>) | undefined;
+      await askGate(gate, { transactionId: `0x${'aa'.repeat(32)}` });
+      return {
+        executedTransaction: () => ({ id: () => ({ toHex: () => '0xsk-ok' }) }),
+        serialize: () => new Uint8Array([])
+      };
+    });
+
+    try {
+      await runLoopAgainstOffscreen({ buildClaimPacketConsumeRequest, newTransaction });
+      const row = txStore.find(stored => stored.id === id)!;
+      expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(2);
+      expect(newTransaction).toHaveBeenCalledTimes(1);
+      expect(slot0AttemptId).toBeDefined();
+      expect(typeof row.attemptId).toBe('string');
+      expect(row.attemptId).not.toBe(slot0AttemptId);
+      expect(row.submitEvidence).toEqual([
+        expect.objectContaining({ attemptId: slot0AttemptId, source: 'pin', preSubmitEnd: true }),
+        expect.objectContaining({ attemptId: row.attemptId, source: 'stage', transactionId: `0x${'aa'.repeat(32)}` })
+      ]);
+      expect(row.submitEvidence?.[1]?.preSubmitEnd).toBeUndefined();
+      expect(row.stageTimestamps?.syncing).toBe(1000);
+      expect(row.stageTimestamps?.executing).toBeUndefined();
+    } finally {
+      deleteEphemeralClaimSecret(id);
+    }
+  });
+
+  it('keeps both DB and in-memory attemptId unchanged when claim-packet slot advance rolls back', async () => {
+    const id = 'tx-slot-rotate-rollback';
+    const slot0Link = {
+      packId: 'pack-rot-rb',
+      slotIndex: 0,
+      noteId: '0xrbnote0',
+      faucetId: '0xf1',
+      amount: '100',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      isReclaim: false
+    };
+    const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xrbnote1', amount: '200' };
+    stagePendingPacketSlot(id, slot0Link);
+    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
+      { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
+    ]);
+    queuedRow(id, {
+      type: 'consume',
+      noteId: slot0Link.noteId,
+      noteIds: [slot0Link.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      extraInputs: { claimPacketClaim: slot0Link }
+    });
+
+    const repo = require('lib/miden/repo');
+    const origTx = repo.db.transaction;
+    const origPut = repo.claimPackets.put;
+    let slot0AttemptId: string | undefined;
+    repo.db.transaction = async (_mode: string, _table: unknown, cb: () => Promise<unknown>) => {
+      const idx = txStore.findIndex(stored => stored.id === id);
+      const snapshot = idx >= 0 ? { ...txStore[idx] } : undefined;
+      try {
+        return await cb();
+      } catch (e) {
+        if (idx >= 0 && snapshot) txStore[idx] = snapshot;
+        throw e;
+      }
+    };
+    repo.claimPackets.put = jest.fn(async () => {
+      throw new Error('claim packet write failed');
+    });
+    const proxy = require('../back/miden-client-proxy').midenClientProxy;
+    const origBuild = proxy.buildClaimPacketConsumeRequest;
+    const origNewTx = proxy.newTransaction;
+    const buildClaimPacketConsumeRequest = jest.fn(async () => {
+      slot0AttemptId = txStore.find(stored => stored.id === id)?.attemptId;
+      throw new Error('input note already spent');
+    });
+    const newTransaction = jest.fn();
+    proxy.buildClaimPacketConsumeRequest = buildClaimPacketConsumeRequest;
+    proxy.newTransaction = newTransaction;
+    const txArg = { ...txStore.find(stored => stored.id === id)! };
+
+    try {
+      await generateTransaction(txArg, jest.fn(), false, { getAccounts: async () => [] } as any);
+    } catch {
+      // Expected if generateTransaction rethrows.
+    } finally {
+      proxy.buildClaimPacketConsumeRequest = origBuild;
+      proxy.newTransaction = origNewTx;
+      repo.db.transaction = origTx;
+      repo.claimPackets.put = origPut;
+      deleteEphemeralClaimSecret(id);
+    }
+
+    const row = txStore.find(stored => stored.id === id)!;
+    expect(buildClaimPacketConsumeRequest).toHaveBeenCalledTimes(1);
+    expect(newTransaction).not.toHaveBeenCalled();
+    expect(slot0AttemptId).toBeDefined();
+    expect(row.attemptId).toBe(slot0AttemptId);
+    expect(txArg.attemptId).toBe(slot0AttemptId);
+    expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xrbnote0');
+    expect(peekEphemeralClaimSecret(id)).toBeUndefined();
   });
 
   it('purges ephemeral claim secret when a claim packet consume fails terminally', async () => {
@@ -5037,6 +5193,136 @@ describe('Guardian claim-packet pre-submit slot retry and requestBytes scrub', (
       expect(row.lastDeferral).toBeUndefined();
       expect(row.requestBytes).toBeUndefined();
       expect(peekEphemeralClaimSecret(id)).toBeUndefined();
+    } finally {
+      deleteEphemeralClaimSecret(id);
+      sdk.getMidenClient = origGetClient;
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('rotates attemptId and resets stageTimestamps across a 3-slot Guardian claim so Slot 0 preSubmitEnd never leaks to Slot 1', async () => {
+    const id = 'guardian-3slot-attempt-rotate';
+    const slot0Link = makeSlot(0, '0xgl-rot-0');
+    const slot1Link = makeSlot(1, '0xgl-rot-1');
+    const slot2Link = makeSlot(2, '0xgl-rot-2');
+    stagePendingPacketSlot(id, slot0Link);
+    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
+      { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) },
+      { link: slot2Link, secretWordBytes32: new Uint8Array(32).fill(0x33) }
+    ]);
+    txStore.push({
+      id,
+      type: 'consume',
+      accountId: 'guardian-acc',
+      noteId: slot0Link.noteId,
+      noteIds: [slot0Link.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      status: ITransactionStatus.Queued,
+      initiatedAt: Math.floor(Date.now() / 1000),
+      extraInputs: { claimPacketClaim: slot0Link }
+    });
+
+    const guardianManager = require('lib/miden/front/guardian-manager');
+    guardianManager.isGuardianAccount.mockResolvedValue(true);
+    const seenSlots: string[] = [];
+    let slot0AttemptId: string | undefined;
+    let proposalNonce = 10;
+    const fakeService = {
+      guardianEndpoint: 'https://guardian.test',
+      createClaimPacketConsumeProposal: jest.fn(
+        async (slots: Array<{ noteId: string }>, _secret?: Uint8Array, onBuilt?: (bytes: Uint8Array) => void) => {
+          seenSlots.push(slots[0]!.noteId);
+          onBuilt?.(new Uint8Array([3, proposalNonce]));
+          const nonce = proposalNonce++;
+          if (seenSlots.length === 1) {
+            const row = txStore[0];
+            slot0AttemptId = row.attemptId;
+            row.stageTimestamps = { syncing: 1000, 'creating-proposal': 1001 };
+            row.submitEvidence = [
+              {
+                attemptId: slot0AttemptId,
+                source: 'pin',
+                preSubmitEnd: true,
+                guardianProposalNonce: nonce,
+                capturedAt: 1
+              }
+            ];
+            throw new Error('input note already spent');
+          }
+          return { id: `prop-rot-${nonce}`, nonce };
+        }
+      ),
+      canExecuteViaGuardian: jest.fn(() => false),
+      signAndCreateTransactionRequest: jest.fn(async () => ({
+        serialize: () => new Uint8Array([1]),
+        authArg: () => undefined
+      })),
+      priorCandidateState: jest.fn(async () => 'candidate'),
+      abandonCandidate: jest.fn(async () => ({ proposalId: 'prop-rot-11', nonce: 11, status: 'abandoned' })),
+      sync: jest.fn(async () => {})
+    };
+    guardianManager.getOrCreateMultisigService.mockResolvedValue(fakeService);
+
+    const fullResult = makeFullResult('guardian-rot-hash');
+    const submit = jest.fn(async () => {
+      // Simulate a lost recordKeptCandidate write on Slot 1 so only Slot 1's crossing entry blocks Slot 2.
+      mockBeforeTransactionModify.mockImplementationOnce(() => {
+        throw new Error('recordKeptCandidate write failed');
+      });
+      throw new Error('input note already spent');
+    });
+    const guardianClient = {
+      transactions: {
+        executeRequest: jest.fn(async () => ({
+          id: { toHex: () => 'guardian-rot-hash' },
+          result: fullResult,
+          prove: async () => ({ submit })
+        }))
+      },
+      syncChain: jest.fn(async () => {}),
+      getSyncHeight: jest.fn(() => 1),
+      feeFaucetId: jest.fn(async () => ({ toString: () => '0xfee00000000000000000000000000000000' }))
+    };
+    bindFeeFaucetClientScope(guardianClient, 'fixture-rpc|testnet');
+    const sdk = require('../sdk/miden-client');
+    const origGetClient = sdk.getMidenClient;
+    sdk.getMidenClient = async () => ({
+      syncState: jest.fn(async () => {}),
+      client: guardianClient
+    });
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+    try {
+      await generateTransaction(txStore[0], jest.fn(), false, provider as any);
+
+      const row = txStore[0];
+      expect(seenSlots).toEqual(['0xgl-rot-0', '0xgl-rot-1']);
+      expect(slot0AttemptId).toBeDefined();
+      expect(typeof row.attemptId).toBe('string');
+      expect(row.attemptId).not.toBe(slot0AttemptId);
+      expect(attemptMayHaveCrossed(row, row.attemptId)).toBe(true);
+      expect(row.submitEvidence).toEqual([
+        expect.objectContaining({
+          attemptId: slot0AttemptId,
+          source: 'pin',
+          preSubmitEnd: true,
+          guardianProposalNonce: 10
+        }),
+        expect.objectContaining({
+          attemptId: row.attemptId,
+          source: 'stage',
+          guardianProposalNonce: 11
+        })
+      ]);
+      expect(row.submitEvidence?.[1]?.preSubmitEnd).toBeUndefined();
+      expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xgl-rot-1');
+      expect(row.stage).toBe('submitting');
+      expect(row.stageTimestamps?.syncing).toBe(1000);
+      expect(row.stageTimestamps?.['creating-proposal']).toBeGreaterThan(1001);
+      expect(fakeService.priorCandidateState).not.toHaveBeenCalled();
     } finally {
       deleteEphemeralClaimSecret(id);
       sdk.getMidenClient = origGetClient;
