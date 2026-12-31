@@ -435,7 +435,11 @@ export async function relay(context: RequestContext): Promise<Response> {
   checkDeadline(request);
   if (recovery !== null) {
     const retryAfter = await sender.recoveryRetryAfter?.(evmAddress);
-    if (retryAfter != null) throw recoveryRateLimited(retryAfter);
+    if (retryAfter != null) {
+      const rechecked = await sender.get(id);
+      if (rechecked !== null) return answer(rechecked);
+      throw recoveryRateLimited(retryAfter);
+    }
   }
 
   const quoted = await checkQuote(relayer, request, fee);

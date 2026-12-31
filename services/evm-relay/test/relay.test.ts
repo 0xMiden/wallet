@@ -905,6 +905,45 @@ describe('POST /v1/relay recovery with no fee in deduct mode', () => {
     expect((await post(harness, paid)).status).toBe(200);
   });
 
+  it('returns the stored job instead of 429 when the batch commits and finishes between get and recoveryRetryAfter', async () => {
+    const harness = recoveryHarness();
+    await storeRecoveries(
+      harness,
+      Array.from({ length: MAX_RECOVERIES_PER_ADDRESS - 1 }, () => EVM)
+    );
+    const racing = await recoveryBody([enable()]);
+    const originalDirectory = harness.senders.directory;
+    let raced = false;
+    let commitStatus: number | undefined;
+    const racingHarness = {
+      ...harness,
+      senders: Object.assign(Object.create(harness.senders), {
+        directory: (chainId: number) => {
+          const client = originalDirectory(chainId);
+          return {
+            ...client,
+            get: async (id: Hex) => (raced ? client.get(id) : null),
+            recoveryRetryAfter: async (address: Hex) => {
+              if (!raced) {
+                raced = true;
+                commitStatus = (await post(harness, racing.body)).status;
+                harness.senders.databases
+                  .get(8453)
+                  ?.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL WHERE id = ?", racing.id);
+              }
+              return client.recoveryRetryAfter?.(address) ?? null;
+            }
+          };
+        }
+      })
+    };
+
+    const response = await post(racingHarness, racing.body);
+    expect(commitStatus).toBe(200);
+    expect(response.status).toBe(200);
+    await expect(bodyOf(response)).resolves.toMatchObject({ id: racing.id, state: 'succeeded' });
+  });
+
   it('answers 429 at the limit of the chain for an address with no recovery', async () => {
     const harness = recoveryHarness();
     await storeRecoveries(
