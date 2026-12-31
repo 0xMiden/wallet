@@ -29,8 +29,6 @@ import {
   annotateReownAbsenceReason,
   type BridgeReceiveFailure,
   type BridgeRelayDiagnostics,
-  bridgeReceiveNativeFailure,
-  classifyReownAbsenceReason,
   describeBridgeReceiveFailure,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
@@ -1519,7 +1517,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')
-        ? bridgeReceiveNativeFailure(failure.bridgeReceive?.cause)
+        ? bridgeDetails?.nativeFailure
         : undefined;
     const native =
       platform === 'ios' && candidate !== undefined && !isReownIOSFailure(candidate) ? undefined : candidate;
@@ -1540,7 +1538,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         bridgeSource.step === 'epoch_solve' ||
         bridgeSource.step === 'epoch_execute')
     ) {
-      annotateReownAbsenceReason(report, classifyReownAbsenceReason(bridgeSource.cause));
+      annotateReownAbsenceReason(report, bridgeDetails?.reownAbsenceReason ?? 'non_object_rejection');
     }
     // A queued row with no stage expired untried (the loop's requeues stamp one, and every requeue clears `attemptId`):
     // whatever held the queue has its own report, and each row behind it would otherwise add another error.

@@ -17,6 +17,7 @@ import {
   bridgeReceiveLibraryError,
   bridgeReceiveNativeFailure,
   classifyReownAbsenceReason,
+  describeBridgeReceiveFailure,
   markNativeSessionPrecheck,
   markReownAbsenceReason,
   NATIVE_SESSION_PRECHECK_FAILURES,
@@ -1246,6 +1247,32 @@ describe('reown absence reason classification', () => {
     expect(classifyReownAbsenceReason(walletRaised(new Error('unmarked wallet error')))).toBe('wallet_raised');
     expect(classifyReownAbsenceReason(walletRaised(new Error('outer', { cause: new Error('inner') })))).toBe(
       'unmarked_object'
+    );
+    expect(classifyReownAbsenceReason(new Error('outer', { cause: walletRaised(new Error('leaf')) }))).toBe(
+      'unmarked_object'
+    );
+    expect(
+      classifyReownAbsenceReason(new Error('outer', { cause: walletRaised(new Error('mid', { cause: 'raw' })) }))
+    ).toBe('unmarked_object');
+    expect(
+      classifyReownAbsenceReason(new Error('outer', { cause: walletRaised(new Error('mid', { cause: null })) }))
+    ).toBe('unmarked_object');
+    const markedNative = new Error('native error');
+    markReownNativeFailure(markedNative, nativeSnapshot);
+    const wrappedBoth = markReownAbsenceReason(
+      walletRaised(new Error('wrapped', { cause: markedNative })),
+      'terms_changed'
+    );
+    const described = describeBridgeReceiveFailure({
+      route: 'usdcx',
+      step: 'wallet_deposit',
+      requestClient: 'native_reown',
+      cause: wrappedBoth
+    });
+    expect(described.nativeFailure).toEqual(nativeSnapshot);
+    expect(described.reownAbsenceReason).toBe('terms_changed');
+    expect(classifyReownAbsenceReason(walletRaised(new Error('explicit undefined', { cause: undefined })))).toBe(
+      'wallet_raised'
     );
     expect(
       classifyReownAbsenceReason(
