@@ -3,6 +3,7 @@ import { type Chain, type Transport, type WalletClient, createWalletClient, cust
 import { sepolia } from 'viem/chains';
 
 import { withWalletRpc } from 'lib/evm/rpc-chain';
+import { RelayUnavailableError } from 'lib/evm-relay/errors';
 import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import { buildRelayProvider, findRelaySource, relayServesChain } from 'lib/evm-relay/source';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
@@ -120,6 +121,9 @@ async function epochTransport(
   await initBridgeConfig();
   const relay = findRelaySource(address);
   if (relay !== null) return custom(buildRelayProvider(relay, chainId, relayHooks));
+  if (relayHooks !== undefined) {
+    throw new RelayUnavailableError('not_configured', 'relay: the service is not configured');
+  }
   // On mobile the EVM session lives in the native Reown plugin (wagmi is never
   // connected), so back the viem walletClient with a native EIP-1193 shim.
   if (isNativeReownAvailable()) {

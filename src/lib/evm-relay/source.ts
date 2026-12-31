@@ -42,6 +42,16 @@ export function relaySourceOf(
 }
 
 /**
+ * True when `address` (letter case ignored) is the relay address of an account of this wallet, whether or not the
+ * relay is currently enabled or configured.
+ */
+export function isRelayAccountAddress(address: string): boolean {
+  const wanted = lowerAddress(address);
+  if (wanted === null) return false;
+  return useWalletStore.getState().accounts.some(candidate => lowerAddress(candidate.relayEvmAddress) === wanted);
+}
+
+/**
  * The relay source whose address is `address` (letter case ignored), when it is the relay address of an account of
  * this wallet (the store's accounts) and the relay is on. Else null.
  */

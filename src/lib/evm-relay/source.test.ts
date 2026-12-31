@@ -3,7 +3,7 @@ import { sepolia } from 'viem/chains';
 import { getChain } from 'lib/walletconnect/config';
 
 import { RelayUnavailableError } from './errors';
-import { buildRelayProvider, findRelaySource, relayServesChain, relaySourceOf } from './source';
+import { buildRelayProvider, findRelaySource, isRelayAccountAddress, relayServesChain, relaySourceOf } from './source';
 import { CHAIN, RELAY_ADDRESS, upperHex } from './testing';
 
 const SEPOLIA_RELAY = { ...CHAIN, key: 'sepolia', chainId: sepolia.id };
@@ -70,6 +70,17 @@ describe('findRelaySource', () => {
     expect(findRelaySource('relay')).toBeNull();
     mockGetRelayConfig.mockReturnValueOnce(null);
     expect(findRelaySource(RELAY_ADDRESS)).toBeNull();
+  });
+});
+
+describe('isRelayAccountAddress', () => {
+  it('matches a wallet relay address even when the relay is off', () => {
+    mockGetRelayConfig.mockReturnValue(null);
+    mockGetRelayBaseUrl.mockReturnValue(null);
+    expect(isRelayAccountAddress(RELAY_ADDRESS)).toBe(true);
+    expect(isRelayAccountAddress(upperHex(RELAY_ADDRESS))).toBe(true);
+    expect(isRelayAccountAddress('0x00000000000000000000000000000000000000bb')).toBe(false);
+    expect(isRelayAccountAddress('relay')).toBe(false);
   });
 });
 

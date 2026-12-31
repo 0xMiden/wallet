@@ -25,7 +25,7 @@ import {
   RelayUnknownOutcomeError
 } from 'lib/evm-relay/errors';
 import type { RelaySendHooks } from 'lib/evm-relay/provider';
-import { findRelaySource } from 'lib/evm-relay/source';
+import { isRelayAccountAddress } from 'lib/evm-relay/source';
 import { registerPendingBridgeIn } from 'lib/miden/activity/bridge-in';
 import type { IBridgedReceiveExtraInputs, IEpochLockedDeposit, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -108,9 +108,9 @@ async function readLockedDeposit(txId: string): Promise<LockedDepositRow> {
   return { inputs, lock, sponsor: lock.sponsorAddress };
 }
 
-/** True when `sponsor` is the relay address of an account of this wallet: the relay sends, and pays, its recovery. */
+/** True when `sponsor` is the relay address of an account of this wallet, whether or not the relay is on. */
 export function isRelaySponsor(sponsor: string): boolean {
-  return findRelaySource(sponsor) !== null;
+  return isRelayAccountAddress(sponsor);
 }
 
 /**
@@ -266,7 +266,7 @@ async function connectSponsorSdk(
   lock: CompactLockRef,
   allocatorUrl: string,
   sends: RecoverySends
-): Promise<EpochIntentSDK> {
+): Promise<{ sdk: EpochIntentSDK; isRelay: boolean }> {
   const sponsor = sponsorOf(lock);
   let connection = await getEvmSourceConnection(sponsor, lock.chainId);
   if (!connection.isRelay && isRelaySponsor(sponsor)) {
@@ -287,7 +287,7 @@ async function connectSponsorSdk(
     account: sponsor,
     ...(connection.isRelay ? { relayHooks: recoveryHooks(lock, sends) } : {})
   });
-  if (sdk) return sdk;
+  if (sdk) return { sdk, isRelay: connection.isRelay === true };
   if (connection.isRelay) {
     throw new LockedDepositError('relayUnavailable', relayFailureText('relayUnavailable'));
   }
@@ -557,7 +557,7 @@ export async function startLockWithdrawal(ref: CompactLockRef): Promise<number |
   await assertLegacyLockAvailable(ref);
   const sponsor = sponsorOf(ref);
   const sends = recoverySends();
-  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
+  const { sdk } = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
   return enableForcedWithdrawal(sdk, sponsor, ref, sends);
 }
 
@@ -566,7 +566,7 @@ export async function finishLockWithdrawal(ref: CompactLockRef): Promise<string>
   await assertLegacyLockAvailable(ref);
   const sponsor = sponsorOf(ref);
   const sends = recoverySends();
-  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
+  const { sdk } = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
   return withdrawWholeLock(sdk, sponsor, ref, compactLockToken(ref.lockId), sends);
 }
 
@@ -597,7 +597,7 @@ export async function cancelLockWithdrawal(ref: CompactLockRef): Promise<void> {
   await assertLegacyLockAvailable(ref);
   const sponsor = sponsorOf(ref);
   const sends = recoverySends();
-  const sdk = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
+  const { sdk } = await connectSponsorSdk(ref, getEpochAllocatorUrl(), sends);
   await disableForcedWithdrawalIfOn(sdk, sponsor, ref, sends);
 }
 
@@ -649,7 +649,7 @@ export async function startLockedDepositWithdrawal(txId: string): Promise<number
   const { inputs, lock, sponsor } = await readLockedDeposit(txId);
   await assertLegacyLockAvailable(lock);
   const sends = recoverySends();
-  const sdk = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), sends);
+  const { sdk } = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), sends);
   return enableForcedWithdrawal(sdk, sponsor, lock, sends);
 }
 
@@ -662,7 +662,7 @@ export async function finishLockedDepositWithdrawal(txId: string): Promise<strin
   const { inputs, lock, sponsor } = await readLockedDeposit(txId);
   await assertLegacyLockAvailable(lock);
   const sends = recoverySends();
-  const sdk = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), sends);
+  const { sdk } = await connectSponsorSdk(lock, inputs.epochAllocatorUrl ?? getEpochAllocatorUrl(), sends);
   return withdrawWholeLock(sdk, sponsor, lock, lock.tokenAddress, sends);
 }
 
@@ -698,12 +698,13 @@ async function registerCompactAgain(
   lock: IEpochLockedDeposit,
   sponsor: Address,
   allocatorUrl: string,
-  sends: RecoverySends
+  sends: RecoverySends,
+  isRelay: boolean
 ): Promise<CompactRequest> {
   const walletClient = await sends.run(() =>
     buildEpochWalletClient(sponsor, {
       chainOverride: lock.chainId,
-      ...(isRelaySponsor(sponsor) ? { relayHooks: recoveryHooks(lock, sends) } : {})
+      ...(isRelay ? { relayHooks: recoveryHooks(lock, sends) } : {})
     })
   );
   const config: EpochIntentSDKConfig = { apiBaseUrl: allocatorUrl, walletClient };
@@ -773,11 +774,11 @@ export async function retryLockedDeposit(txId: string): Promise<string> {
   await assertLegacyLockAvailable(lock);
   const allocatorUrl = inputs.epochAllocatorUrl ?? getEpochAllocatorUrl();
   const sends = recoverySends();
-  const sdk = await connectSponsorSdk(lock, allocatorUrl, sends);
+  const { sdk, isRelay } = await connectSponsorSdk(lock, allocatorUrl, sends);
   // Read and check the balance first: a refusal here must leave a forced withdrawal that is on as it is.
   await readCheckedLockBalance(sdk, sponsor, lock, lock.tokenAddress, BigInt(lock.amount));
   await disableForcedWithdrawalIfOn(sdk, sponsor, lock, sends);
-  const request = await registerCompactAgain(lock, sponsor, allocatorUrl, sends);
+  const request = await registerCompactAgain(lock, sponsor, allocatorUrl, sends, isRelay);
   const nonce = await submitWhenRegistered(sdk, request, { beforeSubmit: () => assertLegacyLockAvailable(lock) });
   await markEpochLockedDepositReallocated(txId, nonce, allocatorUrl);
   await registerPendingBridgeIn(sponsor, nonce, {

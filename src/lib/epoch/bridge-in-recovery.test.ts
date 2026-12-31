@@ -22,6 +22,7 @@ import {
   findRetryableLockedDeposit,
   finishLockedDepositWithdrawal,
   finishLockWithdrawal,
+  isRelaySponsor,
   LockedDepositError,
   type LockedDepositErrorReason,
   lockedDepositsOnLock,
@@ -73,7 +74,11 @@ jest.mock('lib/miden/repo', () => ({
 }));
 
 const mockFindRelaySource = jest.fn((_address: string): { accountPublicKey: string; address: string } | null => null);
-jest.mock('lib/evm-relay/source', () => ({ findRelaySource: (address: string) => mockFindRelaySource(address) }));
+const mockIsRelayAccountAddress = jest.fn((address: string): boolean => mockFindRelaySource(address) !== null);
+jest.mock('lib/evm-relay/source', () => ({
+  findRelaySource: (address: string) => mockFindRelaySource(address),
+  isRelayAccountAddress: (address: string) => mockIsRelayAccountAddress(address)
+}));
 
 const storage = new Map<string, unknown>();
 jest.mock('lib/miden/front/storage', () => ({
@@ -592,7 +597,13 @@ describe('sponsorWalletRefusal', () => {
   it('needs no connected wallet for a sponsor that is a relay address of this wallet', () => {
     mockFindRelaySource.mockReturnValueOnce({ accountPublicKey: 'miden-account', address: SPONSOR });
     expect(sponsorWalletRefusal(undefined, SPONSOR)).toBeUndefined();
-    expect(mockFindRelaySource).toHaveBeenCalledWith(SPONSOR);
+    expect(mockIsRelayAccountAddress).toHaveBeenCalledWith(SPONSOR);
+  });
+
+  it('recognizes a wallet relay address even when the relay is off', () => {
+    mockFindRelaySource.mockReturnValue(null);
+    mockIsRelayAccountAddress.mockReturnValueOnce(true);
+    expect(isRelaySponsor(SPONSOR)).toBe(true);
   });
 });
 
@@ -772,6 +783,22 @@ describe('a relay sponsor', () => {
       mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
       mockGetEpochSdk.mockResolvedValueOnce(null);
       await expect(startLockWithdrawal(REF)).rejects.toMatchObject({ reason: 'relayUnavailable' });
+    });
+
+    it('preserves relayHooks in registerCompactAgain if relay flips off during disableForcedWithdrawal', async () => {
+      seedRow({ withdrawEnabledAt: 3, withdrawableAt: 4 });
+      sdk.getForcedWithdrawalStatus.mockResolvedValue(ENABLED);
+      sdk.disableForcedWithdrawal.mockImplementationOnce(async () => {
+        mockFindRelaySource.mockReturnValue(null);
+        mockIsRelayAccountAddress.mockReturnValue(false);
+        return { success: true, transactionHash: '0xdisable' };
+      });
+      await expect(retryLockedDeposit('row-1')).resolves.toBe('77');
+      expect(mockBuildWalletClient).toHaveBeenCalledWith(SPONSOR, {
+        chainOverride: 11155111,
+        relayHooks: claimHooks
+      });
+      mockIsRelayAccountAddress.mockImplementation(address => mockFindRelaySource(address) !== null);
     });
   });
 });

@@ -197,7 +197,8 @@ jest.mock('lib/miden/activity/bridge-in', () => ({ registerPendingBridgeIn: asyn
 jest.mock('lib/walletconnect/receipt', () => ({ waitForEvmReceipt: async () => undefined }));
 jest.mock('lib/remote-config/values', () => ({ getEpochAllocatorUrl: () => 'https://allocator.test' }));
 jest.mock('lib/evm-relay/source', () => ({
-  findRelaySource: (address: string) => ({ accountPublicKey: 'miden-account', address })
+  findRelaySource: (address: string) => ({ accountPublicKey: 'miden-account', address }),
+  isRelayAccountAddress: () => true
 }));
 const mockBuildClient = jest.fn<WalletClient, [RelaySendHooks | undefined]>();
 jest.mock('./client', () => ({
