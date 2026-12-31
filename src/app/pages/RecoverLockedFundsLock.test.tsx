@@ -195,10 +195,12 @@ describe('RecoverLockedFundsLock', () => {
       expect(note).toHaveTextContent('epochDepositRelayPaysFee');
     });
 
-    it('shows no fee line on an empty lock with nothing to do', async () => {
+    it('shows no fee line or blocking warning on an empty lock with nothing to do', async () => {
       mockReadState.mockResolvedValue({ balance: 0n, withdrawal: { status: 'Disabled' } });
       await renderLock();
 
+      expect(screen.getByTestId('recover-funds-lock-empty')).toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-notice')).not.toBeInTheDocument();
       expect(screen.queryByTestId('recover-funds-lock-relay-note')).not.toBeInTheDocument();
     });
 

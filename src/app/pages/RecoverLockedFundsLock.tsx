@@ -357,7 +357,7 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
     );
   })();
 
-  const showCancellationUi = !withdrawn || !withdrawalDisabled;
+  const showCancellationUi = withdrawn ? !withdrawalDisabled : !empty;
   // The line under the lock: how a relay sponsor's actions run, or which wallet an external sponsor must connect.
   const actionNote = (() => {
     if (!relaySponsor) return connectHint;
