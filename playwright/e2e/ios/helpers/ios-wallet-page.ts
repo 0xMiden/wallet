@@ -11,6 +11,7 @@ import {
   bridgedSendRowOf,
   burnSubmitFailure,
   enText,
+  matchesSepoliaReviewPayout,
   reviewQueryParam,
   usdcxChipIdsProblem,
   usdcxPayoutRowsText,
@@ -55,7 +56,7 @@ import {
   type UsdcxRouteView
 } from '../../helpers/send-flow-scripts';
 import { dismissTelemetryConsent } from '../../helpers/telemetry-consent';
-import { ARC_PAYOUT, type PayoutChain } from '../../helpers/usdcx-constants';
+import { ARC_PAYOUT, ETHEREUM_SEPOLIA_PAYOUT, type PayoutChain } from '../../helpers/usdcx-constants';
 import { burnFailureMessage } from '../../helpers/usdcx-guardian';
 import type { GuardianAuthInfo, WalletPage, SendTokensParams } from '../../helpers/wallet-page';
 
@@ -151,14 +152,14 @@ const REVIEW_LANDING_JS =
   `submit: !!document.querySelector(${JSON.stringify(`${SEND_REVIEW} [data-testid="send-review-submit"]`)}) };`;
 
 /** The review's labelled rows: a label span whose next sibling is the value div (DetailRow). */
-function usdcxReviewJs(networkLabel: string, networkFeeLabel: string): string {
+function usdcxReviewJs(networkLabel: string, networkFeeLabel: string, quoted: boolean): string {
   return scopedJs(
     SEND_REVIEW,
     `function row(label) { var s = Array.from(root.querySelectorAll('span')).find(function (x) { ` +
       `return (x.textContent || '').trim() === label && x.nextElementSibling && x.nextElementSibling.tagName === 'DIV'; }); ` +
       `return s ? (s.nextElementSibling.textContent || '').trim() : null; } ` +
       `return { network: row(${JSON.stringify(networkLabel)}), networkFee: row(${JSON.stringify(networkFeeLabel)}), ` +
-      `fee: val('usdcx-payout-fee'), notice: text('usdcx-burn-notice') };`
+      `fee: val('usdcx-payout-fee'), ${quoted ? "net: val('usdcx-payout-net'), " : ''}notice: text('usdcx-burn-notice') };`
   );
 }
 
@@ -182,6 +183,7 @@ interface UsdcxReviewView {
   network: string | null;
   networkFee: string | null;
   fee: string | null;
+  net?: string | null;
   notice: string | null;
 }
 
@@ -642,17 +644,6 @@ export class IosWalletPage implements WalletPage {
         throw new Error(`the review route ${routeOf(landing.href)} has ${name}=${actual}, expected ${value}`);
       }
     }
-    await this.pollEval<UsdcxReviewView | null>(
-      'the burn review rows',
-      usdcxReviewJs(enText('network'), enText('networkFeeMax')),
-      view =>
-        view !== null &&
-        view.network === chain.networkName &&
-        view.networkFee?.endsWith(sponsorshipFee) === true &&
-        view.fee === payout.fee &&
-        view.notice === notice,
-      15_000
-    );
     const ready = await this.pollEval<{ state: string; text?: string } | null>(
       'send-review-submit enables, or review-error names the refusal',
       REVIEW_READY_JS,
@@ -662,6 +653,18 @@ export class IosWalletPage implements WalletPage {
     if (ready?.state === 'error') {
       throw new Error(`the review refused the burn before submit: review-error "${ready.text ?? ''}"`);
     }
+    const quoted = chain.chainId === ETHEREUM_SEPOLIA_PAYOUT.chainId;
+    await this.pollEval<UsdcxReviewView | null>(
+      'the burn review rows',
+      usdcxReviewJs(enText('network'), enText('networkFeeMax'), quoted),
+      view =>
+        view !== null &&
+        view.network === chain.networkName &&
+        view.networkFee?.endsWith(sponsorshipFee) === true &&
+        (quoted ? matchesSepoliaReviewPayout(opts.amount, view.fee, view.net ?? null) : view.fee === payout.fee) &&
+        view.notice === notice,
+      15_000
+    );
     await this.screenshot({ path: path.join(opts.screenshotDir, 'usdcx-review-light.png') });
     await this.cdp.eval(`document.documentElement.classList.add('dark'); return null;`);
     await sleep(400);

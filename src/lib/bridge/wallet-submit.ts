@@ -94,7 +94,7 @@ export async function submitReviewedBridge(
       /* Observer departure cannot revoke or erase original admitted facts. */
     }
   };
-  const readCurrent = async () => {
+  const assertSessionCurrent = () => {
     const current = deps.getContext();
     if (configKey(scope) !== configKey(captureBridgeWalletScope())) throw new Error('Bridge wallet scope changed');
     assertReviewedBridge(operation.review, current, Date.now());
@@ -102,8 +102,10 @@ export async function submitReviewedBridge(
       throw new Error('Bridge balance cap unavailable or exceeded');
     return current;
   };
+  const readCurrent = async () => assertSessionCurrent();
   const checks: SubmissionChecks = {
     readCurrent,
+    assertSessionCurrent,
     now: () => Date.now(),
     verifyBalanceCap: async () => {
       await readCurrent();

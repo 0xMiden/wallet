@@ -18,7 +18,7 @@ import {
   TRANSACTION_INTERRUPTED_ON_STARTUP,
   TRANSACTION_STUCK_ERROR
 } from './constants';
-import { awaitingVerdict, keptCandidateHoldUntil, nowSeconds } from './verdict-rules';
+import { awaitingVerdict, isUnresolvedEntry, keptCandidateHoldUntil, nowSeconds } from './verdict-rules';
 
 export type SubmissionFeedbackKind = 'rejected' | 'interrupted' | 'unanswered' | 'guardianHold';
 
@@ -42,7 +42,15 @@ export interface SubmissionFeedback {
   details?: string;
 }
 
-type FeedbackRow = Pick<ITransaction, 'status' | 'stage' | 'error' | 'rawError'>;
+type FeedbackRow = Pick<
+  ITransaction,
+  'status' | 'stage' | 'error' | 'rawError' | 'preSubmitStop' | 'submitEvidence' | 'mayHaveSubmitted'
+>;
+
+const isSettledPreSubmitStop = (row: FeedbackRow): boolean =>
+  row.preSubmitStop === true &&
+  !(row.submitEvidence ?? []).some(isUnresolvedEntry) &&
+  !(row.mayHaveSubmitted === true && !row.submitEvidence?.length);
 
 const NETWORK_DROP =
   /failed to fetch|load failed|networkerror|network error|connection refused|connection reset|econnreset|err_internet_disconnected|\boffline\b/i;
@@ -97,6 +105,7 @@ export function submissionFeedback(row: FeedbackRow | undefined): SubmissionFeed
   if (row.status !== ITransactionStatus.Failed && row.status !== ITransactionStatus.Unconfirmed) return undefined;
   if (isUserCancelledTransaction(row.error) || isUserCancelledTransaction(row.rawError)) return undefined;
   if (isApplyAfterSubmitError(row.rawError ?? row.error)) return undefined;
+  if (isSettledPreSubmitStop(row)) return undefined;
 
   const raw = (row.rawError ?? row.error ?? '').trim();
   const display = (row.error ?? raw).trim();

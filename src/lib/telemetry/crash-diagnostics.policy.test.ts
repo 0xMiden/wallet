@@ -20,6 +20,10 @@ import {
   BRIDGE_RECEIVE_REQUEST_CLIENTS,
   BRIDGE_RELAY_ERRORS,
   BRIDGE_SOURCE_NETWORKS,
+  EPOCH_EXECUTE_PHASES,
+  EPOCH_EXECUTE_TRANSPORT_ERRORS,
+  EPOCH_SOLVE_REVERT_FAMILIES,
+  EPOCH_SOLVE_SUBSTEPS,
   BRIDGE_TIMEOUT_CCTP_FORWARDED,
   BRIDGE_TIMEOUT_CCTP_FORWARD_STATES,
   BRIDGE_TIMEOUT_CCTP_PROOFS,
@@ -288,7 +292,11 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the timeout CCTP reopen history', BRIDGE_TIMEOUT_CCTP_REOPENED],
   ['the relay revert error class', BRIDGE_RELAY_ERRORS],
   ['the inbound bridge failure origin', BRIDGE_RECEIVE_FAILURE_ORIGINS],
-  ['the inbound bridge source network', BRIDGE_SOURCE_NETWORKS]
+  ['the inbound bridge source network', BRIDGE_SOURCE_NETWORKS],
+  ['`epochExecutePhase`', EPOCH_EXECUTE_PHASES],
+  ['`epochExecuteTransportError`', EPOCH_EXECUTE_TRANSPORT_ERRORS],
+  ['`epochSolveSubstep`', EPOCH_SOLVE_SUBSTEPS],
+  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES]
 ];
 
 it.each(FIELDS)('the privacy policy lists exactly the values a crash report can carry after "%s"', (phrase, values) => {
@@ -462,6 +470,10 @@ it('sends the closed submit report under names and values the default scrub leav
     'bridgeDepositNoticeStep',
     'bridgeDepositNoticeRoute',
     'bridgeDepositNoticeReason',
+    'epochExecutePhase',
+    'epochExecuteTransportError',
+    'epochSolveSubstep',
+    'epochSolveRevertFamily',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -505,7 +517,11 @@ it('sends the closed submit report under names and values the default scrub leav
     ...BRIDGE_SOURCE_NETWORKS,
     ...BRIDGE_DEPOSIT_NOTICE_STEPS,
     ...BRIDGE_DEPOSIT_NOTICE_ROUTES,
-    ...BRIDGE_DEPOSIT_NOTICE_REASONS
+    ...BRIDGE_DEPOSIT_NOTICE_REASONS,
+    ...EPOCH_EXECUTE_PHASES,
+    ...EPOCH_EXECUTE_TRANSPORT_ERRORS,
+    ...EPOCH_SOLVE_SUBSTEPS,
+    ...EPOCH_SOLVE_REVERT_FAMILIES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

@@ -98,10 +98,16 @@ export const zustandProvider: GuardianAccountProvider = {
   releaseRecoveryAuthorization: id => useWalletStore.getState().releaseRecoveryAuthorization(id),
   getAccounts: async () => useWalletStore.getState().accounts,
   getPublicKeyForCommitment: (commitment: string) => useWalletStore.getState().getPublicKeyForCommitment(commitment),
-  signWord: (publicKey, wordHex, transactionId, rotationProposal) =>
-    rotationProposal === true
+  signWord: async (publicKey, wordHex, transactionId, rotationProposal, beforeSign) => {
+    if (beforeSign) {
+      if (isExtension()) throw new Error('Review requires background processing');
+      const { vaultGuardianProvider } = await import('../back/transaction-processor');
+      return vaultGuardianProvider.signWord(publicKey, wordHex, transactionId, rotationProposal, beforeSign);
+    }
+    return rotationProposal === true
       ? useWalletStore.getState().signWord(publicKey, wordHex, transactionId, true)
-      : useWalletStore.getState().signWord(publicKey, wordHex, transactionId),
+      : useWalletStore.getState().signWord(publicKey, wordHex, transactionId);
+  },
   persistNewHotKey: (newHotPubKey: string, newHotCiphertext: string) =>
     useWalletStore.getState().persistNewHotKey(newHotPubKey, newHotCiphertext),
   swapHotKey: (accountPublicKey: string, newHotPubKey: string, expectedHotPubKey?: string | null) =>

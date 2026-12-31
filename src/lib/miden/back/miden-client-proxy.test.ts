@@ -5243,6 +5243,32 @@ describe('MidenClientProxy — slice-5b newTransaction (execute) flag routing', 
     expect(submitGate).toHaveBeenCalledTimes(1);
   });
 
+  it('forwards errorBeforeSubmit when the submit gate throws a pre-submit veto', async () => {
+    const { midenClientProxy, handleOffscreenSubmitGate } = await loadProxy(true);
+    const { markErrorBeforeSubmit } =
+      jest.requireActual<typeof import('lib/miden/sdk/sdk-error-code')>('lib/miden/sdk/sdk-error-code');
+    let answer: unknown;
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => {
+      answer = await handleOffscreenSubmitGate({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: env.op_id });
+      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const submitGate = jest.fn(async () => {
+      throw markErrorBeforeSubmit(new Error('Epoch reviewed output changed'));
+    });
+    const pending = midenClientProxy.newTransaction(
+      'acct',
+      reqBytes,
+      false,
+      async () => new Uint8Array(),
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await pending;
+    expect(answer).toMatchObject({ ok: false, errorBeforeSubmit: true });
+  });
+
   it('the inline newTransaction waits for the same gate and refuses a non-granted source', async () => {
     const { midenClientProxy } = await loadProxy(false);
     const gate = jest.fn(async () => false);
@@ -5261,6 +5287,56 @@ describe('MidenClientProxy — slice-5b newTransaction (execute) flag routing', 
       midenClientProxy.newTransaction('acct', reqBytes, false, async () => new Uint8Array(), undefined, gate)
     ).rejects.toThrow();
     expect(gate).toHaveBeenCalledWith({ refBlock: 4 });
+  });
+
+  it('the inline newTransaction preserves submitGate.recheck on beforeSubmit and tags refusals before submit', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');
+    const recheck = jest.fn(async () => true).mockResolvedValueOnce(false);
+    const gate = Object.assign(
+      jest.fn(async () => true),
+      { recheck }
+    );
+    const assertCurrent = jest.fn();
+    G.__px.inlineNewTransaction.mockImplementation(
+      async (
+        _account: string,
+        _bytes: Uint8Array,
+        _delegated: boolean,
+        onStage?: (stage: 'submitting', detail: { evidence: { refBlock: number } }) => void | Promise<void>,
+        beforeSubmit?: (() => void) & { recheck?: () => Promise<void> }
+      ) => {
+        await onStage?.('submitting', { evidence: { refBlock: 4 } });
+        expect(typeof beforeSubmit?.recheck).toBe('function');
+        await beforeSubmit?.recheck?.();
+        beforeSubmit?.();
+        return { __inlineNewResult: true };
+      }
+    );
+
+    const refused = await midenClientProxy
+      .newTransaction('acct', reqBytes, false, async () => new Uint8Array(), undefined, gate, {
+        expiresAt: Date.now() + 60_000,
+        assertCurrent
+      })
+      .catch(error => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect(hasErrorBeforeSubmit(refused)).toBe(true);
+    expect(recheck).toHaveBeenCalledTimes(1);
+    expect(assertCurrent).not.toHaveBeenCalled();
+
+    const allowed = await midenClientProxy.newTransaction(
+      'acct',
+      reqBytes,
+      false,
+      async () => new Uint8Array(),
+      undefined,
+      gate,
+      { expiresAt: Date.now() + 60_000, assertCurrent }
+    );
+    expect(allowed).toEqual({ __inlineNewResult: true });
+    expect(recheck).toHaveBeenCalledTimes(2);
+    expect(assertCurrent).toHaveBeenCalledTimes(1);
   });
 
   it('flag OFF → newTransaction runs inline under withWasmClientLock, signed by the per-write signer for its hold', async () => {
@@ -5942,6 +6018,49 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     await p;
     expect(submitGate).toHaveBeenCalledWith({ refBlock: 4 });
     expect(answer).toEqual({ ok: true });
+  });
+
+  it('answers the Sepolia recheck for this live op without recording the crossing twice', async () => {
+    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    const recheck = jest.fn(async () => true).mockRejectedValueOnce(new Error('review lapsed'));
+    const submitGate = Object.assign(
+      jest.fn(async () => true),
+      { recheck }
+    );
+    const answers: unknown[] = [];
+    let opId = '';
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => {
+      opId = env.op_id;
+      answers.push(await handleOffscreenSubmitGate(gateReq(opId)));
+      for (let i = 0; i < 2; i++)
+        answers.push(
+          await handleOffscreenSubmitGate({
+            target: 'sw',
+            type: 'OFFSCREEN_SUBMIT_GATE',
+            op_id: opId,
+            action: 'recheck'
+          })
+        );
+      return { ok: true, op_id: opId, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const p = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await p;
+    expect(submitGate).toHaveBeenCalledTimes(1);
+    expect(answers).toMatchObject([{ ok: true }, { ok: false }, { ok: true }]);
+    expect(
+      await handleOffscreenSubmitGate({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: opId, action: 'recheck' })
+    ).toMatchObject({ ok: false });
+    expect(recheck).toHaveBeenCalledTimes(2);
   });
 
   it('refuses when the leaf has already settled or could not record the crossing', async () => {
@@ -8909,5 +9028,17 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     resolveHasDoc(true);
     await expect(racingReload).rejects.toThrow('Wallet storage unavailable');
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(sendsBeforeRace);
+  });
+
+  it('tags non-kill inline getMidenClient failures as errorBeforeSubmit when submitGate is supplied', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');
+    G.__px.getMidenClient.mockRejectedValueOnce(new Error('client init failed'));
+    const submitGate = jest.fn(async () => true);
+    const err = await midenClientProxy
+      .newTransaction('acct-1', new Uint8Array([1]), false, jest.fn(), undefined, submitGate)
+      .catch((caught: unknown) => caught);
+    expect(err).toEqual(new Error('client init failed'));
+    expect(hasErrorBeforeSubmit(err)).toBe(true);
   });
 });

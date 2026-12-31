@@ -469,4 +469,39 @@ describe('a refused row with something left to judge (#2060)', () => {
     expect(readsAsNotConfirmed(row({ error: 'a reason no category lists' }))).toBe(false);
     expect(readsAsNotConfirmed(row({ status: ITransactionStatus.Completed }))).toBe(false);
   });
+
+  it('suppresses guardian_unanswered feedback on settled preSubmitStop rows while keeping unresolved rows unconfirmed', () => {
+    const guardian503 = 'GUARDIAN HTTP error 503: Service Unavailable';
+    const stopped = row({
+      type: 'bridged-send',
+      stage: 'creating-proposal',
+      error: guardian503,
+      preSubmitStop: true,
+      submitEvidence: [entry({ preSubmitEnd: true })]
+    });
+    expect(submissionFeedback(stopped)).toBeUndefined();
+    expect(readsAsNotConfirmed(stopped, NOW)).toBe(false);
+    expect(shownSubmissionFeedback(stopped, NOW)).toBeUndefined();
+
+    const unresolved = row({
+      type: 'bridged-send',
+      stage: 'creating-proposal',
+      error: guardian503,
+      preSubmitStop: true,
+      submitEvidence: [entry()]
+    });
+    expect(submissionFeedback(unresolved)?.messageKey).toBe('submissionUnanswered');
+    expect(readsAsNotConfirmed(unresolved, NOW)).toBe(true);
+
+    const flaggedWithoutEvidence = row({
+      type: 'bridged-send',
+      stage: 'creating-proposal',
+      error: guardian503,
+      preSubmitStop: true,
+      mayHaveSubmitted: true,
+      submitEvidence: undefined
+    });
+    expect(submissionFeedback(flaggedWithoutEvidence)?.messageKey).toBe('submissionUnanswered');
+    expect(readsAsNotConfirmed(flaggedWithoutEvidence, NOW)).toBe(true);
+  });
 });

@@ -42,6 +42,7 @@ import {
   type CompletedHistoryCursor
 } from 'lib/miden/transaction/get';
 import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
+import { displayTransactionError } from 'lib/miden/transaction/uncertain-burn';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { formatAmount } from 'lib/shared/format';
 import { useRetryableSWR } from 'lib/swr';
@@ -859,7 +860,7 @@ const loadedActivityStatusFields = (tx: ITransaction): Partial<IHistoryEntry> =>
         : (tx.backupBridgeReceipt?.displayMessage ?? tx.displayMessage),
     transactionIcon:
       tx.status === ITransactionStatus.Failed ? 'FAILED' : tx.recovered ? guardianHistoryIcon(tx.type) : tx.displayIcon,
-    errorMessage: walletReplyUnconfirmed ? undefined : tx.error,
+    errorMessage: walletReplyUnconfirmed ? undefined : displayTransactionError(tx),
     isCancelled,
     isUnconfirmed: walletReplyUnconfirmed || readsAsNotConfirmed(tx),
     bridgeInWalletReplyUnconfirmed: walletReplyUnconfirmed,
@@ -1128,7 +1129,7 @@ async function fetchTransactionsAsHistoryEntries(
       previousGuardianEndpoint: guardianSwitch?.previousGuardianEndpoint,
       newGuardianEndpoint: guardianSwitch?.newGuardianEndpoint,
       guardianSwitchVerdict: rotationVerdict(tx)?.kind,
-      errorMessage: walletReplyUnconfirmed ? undefined : tx.error,
+      errorMessage: walletReplyUnconfirmed ? undefined : displayTransactionError(tx),
       isCancelled,
       isUnconfirmed: walletReplyUnconfirmed || readsAsNotConfirmed(tx),
       bridgeInWalletReplyUnconfirmed: walletReplyUnconfirmed,

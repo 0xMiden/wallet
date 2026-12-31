@@ -13,7 +13,8 @@ import {
   TRANSACTION_INTERRUPTED_ON_STARTUP,
   TRANSACTION_NEVER_COMMITTED_ERROR,
   TRANSACTION_STUCK_ERROR,
-  TRANSACTION_VAULT_SHORTFALL_ERROR
+  TRANSACTION_VAULT_SHORTFALL_ERROR,
+  USER_CANCELLED_TRANSACTION_REASON
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
@@ -3149,5 +3150,119 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
       mockWalletStoreState.accounts = prevAccounts;
       jest.useRealTimers();
     }
+  });
+
+  it('hides Retry and renders withdrawalRecoveryUnavailable for a definitively unretryable Sepolia burn', async () => {
+    const renderPage = async () => {
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(<GeneratingTransactionPage txId="tx-1" />);
+      });
+      return { container, root };
+    };
+    const sepoliaBase = {
+      type: 'bridged-send',
+      accountId: 'acc-1',
+      status: ITransactionStatus.Failed,
+      stage: 'sending',
+      initiatedAt: 0,
+      processingStartedAt: 1_700_000_000,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    };
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        submitEvidence: [{ ...checkableEntry, preSubmitEnd: true }]
+      }),
+      loaded: true
+    };
+    const unretryable = await renderPage();
+    expect(
+      Array.from(unretryable.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeUndefined();
+    expect(unretryable.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')?.textContent).toBe(
+      'withdrawalRecoveryUnavailable'
+    );
+    act(() => unretryable.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        submitEvidence: [checkableEntry]
+      }),
+      loaded: true
+    };
+    const uncertain = await renderPage();
+    expect(
+      Array.from(uncertain.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeDefined();
+    expect(uncertain.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => uncertain.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        restoredFromBackup: true
+      }),
+      loaded: true
+    };
+    const restored = await renderPage();
+    expect(restored.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => restored.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        neverCommittedAt: 1_700_000_010,
+        error: TRANSACTION_NEVER_COMMITTED_ERROR
+      }),
+      loaded: true
+    };
+    const neverCommitted = await renderPage();
+    expect(
+      Array.from(neverCommitted.container.querySelectorAll('button')).find(button =>
+        button.textContent?.includes('retry')
+      )
+    ).toBeUndefined();
+    expect(neverCommitted.container.textContent).not.toContain(TRANSACTION_NEVER_COMMITTED_ERROR);
+    expect(neverCommitted.container.textContent).toContain('Start a new withdrawal');
+    expect(neverCommitted.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => neverCommitted.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        error: 'GUARDIAN HTTP error 503: Service Unavailable',
+        submitEvidence: [{ ...checkableEntry, preSubmitEnd: true }]
+      }),
+      loaded: true
+    };
+    const stoppedGuardian503 = await renderPage();
+    expect(stoppedGuardian503.container.textContent).not.toContain('submissionUnanswered');
+    expect(
+      stoppedGuardian503.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')?.textContent
+    ).toBe('withdrawalRecoveryUnavailable');
+    act(() => stoppedGuardian503.root.unmount());
+
+    isRequeueableTransactionMock.mockReturnValue(false);
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        stage: 'queued',
+        processingStartedAt: undefined,
+        error: USER_CANCELLED_TRANSACTION_REASON
+      }),
+      loaded: true
+    };
+    const cancelled = await renderPage();
+    expect(
+      Array.from(cancelled.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeUndefined();
+    expect(cancelled.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => cancelled.root.unmount());
   });
 });

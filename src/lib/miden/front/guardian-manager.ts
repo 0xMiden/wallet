@@ -73,7 +73,13 @@ export interface GuardianAccountProvider {
   releaseRecoveryAuthorization?: (transactionId: string) => Promise<void>;
   getAccounts: () => Promise<WalletAccount[]>;
   getPublicKeyForCommitment: (commitment: string) => Promise<string>;
-  signWord: (publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true) => Promise<string>;
+  signWord: (
+    publicKey: string,
+    wordHex: string,
+    transactionId?: string,
+    rotationProposal?: true,
+    beforeSign?: () => void
+  ) => Promise<string>;
   // Optional SW-only callbacks used by the proactive replace-hot-key flow.
   // Frontend providers (zustandProvider) leave these undefined; the rotation
   // path runs only inside the SW-side transaction processor where the

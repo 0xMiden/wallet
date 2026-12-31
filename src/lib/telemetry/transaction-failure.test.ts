@@ -19,7 +19,11 @@ import {
   REOWN_BACKGROUND_ANSWERS
 } from 'lib/walletconnect/native-request-failure';
 
-import { annotateBridgeRelayDiagnostics, annotateBridgeTimeout } from './bridge-receive-failure';
+import {
+  annotateBridgeEpochDiagnostics,
+  annotateBridgeRelayDiagnostics,
+  annotateBridgeTimeout
+} from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
@@ -3513,5 +3517,71 @@ describe('bridge relay diagnostics', () => {
       bridgeReceive: { route: 'usdcx', step: 'wallet_deposit' }
     });
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({});
+  });
+});
+
+describe('bridge Epoch diagnostics', () => {
+  it('derives Epoch diagnostics from cause once and ignores upstream forged annotations', () => {
+    const forgedCause = new Error(
+      'The contract function "depositERC20AndRegister" reverted with the following signature:\n0xdeadbeef'
+    );
+    annotateBridgeEpochDiagnostics(forgedCause, {
+      epochExecutePhase: 'register_pending',
+      epochExecuteTransportError: 'http_429',
+      epochSolveSubstep: 'allocation',
+      epochSolveRevertFamily: 'other'
+    });
+    let causeReads = 0;
+    const holder: Record<string, unknown> = {};
+    Object.defineProperty(holder, 'cause', {
+      enumerable: true,
+      get() {
+        causeReads += 1;
+        return forgedCause;
+      }
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized revert text',
+      bridgeReceive: {
+        route: 'epoch',
+        step: 'epoch_solve',
+        requestClient: 'wagmi',
+        cause: holder
+      }
+    });
+    const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(report.message).toContain(
+      '; via epoch; failed at epoch_solve; wallet request client wagmi; evm error reverted.'
+    );
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      epochSolveSubstep: 'deposit_tx',
+      epochSolveRevertFamily: 'contract_custom_error'
+    });
+    expect(causeReads).toBe(1);
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized network text',
+      bridgeReceive: {
+        route: 'epoch',
+        step: 'epoch_execute',
+        epochExecutePhase: 'sdk_init',
+        requestClient: 'native_reown',
+        cause: new TypeError('Failed to fetch')
+      }
+    });
+    const executeReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(executeReport.message).toContain(
+      '; via epoch; failed at epoch_execute; wallet request client native_reown; evm error other.'
+    );
+    expect(snapshotCrashDiagnostics(executeReport)).toEqual({
+      epochExecutePhase: 'sdk_init',
+      epochExecuteTransportError: 'network_fetch'
+    });
   });
 });

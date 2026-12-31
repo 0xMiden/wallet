@@ -18,13 +18,16 @@ import {
 
 import {
   BRIDGE_BALANCE_CHECKS,
+  BRIDGE_EPOCH_DIAGNOSTIC_KEYS,
   BRIDGE_ORPHAN_CHECKS,
   BRIDGE_RELAY_DIAGNOSTIC_KEYS,
   BRIDGE_SOURCE_ROUTES,
   BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS,
+  snapshotBridgeEpochDiagnostics,
   snapshotBridgeRelayDiagnostics,
   snapshotBridgeTimeout,
   type BridgeBalanceCheck,
+  type BridgeEpochDiagnostics,
   type BridgeOrphanCheck,
   type BridgeRelayDiagnostics,
   type BridgeSourceRoute,
@@ -308,7 +311,8 @@ export type CrashDiagnostics = Partial<
     guardianSigningKey?: GuardianSigningKey;
     hotKeyRotationPending?: HotKeyRotationPending;
   } & BridgeTimeoutDiagnostics &
-  BridgeRelayDiagnostics;
+  BridgeRelayDiagnostics &
+  BridgeEpochDiagnostics;
 
 const nativeKeys: ReadonlyArray<keyof CrashDiagnostics> = [
   'reownNativeOrigin',
@@ -964,6 +968,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotBridgeTimeout(error));
   for (const key of BRIDGE_RELAY_DIAGNOSTIC_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotBridgeRelayDiagnostics(error));
+  for (const key of BRIDGE_EPOCH_DIAGNOSTIC_KEYS) delete snapshot[key];
+  Object.assign(snapshot, snapshotBridgeEpochDiagnostics(error));
   for (const key of CLAIM_ELSEWHERE_DIAGNOSTIC_KEYS) delete snapshot[key];
   const swapSettleKind = snapshotSwapSettleKind(error);
   if (swapSettleKind !== undefined) snapshot.swapSettleKind = swapSettleKind;

@@ -172,12 +172,17 @@ export async function importHotKey(secretKeyHex: string, scheme: 'falcon') {
   return withHardwareFailureReport(() => nativePlugin.importHotKey(secretKeyHex, scheme));
 }
 
+/** Only the local WASM key can sign in the same turn as a synchronous approval check. */
+export function canSignHotDigestInline(ciphertext: string): boolean {
+  return implFor(ciphertext) === jsFallback;
+}
+
 export async function signHotDigest(
   ciphertext: string,
   wordHex: string,
   wrapJs?: (sign: () => Promise<string>) => Promise<string>
 ): Promise<string> {
-  if (!ciphertext.includes(':')) {
+  if (canSignHotDigestInline(ciphertext)) {
     return withHardwareFailureReport(() =>
       wrapJs
         ? wrapJs(() => jsFallback.signHotDigest(ciphertext, wordHex))

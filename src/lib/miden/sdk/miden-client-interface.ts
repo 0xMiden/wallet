@@ -125,11 +125,13 @@ import { beginProveAttempt } from './prove-telemetry';
 import { readPswapOrderNote } from './pswap-order-note';
 import {
   errorMessageParts,
+  hasErrorBeforeSubmit,
   isAccountNotFoundOnChainError,
   isAlreadyConsumedError,
   isApplyAfterSubmitError,
   isKilledPipeline,
   isPipelineKillLink,
+  isPoisonedPipeline,
   isSubmitCrossingUnrecorded,
   isWasmTrap,
   markErrorBeforeSubmit,
@@ -500,10 +502,13 @@ const noAssertLive: AssertLive = () => {};
 /** A leaf's stage stamp; the 'submitting' call carries the evidence read just before the submit (#1081). */
 type LeafStage = (stage: ITransactionStage, detail?: StageDetail) => Promise<void> | void;
 
+/** Only an offscreen reviewed write has a service-worker check. Inline checks stay synchronous. */
+type SubmitCheck = (() => void) & { recheck?: () => Promise<void> };
+
 /** What a staged submit carries besides its execution. */
 interface StagedSubmit {
   /** Runs just before the submit; a throw stops the write before it. */
-  beforeSubmit?: () => void;
+  beforeSubmit?: SubmitCheck;
   /**
    * A swap's order, read off its request before the execute, for the 'submitting' stamp's evidence and the landed facts
    * (`applyAfterSubmit`).
@@ -2959,8 +2964,17 @@ export class MidenClientInterface {
     accountId: string,
     requestBytes: Uint8Array,
     delegateTransaction?: boolean,
-    onStage?: LeafStage
+    stageStamp?: LeafStage,
+    beforeSubmit?: SubmitCheck
   ): Promise<TransactionResult> {
+    // A withdrawal veto after a successful proof is final. A local prover fallback here would sign a second time.
+    let reviewingSubmit = false;
+    const onStage: LeafStage | undefined = beforeSubmit
+      ? (stage, detail) => {
+          if (stage === 'submitting') reviewingSubmit = true;
+          return stageStamp?.(stage, detail);
+        }
+      : stageStamp;
     return proveWithFallback(
       async (prover, attempt) => {
         let execution = unobservedTransactionExecution('ordinary_new_transaction');
@@ -2978,7 +2992,8 @@ export class MidenClientInterface {
                 return { accountId: acctId, request };
               },
               attempt,
-              onStage
+              onStage,
+              beforeSubmit
             );
           }
           // Staged execute → prove → submit → apply rather than the all-in-one
@@ -2997,11 +3012,14 @@ export class MidenClientInterface {
           if (attempt.evicted()) throw evictedPoisonError('operation abandoned after newTransaction executeRequest');
           assertIgnoredInputNotesConsumed(request, () => executed.result.executedTransaction());
           recordProveTiming('newTransaction staged: executeRequest returned; proving');
-          if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage);
+          if (attempt.provesInWorker())
+            return await this.submitWorkerProof(executed, attempt, onStage, { beforeSubmit });
           // A dApp transaction or an Agglayer bridge the node accepted must not end Failed, which
           // hides the L1 claim (#1233). With no result to return, the dApp's `waitForTransaction`
           // still answers with an error, one saying the network accepted it and naming its id.
-          const result = await this.proveInRealmAndSubmit(executed, prover, attempt, 'newTransaction', onStage);
+          const result = await this.proveInRealmAndSubmit(executed, prover, attempt, 'newTransaction', onStage, {
+            beforeSubmit
+          });
           recordProveTiming('newTransaction staged: apply returned');
           return result;
         } catch (error) {
@@ -3010,7 +3028,8 @@ export class MidenClientInterface {
         }
       },
       delegateTransaction,
-      this.liveness
+      this.liveness,
+      () => reviewingSubmit
     );
   }
 
@@ -3052,6 +3071,7 @@ export class MidenClientInterface {
     }
     // A gated write's stamp waits for the service worker to record the crossing, a real parking point, so ownership is
     // asked again whether or not the write has a check of its own before its submit (#1081).
+    if (beforeSubmit?.recheck) await beforeSubmit.recheck();
     if (attempt.evicted()) {
       throw evictedPoisonError('operation abandoned after worker prove or submit gate');
     }
@@ -3121,6 +3141,7 @@ export class MidenClientInterface {
     }
     // The prove and the stage stamp both park, and an eviction during either hands the client to a
     // successor: submitting on it would be a second borrow of a client this write no longer owns.
+    if (beforeSubmit?.recheck) await beforeSubmit.recheck();
     if (attempt.evicted()) {
       throw evictedPoisonError(`operation abandoned after the ${write} prove`);
     }
@@ -3179,7 +3200,7 @@ export class MidenClientInterface {
     buildExecuteArgs: (wasm: any, inner: WasmWebClient) => Promise<{ accountId: any; request: TransactionRequest }>,
     attempt: ProveAttempt,
     onStage?: LeafStage,
-    beforeSubmit?: () => void
+    beforeSubmit?: SubmitCheck
   ): Promise<TransactionResult> {
     try {
       recordProveTiming('proveLocallyViaOffscreen entered');
@@ -3234,6 +3255,7 @@ export class MidenClientInterface {
         throw evictedPoisonError('operation abandoned after offscreen prove or submit gate');
       }
       await access._withInnerWebClient(async inner => {
+        if (beforeSubmit?.recheck) await beforeSubmit.recheck();
         if (attempt.evicted()) {
           throw evictedPoisonError('operation abandoned while acquiring offscreen submit client');
         }
@@ -3546,10 +3568,64 @@ export function remoteProver(): TransactionProver | undefined {
   }
 }
 
+// Sign-time Sepolia review/session vetoes can reject inside executeRequest before onStage('submitting').
+const SEPOLIA_REVIEW_VETO_MESSAGES = [
+  'Circle withdrawal requires a new review',
+  'Circle withdrawal route changed',
+  'Circle live review unavailable',
+  'Review requires the original wallet session',
+  'This device key cannot enforce the Circle withdrawal review deadline',
+  'Bridge operation identity changed',
+  'Bridge operation terms changed',
+  'Bridge wallet scope changed',
+  'Bridge native fee binding changed',
+  'Bridge operation route changed',
+  'Bridge minimum is not representable',
+  'Bridge native fee requires a new review',
+  'Bridge review terms changed',
+  'Bridge quote requires a new review',
+  'usdcxPayoutQuoteUnavailable',
+  'usdcxUnsupportedFaucet',
+  'usdcxInvalidDestination',
+  'usdcxInvalidAmount',
+  'usdcxBelowMinimumBurn'
+] as const;
+
+function isPreSubmitLockedVeto(err: unknown): boolean {
+  if (isPoisonedPipeline(err) || isKilledPipeline(err)) return false;
+  if (err && typeof err === 'object') {
+    try {
+      if (Reflect.get(err, 'reason') === 'locked') return true;
+    } catch {
+      /* Ignore throwing getter and fall through to errorMessageParts. */
+    }
+  }
+  return errorMessageParts(err).some(part =>
+    /wallet is locked|vault is (?:null|locked|unavailable)|wallet is not initialized|sign callback failed \(locked\):|^not initialized$/i.test(
+      part.trim()
+    )
+  );
+}
+
+function isSepoliaReviewVetoError(err: unknown): boolean {
+  if (isPoisonedPipeline(err) || isKilledPipeline(err)) return false;
+  return errorMessageParts(err).some(part => SEPOLIA_REVIEW_VETO_MESSAGES.some(message => part.includes(message)));
+}
+
+function isSignTimeRefusalError(err: unknown): boolean {
+  if (isPoisonedPipeline(err) || isKilledPipeline(err)) return false;
+  return errorMessageParts(err).some(
+    part =>
+      part.includes('The chain fee is not known yet, so this transaction was not signed.') ||
+      /Refused to sign this [\w-]+ transaction: /.test(part)
+  );
+}
+
 export async function proveWithFallback<T>(
   fn: (prover: TransactionProver | undefined, attempt: ProveAttempt) => Promise<T>,
   delegateTransaction: boolean | undefined,
-  liveness: ClientLiveness
+  liveness: ClientLiveness,
+  reviewingSubmit?: () => boolean
 ): Promise<T> {
   assertE2eTransactionsAllowed();
   recordProveTiming(`withProverFallback entered delegateTransaction=${delegateTransaction}`);
@@ -3638,6 +3714,14 @@ export async function proveWithFallback<T>(
     clearConnectivityIssue('prover');
     return result;
   } catch (err) {
+    if (
+      !submitReached &&
+      (reviewingSubmit?.() ||
+        hasErrorBeforeSubmit(err) ||
+        (!attempt.evicted() &&
+          (isSepoliaReviewVetoError(err) || isPreSubmitLockedVeto(err) || isSignTimeRefusalError(err))))
+    )
+      throw markErrorBeforeSubmit(err);
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
     // A private order that can never be posted is refused on every build, so it takes no local fallback.
     if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
@@ -3662,6 +3746,11 @@ export async function proveWithFallback<T>(
       if (attempt.evicted()) {
         reportProve({ startedAt, step: 'prove_delegate', error: err });
         throw evictedPoisonError('operation abandoned before the local fallback');
+      }
+      // A killed pipeline (offscreen deadline abort or terminated client) must never re-run locally.
+      if (isKilledPipeline(err)) {
+        reportProve({ startedAt, step: 'prove_delegate', error: err });
+        throw err;
       }
       const remoteDurationMs = performance.now() - startedAt;
       // The remote prover path failed. Whether or not we can fall back
@@ -3728,7 +3817,7 @@ export async function proveWithFallback<T>(
         // mis-classify the row: `isApplyAfterSubmitError` walks the cause chain,
         // and an apply-after-submit original never reaches this retry (it is
         // excluded by the gate above).
-        if (fallbackErr instanceof Error && fallbackErr.cause === undefined) {
+        if (fallbackErr instanceof Error && fallbackErr !== err && fallbackErr.cause === undefined) {
           fallbackErr.cause = err;
         }
         // Every attempt marks its submit, so an error from one that never did is before its submit (#1081).

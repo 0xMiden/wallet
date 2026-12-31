@@ -833,17 +833,18 @@ export const verifiedLandingRowFields = (
 });
 
 /**
- * Reconcile a Failed row that the node says actually LANDED.
+ * Reconcile a Failed or Unconfirmed row that the node says actually LANDED.
  *
  * Separate from {@link updateTransactionStatus} because that function's terminal
- * guard makes this impossible through it: `requeueFailedTransaction` only ever
- * runs on a Failed row, so its "provably on chain - complete it instead of
+ * guard makes this impossible through it: `requeueFailedTransaction` runs on a
+ * Failed or Unconfirmed row, so its "provably on chain - complete it instead of
  * resubmitting" branch threw `Transaction already in a finalized state` every
  * single time, and the UI surfaced that string as the retry error. The row then
- * stayed Failed for a send that had succeeded, with no way to reconcile it.
+ * stayed Failed or Unconfirmed for a send that had succeeded, with no way to
+ * reconcile it.
  *
  * The guard itself is right and stays: it stops a LATE error downgrading a
- * finalized row. Promoting Failed → Completed on node evidence is the opposite
+ * finalized row. Promoting Failed or Unconfirmed → Completed on node evidence is the opposite
  * operation - deliberate, evidence-backed, and the only thing standing between
  * an ambiguous post-submit abort and a second payment - so it gets its own
  * narrow door rather than a hole in that one. Refuses to touch an
@@ -861,7 +862,7 @@ export const completeVerifiedLandedTransaction = async (
     // `false`, not a bare return - dexie re-puts the deep clone for any other value. The row
     // declined here is an already-Completed one, i.e. exactly the row still carrying the ~237 KB
     // `resultBytes`, and `useTransactionRow` observes this table.
-    if (tx.status !== ITransactionStatus.Failed) return false;
+    if (tx.status !== ITransactionStatus.Failed && tx.status !== ITransactionStatus.Unconfirmed) return false;
     applyVerifiedLanding(tx, typeof otherValues === 'function' ? otherValues(tx) : otherValues);
     reconciled = tx;
     return undefined;
@@ -873,7 +874,7 @@ export const completeVerifiedLandedTransaction = async (
 };
 
 /**
- * The write `completeVerifiedLandedTransaction` applies to a Failed row inside
+ * The write `completeVerifiedLandedTransaction` applies to a Failed or Unconfirmed row inside
  * its `.modify`, pulled out so a caller that must promote a row INSIDE an
  * existing `.modify` of its own can do so without a second write after it -
  * `updateBridgeClaimStatus` (#1250), whose bridge evidence and the status it

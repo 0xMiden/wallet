@@ -43,12 +43,14 @@ jest.mock('lib/miden-chain/block-timestamps', () => ({
 }));
 
 import {
+  SEPOLIA_NEVER_COMMITTED_ERROR,
   TRANSACTION_BEING_CHECKED_RETRY_ERROR,
   TRANSACTION_REPLAY_CHECK_FAILED_ERROR,
   TRANSACTION_REPLAY_UNREADABLE_ERROR,
   TRANSACTION_RETRY_UNSAFE_ERROR
 } from './constants';
 import { noteDeliveryWriteCount } from './helper';
+import { generateTransactionsLoop } from './index';
 import { NodeReads, RPC_READ_TIMEOUT_MS } from './reconcile-reads';
 import { acknowledgementOf, requeueFailedTransaction, RETRY_REFUSAL_COPY, RetryOptions } from './retry';
 import { IApprovedCustomEffects, ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
@@ -175,6 +177,137 @@ beforeEach(async () => {
 
 afterAll(async () => {
   await Repo.transactions.clear();
+});
+
+describe('Circle withdrawal Retry', () => {
+  const burn = (status: ITransactionStatus, destinationNetwork = 11155111) =>
+    pinnedRow({
+      type: 'bridged-send',
+      status,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork,
+        destinationAddress: '0xrecipient',
+        usdcxBurn: {
+          noteId: PINNED,
+          destinationDomain: destinationNetwork === 11155111 ? 0 : 6,
+          sourceNetwork: 'testnet',
+          phase: 'pending'
+        }
+      }
+    });
+  const acknowledged = { acknowledged: { attemptId: 'a1' } };
+
+  it.each([ITransactionStatus.Failed, ITransactionStatus.Unconfirmed])(
+    'does not let an acknowledgement erase an uncertain Sepolia crossing (%s)',
+    async status => {
+      const row = burn(status);
+      await Repo.transactions.put(row);
+      const before = await read();
+      const error = await refusal(row.id, acknowledged);
+      expect(error).toHaveProperty('message', TRANSACTION_RETRY_UNSAFE_ERROR);
+      expect(acknowledgementOf(error)).toBeNull();
+      expect(await read()).toEqual(before);
+    }
+  );
+
+  // The old acknowledgement writer kept the original bytes, cleared both flags and had no attempt evidence.
+  const oldRetry = (): ITransaction => ({
+    ...burn(ITransactionStatus.Queued),
+    firstInitiatedAt: NOW - 1200,
+    amount: 2_830_000n,
+    mayHaveSubmitted: undefined,
+    processingStartedAt: undefined,
+    attemptId: undefined,
+    submitEvidence: undefined,
+    stage: undefined,
+    error: undefined,
+    displayMessage: undefined,
+    displayIcon: 'SEND'
+  });
+
+  const workerPass = async () => {
+    const prepare = jest.fn(async (_id: string) => ({ ready: false }));
+    const sign = jest.fn();
+    const signWord = jest.fn();
+    await generateTransactionsLoop(sign, false, {
+      prepareRecoveryTransaction: prepare,
+      getAccounts: async () => [],
+      getPublicKeyForCommitment: async () => '',
+      signWord
+    });
+    expect(sign).not.toHaveBeenCalled();
+    expect(signWord).not.toHaveBeenCalled();
+    return prepare.mock.calls;
+  };
+
+  it('keeps an acknowledged old Sepolia burn passive while later work proceeds and its original note lands', async () => {
+    const row = oldRetry();
+    const next: ITransaction = {
+      id: 'later',
+      accountId: row.accountId,
+      type: 'send',
+      initiatedAt: NOW,
+      status: ITransactionStatus.Queued,
+      displayIcon: 'SEND'
+    };
+    await Repo.transactions.bulkPut([row, next]);
+    expect(await workerPass()).toEqual([[next.id]]);
+    const waiting = await read();
+    expect(waiting).toMatchObject({ ...row, status: ITransactionStatus.Unconfirmed });
+    const error = await refusal(row.id, { acknowledged: { attemptId: null } });
+    expect(error).toHaveProperty('message', TRANSACTION_RETRY_UNSAFE_ERROR);
+    expect(await read()).toEqual(waiting);
+    expect(noteInclusions).toHaveBeenCalledWith([PINNED], RPC_READ_TIMEOUT_MS);
+
+    nodeHolds(PINNED);
+    await requeueFailedTransaction(row.id);
+    expect(await read()).toMatchObject({
+      status: ITransactionStatus.Completed,
+      extraInputs: row.extraInputs,
+      requestBytes: row.requestBytes,
+      firstInitiatedAt: row.firstInitiatedAt,
+      amount: row.amount,
+      outputNoteIds: [PINNED]
+    });
+    expect(await Repo.transactions.count()).toBe(2);
+  });
+
+  it('keeps a definitive verdict that arrives during the legacy note check', async () => {
+    const row = { ...oldRetry(), status: ITransactionStatus.Failed };
+    await Repo.transactions.put(row);
+    noteInclusions.mockImplementationOnce(async () => {
+      await Repo.transactions.update(row.id, { neverCommittedAt: NOW });
+      return new Map([[PINNED, 140]]);
+    });
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(TRANSACTION_BEING_CHECKED_RETRY_ERROR);
+    expect(await read()).toMatchObject({ ...row, neverCommittedAt: NOW });
+  });
+
+  it('checks a legacy Sepolia burn already marked Failed, respecting a definitive verdict and other chains', async () => {
+    const row = { ...oldRetry(), status: ITransactionStatus.Failed };
+    await Repo.transactions.put(row);
+    nodeHolds(PINNED);
+    await requeueFailedTransaction(row.id);
+    expect((await read())?.status).toBe(ITransactionStatus.Completed);
+
+    const final = { ...row, neverCommittedAt: NOW - 1 };
+    await Repo.transactions.put(final);
+    noteInclusions.mockClear();
+    const first = await requeueFailedTransaction(row.id).catch(error => error);
+    expect(await workerPass()).toEqual([]);
+    const again = await requeueFailedTransaction(row.id).catch(error => error);
+    expect(await read()).toEqual(final);
+    expect(noteInclusions).not.toHaveBeenCalled();
+    expect(first).toHaveProperty('message', SEPOLIA_NEVER_COMMITTED_ERROR);
+    expect(again).toHaveProperty('message', SEPOLIA_NEVER_COMMITTED_ERROR);
+
+    const other = burn(ITransactionStatus.Failed, 84532);
+    await Repo.transactions.put(other);
+    nodeHolds();
+    await requeueFailedTransaction(other.id, acknowledged);
+    expect((await read())?.status).toBe(ITransactionStatus.Queued);
+  });
 });
 
 describe('a pinned note the node already holds', () => {

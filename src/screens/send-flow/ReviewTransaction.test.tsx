@@ -8,8 +8,9 @@ import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { isAgglayerFaucetAllowed } from 'lib/agglayer/allowed-faucets';
 import { initiateB2AggBridge } from 'lib/agglayer/b2agg';
 import { confirmSensitiveAction } from 'lib/biometric';
-import type { QuoteValidity } from 'lib/bridge/core/quote';
+import { bindTransferQuote, type QuoteRequest, type QuoteValidity, type TransferQuote } from 'lib/bridge/core/quote';
 import { accounts, connections, referenceSnapshot } from 'lib/bridge/testing/fixtures';
+import { quoteBridgeTransfer } from 'lib/bridge/wallet-transport';
 import { bridgeEpochSend } from 'lib/epoch';
 import { EpochCollateralNoteMismatchError } from 'lib/epoch/collateral-guard';
 import {
@@ -20,6 +21,7 @@ import { stringToBigInt } from 'lib/i18n/numbers';
 import { deserializeInternalError, serializeInternalError } from 'lib/intercom/helpers';
 import { initiateSendTransaction, requestSWTransactionProcessing } from 'lib/miden/activity';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
+import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
@@ -40,6 +42,7 @@ import type { BridgeFeature, FeatureAvailability } from 'lib/remote-config/avail
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useFeatureAvailability } from 'lib/remote-config/use-feature-availability';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
+import { WalletStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { initiateUsdcxBurn, readUsdcxMinimumBurn } from 'lib/usdcx/burn';
 import { useBurnFeeReserve, type BurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
@@ -47,6 +50,7 @@ import { UsdcxBurnError } from 'lib/usdcx/withdrawal';
 import { createLocationState, goBack, navigate } from 'lib/woozie';
 import { CommandDraftProvider, type CommandSendRecall, useCommandDrafts } from 'screens/command/command-drafts';
 import { CommandShell } from 'screens/command/CommandShell';
+import { WalletType } from 'screens/onboarding/types';
 import { isValidMidenAddress } from 'utils/miden';
 
 import { dateTimeToRecallBlocks } from './RecallCalendarDrawer';
@@ -131,6 +135,7 @@ jest.mock('lib/usdcx/use-burn-fee-reserve', () => ({
 let mockNativeMetadata: { symbol: string; decimals: number } | null = null;
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 
+jest.mock('lib/bridge/wallet-transport', () => ({ quoteBridgeTransfer: jest.fn() }));
 jest.mock('lib/usdcx/burn', () => ({
   initiateUsdcxBurn: jest.fn(async () => 'burn-tx'),
   readUsdcxMinimumBurn: jest.fn()
@@ -144,9 +149,20 @@ jest.mock('lib/usdcx/use-burn-minimum', () => ({
   }
 }));
 
+let mockAccountType = WalletType.OffChain;
 const mockWalletStoreState = {
+  get balances() {
+    return { 'pubkey-1': mockBalanceData };
+  },
+  get balanceReadFailed() {
+    return { 'pubkey-1': mockBalanceReadFailed };
+  },
+  balancesLoading: {},
+  balanceRefreshFailed: {},
+  status: WalletStatus.Ready,
+  unlockId: 'unlock-1',
   get currentAccount() {
-    return mockPublicKey ? { publicKey: mockPublicKey } : null;
+    return mockPublicKey ? { publicKey: mockPublicKey, type: mockAccountType } : null;
   },
   tokenPrices: { USDC: { price: 2 } } as Record<string, { price: number; observedAt?: number }>,
   setLastCompletedTxHash: jest.fn(),
@@ -516,11 +532,15 @@ jest.mock('lib/miden/front/guardian-sync', () => ({
 }));
 
 jest.mock('lib/miden/sdk/helpers', () => ({
-  sameWalletAccountId: (a: string, b: string) => a === b
+  canonicalWalletAccountId: (id: string) => mockCanonicalId(id),
+  sameWalletAccountId: (a: string, b: string) => mockCanonicalId(a) === mockCanonicalId(b)
 }));
 
 // USDCx is the chain's native asset, so the faucet the review accepts is the discovered one.
 const USDCX_FAUCET_ID_BECH32 = 'mtst1usdcxnative';
+function mockCanonicalId(id: string) {
+  return id === USDCX_FAUCET_ID_BECH32 ? '0x111111111111111111111111111111' : id;
+}
 let mockNativeAssetSyncId: string | null = USDCX_FAUCET_ID_BECH32;
 let mockNetworkFeeDetailsOverride:
   | ReturnType<typeof import('app/hooks/useNetworkFeeEstimate').useNetworkFeeEstimateDetails>
@@ -540,6 +560,9 @@ jest.mock('app/hooks/useNetworkFeeEstimate', () => {
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual<typeof import('lib/miden-chain/native-asset')>('lib/miden-chain/native-asset'),
   getNativeAssetIdSync: () => mockNativeAssetSyncId,
+  getVerificationBaseFeeSync: () => (mockReviewNetwork === 'testnet' ? 7 : null),
+  getVerificationBaseFee: async () => (mockReviewNetwork === 'testnet' ? 7 : null),
+  captureNativeAssetSnapshot: () => ({ scope: 'rpc-a|testnet', revision: 1 }),
   getSdkSyncedNativeAssetIdSync: () => (mockNativeVerified ? 'mtst1usdcxnative' : null),
   cacheScope: () => 'rpc-a|testnet',
   getNativeAssetMetadataSync: () => mockNativeMetadata
@@ -872,12 +895,15 @@ beforeEach(() => {
   mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
   mockBridgeAvailability = { state: 'available' };
   mockIsMobile = false;
+  mockAccountType = WalletType.OffChain;
   jest.resetAllMocks();
   const actualSendDraft = jest.requireActual<typeof import('./send-draft')>('./send-draft');
   actualSendDraft.clearSendDraft();
   jest.mocked(clearSendDraft).mockImplementation(actualSendDraft.clearSendDraft);
   jest.mocked(useFeatureAvailability).mockImplementation(() => mockBridgeAvailability);
   mockBurnMinimum = 1_000_000n;
+  mockWalletStoreState.status = WalletStatus.Ready;
+  mockWalletStoreState.unlockId = 'unlock-1';
   jest.mocked(initiateUsdcxBurn).mockResolvedValue('burn-tx');
   mockAuthorizationAccountOverride = undefined;
 
@@ -1986,7 +2012,6 @@ describe('USDCx burn review', () => {
   });
 
   it.each([
-    ['sepolia', 11155111],
     ['base-sepolia', 84532],
     ['arbitrum-sepolia', 421614]
   ])('accepts a USDCx deep link targeting %s', async (network, chainId) => {
@@ -2025,13 +2050,422 @@ describe('USDCx burn review', () => {
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
   });
 
-  it('disables a 1 USDCx burn to Ethereum Sepolia because of the payout fee', async () => {
-    mockSearch = mockSearch.replace('amount=5.000001', 'amount=1').replace('network=arc-testnet', 'network=sepolia');
-    render(<ReviewTransaction />);
-    await flush();
+  describe('testnet Circle withdrawals to Ethereum Sepolia', () => {
+    const quote = jest.mocked(quoteBridgeTransfer);
+    function priced(request: QuoteRequest, received = '0.500001'): TransferQuote {
+      return bindTransferQuote(request, {
+        kind: 'withdrawal',
+        fee: '2.499999',
+        received,
+        validity: { kind: 'time', expiresAt: Date.now() + 60_000 }
+      });
+    }
+    function balance(units: string, capturedAt = Date.now()) {
+      mockBalanceData = [
+        {
+          tokenId: USDCX_FAUCET_ID_BECH32,
+          metadata: { symbol: 'USDCx', decimals: 6 },
+          balance: Number(units) / 1_000_000,
+          balanceBaseUnits: units
+        }
+      ];
+      tagBalanceSnapshot(
+        mockBalanceData,
+        {
+          network: 'testnet',
+          effectiveNetwork: 'testnet',
+          rpcUrl: mockReviewRpcUrl,
+          accountNonce: '3',
+          capturedAt
+        },
+        'pubkey-1'
+      );
+    }
+    beforeEach(() => {
+      mockReviewNetwork = 'testnet';
+      mockNativeMetadata = { symbol: 'USDCx', decimals: 6 };
+      mockSearch = mockSearch.replace('amount=5.000001', 'amount=3').replace('network=arc-testnet', 'network=sepolia');
+      balance('3000298');
+      quote.mockImplementation(async request => priced(request));
+    });
 
-    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxSendMoreThanPayoutFee|1.5|Sepolia');
-    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+    async function expectSubmissionBlocked(message: string) {
+      render(<ReviewTransaction />);
+      await flush();
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      const submit = mockReviewSubmit;
+      if (!submit) throw new Error('Missing review submit handler');
+      await act(async () => submit());
+      expect(mockWalletStoreState.assessSpendingLimit).not.toHaveBeenCalled();
+      expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+    }
+
+    it.each([
+      ['2.83', 'usdcxBelowMinimumBurn|3'],
+      ['2.9999999', 'usdcxInvalidAmount']
+    ])('refuses a %s URL even if a caller bypasses the disabled button', async (amount, error) => {
+      mockSearch = mockSearch.replace('amount=3', 'amount=' + amount);
+      await expectSubmissionBlocked(error);
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it.each(['compact', 'command'] as const)(
+      'discloses the mobile Guardian key restriction before %s confirmation even at 5 USDCx',
+      async presentation => {
+        mockAccountType = WalletType.Guardian;
+        mockSearch = mockSearch.replace('amount=3', 'amount=5');
+        balance('5000298');
+        quote.mockImplementation(async request => priced(request, '2.500001'));
+        const review = () => (
+          <FlowPresentationProvider value={presentation}>
+            <ReviewTransaction />
+          </FlowPresentationProvider>
+        );
+        const view = render(review());
+        await flush();
+        expect(screen.queryByText('usdcxSepoliaGuardianNotice')).not.toBeInTheDocument();
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+
+        mockIsMobile = true;
+        view.rerender(review());
+        await flush();
+        expect(screen.getByText('usdcxSepoliaGuardianNotice')).toBeVisible();
+        // Account type alone cannot distinguish a native key from a software key.
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+        expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+      }
+    );
+
+    it('does not request a quote or accept a swipe on mobile until the balance snapshot is fresh', async () => {
+      mockIsMobile = true;
+      balance('3000298', Date.now() - 60_000);
+      const view = render(<ReviewTransaction />);
+      await flush();
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      expect(quote).not.toHaveBeenCalled();
+      expect(screen.getByTestId('review-balance-retry')).toBeEnabled();
+      balance('3000298');
+      view.rerender(<ReviewTransaction />);
+      await flush();
+      expect(screen.getByTestId('usdcx-payout-net')).toHaveTextContent('0.500001 USDC');
+      expect(screen.queryByText('usdcxSepoliaGuardianNotice')).not.toBeInTheDocument();
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    });
+
+    it('invalidates immediately when the balance snapshot expires before the quote deadline', async () => {
+      jest.useFakeTimers();
+      try {
+        // Offset capturedAt by 10s so expiry (t0 + 50s) does not align with the 15s poll interval.
+        balance('3000298', Date.now() - 10_000);
+        quote.mockImplementation(async request => ({
+          ...priced(request),
+          validity: { kind: 'time', expiresAt: Date.now() + 120_000 }
+        }));
+        render(<ReviewTransaction />);
+        await flush();
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+        expect(screen.getByTestId('usdcx-payout-net')).toHaveTextContent('0.500001 USDC');
+
+        act(() => jest.advanceTimersByTime(49_999));
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+        expect(screen.getByTestId('usdcx-payout-net')).toHaveTextContent('0.500001 USDC');
+
+        act(() => jest.advanceTimersByTime(1));
+        expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+        expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+        expect(screen.getByTestId('review-balance-retry')).toBeEnabled();
+        expect(screen.getByRole('alert')).toHaveTextContent('tokenDetailBalanceUnavailable');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('removes expired terms even when the proof of balance is newer', async () => {
+      jest.useFakeTimers();
+      try {
+        balance('3000298');
+        const view = render(<ReviewTransaction />);
+        await flush();
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+        act(() => jest.advanceTimersByTime(59_999));
+        balance('3000298');
+        view.rerender(<ReviewTransaction />);
+        expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+        act(() => jest.advanceTimersByTime(1));
+        expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+        expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+        expect(screen.getByTestId('review-quote-retry')).toBeEnabled();
+        expect(quote).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['3000000', 'amountMustBeLessThanBalance'],
+      ['3000298.0', 'tokenDetailBalanceUnavailable']
+    ])('refuses %s balance units and explains why', async (units, message) => {
+      balance(units);
+      await expectSubmissionBlocked(message);
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it('keeps Command Send spending authorization with the reviewed operation', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      render(
+        <FlowPresentationProvider value="command">
+          <ReviewTransaction />
+        </FlowPresentationProvider>
+      );
+      await flush();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      fireEvent.click(await screen.findByRole('button', { name: 'authorize-limit' }));
+      await waitFor(() =>
+        expect(initiateUsdcxBurn).toHaveBeenCalledWith(
+          expect.objectContaining({
+            operation: expect.objectContaining({ operationId: expect.any(String) }),
+            spendingLimitAuthorization: expect.objectContaining({ id: 'authorization-1' })
+          })
+        )
+      );
+    });
+
+    it.each(['offline', 'invalid total'])('blocks spending on a payout quote failure (%s)', async reason => {
+      if (reason === 'offline') quote.mockRejectedValueOnce(new Error('offline'));
+      else quote.mockImplementationOnce(async request => priced(request, '1'));
+      await expectSubmissionBlocked('usdcxPayoutQuoteUnavailable');
+      expect(quote).toHaveBeenCalledTimes(1);
+    });
+
+    it('discards a late quote after locking and requires fresh terms on return', async () => {
+      const delayed = deferred<TransferQuote>();
+      quote.mockReturnValueOnce(delayed.promise);
+      const view = render(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(1);
+      mockWalletStoreState.status = WalletStatus.Locked;
+      view.rerender(<ReviewTransaction />);
+      await act(async () => delayed.resolve(priced(quote.mock.calls[0]![0])));
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+      mockWalletStoreState.status = WalletStatus.Ready;
+      view.rerender(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    });
+
+    it('requires a current session even at the 5 USDCx proof fallback threshold', async () => {
+      mockSearch = mockSearch.replace('amount=3', 'amount=5');
+      balance('5000298');
+      quote.mockImplementation(async request => priced(request, '2.500001'));
+      render(<ReviewTransaction />);
+      await flush();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await waitFor(() => expect(initiateUsdcxBurn).toHaveBeenCalledTimes(1));
+      const { checks, operation } = jest.mocked(initiateUsdcxBurn).mock.calls[0]![0];
+      expect(operation?.review.quote?.received).toBe('2.500001');
+      await expect(checks?.readCurrent()).resolves.toMatchObject({ amount: '5' });
+      mockWalletStoreState.status = WalletStatus.Locked;
+      expect(checks?.assertSessionCurrent).toThrow('usdcxPayoutQuoteUnavailable');
+      mockWalletStoreState.status = WalletStatus.Ready;
+      mockWalletStoreState.unlockId = 'unlock-2';
+      expect(checks?.assertSessionCurrent).toThrow('usdcxPayoutQuoteUnavailable');
+      await expect(checks?.readCurrent()).rejects.toThrow('usdcxPayoutQuoteUnavailable');
+    });
+
+    it('drops Command Send approval and requotes on same-account unlock without observing a locked render', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      const commandReview = () => (
+        <FlowPresentationProvider value="command">
+          <ReviewTransaction />
+        </FlowPresentationProvider>
+      );
+      const view = render(commandReview());
+      await flush();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await flush();
+      expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument();
+      const delayed = deferred<TransferQuote>();
+      quote.mockReturnValueOnce(delayed.promise);
+      mockWalletStoreState.unlockId = 'unlock-2';
+      view.rerender(commandReview());
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      await act(async () => delayed.resolve(priced(quote.mock.calls[1]![0])));
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+      expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+    });
+
+    it('rechecks the wallet balance before submission even ahead of a render', async () => {
+      render(<ReviewTransaction />);
+      await flush();
+      const submit = screen.getByTestId('send-review-submit');
+      expect(submit).toBeEnabled();
+      balance('3000000');
+      fireEvent.click(submit);
+      await flush();
+      expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      expect(screen.getByTestId('review-error')).toHaveTextContent('amountMustBeLessThanBalance');
+    });
+
+    it('invalidates and surfaces retry when the quote expires before the initial submit click', async () => {
+      jest.useFakeTimers();
+      try {
+        balance('3000298');
+        render(<ReviewTransaction />);
+        await flush();
+        const submit = screen.getByTestId('send-review-submit');
+        expect(submit).toBeEnabled();
+        jest.setSystemTime(Date.now() + 60_000);
+        balance('3000298');
+        fireEvent.click(submit);
+        await flush();
+        expect(mockWalletStoreState.assessSpendingLimit).not.toHaveBeenCalled();
+        expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+        expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+        expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+        expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxPayoutQuoteUnavailable');
+        expect(screen.getByTestId('review-quote-retry')).toBeEnabled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['usdcxBurnMinimumUnavailable', undefined, 'usdcxBurnMinimumUnavailable'],
+      ['usdcxBelowMinimumBurn', { amount: '4' }, 'usdcxBelowMinimumBurn|4']
+    ] satisfies [string, { amount: string } | undefined, string][])(
+      'retains the specific faucet refusal %s before Circle can quote',
+      async (id, values, expected) => {
+        quote.mockRejectedValueOnce(new UsdcxBurnError(id, values));
+        await expectSubmissionBlocked(expected);
+        expect(quote).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('localizes a provider refusal without exposing raw submission details', async () => {
+      jest.mocked(initiateUsdcxBurn).mockRejectedValueOnce(new Error('Circle withdrawal estimate changed'));
+      render(<ReviewTransaction />);
+      await flush();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await flush();
+      expect(screen.getByTestId('review-error')).toHaveTextContent('bridgeReviewChanged');
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      expect(screen.getByTestId('review-quote-retry')).toBeEnabled();
+    });
+
+    it('requires a new review after the burn owner rejects changed quote terms', async () => {
+      jest.mocked(initiateUsdcxBurn).mockRejectedValueOnce(new UsdcxBurnError('usdcxPayoutQuoteUnavailable'));
+      render(<ReviewTransaction />);
+      await flush();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await flush();
+      expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+      quote.mockImplementation(async request => ({
+        ...priced(request, '0.500002'),
+        fee: '2.499998'
+      }));
+      fireEvent.click(screen.getByTestId('review-quote-retry'));
+      await flush();
+      expect(screen.getByTestId('usdcx-payout-net')).toHaveTextContent('0.500002 USDC');
+      expect(initiateUsdcxBurn).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    });
+
+    it('drops the original spending challenge if the recipient changes before authorization', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      const view = render(<ReviewTransaction />);
+      await flush();
+      fireEvent.click(screen.getByTestId('send-review-submit'));
+      await flush();
+      expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument();
+      mockSearch = mockSearch.replace(accounts.evmAddress, '0x' + '2'.repeat(40));
+      view.rerender(<ReviewTransaction />);
+      await flush();
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+    });
+
+    it('keeps the Sepolia quote active across rerenders with a fresh equivalent fee reserve', async () => {
+      const pending = deferred<TransferQuote>();
+      let capturedSignal: AbortSignal | undefined;
+      let capturedRequest: QuoteRequest | undefined;
+      quote.mockImplementationOnce((request, signal) => {
+        capturedRequest = request;
+        capturedSignal = signal;
+        return pending.promise;
+      });
+      const view = render(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(1);
+      mockBurnFeeReserve = { ...REVIEWED_BURN_FEE };
+      view.rerender(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(1);
+      expect(capturedSignal?.aborted).toBe(false);
+      await act(async () => pending.resolve(priced(capturedRequest!)));
+      await flush();
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+      mockBurnFeeReserve = { ...REVIEWED_BURN_FEE };
+      view.rerender(<ReviewTransaction />);
+      await flush();
+      expect(quote).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    });
+
+    it('vetoes expiry during spending admission and surfaces quote retry', async () => {
+      jest.useFakeTimers();
+      try {
+        balance('3000298');
+        const pending = deferred<undefined>();
+        mockWalletStoreState.assessSpendingLimit.mockReturnValueOnce(pending.promise);
+        render(<ReviewTransaction />);
+        await flush();
+        const submit = screen.getByTestId('send-review-submit');
+        expect(submit).toBeEnabled();
+        fireEvent.click(submit);
+        expect(mockWalletStoreState.assessSpendingLimit).toHaveBeenCalledTimes(1);
+        jest.setSystemTime(Date.now() + 60_000);
+        balance('3000298');
+        await act(async () => pending.resolve(undefined));
+        expect(confirmMock).not.toHaveBeenCalled();
+        expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+        expect(screen.getByTestId('send-review-submit')).toBeDisabled();
+        expect(screen.queryByTestId('usdcx-payout-net')).not.toBeInTheDocument();
+        expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxPayoutQuoteUnavailable');
+        expect(screen.getByTestId('review-quote-retry')).toBeEnabled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('vetoes a fee change during spending admission without submitting the stale quote', async () => {
+      jest.useFakeTimers();
+      try {
+        balance('3000298');
+        const pending = deferred<undefined>();
+        mockWalletStoreState.assessSpendingLimit.mockReturnValueOnce(pending.promise);
+        const view = render(<ReviewTransaction />);
+        await flush();
+        const submit = screen.getByTestId('send-review-submit');
+        expect(submit).toBeEnabled();
+        fireEvent.click(submit);
+        expect(mockWalletStoreState.assessSpendingLimit).toHaveBeenCalledTimes(1);
+        mockBurnFeeReserve = { ...REVIEWED_BURN_FEE, reserve: 297n };
+        view.rerender(<ReviewTransaction />);
+        await act(async () => pending.resolve(undefined));
+        expect(confirmMock).not.toHaveBeenCalled();
+        expect(initiateUsdcxBurn).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   it('rejects precision that would otherwise silently round', async () => {
@@ -2078,15 +2512,13 @@ describe('USDCx burn review', () => {
     );
   });
 
-  // Circle took 2.5635 USDC from a Sepolia payout, above the 1.5 USDC allowance, so no fee bound or payout is shown.
-  it('shows the Sepolia fee as varying and promises no payout', async () => {
-    mockSearch = mockSearch.replace('network=arc-testnet', 'network=sepolia').replace('amount=5.000001', 'amount=10');
+  it('refuses a Sepolia URL on a network that does not match the testnet configuration', async () => {
+    mockSearch = mockSearch.replace('network=arc-testnet', 'network=sepolia');
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('usdcxCircleFee')).toBeInTheDocument();
-    expect(screen.getByText('usdcxPayoutFeeVaries')).toBeInTheDocument();
-    expect(screen.queryByText('youReceive')).not.toBeInTheDocument();
-    expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+    expect(screen.getByTestId('redirect')).toBeInTheDocument();
+    expect(quoteBridgeTransfer).not.toHaveBeenCalled();
+    expect(initiateUsdcxBurn).not.toHaveBeenCalled();
   });
 });
 

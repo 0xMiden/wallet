@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 
+import { ITransactionStatus } from 'lib/miden/db/types';
 import { WalletMessageType } from 'lib/shared/types';
 
 import { IHistoryEntry } from './IHistoryEntry';
@@ -13,8 +14,11 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 
+const mockIsRequeueableTransaction = jest.fn((_tx?: unknown) => false);
+
 jest.mock('lib/platform', () => ({
-  isExtension: () => mockIsExtension()
+  isExtension: () => mockIsExtension(),
+  isMobile: () => false
 }));
 
 jest.mock('lib/store', () => ({
@@ -30,11 +34,20 @@ jest.mock('lib/miden/activity', () => ({
   acknowledgementOf: () => null,
   cancelTransactionById: jest.fn(),
   isCancellableTransaction: () => false,
-  isRequeueableTransaction: () => false,
+  isRequeueableTransaction: (tx?: unknown) => mockIsRequeueableTransaction(tx),
   requestSWTransactionProcessing: jest.fn(),
   requeueFailedTransaction: jest.fn(),
   retryEarnWithdrawReceive: jest.fn(),
   USER_CANCELLED_TRANSACTION_REASON: 'cancelled'
+}));
+
+jest.mock('lib/miden/transaction/uncertain-burn', () => ({
+  isDefinitivelyUnretryableSepoliaBurn: (
+    tx: Parameters<typeof import('lib/miden/transaction/uncertain-burn').isDefinitivelyUnretryableSepoliaBurn>[0]
+  ) =>
+    jest
+      .requireActual<typeof import('lib/miden/transaction/uncertain-burn')>('lib/miden/transaction/uncertain-burn')
+      .isDefinitivelyUnretryableSepoliaBurn(tx)
 }));
 
 jest.mock('lib/miden/swap/cancel-order', () => ({
@@ -118,5 +131,34 @@ describe('useTransactionActions onRetryPaybackVerification', () => {
     });
     expect(result.current.paybackVerificationRetryError).toBe('smthWentWrong');
     expect(result.current.isRetryingPaybackVerification).toBe(false);
+  });
+
+  it('disables canRetry for a definitively unretryable Sepolia burn while keeping uncertain burns retryable', () => {
+    mockIsRequeueableTransaction.mockReturnValue(true);
+    const sepoliaBase = {
+      id: 'burn-1',
+      type: 'bridged-send',
+      status: ITransactionStatus.Failed,
+      processingStartedAt: 100,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    };
+    const entry = { id: 'burn-1', isCancelled: false } as unknown as IHistoryEntry;
+    const stopped = renderHook(() =>
+      useTransactionActions('burn-1', entry, {
+        ...sepoliaBase,
+        preSubmitStop: true,
+        submitEvidence: [{ attemptId: 'a1', capturedAt: 100, source: 'stage', preSubmitEnd: true }]
+      } as never)
+    );
+    expect(stopped.result.current.canRetry).toBe(false);
+
+    const uncertain = renderHook(() =>
+      useTransactionActions('burn-1', entry, {
+        ...sepoliaBase,
+        submitEvidence: [{ attemptId: 'a1', capturedAt: 100, source: 'stage' }]
+      } as never)
+    );
+    expect(uncertain.result.current.canRetry).toBe(true);
+    mockIsRequeueableTransaction.mockReturnValue(false);
   });
 });

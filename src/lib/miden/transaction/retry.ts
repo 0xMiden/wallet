@@ -1,3 +1,4 @@
+import { isSepoliaBurn } from 'lib/bridge/operation';
 import { earnWithdrawalRetryKind } from 'lib/epoch/earn-withdraw-policy';
 import { getMessage } from 'lib/i18n/core';
 import { claimFeeDecisions } from 'lib/miden/fees/spendable';
@@ -16,13 +17,13 @@ import {
 } from './claim-fee';
 import {
   PRE_SUBMIT_STAGES,
-  PROOF_FRESHNESS_UNKNOWN_ERROR,
-  STALE_PROOF_ERROR,
+  SEPOLIA_NEVER_COMMITTED_ERROR,
   TRANSACTION_BEING_CHECKED_RETRY_ERROR,
   TRANSACTION_LANDING_PENDING_RETRY_ERROR,
   TRANSACTION_REPLAY_CHECK_FAILED_ERROR,
   TRANSACTION_REPLAY_UNREADABLE_ERROR,
   TRANSACTION_RETRY_UNSAFE_ERROR,
+  isOutcomeUnconfirmed,
   isSubmitOutcomeUnknown
 } from './constants';
 import {
@@ -49,6 +50,7 @@ import {
   recordLandedDeliveryTarget
 } from './reconcile-unconfirmed';
 import { GuardianHoldRetryError } from './retry-refusal';
+import { endedUnsent, hasPendingBridgeSubmit } from './uncertain-burn';
 import { awaitingVerdict, evidenceKey, isUnresolvedEntry, keptCandidateHoldUntil, nowSeconds } from './verdict-rules';
 import {
   IBridgeProvider,
@@ -66,6 +68,8 @@ import {
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { normalizeHex } from '../sdk/submit-evidence';
 import { isPrivateSwapOrder } from '../swap/order-note-type';
+
+export { hasPendingBridgeSubmit };
 
 /**
  * Types whose failed row can simply be re-queued through the FIFO loop.
@@ -399,13 +403,16 @@ const executeMayHaveSubmitted = (tx: ITransaction): boolean =>
   (tx.attemptId === undefined &&
     (tx.mayHaveSubmitted === true || pipelineMayStillBeRunning(tx.cancelledInFlightAt) || isSubmitOutcomeUnknown(tx)));
 
-/**
- * Only a leaf that stopped before its submit writes this copy, and the copy tells the user to try again, so unless an
- * earlier attempt's entry is still in doubt the row has nothing left for an acknowledgement to rule out (#2060).
- */
-const endedUnsent = (tx: ITransaction): boolean =>
-  (tx.error === STALE_PROOF_ERROR || tx.error === PROOF_FRESHNESS_UNKNOWN_ERROR || tx.preSubmitKill === true) &&
-  !(tx.submitEvidence ?? []).some(isUnresolvedEntry);
+// An acknowledgement cannot make an uncertain burn safe. Keep the row where the reconciler can see it.
+function refuseUncertainSepoliaRetry(row: ITransaction): void {
+  if (
+    isSepoliaBurn(row) &&
+    row.neverCommittedAt === undefined &&
+    (hasPendingBridgeSubmit(row) || isOutcomeUnconfirmed(row) || (isSubmitOutcomeUnknown(row) && !endedUnsent(row)))
+  ) {
+    throw retryRefusal(new Error(TRANSACTION_RETRY_UNSAFE_ERROR), 'unsafe_retry');
+  }
+}
 
 interface RequeuePlan {
   failedStage: ITransactionStage | undefined;
@@ -506,10 +513,12 @@ const planRequeue = async (
         tx.type === 'swap' && swapOpensOrderFromRead(tx)
           ? await orderFromSavedRequest(decodedBytes, { includePrivate: isPrivateSwapOrder(tx) })
           : undefined;
-      // Not `updateTransactionStatus`: its terminal guard rejects the Failed row
-      // this function is defined over, so this branch used to throw rather than
+      // Not `updateTransactionStatus`: its terminal guard rejects the Failed or Unconfirmed
+      // row this function reconciles, so this branch used to throw rather than
       // complete and the guard's only success path never once worked.
       await completeVerifiedLandedTransaction(tx.id, fresh => {
+        if (isSepoliaBurn(tx) && fresh.neverCommittedAt !== undefined)
+          throw retryRefusal(new Error(TRANSACTION_BEING_CHECKED_RETRY_ERROR), 'verdict_busy');
         // `fresh` is the row this write stores. The landing is applied to it here, not returned, so the target is
         // recorded on the completed row and nothing assigned after it can overwrite a replaced target's relabel. An
         // execute's notes are read from the row as found, before the landed fields label one with a recipient
@@ -553,7 +562,13 @@ const planRequeue = async (
   const guarded = RESUBMIT_GUARDED_TYPES.includes(tx.type) && tx.transactionId === undefined;
   const unsentProof = endedUnsent(tx);
   const resubmitInDoubt =
-    guarded && (proven || tx.mayHaveSubmitted === true || live || (isSubmitOutcomeUnknown(tx) && !unsentProof));
+    guarded &&
+    (proven ||
+      tx.mayHaveSubmitted === true ||
+      live ||
+      (isSubmitOutcomeUnknown(tx) && !unsentProof) ||
+      // A prior Retry may have cleared both flags while keeping the original note and its crossing.
+      (isSepoliaBurn(tx) && (hasPendingBridgeSubmit(tx) || isOutcomeUnconfirmed(tx))));
   const executeInDoubt = tx.type === 'execute' && !listsNullifier(tx) && (proven || executeMayHaveSubmitted(tx));
 
   // An acknowledgement can rule out the past, not the future: while a cancelled or abandoned run may still submit,
@@ -566,6 +581,7 @@ const planRequeue = async (
   if (!proven && resubmitInDoubt && tx.requestBytes !== undefined && (await completedFromPinnedNotes(tx, baseline))) {
     return undefined;
   }
+  if (!proven) refuseUncertainSepoliaRetry(tx);
   let clearFlags = proven;
   if (!proven && (resubmitInDoubt || executeInDoubt)) {
     const attemptId = tx.attemptId ?? null;
@@ -620,6 +636,7 @@ const writePinnedLanding = async (
         fresh === undefined ||
         (fresh.status !== ITransactionStatus.Failed && fresh.status !== ITransactionStatus.Unconfirmed) ||
         fresh.stage !== tx.stage ||
+        (isSepoliaBurn(tx) && fresh.neverCommittedAt !== undefined) ||
         evidenceKey(fresh.submitEvidence) !== baseline ||
         !sameRequestBytes(fresh.requestBytes, tx.requestBytes)
       ) {
@@ -674,6 +691,20 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       return 'declined';
     }
     if (evidenceKey(live.submitEvidence) !== plan.baseline) return 'evidence-changed';
+    // A crossing flag may arrive during the node reads without changing the evidence array.
+    refuseUncertainSepoliaRetry(live);
+    // A Sepolia burn can be reconciled, but cannot start again without a new review. Requeue would
+    // erase its definitive verdict or pre-submit stop, making the old request look uncertain again.
+    if (isSepoliaBurn(live)) {
+      throw retryRefusal(
+        new Error(
+          live.neverCommittedAt !== undefined
+            ? SEPOLIA_NEVER_COMMITTED_ERROR
+            : getMessage('withdrawalRecoveryUnavailable')
+        ),
+        'not_retryable'
+      );
+    }
     let decision: ReturnType<typeof claimFeeDecisions>[number] | undefined;
     if (live.type === 'consume' && feeContext !== undefined) {
       const ahead = await getClaimFeeAhead(live.accountId, txId);
@@ -731,6 +762,7 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       dbTx.processingStartedAt = undefined;
       dbTx.attemptId = undefined;
       dbTx.preSubmitKill = undefined;
+      dbTx.preSubmitStop = undefined;
       delete dbTx.failureDiagnostics;
       dbTx.completedAt = undefined;
       dbTx.stage = undefined;

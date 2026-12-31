@@ -377,6 +377,7 @@ export const useWalletStore = create<WalletStore>()(
 
       set({
         status: state.status,
+        unlockId: state.unlockId,
         accounts: state.accounts,
         currentAccount: state.currentAccount,
         networks: state.networks,
@@ -719,7 +720,13 @@ export const useWalletStore = create<WalletStore>()(
     },
 
     // Signing actions
-    signTransaction: async (publicKey, signingInputs) => {
+    signTransaction: async (publicKey, signingInputs, beforeSign) => {
+      // The app and its vault share a realm. A closure cannot cross an extension port.
+      if (beforeSign) {
+        if (isExtension()) throw new Error('Review requires background processing');
+        const { swSignCallback } = await import('lib/miden/back/transaction-processor');
+        return swSignCallback(publicKey, signingInputs, beforeSign);
+      }
       const res = await request({
         type: WalletMessageType.SignTransactionRequest,
         publicKey,

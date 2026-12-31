@@ -168,6 +168,7 @@ jest.mock('lib/miden/repo', () => ({
         // directly would make those guards untestable: move one below its first
         // assignment and the suite would stay green while production wrote over
         // a terminal row.
+        let modified = 0;
         if (row) {
           // Deep over PLAIN objects only, which is what Dexie's own clone does:
           // it recurses into plain objects and returns anything with a
@@ -189,11 +190,13 @@ jest.mock('lib/miden/repo', () => ({
               if (!Object.prototype.hasOwnProperty.call(draft, key)) delete row[key];
             }
             Object.assign(row, draft);
+            modified = 1;
           }
         }
         if (mockThrowOnStageWrite !== null && row?.stage === mockThrowOnStageWrite && stageBefore !== row.stage) {
           throw new Error(`dexie write blew up stamping '${mockThrowOnStageWrite}'`);
         }
+        return modified;
       }),
       first: jest.fn(async () => {
         if (mockFailRowReads !== null && mockFailRowReads.id === query.id && mockFailRowReads.times > 0) {

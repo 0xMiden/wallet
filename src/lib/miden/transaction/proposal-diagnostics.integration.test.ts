@@ -164,7 +164,10 @@ jest.mock('../guardian/account', () => ({
   findOwnSignerCommitment: async () => (await mockSignerRead()).commitment,
   resolveGuardianEndpoint: () => 'https://guardian.invalid'
 }));
-jest.mock('../guardian/signer', () => ({ WalletSigner: class {} }));
+jest.mock('../guardian/signer', () => ({
+  ...jest.requireActual('../guardian/signer'),
+  WalletSigner: class {}
+}));
 jest.mock('../guardian/legacy-abandon', () => ({
   abandonCandidateByNonce: (...args: unknown[]) => mockAbandon(...args)
 }));

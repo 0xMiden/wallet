@@ -1,5 +1,7 @@
 import {
+  assertSepoliaBurnCurrent,
   BridgeOperationAlreadyAdmittedError,
+  isSepoliaBurn,
   captureBridgeWalletScope,
   prepareBridgeOperation,
   type BridgeOperationInput
@@ -37,8 +39,10 @@ import { throwIfAborted } from 'lib/shared/abort';
 import { WalletAccount } from 'lib/shared/types';
 import type { ConsumeEntryPoint } from 'lib/telemetry/transaction-failure';
 import { isRecord } from 'lib/update/guards';
+import { assertBridgeBurnDestination } from 'lib/usdcx/burn-destination';
 import { getUsdcxRemoteDomain, usdcxSourceChains } from 'lib/usdcx/constant';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
+import { isConsistentWithdrawalDomain, UsdcxBurnError } from 'lib/usdcx/withdrawal';
 import { WalletType } from 'screens/onboarding/types';
 
 import { queueNoteImport } from '../activity/notes';
@@ -1325,6 +1329,9 @@ export const initiateBridgedSendTransaction = async (
 ): Promise<string> => {
   const walletScope = operation ? captureBridgeWalletScope() : undefined;
   if (!requestBytes?.length) throw new Error(BRIDGED_SEND_MISSING_REQUEST_ERROR);
+  const checkBurnDestination = getEffectiveNetworkName() === 'testnet' || usdcxBurn?.sourceNetwork === 'testnet';
+  // Save the same bytes we inspect, even if a caller reuses its buffer during admission.
+  const pinnedBytes = checkBurnDestination ? new Uint8Array(requestBytes) : requestBytes;
   const dbTransaction = new BridgedSendTransaction(
     accountId,
     amount,
@@ -1332,7 +1339,7 @@ export const initiateBridgedSendTransaction = async (
     destinationNetwork,
     provider,
     faucetId,
-    requestBytes,
+    pinnedBytes,
     delegateTransaction,
     sendParams,
     agglayerExitTxHash
@@ -1342,14 +1349,16 @@ export const initiateBridgedSendTransaction = async (
     dbTransaction.extraInputs.agglayerRoute = agglayerRoute;
   }
   if (provider === 'epoch') {
-    dbTransaction.extraInputs.epochCollateralRequestBytes = new Uint8Array(requestBytes);
+    dbTransaction.extraInputs.epochCollateralRequestBytes = new Uint8Array(pinnedBytes);
     dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
     if (epochReviewedOutput !== undefined)
       dbTransaction.extraInputs.epochReviewedOutput = structuredClone(epochReviewedOutput);
   }
   if (provider === 'usdcx') {
     if (!requestBytes || !usdcxBurn) throw new Error('USDCx burn requires a persisted request and note id');
-    dbTransaction.extraInputs.usdcxBurn = usdcxBurn;
+    if (!isConsistentWithdrawalDomain(destinationNetwork, usdcxBurn.destinationDomain, usdcxBurn.sourceNetwork))
+      throw new UsdcxBurnError('usdcxInvalidDestination');
+    dbTransaction.extraInputs.usdcxBurn = structuredClone(usdcxBurn);
     dbTransaction.noteType = NoteTypeEnum.Public;
   }
   if (marketDeposit) {
@@ -1360,6 +1369,22 @@ export const initiateBridgedSendTransaction = async (
   }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
   (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
+  // Only the burn owner can provide both the refreshed operation and the live session check.
+  // The synchronous guard runs before and after add, inside the same transaction as the spend.
+  if (checkBurnDestination)
+    await withWasmClientLock(async () => assertBridgeBurnDestination(dbTransaction, pinnedBytes, ownNoteId));
+  const sepolia = isSepoliaBurn(dbTransaction);
+  let assertSessionCurrent: (() => void) | undefined;
+  if (sepolia) {
+    if (!operation) throw new Error('Circle live review unavailable');
+    const { takeSepoliaAdmission } = await import('lib/usdcx/burn');
+    assertSessionCurrent = takeSepoliaAdmission(operation, requestBytes, ownNoteId);
+    assertSessionCurrent();
+  }
+  const beforeCommit = () => {
+    assertSessionCurrent?.();
+    if (dbTransaction.extraInputs.bridgeOperation) assertSepoliaBurnCurrent(dbTransaction);
+  };
   try {
     if ((operation && walletScope) || epochReviewedOutput !== undefined) {
       await queueOutgoingTransaction(
@@ -1379,7 +1404,8 @@ export const initiateBridgedSendTransaction = async (
             assertEpochReviewedOutput(dbTransaction.extraInputs.epochReviewedOutput);
             if (!operation) assertCompactEpochScope(dbTransaction.extraInputs.epochReviewedOutput);
           }
-        }
+        },
+        sepolia ? { beforeCommit } : undefined
       );
     } else {
       await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
