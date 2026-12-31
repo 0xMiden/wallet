@@ -783,6 +783,15 @@ describe('a relay sponsor', () => {
       mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
       mockGetEpochSdk.mockResolvedValueOnce(null);
       await expect(startLockWithdrawal(REF)).rejects.toMatchObject({ reason: 'relayUnavailable' });
+
+      // The relay flips off inside getEpochSdk after the source check passed.
+      const notConfigured = new RelayUnavailableError('not_configured', 'relay: the service is not configured');
+      mockGetEpochSdk.mockRejectedValueOnce(notConfigured);
+      await expect(startLockWithdrawal(REF)).rejects.toMatchObject({
+        name: 'LockedDepositError',
+        reason: 'relayUnavailable',
+        cause: notConfigured
+      });
     });
 
     it('preserves relayHooks in registerCompactAgain if relay flips off during disableForcedWithdrawal', async () => {

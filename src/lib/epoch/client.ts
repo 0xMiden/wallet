@@ -90,7 +90,8 @@ export async function switchWebWalletChain(chainId: number): Promise<void> {
  * When `address` is the relay address of an account of this wallet, the transport is the relay provider on the
  * requested chain, and no external wallet takes part. The relay never falls back to an external wallet: a chain that
  * the relay does not serve throws `RelayUnavailableError` (`not_configured`). `relayHooks` go to each send of the
- * relay provider (a relay source only; an external wallet ignores them).
+ * relay provider (a relay source only; when `address` is no longer a relay source and `relayHooks` is set,
+ * `epochTransport` throws `RelayUnavailableError` (`not_configured`) instead of falling back to an external wallet).
  */
 export async function buildEpochWalletClient(
   address: `0x${string}`,

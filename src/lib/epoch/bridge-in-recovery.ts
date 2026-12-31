@@ -281,12 +281,14 @@ async function connectSponsorSdk(
       throw new LockedDepositError('wrongChain', 'Switch the EVM wallet to the network of this deposit.');
     }
   }
-  const sdk = await getEpochSdk({
-    chainId: lock.chainId,
-    allocatorUrl,
-    account: sponsor,
-    ...(connection.isRelay ? { relayHooks: recoveryHooks(lock, sends) } : {})
-  });
+  const sdk = await sends.run(() =>
+    getEpochSdk({
+      chainId: lock.chainId,
+      allocatorUrl,
+      account: sponsor,
+      ...(connection.isRelay ? { relayHooks: recoveryHooks(lock, sends) } : {})
+    })
+  );
   if (sdk) return { sdk, isRelay: connection.isRelay === true };
   if (connection.isRelay) {
     throw new LockedDepositError('relayUnavailable', relayFailureText('relayUnavailable'));
