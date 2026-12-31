@@ -2200,13 +2200,16 @@ describe('a throw after the leaf resolved', () => {
       {
         name: 'client-terminated-kill',
         shouldRetry: false,
-        buildError: () => Object.assign(new Error('input note already spent'), { cause: new Error('Client terminated') })
+        buildError: () =>
+          Object.assign(new Error('input note already spent'), { cause: new Error('Client terminated') })
       },
       {
         name: 'indefinite-submit-outcome',
         shouldRetry: false,
         buildError: () =>
-          new Error(`submission of transaction 0x${'ab'.repeat(32)} came back without a definite outcome: input note already spent`)
+          new Error(
+            `submission of transaction 0x${'ab'.repeat(32)} came back without a definite outcome: input note already spent`
+          )
       },
       {
         name: 'guardian-execution-in-doubt',
