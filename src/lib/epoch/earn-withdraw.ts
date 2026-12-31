@@ -27,7 +27,7 @@ import { getEpochAllocatorUrl } from 'lib/remote-config/values';
 import { normalizeMidenIdToHex } from './bridge';
 import { epochChain } from './client';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
-import { EARN_FAILED_STATUSES, resolveEarnIntentOutcome } from './earn';
+import { resolveEarnIntentOutcome } from './earn';
 import { type EarnSubmissionContext, tryWithEarnSubmissionLock, withEarnSubmissionLock } from './earn-submission-lock';
 import {
   earnWithdrawalRetryKind,
@@ -594,7 +594,7 @@ export function pollEarnWithdrawDelivery(args: {
         if (!context.isCurrent()) return;
         const fresh = await liveWithdrawal(txId, expected);
         if (!context.isCurrent()) return;
-        const { outcome, source, destination } = resolveEarnIntentOutcome(results, MIDEN_DESTINATION_CHAIN_ID);
+        const { outcome, failedLeg, source } = resolveEarnIntentOutcome(results, MIDEN_DESTINATION_CHAIN_ID);
         if (outcome !== 'pending') deliveryTerminal = true;
         try {
           if (fresh && NON_TERMINAL_WITHDRAW_PHASES.has(fresh.extraInputs.phase)) {
@@ -602,9 +602,8 @@ export function pollEarnWithdrawDelivery(args: {
               const evmTxHash = source?.transactionHash || undefined;
               await updatePhase(txId, 'delivering', evmTxHash ? { evmTxHash } : undefined, undefined, expected);
             } else if (outcome === 'failed') {
-              const step = EARN_FAILED_STATUSES.has((destination?.status ?? '').toLowerCase())
-                ? 'delivery_poll_destination_failed'
-                : 'delivery_poll_source_failed';
+              const step =
+                failedLeg === 'destination' ? 'delivery_poll_destination_failed' : 'delivery_poll_source_failed';
               await updatePhase(
                 txId,
                 'failed',

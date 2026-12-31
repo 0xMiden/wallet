@@ -360,7 +360,7 @@ export async function buildEarnIntent(
 
 // Epoch `getIntentStatus` terminal states for the lending leg.
 export const EARN_DONE_STATUSES = new Set(['completed', 'finalized', 'success', 'filled', 'settled']);
-export const EARN_FAILED_STATUSES = new Set(['failed', 'error', 'expired', 'reverted']);
+const EARN_FAILED_STATUSES = new Set(['failed', 'error', 'expired', 'reverted']);
 
 /**
  * Minimal shape of one `getIntentStatus` entry. Epoch returns ONE entry per chain
@@ -394,15 +394,28 @@ export type EarnIntentOutcome = 'pending' | 'done' | 'failed';
 export function resolveEarnIntentOutcome(
   results: readonly EpochLegStatus[],
   destinationChainId: number
-): { outcome: EarnIntentOutcome; destination?: EpochLegStatus; source?: EpochLegStatus } {
+): {
+  outcome: EarnIntentOutcome;
+  failedLeg?: 'destination' | 'source';
+  destination?: EpochLegStatus;
+  source?: EpochLegStatus;
+} {
   const destination = results.find(entry => entry.chainId === destinationChainId);
   const source = results.find(entry => entry.chainId !== destinationChainId);
   const destinationStatus = (destination?.status ?? '').toLowerCase();
 
   if (EARN_DONE_STATUSES.has(destinationStatus)) return { outcome: 'done', destination, source };
-  if (EARN_FAILED_STATUSES.has(destinationStatus)) return { outcome: 'failed', destination, source };
-  if (results.some(entry => EARN_FAILED_STATUSES.has((entry.status ?? '').toLowerCase()))) {
-    return { outcome: 'failed', destination, source };
+  if (EARN_FAILED_STATUSES.has(destinationStatus)) {
+    return { outcome: 'failed', failedLeg: 'destination', destination, source };
+  }
+  const failedEntry = results.find(entry => EARN_FAILED_STATUSES.has((entry.status ?? '').toLowerCase()));
+  if (failedEntry !== undefined) {
+    return {
+      outcome: 'failed',
+      failedLeg: failedEntry.chainId === destinationChainId ? 'destination' : 'source',
+      destination,
+      source
+    };
   }
   return { outcome: 'pending', destination, source };
 }
