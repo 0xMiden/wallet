@@ -285,7 +285,6 @@ export type EpochExecuteTransportError = (typeof EPOCH_EXECUTE_TRANSPORT_ERRORS)
 export const EPOCH_SOLVE_SUBSTEPS = [
   'compact_data',
   'forced_withdrawal_check',
-  'deposit_needed_check',
   'compact_address',
   'allowance_read',
   'wallet_batch',
@@ -327,7 +326,7 @@ export const BRIDGE_EPOCH_DIAGNOSTIC_KEYS = [
 ] as const;
 
 /** Filters an arbitrary Epoch diagnostic object down to own data properties in the closed sets. */
-export function sanitizeBridgeEpochDiagnostics(source: unknown): BridgeEpochDiagnostics {
+function sanitizeBridgeEpochDiagnostics(source: unknown): BridgeEpochDiagnostics {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) return {};
   const result: BridgeEpochDiagnostics = {};
   const executePhase = pickClosed(safeOwnDiagnosticData(source, 'epochExecutePhase'), EPOCH_EXECUTE_PHASES);
@@ -531,11 +530,12 @@ const LIBRARY_ERROR_RULES: ReadonlyArray<readonly [LibraryError, (link: Link) =>
 function readLink(source: object): Link {
   const field = (key: string): unknown => Reflect.get(source, key);
   const name = field('name');
+  const safeName = typeof name === 'string' ? name : undefined;
   return {
-    name: typeof name === 'string' ? name : undefined,
+    name: safeName,
     code: field('code'),
     status: field('status'),
-    reason: field('reason'),
+    reason: safeName === 'RelayUnavailableError' ? safeOwnDiagnosticData(source, 'reason') : undefined,
     text: ['message', 'shortMessage', 'details']
       .map(field)
       .filter((value): value is string => typeof value === 'string')
@@ -577,9 +577,19 @@ function linksOf(error: unknown): Link[] {
   return inspectCause(error).chain;
 }
 
+function parseHttpStatusNumber(link: Link): number | undefined {
+  const raw =
+    typeof link.status === 'number'
+      ? link.status
+      : (/^Status: (\d{1,3})$/m.exec(link.text)?.[1] ?? EPOCH_HEALTH_HTTP_STATUS.exec(link.text)?.[1]);
+  if (raw === undefined) return undefined;
+  const status = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+}
+
 function httpStatus(link: Link): string {
-  const status = typeof link.status === 'number' ? link.status : Number(/^Status: (\d{1,3})$/m.exec(link.text)?.[1]);
-  return Number.isInteger(status) && status >= 100 && status <= 599 ? String(status) : 'other';
+  const status = parseHttpStatusNumber(link);
+  return status === undefined ? 'other' : String(status);
 }
 
 function relayErrorFromLinks(chain: readonly Link[]): BridgeRelayError | undefined {
@@ -608,13 +618,13 @@ function libraryErrorFromLinks(chain: readonly Link[]): string {
 }
 
 const EPOCH_JSON_PARSE_TEXT =
-  /\b(?:unexpected token|unexpected end of json|invalid json|json\.parse|is not valid json)\b|invalid \/health response/i;
-const EPOCH_TIMEOUT_ABORT_TEXT =
-  /\b(?:request aborted|operation was aborted|signal is aborted|etimedout)\b|^Timed out after \d{1,9} ?ms/im;
+  /\b(?:unexpected token|unexpected end of json|invalid json|json\.parse|is not valid json)\b/i;
+const EPOCH_INVALID_HEALTH_TEXT = /invalid \/health response/i;
+const EPOCH_PATCH_TIMEOUT_TEXT = /^Timed out (?:after \d{1,9} ms|waiting for relay (?:response from |job result ))/m;
+const EPOCH_TIMEOUT_ABORT_TEXT = /\b(?:request aborted|operation was aborted|signal is aborted|etimedout)\b/i;
 const EPOCH_NETWORK_FETCH_TEXT =
   /\b(?:failed to fetch|load failed|networkerror when attempting to fetch resource|fetch failed|socket hang up|econnreset|econnrefused|enotfound|eai_again|err_network)\b|Failed to fetch configuration from the API service/i;
 const EPOCH_HEALTH_HTTP_STATUS = /^API service configuration lookup failed \(HTTP (\d{1,3})\)$/m;
-const EPOCH_PATCH_TIMEOUT_TEXT = /^Timed out after \d{1,9} ms$/m;
 
 const EPOCH_SOLVE_SUBSTEP_RULES: ReadonlyArray<
   readonly [Exclude<EpochSolveSubstep, 'unknown'>, (link: Link) => boolean]
@@ -646,7 +656,6 @@ const EPOCH_SOLVE_SUBSTEP_RULES: ReadonlyArray<
       link.text.includes('Failed to get suggested nonce') ||
       link.text.includes('Missing nonce in response')
   ],
-  ['deposit_needed_check', link => link.text.includes('Failed to check if deposit needed')],
   [
     'allowance_read',
     link =>
@@ -656,20 +665,18 @@ const EPOCH_SOLVE_SUBSTEP_RULES: ReadonlyArray<
   [
     'wallet_batch',
     link =>
-      link.name === 'WalletCallBatchUnsupportedError' ||
-      link.name === 'WalletCallBatchFailedError' ||
       link.text.includes('executeWalletBatch requires at least one call') ||
       link.text.includes('Chain ID not supported for batching') ||
       link.text.includes('Wallet batch completed without receipts') ||
       link.text.includes('User rejected wallet batch') ||
       link.text.includes('Wallet batch failed') ||
+      link.text.includes('Call bundle failed with status:') ||
       /\bwallet_(?:sendCalls|getCallsStatus|getCapabilities)\b/.test(link.text)
   ],
   [
     'deposit_simulate',
     link =>
       link.name === 'EstimateGasExecutionError' ||
-      link.name === 'SimulateContractExecutionError' ||
       /Transaction simulation failed after \d{1,9}ms:/.test(link.text) ||
       /\b(?:unable to estimate gas|gas estimation failed|eth_estimateGas)\b/i.test(link.text)
   ],
@@ -702,26 +709,12 @@ const EXECUTION_REVERTED_REASON = /Execution reverted with reason:|\bexecution r
 const EXECUTION_REVERTED_UNKNOWN =
   /Execution reverted for an unknown reason\.|^\s*(?:Details:\s*)?execution reverted\.?\s*$/im;
 
-function readNumericHttpStatus(link: Link): number | undefined {
-  if (typeof link.status === 'number') return link.status;
-  const textStatus = /^Status: (\d{1,3})$/m.exec(link.text)?.[1] ?? EPOCH_HEALTH_HTTP_STATUS.exec(link.text)?.[1];
-  return textStatus === undefined ? undefined : Number(textStatus);
-}
-
-function classifyHttpStatusFamily(status: number): EpochExecuteTransportError {
-  if (!Number.isInteger(status) || status < 100 || status > 599) return 'http_other';
-  if (status === 429) return 'http_429';
-  if (status >= 400 && status <= 499) return 'http_4xx';
-  if (status >= 500 && status <= 599) return 'http_5xx';
-  return 'http_other';
-}
-
-function isEpochJsonParseLink(link: Link): boolean {
+function isStructuralJsonParseLink(link: Link): boolean {
   return (
     link.name === 'SyntaxError' ||
     link.name === 'ParseRpcError' ||
     (link.name === 'RelayUnavailableError' && link.reason === 'bad_response') ||
-    EPOCH_JSON_PARSE_TEXT.test(link.text)
+    EPOCH_INVALID_HEALTH_TEXT.test(link.text)
   );
 }
 
@@ -731,6 +724,7 @@ function isEpochTimeoutAbortLink(link: Link): boolean {
     link.name === 'AbortError' ||
     (link.name === 'RelayUnavailableError' && link.reason === 'timeout') ||
     TIMED_OUT.test(link.text) ||
+    EPOCH_PATCH_TIMEOUT_TEXT.test(link.text) ||
     EPOCH_TIMEOUT_ABORT_TEXT.test(link.text)
   );
 }
@@ -743,34 +737,29 @@ function isEpochNetworkFetchLink(link: Link): boolean {
 
 function epochExecuteTransportErrorFromLinks(chain: readonly Link[]): EpochExecuteTransportError {
   if (chain.length === 0) return 'none';
-  if (
-    chain.some(
-      link =>
-        link.name === 'SyntaxError' ||
-        link.name === 'ParseRpcError' ||
-        (link.name === 'RelayUnavailableError' && link.reason === 'bad_response') ||
-        /invalid \/health response/i.test(link.text)
-    )
-  ) {
-    return 'json_parse';
-  }
-  if (chain.some(link => link.status === 504 && EPOCH_PATCH_TIMEOUT_TEXT.test(link.text))) {
-    return 'timeout_abort';
-  }
+  if (chain.some(isStructuralJsonParseLink)) return 'json_parse';
+  let hasOtherHttpStatus = false;
   for (const link of chain) {
-    const status = readNumericHttpStatus(link);
-    if (status !== undefined) return classifyHttpStatusFamily(status);
+    const status = parseHttpStatusNumber(link);
+    if (status === 504 && EPOCH_PATCH_TIMEOUT_TEXT.test(link.text)) return 'timeout_abort';
+    if (status === 429) return 'http_429';
+    if (status !== undefined && status >= 400 && status <= 499) return 'http_4xx';
+    if (status !== undefined && status >= 500 && status <= 599) return 'http_5xx';
+    if (status !== undefined || typeof link.status === 'number') hasOtherHttpStatus = true;
   }
   if (chain.some(isEpochTimeoutAbortLink)) return 'timeout_abort';
-  if (chain.some(isEpochJsonParseLink)) return 'json_parse';
+  if (chain.some(link => EPOCH_JSON_PARSE_TEXT.test(link.text))) return 'json_parse';
   if (chain.some(isEpochNetworkFetchLink)) return 'network_fetch';
   if (chain.some(link => link.name === 'RelayUnavailableError')) return 'relay_unavailable';
   if (
+    hasOtherHttpStatus ||
     chain.some(
       link =>
         link.name === 'HttpRequestError' ||
         /^HTTP request failed\.$/m.test(link.text) ||
-        ((link.name === 'APIError' || link.name === 'RelayApiError') && link.status !== undefined)
+        ((link.name === 'APIError' || link.name === 'RelayApiError') &&
+          link.status !== undefined &&
+          link.status !== null)
     )
   ) {
     return 'http_other';
@@ -800,28 +789,21 @@ function epochSolveRevertFamilyFromLinks(chain: readonly Link[]): EpochSolveReve
   if (
     chain.some(
       link =>
-        link.name === 'EstimateGasExecutionError' ||
-        link.name === 'SimulateContractExecutionError' ||
-        /Transaction simulation failed after \d{1,9}ms:/.test(link.text)
+        link.name === 'EstimateGasExecutionError' || /Transaction simulation failed after \d{1,9}ms:/.test(link.text)
     )
   ) {
     return 'simulation_reverted';
   }
   if (
     chain.some(
-      link => link.name === 'WalletCallBatchFailedError' || link.text.includes('Wallet batch failed with status')
+      link =>
+        link.text.includes('Call bundle failed with status:') ||
+        link.text.includes('Wallet call batch failed with status')
     )
   ) {
     return 'batch_reverted';
   }
-  if (
-    chain.some(
-      link =>
-        link.name === 'TransactionReceiptRevertedError' ||
-        RECEIPT_REVERTED_TEXT.test(link.text) ||
-        (link.name === 'TransactionError' && link.text.includes('Transaction failed'))
-    )
-  ) {
+  if (chain.some(link => link.name === 'TransactionReceiptRevertedError' || RECEIPT_REVERTED_TEXT.test(link.text))) {
     return 'receipt_reverted';
   }
   if (chain.some(link => link.text.includes('reverted with the following reason:'))) {
@@ -837,21 +819,6 @@ function epochSolveRevertFamilyFromLinks(chain: readonly Link[]): EpochSolveReve
     return 'execution_reverted_unknown';
   }
   return 'other';
-}
-
-/** Classifies the closed HTTP/fetch/transport family for an `epoch_execute` failure without forwarding error text. */
-export function classifyEpochExecuteTransportError(error: unknown): EpochExecuteTransportError {
-  return epochExecuteTransportErrorFromLinks(linksOf(error));
-}
-
-/** Classifies the closed Epoch SDK sub-step for an Epoch failure without forwarding error text. */
-export function classifyEpochSolveSubstep(error: unknown): EpochSolveSubstep {
-  return epochSolveSubstepFromLinks(linksOf(error));
-}
-
-/** Classifies the closed revert family for a reverted Epoch failure without forwarding revert data or text. */
-export function classifyEpochSolveRevertFamily(error: unknown): EpochSolveRevertFamily {
-  return epochSolveRevertFamilyFromLinks(linksOf(error));
 }
 
 /** Classifies the error class behind a reverted inbound bridge failure without forwarding error text. */

@@ -25,16 +25,12 @@ import {
   REOWN_REQUEST_AGES,
   REOWN_PUBLICATIONS,
   REOWN_BACKGROUND_ANSWERS,
+  annotateBridgeEpochDiagnostics,
   bridgeSourceNetworkOf,
   classifyBridgeRelayError,
-  classifyEpochExecuteTransportError,
-  classifyEpochSolveRevertFamily,
-  classifyEpochSolveSubstep,
-  EPOCH_EXECUTE_PHASES,
   EPOCH_EXECUTE_TRANSPORT_ERRORS,
   EPOCH_SOLVE_REVERT_FAMILIES,
   EPOCH_SOLVE_SUBSTEPS,
-  sanitizeBridgeEpochDiagnostics,
   sanitizeBridgeRelayDiagnostics,
   sanitizeBridgeTimeoutDiagnostics,
   walletRaised
@@ -1001,10 +997,14 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
 
   const transportCases: ReadonlyArray<readonly [string, unknown]> = [
     ['http_4xx', named('APIError', `bad request ${fakeUrl}`, { status: 400 })],
+    ['http_4xx', named('APIError', 'invalid json', { status: 400 })],
     ['http_429', named('HttpRequestError', 'HTTP request failed.', { status: 429 })],
     ['http_5xx', named('APIError', 'API service configuration lookup failed (HTTP 503)', { status: 503 })],
     ['http_5xx', named('HttpRequestError', 'HTTP request failed.', { status: 504, details: 'Gateway Timeout' })],
     ['http_5xx', new Error('API service configuration lookup failed (HTTP 502)')],
+    ['http_5xx', named('Error', 'outer', { status: 200 }, named('APIError', 'down', { status: 503 }))],
+    ['http_5xx', named('Error', 'outer', { status: NaN }, named('APIError', 'down', { status: 503 }))],
+    ['http_5xx', named('Error', 'outer', { status: 0 }, named('APIError', 'down', { status: 503 }))],
     ['http_other', named('HttpRequestError', 'HTTP request failed.', { status: 302 })],
     ['http_other', named('HttpRequestError', 'HTTP request failed.', { status: 700 })],
     ['http_other', named('HttpRequestError', 'HTTP request failed.', { status: '429' })],
@@ -1014,9 +1014,19 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     ['network_fetch', new Error('Failed to fetch configuration from the API service: fetch failed')],
     ['network_fetch', named('RelayUnavailableError', `down ${fakeUrl}`, { reason: 'network' })],
     ['network_fetch', named('HttpRequestError', 'HTTP request failed.', { details: 'Failed to fetch' })],
+    ['network_fetch', named('Error', 'outer', { status: 200 }, new TypeError('Failed to fetch'))],
     ['timeout_abort', named('AbortError', `signal is aborted ${fakeUrl}`)],
     ['timeout_abort', named('TimeoutError', 'The request took too long to respond.')],
     ['timeout_abort', named('APIError', 'Timed out after 90000 ms', { status: 504 })],
+    ['timeout_abort', named('APIError', 'Timed out waiting for relay response from /relay-deposit', { status: 504 })],
+    ['timeout_abort', named('APIError', 'Timed out waiting for relay job result (/relay-deposit)', { status: 504 })],
+    [
+      'timeout_abort',
+      named('APIError', 'Timed out waiting for relay job result after 5 transient failures (/relay-deposit)', {
+        status: 504
+      })
+    ],
+    ['timeout_abort', new Error('Status: 504\nTimed out waiting for relay response from /relay-deposit')],
     ['timeout_abort', named('RelayUnavailableError', 'timeout', { reason: 'timeout' })],
     ['json_parse', new SyntaxError(`Unexpected token < in JSON at position 0 ${fakeUrl}`)],
     ['json_parse', named('APIError', 'API service returned an invalid /health response', { status: 502 })],
@@ -1025,23 +1035,39 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     ['none', undefined],
     ['none', walletRaised(new Error('Bridge operation terms changed'))],
     ['other', new Error(`opaque failure ${fakeAddr} ${fakeAmount}`)],
-    ['other', named('APIError', 'Failed to create allocation')]
+    ['other', named('APIError', 'Failed to create allocation')],
+    ['other', named('APIError', 'Failed to create allocation', { status: null })]
   ];
   for (const [expected, cause] of transportCases) {
-    expect(classifyEpochExecuteTransportError(cause)).toBe(expected);
+    reportBridge({ route: 'epoch', step: 'epoch_execute', cause });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0]).epochExecuteTransportError).toBe(
+      expected
+    );
   }
   const drivenTransport = new Set(transportCases.map(([expected]) => expected));
   expect(EPOCH_EXECUTE_TRANSPORT_ERRORS.filter(value => !drivenTransport.has(value))).toEqual([]);
+
+  // A throwing `reason` getter on an unrelated error must not abort link inspection.
+  const throwingReason = named('APIError', 'API service configuration lookup failed (HTTP 503)', { status: 503 });
+  Object.defineProperty(throwingReason, 'reason', {
+    get() {
+      throw new Error('hostile reason');
+    }
+  });
+  reportBridge({ route: 'epoch', step: 'epoch_execute', cause: throwingReason });
+  expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+    epochExecuteTransportError: 'http_5xx',
+    epochSolveSubstep: 'compact_data'
+  });
 
   const substepCases: ReadonlyArray<readonly [string, unknown]> = [
     ['compact_data', `API service configuration lookup failed (HTTP 503) ${fakeUrl}`],
     ['compact_data', `Failed to get suggested nonce: Internal Server Error ${fakeAddr}`],
     ['forced_withdrawal_check', 'Cannot solve intent: forced withdrawal status is "Pending".'],
     ['forced_withdrawal_check', `The contract function "getForcedWithdrawalStatus" reverted.`],
-    ['deposit_needed_check', 'Failed to check if deposit needed: Bad Gateway'],
     ['compact_address', 'API service /health has no Compact address for chain 11155111'],
     ['allowance_read', `The contract function "allowance" reverted for ${fakeAddr}`],
-    ['wallet_batch', named('WalletCallBatchFailedError', 'Wallet batch failed with status REVERTED')],
+    ['wallet_batch', `Call bundle failed with status: 400`],
     ['deposit_simulate', `Transaction simulation failed after 300000ms: execution reverted ${fakeAddr}`],
     ['deposit_simulate', named('EstimateGasExecutionError', 'Unable to estimate gas')],
     [
@@ -1055,7 +1081,8 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     ['unknown', 'An unknown RPC error occurred.\n\nDetails: execution reverted']
   ];
   for (const [expected, cause] of substepCases) {
-    expect(classifyEpochSolveSubstep(cause)).toBe(expected);
+    reportBridge({ route: 'epoch', step: 'epoch_solve', cause });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0]).epochSolveSubstep).toBe(expected);
   }
   const drivenSubsteps = new Set(substepCases.map(([expected]) => expected));
   expect(EPOCH_SOLVE_SUBSTEPS.filter(value => !drivenSubsteps.has(value))).toEqual([]);
@@ -1084,11 +1111,14 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     ['insufficient_balance_or_allowance', 'execution reverted: ERC20: transfer amount exceeds balance'],
     ['receipt_reverted', named('TransactionReceiptRevertedError', `Transaction with hash "${fakeHash}" reverted.`)],
     ['simulation_reverted', `Transaction simulation failed after 300000ms: Execution reverted for an unknown reason.`],
-    ['batch_reverted', named('WalletCallBatchFailedError', 'Wallet batch failed with status REVERTED')],
+    ['batch_reverted', 'Call bundle failed with status: 400 (reverted)'],
     ['other', `reverted generically ${fakeHash} ${fakeAccount}`]
   ];
   for (const [expected, cause] of revertCases) {
-    expect(classifyEpochSolveRevertFamily(cause)).toBe(expected);
+    reportBridge({ route: 'epoch', step: 'epoch_solve', cause });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0]).epochSolveRevertFamily).toBe(
+      expected
+    );
   }
   const drivenReverts = new Set(revertCases.map(([expected]) => expected));
   expect(EPOCH_SOLVE_REVERT_FAMILIES.filter(value => !drivenReverts.has(value))).toEqual([]);
@@ -1162,21 +1192,22 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     epochExecuteTransportError: 'other'
   });
 
-  // Inherited, accessor, and unlisted values are dropped by the sanitizer.
+  // Inherited, accessor, and unlisted values are dropped when annotating through the root store.
+  const target = new Error('epoch target');
   const inherited = Object.create({ epochExecutePhase: 'sdk_init' });
-  expect(sanitizeBridgeEpochDiagnostics(inherited)).toEqual({});
+  annotateBridgeEpochDiagnostics(target, inherited);
+  expect(snapshotCrashDiagnostics(target)).toEqual({});
   const getter = jest.fn(() => 'http_5xx');
   const accessor = {};
   Object.defineProperty(accessor, 'epochExecuteTransportError', { get: getter, enumerable: true });
-  expect(sanitizeBridgeEpochDiagnostics(accessor)).toEqual({});
+  annotateBridgeEpochDiagnostics(target, accessor);
+  expect(snapshotCrashDiagnostics(target)).toEqual({});
   expect(getter).not.toHaveBeenCalled();
-  expect(
-    sanitizeBridgeEpochDiagnostics({
-      epochExecutePhase: 'bad_phase',
-      epochExecuteTransportError: fakeSelector,
-      epochSolveSubstep: fakeNote,
-      epochSolveRevertFamily: fakeHash
-    })
-  ).toEqual({});
-  expect(EPOCH_EXECUTE_PHASES.length).toBeGreaterThan(0);
+  annotateBridgeEpochDiagnostics(target, {
+    epochExecutePhase: 'bad_phase',
+    epochExecuteTransportError: fakeSelector,
+    epochSolveSubstep: fakeNote,
+    epochSolveRevertFamily: fakeHash
+  });
+  expect(snapshotCrashDiagnostics(target)).toEqual({});
 });

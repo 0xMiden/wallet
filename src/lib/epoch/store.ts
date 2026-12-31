@@ -505,7 +505,6 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       const assertOwnedCurrent = async () => {
         if (!claimedOperation || !row) throw new Error('Bridge operation terms changed');
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
-        activeConnection = connection;
         const currentRow = await Repo.transactions.get(row.id);
         const currentOperation = currentRow && bridgeOperationOf(currentRow);
         const currentInputs: IBridgedReceiveExtraInputs | undefined = currentRow?.extraInputs;
