@@ -69,8 +69,20 @@ const sampledColorCache = new Map<string, string | null>();
 let sampleCanvas: HTMLCanvasElement | null = null;
 let sampleContext: CanvasRenderingContext2D | null = null;
 
+function resetSampleContext(): void {
+  sampleCanvas = null;
+  sampleContext = null;
+}
+
+function isSecurityError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'SecurityError';
+}
+
 function getSampleContext(): CanvasRenderingContext2D | null {
-  if (sampleContext) return sampleContext;
+  if (sampleContext) {
+    if (!sampleContext.isContextLost?.()) return sampleContext;
+    resetSampleContext();
+  }
   if (typeof document === 'undefined') return null;
   if (!sampleCanvas) {
     sampleCanvas = document.createElement('canvas');
@@ -78,27 +90,37 @@ function getSampleContext(): CanvasRenderingContext2D | null {
     sampleCanvas.height = 1;
   }
   const ctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
+  if (!ctx || ctx.isContextLost?.()) {
+    resetSampleContext();
+    return null;
+  }
   sampleContext = ctx;
   return ctx;
 }
 
-function sampleIconCenterColor(img: HTMLImageElement): string | null {
+function sampleIconCenterColor(img: HTMLImageElement): string | null | undefined {
   if (!img.naturalWidth || !img.naturalHeight) return null;
   const ctx = getSampleContext();
-  if (!ctx) return null;
+  if (!ctx) return undefined;
   const sx = Math.floor(img.naturalWidth / 2);
   const sy = Math.floor(img.naturalHeight / 2);
   try {
     ctx.clearRect(0, 0, 1, 1);
     ctx.drawImage(img, sx, sy, 1, 1, 0, 0, 1, 1);
     const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
-    if (r === undefined || g === undefined || b === undefined || a === undefined || a === 0) return null;
+    if (ctx.isContextLost?.()) {
+      resetSampleContext();
+      return undefined;
+    }
+    if (r === undefined || g === undefined || b === undefined || a === undefined) return undefined;
+    if (a === 0) return null;
     if (a === 255) return `rgb(${r}, ${g}, ${b})`;
     return `rgba(${r}, ${g}, ${b}, ${Number((a / 255).toFixed(3))})`;
-  } catch {
-    // Tainted cross-origin images without CORS headers cannot be read back; keep the fallback tile surface.
-    return null;
+  } catch (error) {
+    // Drop the canvas so a tainted or faulted surface cannot poison subsequent icons.
+    resetSampleContext();
+    // Tainted cross-origin images without CORS headers cannot be read back; cache null for that URL.
+    return isSecurityError(error) ? null : undefined;
   }
 }
 
@@ -113,8 +135,7 @@ function cacheSampledColor(src: string, color: string | null): void {
 /** Test-only: clear the cached icon center colors and lazy canvas context. */
 export function _resetAppIconColorCacheForTest(): void {
   sampledColorCache.clear();
-  sampleCanvas = null;
-  sampleContext = null;
+  resetSampleContext();
 }
 
 export interface AppIconProps {
@@ -177,6 +198,7 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
             const img = event.currentTarget;
             if (!img.naturalWidth || !img.naturalHeight) return;
             const color = sampleIconCenterColor(img);
+            if (color === undefined) return;
             cacheSampledColor(icon, color);
             if (color !== null) setSampled({ icon, color });
           }}
