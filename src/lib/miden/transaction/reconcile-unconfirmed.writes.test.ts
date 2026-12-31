@@ -8,7 +8,12 @@ import { snapshotSpentElsewhereActor } from 'lib/telemetry/crash-diagnostics';
 import { SEPOLIA_NEVER_COMMITTED_ERROR, TRANSACTION_NEVER_COMMITTED_ERROR } from './constants';
 import { RowJudgement } from './reconcile-judge';
 import { AccountState, NodeReads, RPC_READ_TIMEOUT_MS } from './reconcile-reads';
-import { applyEntryWrites, checkEvidenceForRetry, judgeAndWrite } from './reconcile-unconfirmed';
+import {
+  applyEntryWrites,
+  checkEvidenceForRetry,
+  flushSpentElsewhereReports,
+  judgeAndWrite
+} from './reconcile-unconfirmed';
 import { INoteDeliveryState, ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
 
 jest.mock('../sdk/helpers', () => ({
@@ -1087,7 +1092,7 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
       string,
       'arcade_gc_purchase' | 'swap_settlement',
       string[],
-      ReadonlySet<string> | 'not_guardian' | undefined,
+      ReadonlySet<string> | 'skip' | undefined,
       string | undefined
     ]
   >([
@@ -1127,7 +1132,7 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
       'self_canonical_history'
     ],
     ['read failed', 'arcade_gc_purchase', [hex(48)], undefined, 'read_failed'],
-    ['non-guardian omitted', 'swap_settlement', [hex(49)], 'not_guardian', undefined]
+    ['skip omitted', 'swap_settlement', [hex(49)], 'skip', undefined]
   ])('annotates spentElsewhereActor for %s', async (_label, entryPoint, noteIds, claimedResult, expectedActor) => {
     const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
     report.mockClear();
@@ -1146,10 +1151,16 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
       ...node({ blockNum: 150, commitment: INITIAL }),
       nullifierHeight: async () => 140
     };
-    const readClaimedNotes = jest.fn(async () => claimedResult);
-    const outcome = await judgeAndWrite(id, { ...context(spentNode), readClaimedNotes });
+    const outcome = await judgeAndWrite(id, { ...context(spentNode), deferSpentElsewhereReport: true });
 
     expect(outcome.kind).toBe('never-committed');
+    expect(report).not.toHaveBeenCalled();
+    if (outcome.kind !== 'never-committed' || outcome.deferredSpentElsewhere === undefined) {
+      throw new Error('Expected deferred spent_elsewhere report');
+    }
+    const readClaimedNotes = jest.fn(async () => claimedResult);
+    await flushSpentElsewhereReports([outcome.deferredSpentElsewhere], readClaimedNotes);
+
     expect(readClaimedNotes).toHaveBeenCalledWith('mtst1acct_s');
     expect(report).toHaveBeenCalledTimes(1);
     const reportedFailure = report.mock.calls[0][0];
@@ -1163,7 +1174,7 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
     expect(snapshotSpentElsewhereActor(reportedFailure)).toBe(expectedActor);
   });
 
-  it('classifies a throwing readClaimedNotes or invalid set as read_failed and falls back to noteId', async () => {
+  it('classifies a throwing readClaimedNotes as read_failed and falls back past empty or 0x noteIds', async () => {
     const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
     const spentNode: NodeReads = {
       ...node({ blockNum: 150, commitment: INITIAL }),
@@ -1174,41 +1185,58 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
         id: 'spent-elsewhere-throw',
         type: 'consume',
         consumeEntryPoint: 'arcade_gc_purchase',
-        noteIds: [''],
+        noteIds: ['', '0x'],
         noteId: hex(51),
         submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
       })
     );
+    const outcome = await judgeAndWrite('spent-elsewhere-throw', {
+      ...context(spentNode),
+      deferSpentElsewhereReport: true
+    });
+    if (outcome.kind !== 'never-committed' || outcome.deferredSpentElsewhere === undefined) {
+      throw new Error('Expected deferred spent_elsewhere report after fallback to noteId');
+    }
+    expect(outcome.deferredSpentElsewhere.noteKeys).toEqual([hex(51).slice(2)]);
     const throwingReader = jest.fn(async () => {
       throw new Error('synthetic guardian failure');
     });
-    await judgeAndWrite('spent-elsewhere-throw', { ...context(spentNode), readClaimedNotes: throwingReader });
+    await flushSpentElsewhereReports([outcome.deferredSpentElsewhere], throwingReader);
     expect(throwingReader).toHaveBeenCalledWith('mtst1acct_s');
-    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('read_failed');
-
-    report.mockClear();
-    await Repo.transactions.put(
-      unconfirmed({
-        id: 'spent-elsewhere-bad-set',
-        type: 'consume',
-        consumeEntryPoint: 'swap_settlement',
-        noteId: hex(52),
-        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
-      })
-    );
-    const badReader = jest.fn(async () => null as unknown as ReadonlySet<string>);
-    await judgeAndWrite('spent-elsewhere-bad-set', { ...context(spentNode), readClaimedNotes: badReader });
+    expect(report).toHaveBeenCalledTimes(1);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('read_failed');
   });
 
-  it('omits spentElsewhereActor when reader is absent, note ids are empty, row is non-consume, or rule is not spent_elsewhere', async () => {
+  it('defers only eligible spent_elsewhere consume rows and reports immediately otherwise', async () => {
     const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
-    const readClaimedNotes = jest.fn(async () => new Set([hex(60).slice(2)]));
     const spentNode: NodeReads = {
       ...node({ blockNum: 150, commitment: INITIAL }),
       nullifierHeight: async () => 140
     };
 
+    await Repo.transactions.put(
+      unconfirmed({
+        id: 'spent-positive-control',
+        type: 'consume',
+        consumeEntryPoint: 'arcade_gc_purchase',
+        noteId: hex(60),
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    const positive = await judgeAndWrite('spent-positive-control', {
+      ...context(spentNode),
+      deferSpentElsewhereReport: true
+    });
+    expect(report).not.toHaveBeenCalled();
+    if (positive.kind !== 'never-committed' || positive.deferredSpentElsewhere === undefined) {
+      throw new Error('Expected deferred report for positive control');
+    }
+    const readClaimedNotes = jest.fn(async () => new Set([hex(60).slice(2)]));
+    await flushSpentElsewhereReports([positive.deferredSpentElsewhere], readClaimedNotes);
+    expect(readClaimedNotes).toHaveBeenCalledWith('mtst1acct_s');
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('self_canonical_history');
+
+    report.mockClear();
     await Repo.transactions.put(
       unconfirmed({
         id: 'spent-no-reader',
@@ -1218,7 +1246,9 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
         submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
       })
     );
-    await judgeAndWrite('spent-no-reader', context(spentNode));
+    const immediate = await judgeAndWrite('spent-no-reader', context(spentNode));
+    expect(immediate.kind).toBe('never-committed');
+    expect(report).toHaveBeenCalledTimes(1);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
 
     report.mockClear();
@@ -1227,13 +1257,15 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
         id: 'spent-no-notes',
         type: 'consume',
         consumeEntryPoint: 'arcade_gc_purchase',
-        noteIds: [],
+        noteIds: ['0x'],
         submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
       })
     );
-    await judgeAndWrite('spent-no-notes', { ...context(spentNode), readClaimedNotes });
+    const noNotes = await judgeAndWrite('spent-no-notes', { ...context(spentNode), deferSpentElsewhereReport: true });
+    expect(noNotes.kind).toBe('never-committed');
+    expect(noNotes.kind === 'never-committed' ? noNotes.deferredSpentElsewhere : undefined).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
-    expect(readClaimedNotes).not.toHaveBeenCalled();
 
     report.mockClear();
     await Repo.transactions.put(
@@ -1244,9 +1276,14 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
         submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
       })
     );
-    await judgeAndWrite('spent-non-consume', { ...context(spentNode), readClaimedNotes });
+    const nonConsume = await judgeAndWrite('spent-non-consume', {
+      ...context(spentNode),
+      deferSpentElsewhereReport: true
+    });
+    expect(nonConsume.kind).toBe('never-committed');
+    expect(nonConsume.kind === 'never-committed' ? nonConsume.deferredSpentElsewhere : undefined).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
-    expect(readClaimedNotes).not.toHaveBeenCalled();
 
     report.mockClear();
     await Repo.transactions.put(
@@ -1258,11 +1295,13 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
         submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
       })
     );
-    await judgeAndWrite('expired-consume', {
+    const expired = await judgeAndWrite('expired-consume', {
       ...context(node({ blockNum: 750, commitment: INITIAL })),
-      readClaimedNotes
+      deferSpentElsewhereReport: true
     });
+    expect(expired.kind).toBe('never-committed');
+    expect(expired.kind === 'never-committed' ? expired.deferredSpentElsewhere : undefined).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
-    expect(readClaimedNotes).not.toHaveBeenCalled();
   });
 });

@@ -357,22 +357,37 @@ export async function isGuardianAccount(accountPublicKey: string, provider: Guar
   return account?.type === WalletType.Guardian;
 }
 
-export type ClaimedNotesReadResult = ReadonlySet<string> | 'not_guardian' | undefined;
+export type ClaimedNotesReadResult = ReadonlySet<string> | 'skip' | undefined;
 
 /**
- * Reads the account's recent canonical claimed notes from its Guardian for post-verdict
- * diagnostics. Returns 'not_guardian' for non-Guardian accounts and undefined on read failure.
+ * Reads the account's recent canonical claimed notes from an already-cached Guardian service for
+ * post-verdict diagnostics. Never initializes a cold service, takes a WASM lock, or touches
+ * guardianServiceInflight. Returns 'skip' when the account is non-Guardian or its type cannot be
+ * confirmed, and undefined for a confirmed Guardian account whose history could not be read.
  */
 export const guardianClaimedNotesReader =
   (provider: GuardianAccountProvider) =>
   async (accountId: string): Promise<ClaimedNotesReadResult> => {
+    let account: WalletAccount | undefined;
     try {
       const accounts = await provider.getAccounts();
-      const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
-      if (account !== undefined && account.type !== WalletType.Guardian) return 'not_guardian';
-      if (!account || !account.hotPublicKey) return undefined;
-      const service = await getOrCreateMultisigService(accountId, provider, true);
-      return await service.notesClaimedByAccount();
+      account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+    } catch {
+      return 'skip';
+    }
+    if (!account || account.type !== WalletType.Guardian) return 'skip';
+    if (!account.hotPublicKey) return undefined;
+    const cached = guardianServiceCache.get(canonicalWalletAccountId(accountId));
+    if (
+      !cached ||
+      cached.service.guardianEndpoint !== resolveGuardianEndpoint(account) ||
+      cached.hotPublicKey !== account.hotPublicKey ||
+      cached.generation !== wasmClientGeneration()
+    ) {
+      return undefined;
+    }
+    try {
+      return await cached.service.notesClaimedByAccount();
     } catch {
       return undefined;
     }
