@@ -261,6 +261,8 @@ export const BRIDGE_DEPOSIT_NOTICE_REASONS = [
   'epoch_requote_failed'
 ] as const;
 export type BridgeDepositNoticeReason = (typeof BRIDGE_DEPOSIT_NOTICE_REASONS)[number];
+export const DEADLETTER_NOTE_REASONS = ['transport', 'malformed', 'rejected', 'unavailable', 'mixed'] as const;
+export type DeadletterNoteReason = (typeof DEADLETTER_NOTE_REASONS)[number];
 
 export type UiEvidenceInput =
   | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
@@ -320,7 +322,8 @@ export type UiEvidenceInput =
       bridgeDepositNoticeStep: BridgeDepositNoticeStep;
       bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
       bridgeDepositNoticeReason: BridgeDepositNoticeReason;
-    };
+    }
+  | { kind: 'deadletter_notes'; deadletterNoteReason: DeadletterNoteReason };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
   guardianOutageReason?: GuardianOutageReason;
@@ -354,6 +357,7 @@ export type UiProducerDiagnostics = {
   bridgeDepositNoticeStep?: BridgeDepositNoticeStep;
   bridgeDepositNoticeRoute?: BridgeDepositNoticeRoute;
   bridgeDepositNoticeReason?: BridgeDepositNoticeReason;
+  deadletterNoteReason?: DeadletterNoteReason;
 };
 export const UI_PRODUCER_KEYS = [
   'confirmApprovalFailureOrigin',
@@ -387,7 +391,8 @@ export const UI_PRODUCER_KEYS = [
   'perpsOrderErrorCode',
   'bridgeDepositNoticeStep',
   'bridgeDepositNoticeRoute',
-  'bridgeDepositNoticeReason'
+  'bridgeDepositNoticeReason',
+  'deadletterNoteReason'
 ] as const;
 const groups = {
   confirm_approval_failure: {
@@ -535,6 +540,11 @@ const groups = {
       bridgeDepositNoticeRoute: BRIDGE_DEPOSIT_NOTICE_ROUTES,
       bridgeDepositNoticeReason: BRIDGE_DEPOSIT_NOTICE_REASONS
     }
+  },
+  deadletter_notes: {
+    id: ['deadletteredNotesBodyOne', 'deadletteredNotesBody'],
+    surface: 'inline',
+    fields: { deadletterNoteReason: DEADLETTER_NOTE_REASONS }
   }
 } as const;
 export function validateUiEvidence(id: unknown, surface: unknown, value: unknown): UiEvidenceInput | undefined {
@@ -542,9 +552,10 @@ export function validateUiEvidence(id: unknown, surface: unknown, value: unknown
     const kind = ownDiagnosticData(value, 'kind');
     if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(groups, kind)) return undefined;
     const group = groups[kind as keyof typeof groups];
+    const idAllowed = typeof group.id === 'string' ? id === group.id : group.id.some(item => item === id);
     const surfaceAllowed =
       typeof group.surface === 'string' ? surface === group.surface : group.surface.some(item => item === surface);
-    if (id !== group.id || !surfaceAllowed) return undefined;
+    if (!idAllowed || !surfaceAllowed) return undefined;
     return closedDiagnosticPair<UiEvidenceInput>(value, { kind: [kind], ...group.fields });
   } catch {
     return undefined;
