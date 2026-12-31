@@ -245,6 +245,37 @@ it('uses scoped native expiry for the row when the Epoch SDK drops the original 
   expect(diagnosticsCause).toHaveProperty('message', error);
 });
 
+it('preserves non-request_expired native wallet error observations on epoch_solve without marking unconfirmed', async () => {
+  const error = 'The request failed';
+  const failure: ReownNativeFailure = {
+    nativeOrigin: 'wallet_error',
+    walletResponseCode: 'rpc_server_error',
+    requestAge: 'under_30s',
+    published: 'confirmed',
+    backgrounded: 'no'
+  };
+  mockGetEpochSdk.mockImplementationOnce(async opts => ({
+    reportNativeSendFailure: () => opts?.onNativeSendFailure?.(failure)
+  }));
+  mockBuildIntent.mockImplementationOnce(async (sdk: { reportNativeSendFailure: () => void }) => {
+    sdk.reportNativeSendFailure();
+    return { taskTypeString: 'bridge', intentData: {}, error };
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  expect(mockUpdatePhase).toHaveBeenCalledWith('row-1', 'failed', {
+    error,
+    failure: expect.objectContaining({ step: 'epoch_solve', requestClient: 'native_reown' })
+  });
+  expect(mockUpdatePhase.mock.calls[0]?.[2]?.errorId).toBeUndefined();
+  const diagnosticsCause = mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause;
+  expect(readReownNativeFailure(diagnosticsCause)).toEqual(failure);
+  expect(diagnosticsCause).toHaveProperty('message', error);
+});
+
 it('keeps a deposit that a refused allocation left in The Compact on the row, for recovery (#2120)', async () => {
   const refusal = 'Nonce has already been used; request a fresh nonce';
   jest.spyOn(Date, 'now').mockReturnValue(5_000_000);

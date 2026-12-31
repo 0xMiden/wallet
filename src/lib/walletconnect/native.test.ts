@@ -1448,6 +1448,37 @@ describe('buildNativeReownProvider', () => {
     expect(onNativeSendFailure).toHaveBeenCalledWith(snapshot);
   });
 
+  it('forwards non-request_expired native failures for send and sign requests without replacing the rejection', async () => {
+    jest.mocked(isAndroid).mockReturnValue(true);
+    rawNativeReown.getState.mockResolvedValue(sessionState([SEPOLIA]));
+    const snapshot: ReownNativeFailure = {
+      nativeOrigin: 'wallet_error',
+      walletResponseCode: 'execution_reverted',
+      requestAge: 'under_30s',
+      published: 'confirmed',
+      backgrounded: 'no'
+    };
+    const original = Object.assign(new Error('Synthetic wallet revert'), {
+      code: `REOWN_NATIVE_REQUEST_FAILURE:${JSON.stringify(snapshot)}`
+    });
+    const onNativeSendFailure = jest.fn();
+    const observed = buildNativeReownProvider({
+      chainId: SEPOLIA,
+      address: '0xowner',
+      rpcUrl: 'https://rpc.fixture.invalid',
+      onNativeSendFailure
+    });
+
+    rawNativeSend.mockRejectedValueOnce(original);
+    await expect(observed.request({ method: 'eth_sendTransaction', params: [{ to: '0xto' }] })).rejects.toBe(original);
+    rawNativeRequest.mockRejectedValueOnce(original);
+    await expect(observed.request({ method: 'personal_sign', params: ['0x01', '0xowner'] })).rejects.toBe(original);
+
+    expect(onNativeSendFailure).toHaveBeenCalledTimes(2);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(1, snapshot);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(2, snapshot);
+  });
+
   it.each(['preparation', 'fee', 'RPC', 'transaction field'])(
     'omitsMetadataOutsideActualAndroidPluginFailures: provider %s',
     async stage => {

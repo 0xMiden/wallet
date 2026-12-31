@@ -598,7 +598,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
           };
           // Keep the SDK's flattened answer and the native boundary's allowlisted observations for the crash report.
           let diagnosticCause: string | Error = solveError;
-          if (unconfirmed && nativeFailure) {
+          if (nativeFailure) {
             const marked = new Error(solveError);
             if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
           }
