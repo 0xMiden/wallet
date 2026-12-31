@@ -22,6 +22,7 @@ import {
   type RpcClient
 } from '@miden-sdk/miden-sdk/lazy';
 
+import { CHAIN_TIP_RPC_TIMEOUT_MS } from 'lib/miden/guardian/proof-freshness';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
@@ -35,12 +36,7 @@ export const GC_SALE_SCRIPT_ROOT = '0xfe5c6de19f05ae3c77227128bcf15180fc252b9442
 
 // Per node read. The cancel-request build makes two of them inside its offscreen op, whose deadline allows for both.
 const PSWAP_ORDER_NOTE_READ_TIMEOUT_MS = 5_000;
-/**
- * Per-attempt RPC timeout for chain-tip reads, strictly below half of `CHAIN_TIP_READ_TIMEOUT_MS` (9 s) so a stalled
- * first `RpcClient` rejects with `RpcTimeoutError` at 4 s and triggers `readTipInTime`'s second attempt on a fresh
- * `RpcClient` instead of dying silently at the outer bound on attempt 1.
- */
-export const CHAIN_TIP_RPC_TIMEOUT_MS = 4_000;
+export { CHAIN_TIP_RPC_TIMEOUT_MS };
 // Fill rounds from a read's validated start; checkpoint the spent tip at the bound or last spent tip before a jump
 // past it, which is the start only when the read made no progress.
 const MAX_LINEAGE_ROUNDS = 16;

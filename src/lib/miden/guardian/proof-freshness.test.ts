@@ -5,6 +5,7 @@ import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry
 import {
   CHAIN_TIP_READ_TIMEOUT_MS,
   CHAIN_TIP_RETRY_DELAY_MS,
+  CHAIN_TIP_RPC_TIMEOUT_MS,
   INLINE_PROOF_BUDGET_MS,
   isFailedReexecution,
   isProofStale,
@@ -211,7 +212,7 @@ describe('withFreshProof', () => {
     expect(executions).toEqual([false]);
   });
 
-  it('gives the second read what is left of the one bound, keeping the bound with the prior cause when retry hangs', async () => {
+  it('stops after attempt 1 without starting a retry when remaining time cannot cover the retry delay', async () => {
     jest.useFakeTimers();
     const priorFailure = new Error('connection lost on resume');
     const readTip = jest
@@ -222,15 +223,19 @@ describe('withFreshProof', () => {
       })
       .mockImplementation(() => new Promise<number>(() => {}));
     const { pending, executions } = run([STALE], readTip);
-    const rejected = pending.catch((reason: unknown) => reason);
-    await jest.advanceTimersByTimeAsync(1);
-    const error = await rejected;
+    const error = await pending.catch((reason: unknown) => reason);
     expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
     expect((error as Error).message).toContain(`${CHAIN_TIP_READ_TIMEOUT_MS} ms`);
     expect((error as Error).message).toContain('connection lost on resume');
     expect((error as Error).cause).toBe(priorFailure);
     expect(hasErrorBeforeSubmit(error)).toBe(true);
-    expect(readTip).toHaveBeenCalledTimes(2);
+    expect(readTip).toHaveBeenCalledTimes(1);
+    expect(snapshotProofFreshnessUnknown(error)).toMatchObject({
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1'
+    });
+    expect(jest.getTimerCount()).toBe(0);
     expect(executions).toEqual([false]);
   });
 
@@ -310,12 +315,11 @@ describe('withFreshProof', () => {
     }
   });
 
-  it('rejects a buffered pre-freeze tip delivered right after a freeze instead of accepting it', async () => {
+  it('rejects a buffered pre-freeze tip delivered after CHAIN_TIP_RPC_TIMEOUT_MS before the bound timer fires', async () => {
     jest.useFakeTimers();
-    __resetBackgroundTimeForTest();
-    const doc = installHiddenDocument();
+    let now = 5_000;
+    const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
     try {
-      initBackgroundTimeTracking();
       let resolveTip!: (tip: number) => void;
       const { pending, executions } = run(
         [FRESH],
@@ -326,20 +330,102 @@ describe('withFreshProof', () => {
       );
       const rejected = pending.catch((reason: unknown) => reason);
       await jest.advanceTimersByTimeAsync(0);
-      doc.setHidden(true);
-      doc.freezeFor(60_000);
+      now += CHAIN_TIP_RPC_TIMEOUT_MS;
       resolveTip(TIP);
-      doc.setHidden(false);
       const error = await rejected;
       expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
       expect((error as Error).message).toBe(
         `Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms`
       );
+      expect(snapshotProofFreshnessUnknown(error)).toMatchObject({
+        proofFreshnessReason: 'timeout_silent',
+        proofFreshnessTimeoutPath: 'late_resolve'
+      });
       expect(hasErrorBeforeSubmit(error)).toBe(true);
       expect(executions).toEqual([false]);
     } finally {
-      __resetBackgroundTimeForTest();
-      doc.restore();
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('rejects attempt 2 when it exceeds CHAIN_TIP_RPC_TIMEOUT_MS even inside the total bound', async () => {
+    jest.useFakeTimers();
+    let now = 5_000;
+    const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const priorFailure = new Error('transient reset');
+      let resolveRetry!: (tip: number) => void;
+      const readTip = jest
+        .fn<Promise<number>, []>()
+        .mockRejectedValueOnce(priorFailure)
+        .mockImplementationOnce(
+          () =>
+            new Promise<number>(resolve => {
+              resolveRetry = resolve;
+            })
+        );
+      const { pending, executions } = run([FRESH], readTip);
+      const rejected = pending.catch((reason: unknown) => reason);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(readTip).toHaveBeenCalledTimes(1);
+
+      now += CHAIN_TIP_RETRY_DELAY_MS;
+      await jest.advanceTimersByTimeAsync(CHAIN_TIP_RETRY_DELAY_MS);
+      expect(readTip).toHaveBeenCalledTimes(2);
+
+      now += CHAIN_TIP_RPC_TIMEOUT_MS;
+      resolveRetry(TIP);
+      const error = await rejected;
+      expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+      expect((error as Error).message).toContain(`${CHAIN_TIP_READ_TIMEOUT_MS} ms`);
+      expect((error as Error).cause).toBe(priorFailure);
+      expect(snapshotProofFreshnessUnknown(error)).toMatchObject({
+        proofFreshnessReason: 'timeout_after_error',
+        proofFreshnessPhase: 'before_gate',
+        proofFreshnessAttempts: '2'
+      });
+      expect(hasErrorBeforeSubmit(error)).toBe(true);
+      expect(executions).toEqual([false]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('measures attempt 2 freshness from when attempt 2 starts after a slow failed attempt 1', async () => {
+    jest.useFakeTimers();
+    let now = 5_000;
+    const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      let resolveRetry!: (tip: number) => void;
+      const readTip = jest
+        .fn<Promise<number>, []>()
+        .mockImplementationOnce(async () => {
+          now += 3_000;
+          throw new Error('slow transient reset');
+        })
+        .mockImplementationOnce(
+          () =>
+            new Promise<number>(resolve => {
+              resolveRetry = resolve;
+            })
+        );
+      const { pending, executions } = run([FRESH], readTip);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(readTip).toHaveBeenCalledTimes(1);
+
+      now += CHAIN_TIP_RETRY_DELAY_MS;
+      await jest.advanceTimersByTimeAsync(CHAIN_TIP_RETRY_DELAY_MS);
+      expect(readTip).toHaveBeenCalledTimes(2);
+
+      // Total elapsed is 5,250 ms (> 4,000 ms), while attempt 2 itself took 2,000 ms (< 4,000 ms).
+      now += 2_000;
+      resolveRetry(TIP);
+      await expect(pending).resolves.toEqual({ expirationBlock: FRESH });
+      expect(executions).toEqual([false]);
+    } finally {
+      nowSpy.mockRestore();
     }
   });
 
@@ -396,9 +482,10 @@ describe('withFreshProof', () => {
     jest.useFakeTimers();
     const tips: ((tip: number) => void)[] = [];
     const { pending, executions } = run([STALE, FRESH], () => new Promise<number>(resolve => tips.push(resolve)));
-    await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS - 1);
+    await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS - 1);
     tips.shift()!(TIP);
     await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS - 1);
     tips.shift()!(TIP);
     await expect(pending).resolves.toEqual({ expirationBlock: FRESH });
     expect(executions).toEqual([false, true]);

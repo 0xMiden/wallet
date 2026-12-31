@@ -29,6 +29,13 @@ export const MAX_PROOF_REEXECUTIONS = 2;
 export const MAINNET_PROOF_WINDOW_MS = 48_000;
 
 /**
+ * Per-attempt RPC timeout for chain-tip reads, strictly below half of `CHAIN_TIP_READ_TIMEOUT_MS` (9 s) so a stalled
+ * first `RpcClient` rejects with `RpcTimeoutError` at 4 s and triggers `readTipInTime`'s second attempt on a fresh
+ * `RpcClient` instead of dying silently at the outer bound on attempt 1.
+ */
+export const CHAIN_TIP_RPC_TIMEOUT_MS = 4_000;
+
+/**
  * How long a leaf waits to learn the tip, which it does while holding the WASM lock, before it stops without submitting.
  * Sized to cover two 4 s per-attempt RPC timeouts (`CHAIN_TIP_RPC_TIMEOUT_MS`) plus the retry backoff below.
  */
@@ -264,6 +271,7 @@ const buildProofFreshnessUnknownError = (
 const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> =>
   new Promise(resolve => {
     const startedAt = performance.now();
+    let attemptStartedAt = startedAt;
     let settled = false;
     let cancelBound = () => {};
     let cancelRetryDelay = () => {};
@@ -279,8 +287,9 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
     };
     const accept = (tip: number): void => {
       if (settled) return;
-      const elapsedMs = performance.now() - startedAt;
-      if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS) {
+      const now = performance.now();
+      const elapsedMs = now - startedAt;
+      if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS || now - attemptStartedAt >= CHAIN_TIP_RPC_TIMEOUT_MS) {
         console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
         finish(
           priorRejection !== undefined
@@ -313,21 +322,24 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
           return;
         }
         priorRejection = { error };
-        console.warn('[Guardian] chain tip read failed; reading it once more', error);
         const remainingMs = CHAIN_TIP_READ_TIMEOUT_MS - elapsedMs;
-        if (remainingMs > CHAIN_TIP_RETRY_DELAY_MS) {
-          await new Promise<void>(resolveDelay => {
-            const delayTimer = setTimeout(() => {
-              cancelRetryDelay = () => {};
-              resolveDelay();
-            }, CHAIN_TIP_RETRY_DELAY_MS);
-            cancelRetryDelay = () => {
-              cancelRetryDelay = () => {};
-              clearTimeout(delayTimer);
-              resolveDelay();
-            };
-          });
+        if (remainingMs <= CHAIN_TIP_RETRY_DELAY_MS) {
+          console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
+          finish({ ok: false, timedOut: true, attempts: 1, rejection: priorRejection });
+          return;
         }
+        console.warn('[Guardian] chain tip read failed; reading it once more', error);
+        await new Promise<void>(resolveDelay => {
+          const delayTimer = setTimeout(() => {
+            cancelRetryDelay = () => {};
+            resolveDelay();
+          }, CHAIN_TIP_RETRY_DELAY_MS);
+          cancelRetryDelay = () => {
+            cancelRetryDelay = () => {};
+            clearTimeout(delayTimer);
+            resolveDelay();
+          };
+        });
         if (settled) return;
         if (performance.now() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
           console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
@@ -335,6 +347,7 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
           return;
         }
         attempts = 2;
+        attemptStartedAt = performance.now();
         try {
           accept(await readTip());
         } catch (retryError) {
