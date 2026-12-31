@@ -424,4 +424,100 @@ describe('AppIcon', () => {
     expect(slot(container)?.style.backgroundColor).toBe('');
     expect(slot(container)).not.toHaveAttribute('data-letter');
   });
+
+  it('clears the reused 1x1 canvas before each draw so prior opaque pixels do not bleed into transparent icons', () => {
+    const pixelBySrc = new Map<string, [number, number, number, number]>([
+      ['https://raw.githubusercontent.com/org/repo/opaque-first.png', [100, 150, 200, 255]],
+      ['https://raw.githubusercontent.com/org/repo/transparent-next.png', [0, 0, 0, 0]]
+    ]);
+    let buffer: [number, number, number, number] = [0, 0, 0, 0];
+    const clearRect = jest.fn(() => {
+      buffer = [0, 0, 0, 0];
+    });
+    const drawImage = jest.fn((img: HTMLImageElement) => {
+      const next = pixelBySrc.get(img.getAttribute('src') ?? '') ?? [0, 0, 0, 0];
+      if (next[3] > 0) buffer = next;
+    });
+    const getImageData = jest.fn(() => ({ data: new Uint8ClampedArray(buffer) }) as ImageData);
+    jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation(() => ({ clearRect, drawImage, getImageData }) as unknown as CanvasRenderingContext2D);
+
+    const { container, rerender } = render(
+      <AppIcon
+        url="https://a.example"
+        name="Apple"
+        icon="https://raw.githubusercontent.com/org/repo/opaque-first.png"
+      />
+    );
+    const firstImg = container.querySelector('img')!;
+    setNaturalSize(firstImg, 64, 64);
+    fireEvent.load(firstImg);
+    expect(slot(container)).toHaveStyle({ backgroundColor: 'rgb(100, 150, 200)' });
+
+    rerender(
+      <AppIcon
+        url="https://a.example"
+        name="Apple"
+        icon="https://raw.githubusercontent.com/org/repo/transparent-next.png"
+      />
+    );
+    const secondImg = container.querySelector('img')!;
+    setNaturalSize(secondImg, 64, 64);
+    fireEvent.load(secondImg);
+
+    expect(clearRect).toHaveBeenNthCalledWith(1, 0, 0, 1, 1);
+    expect(clearRect).toHaveBeenNthCalledWith(2, 0, 0, 1, 1);
+    expect(clearRect.mock.invocationCallOrder[0]!).toBeLessThan(drawImage.mock.invocationCallOrder[0]!);
+    expect(clearRect.mock.invocationCallOrder[1]!).toBeLessThan(drawImage.mock.invocationCallOrder[1]!);
+    expect(slot(container)?.style.backgroundColor).toBe('');
+    expect(slot(container)).toHaveClass('bg-fill');
+  });
+
+  it('evicts the oldest cached icon color after 256 entries in FIFO order', () => {
+    const { getImageData } = mockCanvasPixel([12, 34, 56, 255]);
+    const urlFor = (index: number) => `https://raw.githubusercontent.com/org/repo/icon-${index}.png`;
+
+    const { container, rerender } = render(<AppIcon url="https://a.example" name="Apple" icon={urlFor(0)} />);
+    for (let i = 0; i <= 256; i += 1) {
+      rerender(<AppIcon url="https://a.example" name="Apple" icon={urlFor(i)} />);
+      const img = container.querySelector('img')!;
+      setNaturalSize(img, 64, 64);
+      fireEvent.load(img);
+    }
+    expect(getImageData).toHaveBeenCalledTimes(257);
+
+    // Entries 1 and 256 remain cached.
+    for (const cachedIndex of [1, 256]) {
+      rerender(<AppIcon url="https://a.example" name="Apple" icon={urlFor(cachedIndex)} />);
+      const img = container.querySelector('img')!;
+      setNaturalSize(img, 64, 64);
+      fireEvent.load(img);
+    }
+    expect(getImageData).toHaveBeenCalledTimes(257);
+
+    // Entry 0 was evicted when entry 256 was inserted and must be resampled.
+    rerender(<AppIcon url="https://a.example" name="Apple" icon={urlFor(0)} />);
+    const evictedImg = container.querySelector('img')!;
+    setNaturalSize(evictedImg, 64, 64);
+    fireEvent.load(evictedImg);
+    expect(getImageData).toHaveBeenCalledTimes(258);
+  });
+
+  it('skips sampling and caching when image natural dimensions are 0x0', () => {
+    const { getImageData } = mockCanvasPixel([15, 25, 35, 255]);
+    const url = 'https://raw.githubusercontent.com/org/repo/zero-dims.png';
+    const { container } = render(<AppIcon url="https://a.example" name="Apple" icon={url} />);
+    const img = container.querySelector('img')!;
+
+    setNaturalSize(img, 0, 0);
+    fireEvent.load(img);
+    expect(getImageData).not.toHaveBeenCalled();
+    expect(slot(container)?.style.backgroundColor).toBe('');
+
+    setNaturalSize(img, 64, 64);
+    fireEvent.load(img);
+    expect(getImageData).toHaveBeenCalledTimes(1);
+    expect(slot(container)).toHaveStyle({ backgroundColor: 'rgb(15, 25, 35)' });
+  });
 });
