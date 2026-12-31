@@ -2138,6 +2138,10 @@
     "message": "Proof generated",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "Verifying network window",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "Submitting",
     "englishSource": "Submitting"

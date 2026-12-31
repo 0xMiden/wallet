@@ -2138,6 +2138,10 @@
     "message": "생성된 증명",
     "englishSource": "Proof generated"
   },
+  "transactionStepVerifyingWindow": {
+    "message": "네트워크 창 확인",
+    "englishSource": "Verifying network window"
+  },
   "transactionStepSubmitting": {
     "message": "제출",
     "englishSource": "Submitting"

@@ -424,6 +424,7 @@
   "transactionStepGuardianApproved": "Guardian 승인됨",
   "transactionStepSignedLocally": "이 기기에서 서명됨",
   "transactionStepProofGenerated": "생성된 증명",
+  "transactionStepVerifyingWindow": "네트워크 창 확인",
   "transactionStepSubmitting": "제출",
   "transactionStepSyncingGuardian": "Guardian와의 동기화",
   "transactionStepDeliveringNote": "수취인에게 전달",

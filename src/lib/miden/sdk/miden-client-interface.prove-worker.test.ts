@@ -11,6 +11,7 @@
 import { ConsumeTransaction, SendTransaction, SwapTransaction } from '../db/types';
 import { type ConsumableNote, NoteTypeEnum } from '../types';
 import { APPLY_RETRY_DELAYS_MS } from './apply-after-submit';
+import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
 import type { LocalProveOptions, LocalProveRequest } from './local-prove-transport';
 
 const IN_REALM = 'in-realm prove reached';
@@ -278,24 +279,44 @@ describe('a trap is not a prover failure', () => {
     });
     expect(remoteProver()).toBeUndefined();
   });
+
+  it('proveWithFallback rethrows OneClickDeadlineError from local fallback without reporting prove_fallback or attaching remote timeout cause', async () => {
+    const reportProve = jest.fn();
+    jest.doMock('lib/telemetry/report-operation', () => ({
+      ...jest.requireActual<typeof import('lib/telemetry/report-operation')>('lib/telemetry/report-operation'),
+      reportProve
+    }));
+    try {
+      const { proveWithFallback, withWasmClientLock } = await load(buildHarness());
+      const { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } = await import('lib/one-click/deadline');
+      const remoteTimeout = new Error(`delegated proving timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms`);
+      const expired = new OneClickDeadlineError(ONE_CLICK_EXPIRED_ERROR);
+      const fn = jest.fn().mockRejectedValueOnce(remoteTimeout).mockRejectedValueOnce(expired);
+      let caught: unknown;
+      try {
+        await withWasmClientLock(async () => proveWithFallback(fn, true, { disposed: false }));
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBe(expired);
+      expect(caught).toMatchObject({ errorBeforeSubmit: true });
+      expect(expired.cause).toBeUndefined();
+      expect(fn).toHaveBeenCalledTimes(2);
+      expect(reportProve).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+    } finally {
+      jest.dontMock('lib/telemetry/report-operation');
+    }
+  });
 });
 
 describe('remoteProver transport deadline (#473)', () => {
-  afterEach(() => {
-    jest.dontMock('lib/platform');
-  });
-
-  it.each<[string, boolean, number]>([
-    ['on mobile it is the 120 s delegated deadline', true, 120_000],
-    ['on the extension and desktop it is the 120 s delegated deadline', false, 120_000]
-  ])('%s', async (_platform, mobile, deadlineMs) => {
-    jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: () => mobile }));
+  it('uses DELEGATED_PROVE_TIMEOUT_MS', async () => {
     const newRemoteProver = jest.fn(() => 'remote');
     installMocks(buildHarness(), { proverUrl: 'https://prover.example', newRemoteProver });
     const { remoteProver } = await import('./miden-client-interface');
 
     expect(remoteProver()).toBe('remote');
-    expect(newRemoteProver).toHaveBeenCalledWith('https://prover.example', BigInt(deadlineMs));
+    expect(newRemoteProver).toHaveBeenCalledWith('https://prover.example', BigInt(DELEGATED_PROVE_TIMEOUT_MS));
   });
 });
 

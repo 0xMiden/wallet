@@ -1,11 +1,18 @@
 # Changelog
 
-## 1.19.10 (TBD)
+## 1.19.11 (TBD)
 
 - [FIX][all] Circle withdrawals from Miden Testnet to Ethereum Sepolia require at least 3 USDCx. Review shows the estimated Circle fee and recipient amount and requires fresh approval if the terms change or expire. On iOS and Android, the wallet warns before confirmation that native plugin-backed Guardian keys cannot sign these withdrawals at any amount. Software keys remain supported.
 
-## 1.19.9 (TBD)
+## 1.19.10 (2026-12-31)
 
+- [FIX][all] Tighten `DELEGATED_PROVE_TIMEOUT_MS` from 120s to 30s so stalled remote proves fall back locally before the 48s mainnet proof window closes, give chain-tip freshness checks a 4s per-attempt RPC timeout inside a 9s bound with a 250ms retry backoff so transient node hiccups retry on a fresh `RpcClient`, stop classifying `OneClickDeadlineError` as a prover failure, and show accurate failed step labels when a transaction stops during window verification, syncing, executing, or sending.
+- [FIX][mobile] Replace the `scale-[100]` background `<img>` inside Explore `AppIcon` tiles with a cached `1x1` center-pixel canvas color sampler so WebKit no longer promotes rows, cards, and frosted bars into oversized compositing layers (`500+ MB` on Mainnet Explore) that trigger iOS WKWebView termination when switching between Home and Explore.
+- [FIX][extension] Attach a closed-enum `offscreenGuardianSubmitGateReason` diagnostic on offscreen `guardianPipeline` `submit_gate_refused` failures without changing submit-gate behavior, error messages, or sending raw error text or identifiers.
+
+## 1.19.9 (2026-12-30)
+
+- [FIX][mobile] Release finished and cancelled Web Animations `KeyframeEffect` objects in `compositor.ts` so repeated tab switches no longer leak `WebKit malloc` memory on iOS and trigger WKWebView termination and re-unlock.
 - [FIX][all] Attach closed-enum `swapSettleKind` diagnostics on committed `swap_settlement` consume failures, `claimElsewhereExit` and `claimElsewhereNoteState` diagnostics when `settleClaimMadeElsewhere` returns `false`, and classify `request_note_consumed` under `proposalCreateFamily` without changing recovery behavior or sending note identifiers, order identifiers, or raw error text.
 
 - [FIX][all] Attach closed-enum diagnostics (`bridgeRelayError`, `bridgeReceiveFailureOrigin`, `bridgeSourceNetwork`) on inbound bridge failure settlement reports and (`bridgeDepositNoticeStep`, `bridgeDepositNoticeRoute`, `bridgeDepositNoticeReason`) on pre-submit `raw_bridge_deposit_failed` deposit notices without sending raw text, addresses, hashes, amounts, arbitrary chain IDs, quotes, or identifiers.

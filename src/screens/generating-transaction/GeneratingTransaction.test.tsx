@@ -6,14 +6,19 @@ import { act } from 'react-dom/test-utils';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { ITransactionStatus } from 'lib/miden/db/types';
 import {
+  CLAIM_VAULT_SHORTFALL_ERROR,
+  PROOF_FRESHNESS_UNKNOWN_ERROR,
   REMOTE_PROVER_FAILED_ERROR,
+  STALE_PROOF_ERROR,
   TRANSACTION_INTERRUPTED_ON_STARTUP,
   TRANSACTION_NEVER_COMMITTED_ERROR,
   TRANSACTION_STUCK_ERROR,
+  TRANSACTION_VAULT_SHORTFALL_ERROR,
   USER_CANCELLED_TRANSACTION_REASON
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { ONE_CLICK_EXPIRED_ERROR } from 'lib/one-click/deadline';
 import { WalletStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
@@ -1924,6 +1929,121 @@ describe('GeneratingTransaction stage + state rendering', () => {
     expect(rows.map(r => r.getAttribute('data-state'))).toEqual(['complete', 'active']);
     act(() => root.unmount());
   });
+
+  it.each([
+    [
+      'PROOF_FRESHNESS_UNKNOWN_ERROR',
+      true,
+      'proving',
+      'send',
+      PROOF_FRESHNESS_UNKNOWN_ERROR,
+      undefined,
+      'transactionStepVerifyingWindow'
+    ],
+    ['STALE_PROOF_ERROR', true, 'proving', 'send', STALE_PROOF_ERROR, undefined, 'transactionStepVerifyingWindow'],
+    ['syncing stage on standard flow', false, 'syncing', 'send', 'node error', undefined, 'transactionStageSyncing'],
+    ['executing stage', true, 'executing', 'send', 'kernel error', undefined, 'transactionStageExecuting'],
+    [
+      'sending stage non-prover failure on standard flow',
+      false,
+      'sending',
+      'send',
+      'network error',
+      undefined,
+      'transactionStageSending'
+    ],
+    [
+      'offscreen sending stage vault shortfall',
+      false,
+      'sending',
+      'send',
+      TRANSACTION_VAULT_SHORTFALL_ERROR,
+      undefined,
+      'transactionStageExecuting'
+    ],
+    [
+      'sending stage consume non-prover failure',
+      false,
+      'sending',
+      'consume',
+      'network error',
+      undefined,
+      'transactionStageClaiming'
+    ],
+    [
+      'proving stage OneClickDeadlineError in rawError',
+      true,
+      'proving',
+      'send',
+      'quote expired',
+      `OneClickDeadlineError: ${ONE_CLICK_EXPIRED_ERROR}`,
+      'transactionStepVerifyingWindow'
+    ],
+    [
+      'proving stage vault shortfall',
+      true,
+      'proving',
+      'send',
+      TRANSACTION_VAULT_SHORTFALL_ERROR,
+      undefined,
+      'transactionStageExecuting'
+    ],
+    [
+      'proving stage claim vault shortfall',
+      true,
+      'proving',
+      'consume',
+      CLAIM_VAULT_SHORTFALL_ERROR,
+      undefined,
+      'transactionStageExecuting'
+    ],
+    [
+      'sending stage remote prover failure keeps default',
+      false,
+      'sending',
+      'send',
+      REMOTE_PROVER_FAILED_ERROR,
+      undefined,
+      'transactionStepProofGenerated'
+    ],
+    [
+      'real prover failure keeps default',
+      true,
+      'proving',
+      'send',
+      REMOTE_PROVER_FAILED_ERROR,
+      undefined,
+      'transactionStepProofGenerated'
+    ]
+  ] as const)(
+    'labels failed generating-proof step accurately for %s',
+    async (_label, isGuardian, stage, activeType, error, rawError, expectedKey) => {
+      const { container, root } = await renderInto(
+        <GeneratingTransaction
+          onDoneClick={() => {}}
+          transactionComplete={true}
+          hasErrors={true}
+          isGuardian={isGuardian}
+          activeStage={stage}
+          activeType={activeType}
+          activeTransaction={
+            makeTx({
+              type: activeType,
+              status: ITransactionStatus.Failed,
+              stage,
+              error,
+              rawError,
+              stageTimestamps: { 'creating-proposal': 1, executing: 2, proving: 3 }
+            }) as never
+          }
+        />
+      );
+      const stepEl = container.querySelector('[data-transaction-step="generating-proof"]');
+      expect(stepEl?.getAttribute('data-state')).toBe('failed');
+      expect(stepEl?.textContent).toContain(expectedKey);
+      act(() => root.unmount());
+    }
+  );
 
   const stepsCardFor = async (activeType: 'earn-deposit' | 'send') => {
     const { container, root } = await renderInto(

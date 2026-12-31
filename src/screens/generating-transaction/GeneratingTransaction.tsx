@@ -67,6 +67,7 @@ import {
 } from './constants';
 import {
   getActiveStepIndex,
+  getFailedStepLabelKey,
   getMarketDepositStepStates,
   getProcessingTitleKey,
   getStageDescriptionKey,
@@ -928,12 +929,21 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                     stepHasErrors,
                     stepUnconfirmed
                   );
+              const failedStepLabelKey =
+                state === 'failed'
+                  ? getFailedStepLabelKey(step.id, activeStage, failedRow?.error, activeType, failedRow?.rawError)
+                  : undefined;
+              const stepLabel = stepWaitCopy
+                ? t(stepWaitCopy.step)
+                : failedStepLabelKey
+                  ? t(failedStepLabelKey)
+                  : undefined;
               return (
                 <TransactionStepRow
                   key={step.id}
                   step={step}
                   state={state}
-                  label={stepWaitCopy && t(stepWaitCopy.step)}
+                  label={stepLabel}
                   accent={accent}
                   isLast={index === steps.length - 1 && marketDeposit === undefined}
                   meta={state === 'complete' ? stepDurationLabels[index] : undefined}

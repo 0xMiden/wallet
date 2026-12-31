@@ -4277,7 +4277,7 @@ it('sends only closed hot-key hardware diagnostics through the Sentry envelope',
   expect(leaksIn(wireText())).toEqual([]);
 });
 
-it('sends only closed offscreen guardian diagnostics through the Sentry envelope', async () => {
+it('sends only closed offscreen guardian sign diagnostics through the Sentry envelope', async () => {
   consentOn();
   const { annotateOffscreenGuardian } = await import('./offscreen-guardian-diagnostics');
   const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
@@ -4290,7 +4290,8 @@ it('sends only closed offscreen guardian diagnostics through the Sentry envelope
     offscreenGuardianSubstep: 'execute_request',
     offscreenGuardianPass: 'reexecution',
     offscreenGuardianErrorClass: 'offscreen_sign_failed',
-    offscreenGuardianSignReason: 'internal'
+    offscreenGuardianSignReason: 'internal',
+    offscreenGuardianSubmitGateReason: 'none'
   });
 
   reportTransactionFailure({
@@ -4310,7 +4311,52 @@ it('sends only closed offscreen guardian diagnostics through the Sentry envelope
       offscreenGuardianSubstep: 'execute_request',
       offscreenGuardianPass: 'reexecution',
       offscreenGuardianErrorClass: 'offscreen_sign_failed',
-      offscreenGuardianSignReason: 'internal'
+      offscreenGuardianSignReason: 'internal',
+      offscreenGuardianSubmitGateReason: 'none'
+    })
+  );
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawHex);
+  expect(wireText()).not.toContain(rawAmount);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed offscreen guardian submit-gate diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const { annotateOffscreenGuardian } = await import('./offscreen-guardian-diagnostics');
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawHex = '0x' + 'ab'.repeat(32);
+  const rawAmount = '987654321';
+  const offscreenError = new Error(
+    `Offscreen call 'guardianPipeline' failed: account ${rawAccount} digest ${rawHex} amount ${rawAmount}`
+  );
+  annotateOffscreenGuardian(offscreenError, {
+    offscreenGuardianSubstep: 'submit_gate',
+    offscreenGuardianPass: 'reexecution',
+    offscreenGuardianErrorClass: 'submit_gate_refused',
+    offscreenGuardianSignReason: 'none',
+    offscreenGuardianSubmitGateReason: 'retain_row_unmarked'
+  });
+
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'sending',
+    delegateTransaction: true,
+    error: offscreenError
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (!event) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      offscreenGuardianSubstep: 'submit_gate',
+      offscreenGuardianPass: 'reexecution',
+      offscreenGuardianErrorClass: 'submit_gate_refused',
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'retain_row_unmarked'
     })
   );
   expect(wireText()).not.toContain(rawAccount);

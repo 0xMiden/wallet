@@ -68,6 +68,16 @@ jest.mock('lib/miden/repo', () => ({
 
 jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
 
+// eslint-disable-next-line no-var
+var mockAssertWalletStorageAvailable: jest.Mock<Promise<void>, []> = jest.fn(async () => {});
+jest.mock('../storage-health', () => {
+  const actual = jest.requireActual('../storage-health');
+  return {
+    ...actual,
+    assertWalletStorageAvailable: () => mockAssertWalletStorageAvailable()
+  };
+});
+
 jest.mock('../front', () => ({
   putToStorage: jest.fn(async () => {}),
   fetchFromStorage: jest.fn(),
@@ -261,6 +271,7 @@ beforeEach(() => {
   stamped.length = 0;
   mockThrowOnStage = null;
   mockCrossingWriteFails = false;
+  mockAssertWalletStorageAvailable.mockReset().mockResolvedValue(undefined);
   delete process.env.MIDEN_USE_OFFSCREEN_CLIENT;
 });
 
@@ -620,6 +631,7 @@ describe('which dispatches carry a submit gate (#1081)', () => {
     process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
     mockCrossingWriteFails = true;
     const { markErrorBeforeSubmit, SubmitCrossingUnrecordedError } = jest.requireActual('../sdk/sdk-error-code');
+    const { readSubmitGateRecordFailureReason } = jest.requireActual('lib/telemetry/offscreen-guardian-diagnostics');
     let refusal: unknown;
     let submitted = false;
     mockProxySendTransaction.mockImplementationOnce(async (...a: unknown[]) => {
@@ -639,8 +651,56 @@ describe('which dispatches carry a submit gate (#1081)', () => {
     const row = txStore.find(r => r.id === 'tx-gate-shut')!;
     expect(submitted).toBe(false);
     expect(refusal).toBeInstanceOf(SubmitCrossingUnrecordedError);
+    expect(readSubmitGateRecordFailureReason(refusal)).toBe('crossing_write_failed');
     expect(row.submitEvidence ?? []).toEqual([]);
     expect(row.mayHaveSubmitted).toBeUndefined();
+  });
+
+  it('tags storage_unavailable and preserves retainWalletTransfer tags inside SubmitCrossingUnrecordedError', async () => {
+    process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
+    const { markErrorBeforeSubmit, SubmitCrossingUnrecordedError } = jest.requireActual('../sdk/sdk-error-code');
+    const { markSubmitGateRecordFailure, readSubmitGateRecordFailureReason } = jest.requireActual(
+      'lib/telemetry/offscreen-guardian-diagnostics'
+    );
+    const storageHealth = await import('../storage-health');
+    const storageRecovery = await import('../back/storage-recovery');
+
+    mockAssertWalletStorageAvailable.mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+    let storageRefusal: unknown;
+    mockProxySendTransaction.mockImplementationOnce(async (...a: unknown[]) => {
+      const gate = a[3] as Gate;
+      storageRefusal = await gate(evidence).catch((error: unknown) => error);
+      throw markErrorBeforeSubmit(new Error('gate refused'));
+    });
+    await expect(runSend('tx-gate-storage')).rejects.toThrow('gate refused');
+    expect(storageRefusal).toBeInstanceOf(SubmitCrossingUnrecordedError);
+    expect(readSubmitGateRecordFailureReason(storageRefusal)).toBe('storage_unavailable');
+
+    const retainErr = new storageHealth.WalletStorageUnavailableError();
+    markSubmitGateRecordFailure(retainErr, 'retain_row_unmarked');
+    jest.mocked(storageRecovery.retainWalletTransfer).mockRejectedValueOnce(retainErr);
+    let retainRefusal: unknown;
+    mockProxySendTransaction.mockImplementationOnce(async (...a: unknown[]) => {
+      const gate = a[3] as Gate;
+      retainRefusal = await gate(evidence).catch((error: unknown) => error);
+      throw markErrorBeforeSubmit(new Error('gate refused'));
+    });
+    await expect(runSend('tx-gate-retain')).rejects.toThrow('gate refused');
+    expect(retainRefusal).toBeInstanceOf(SubmitCrossingUnrecordedError);
+    expect(readSubmitGateRecordFailureReason(retainRefusal)).toBe('retain_row_unmarked');
+
+    mockAssertWalletStorageAvailable
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+    let postRetainRefusal: unknown;
+    mockProxySendTransaction.mockImplementationOnce(async (...a: unknown[]) => {
+      const gate = a[3] as Gate;
+      postRetainRefusal = await gate(evidence).catch((error: unknown) => error);
+      throw markErrorBeforeSubmit(new Error('gate refused'));
+    });
+    await expect(runSend('tx-gate-post-retain')).rejects.toThrow('gate refused');
+    expect(postRetainRefusal).toBeInstanceOf(SubmitCrossingUnrecordedError);
+    expect(readSubmitGateRecordFailureReason(postRetainRefusal)).toBe('storage_unavailable');
   });
 
   it('drains in-flight submitGate work in finally on normal completion and awaits tracked external handlers (#2325)', async () => {

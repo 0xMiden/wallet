@@ -3553,9 +3553,9 @@ export function remoteProver(): TransactionProver | undefined {
     // `DeadlineExceeded: Request timed out`, and the caller then re-proves on the
     // deliberately unbounded LOCAL prover while holding the offscreen WASM mutex —
     // turning a proof that was seconds from finishing into a wedged claim (#718).
-    // It is `DELEGATED_PROVE_TIMEOUT_MS` on every platform, so a remote prove that stops
+    // It is `DELEGATED_PROVE_TIMEOUT_MS` (30 s) on every platform, so a remote prove that stops
     // answering leaves the SDK's per-client `_serializeWasmCall` chain within the same
-    // 120 s our own deadline gives up at, and no fallback queues behind it. On mobile
+    // 30 s our own deadline gives up at, and no fallback queues behind it. On mobile
     // this is a plain JS timer that a freeze can expire on resume; `proveDelegated`
     // re-proves such an attempt remotely once (#473).
     return TransactionProver.newRemoteProver(endpoint, BigInt(DELEGATED_PROVE_TIMEOUT_MS));
@@ -3788,6 +3788,10 @@ export async function proveWithFallback<T>(
         reportProve({ startedAt, step: 'prove_fallback' });
         return result;
       } catch (fallbackErr) {
+        // A 1Click deadline refusal is pre-submit and deterministic, so it is no failed prove fallback.
+        if (isOneClickDeadlineError(fallbackErr)) {
+          throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);
+        }
         // A tolerant reclaim whose input notes were all dropped fails on every prover, so it is no failed fallback.
         if (fallbackErr instanceof EmptyIgnoredInputNotesError) {
           throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);

@@ -6,16 +6,19 @@ import { markFailedReexecution, ProofFreshnessUnknownError, StaleProofError } fr
 import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { ApplyAfterSubmitError, SubmitCrossingUnrecordedError } from 'lib/miden/sdk/sdk-error-code';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } from 'lib/one-click/deadline';
 import { annotateOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
 
 import {
   chunkAutoConsumeBatch,
+  CLAIM_VAULT_SHORTFALL_ERROR,
   deterministicKernelFailureCopy,
   ERR_FEE_CONVERSION_INFO_COMMITMENT_MISMATCH_CODE,
   formatRawTransactionError,
   GUARDIAN_UNREACHABLE_ERROR,
   guardianHoldRetryMessage,
   INVALID_NOTE_ERROR,
+  isExecutionFailureMessage,
   isFeeConversionCommitmentMismatchError,
   isGuardianOutage,
   isNodeOutage,
@@ -719,6 +722,36 @@ describe('a sync or execute that failed on a re-execution (#2060)', () => {
       REMOTE_PROVER_FAILED_ERROR
     );
   });
+
+  it('keeps OneClickDeadlineError raw instead of blaming the prover at the proving stage', () => {
+    const expired = new OneClickDeadlineError(ONE_CLICK_EXPIRED_ERROR);
+    expect(resolveTransactionErrorMessage(expired, 'proving', true)).toBe(formatRawTransactionError(expired));
+    expect(resolveTransactionErrorMessage(expired, 'proving', true)).not.toBe(REMOTE_PROVER_FAILED_ERROR);
+    expect(resolveTransactionErrorMessage(ONE_CLICK_EXPIRED_ERROR, 'proving', true)).toBe(ONE_CLICK_EXPIRED_ERROR);
+    expect(resolveTransactionErrorMessage(ONE_CLICK_EXPIRED_ERROR, 'proving', true)).not.toBe(
+      REMOTE_PROVER_FAILED_ERROR
+    );
+    const wrapped = new Error('submit gate refused', { cause: expired });
+    expect(resolveTransactionErrorMessage(wrapped, 'proving', true)).toBe(formatRawTransactionError(wrapped));
+  });
+});
+
+describe('isExecutionFailureMessage', () => {
+  it.each([
+    TRANSACTION_VAULT_SHORTFALL_ERROR,
+    CLAIM_VAULT_SHORTFALL_ERROR,
+    TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+    TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR
+  ])('matches execution failure copy: %s', message => {
+    expect(isExecutionFailureMessage(message)).toBe(true);
+  });
+
+  it.each([REMOTE_PROVER_FAILED_ERROR, LOCAL_PROVER_FAILED_ERROR, PROVER_PROCEDURE_MISMATCH_ERROR, undefined])(
+    'rejects prover errors and undefined: %s',
+    message => {
+      expect(isExecutionFailureMessage(message)).toBe(false);
+    }
+  );
 });
 
 describe('guardianHoldRetryMessage (#2060)', () => {

@@ -424,6 +424,7 @@
   "transactionStepGuardianApproved": "Guardian onaylandı",
   "transactionStepSignedLocally": "Bu cihazda imzalandı",
   "transactionStepProofGenerated": "Kanıt oluşturuldu",
+  "transactionStepVerifyingWindow": "Ağ penceresini doğrulama",
   "transactionStepSubmitting": "Gönderme",
   "transactionStepSyncingGuardian": "Guardian ile senkronizasyon",
   "transactionStepDeliveringNote": "Alıcıya teslimat",

@@ -2,13 +2,17 @@ import { RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
 import {
   CHAIN_TIP_READ_TIMEOUT_MS,
+  CHAIN_TIP_RETRY_DELAY_MS,
   OFFSCREEN_PROOF_BUDGET_MS,
   ProofFreshnessUnknownError,
   SUBMIT_EXPIRY_MARGIN_BLOCKS,
   withFreshProof
 } from 'lib/miden/guardian/proof-freshness';
+import { RpcTimeoutError } from 'lib/miden-chain/rpc-timeout';
+import { snapshotProofFreshnessUnknown } from 'lib/telemetry/proof-freshness-diagnostics';
 
 import {
+  CHAIN_TIP_RPC_TIMEOUT_MS,
   GC_SALE_SCRIPT_ROOT,
   getUnsettledChainTipReadCount,
   isPswapReadUnsettledError,
@@ -994,6 +998,13 @@ describe('overlapping public sale note reads', () => {
 });
 
 describe('readChainTip', () => {
+  it('pins per-attempt tip timeout and retry backoff strictly inside the total tip read budget', () => {
+    expect(CHAIN_TIP_RPC_TIMEOUT_MS).toBe(4_000);
+    expect(CHAIN_TIP_RETRY_DELAY_MS).toBe(250);
+    expect(CHAIN_TIP_READ_TIMEOUT_MS).toBe(9_000);
+    expect(CHAIN_TIP_RPC_TIMEOUT_MS * 2 + CHAIN_TIP_RETRY_DELAY_MS).toBeLessThan(CHAIN_TIP_READ_TIMEOUT_MS);
+  });
+
   it('permits a fresh tip read after a prior call timed out on an unresolved RPC (#2193)', async () => {
     jest.useFakeTimers();
     try {
@@ -1001,9 +1012,16 @@ describe('readChainTip', () => {
         .mockImplementationOnce(() => new Promise(() => undefined))
         .mockResolvedValueOnce({ blockNum: () => 456 });
 
-      const first = readChainTip().catch((error: unknown) => error);
-      await jest.advanceTimersByTimeAsync(5_000);
-      expect(await first).toBeInstanceOf(Error);
+      let firstSettled = false;
+      const first = readChainTip()
+        .catch((error: unknown) => error)
+        .finally(() => {
+          firstSettled = true;
+        });
+      await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS - 1);
+      expect(firstSettled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(await first).toBeInstanceOf(RpcTimeoutError);
 
       await expect(readChainTip()).resolves.toBe(456);
       expect(mockGetBlockHeaderByNumber).toHaveBeenCalledTimes(2);
@@ -1030,13 +1048,46 @@ describe('readChainTip', () => {
     await expect(first).resolves.toBe(788);
   });
 
-  it('allows an immediate withFreshProof retry after a prior attempt abandoned a hung tip read at 3,000 ms', async () => {
+  it('automatically recovers on attempt 2 inside one withFreshProof call when attempt 1 hangs', async () => {
     jest.useFakeTimers();
+    const prevRpcUrl = mockRpcUrl;
+    mockRpcUrl = 'https://node-tip-auto-recover';
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const tip = 1_000;
       const fresh = tip + SUBMIT_EXPIRY_MARGIN_BLOCKS + 1;
       mockGetBlockHeaderByNumber
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockResolvedValueOnce({ blockNum: () => tip });
+
+      const pending = withFreshProof({
+        executeAndProve: async () => ({ expirationBlock: fresh }),
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: readChainTip,
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+      });
+
+      await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS + CHAIN_TIP_RETRY_DELAY_MS);
+      await expect(pending).resolves.toEqual({ expirationBlock: fresh });
+      expect(mockGetBlockHeaderByNumber).toHaveBeenCalledTimes(2);
+    } finally {
+      mockRpcUrl = prevRpcUrl;
+      warnSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('allows an immediate withFreshProof retry after two hung tip reads fail with rejected timeout', async () => {
+    jest.useFakeTimers();
+    const prevRpcUrl = mockRpcUrl;
+    mockRpcUrl = 'https://node-tip-two-hung';
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const tip = 1_000;
+      const fresh = tip + SUBMIT_EXPIRY_MARGIN_BLOCKS + 1;
+      mockGetBlockHeaderByNumber
+        .mockImplementationOnce(() => new Promise(() => undefined))
         .mockImplementationOnce(() => new Promise(() => undefined))
         .mockResolvedValueOnce({ blockNum: () => tip });
 
@@ -1048,8 +1099,15 @@ describe('readChainTip', () => {
         budgetMs: OFFSCREEN_PROOF_BUDGET_MS
       }).catch((error: unknown) => error);
 
-      await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
-      expect(await first).toBeInstanceOf(ProofFreshnessUnknownError);
+      await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS * 2 + CHAIN_TIP_RETRY_DELAY_MS);
+      const error = await first;
+      expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+      expect(snapshotProofFreshnessUnknown(error)).toEqual({
+        proofFreshnessReason: 'rejected',
+        proofFreshnessPhase: 'before_gate',
+        proofFreshnessAttempts: '2',
+        proofFreshnessErrorClass: 'timeout'
+      });
 
       await expect(
         withFreshProof({
@@ -1060,8 +1118,9 @@ describe('readChainTip', () => {
           budgetMs: OFFSCREEN_PROOF_BUDGET_MS
         })
       ).resolves.toEqual({ expirationBlock: fresh });
-      expect(mockGetBlockHeaderByNumber).toHaveBeenCalledTimes(2);
+      expect(mockGetBlockHeaderByNumber).toHaveBeenCalledTimes(3);
     } finally {
+      mockRpcUrl = prevRpcUrl;
       warnSpy.mockRestore();
       jest.useRealTimers();
     }
@@ -1086,8 +1145,8 @@ describe('readChainTip', () => {
       for (let i = 0; i < 4; i++) {
         const attempt = readChainTip().catch((error: unknown) => error);
         expect(getUnsettledChainTipReadCount()).toBe(Math.min(i + 1, 3));
-        await jest.advanceTimersByTimeAsync(5_000);
-        expect(await attempt).toBeInstanceOf(Error);
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS);
+        expect(await attempt).toBeInstanceOf(RpcTimeoutError);
       }
 
       expect(getUnsettledChainTipReadCount()).toBe(3);
@@ -1659,6 +1718,54 @@ describe('readPrivateOrderPaybacks', () => {
       scannedThroughBlock: 130
     });
     expect(caughtUp.kind === 'paybacks' && caughtUp.listingError).toBeUndefined();
+  });
+
+  it('reads the chain tip on an isolated slot so four hung readChainTip calls cannot starve it', async () => {
+    jest.useFakeTimers();
+    const prevRpcUrl = mockRpcUrl;
+    mockRpcUrl = 'https://node-tip-isolated';
+    const releases: Array<(header: { blockNum: () => number }) => void> = [];
+    try {
+      for (let i = 0; i < 4; i++) {
+        mockGetBlockHeaderByNumber.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              releases.push(resolve);
+            })
+        );
+      }
+      for (let i = 0; i < 4; i++) {
+        const attempt = readChainTip().catch((error: unknown) => error);
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_RPC_TIMEOUT_MS);
+        expect(await attempt).toBeInstanceOf(RpcTimeoutError);
+      }
+      expect(getUnsettledChainTipReadCount()).toBe(3);
+      await expect(readChainTip()).rejects.toThrow('too many unsettled node reads');
+
+      mockGetNotesById.mockResolvedValueOnce([
+        {
+          noteId: { toString: () => 'priv-order' },
+          inclusionProof: { location: () => ({ blockNum: () => 120 }) }
+        }
+      ]);
+      mockGetNullifierCommitHeight.mockResolvedValueOnce(125);
+      mockGetBlockHeaderByNumber.mockResolvedValueOnce({ blockNum: () => 130 });
+
+      await expect(readPrivateOrderPaybacks(new Uint8Array([1]), 'creator', { fromBlock: 130 })).resolves.toMatchObject(
+        {
+          kind: 'paybacks',
+          listingComplete: true,
+          scannedThroughBlock: 130
+        }
+      );
+      expect(getUnsettledChainTipReadCount()).toBe(3);
+    } finally {
+      releases.forEach(resolve => resolve({ blockNum: () => 130 }));
+      await Promise.resolve();
+      await Promise.resolve();
+      mockRpcUrl = prevRpcUrl;
+      jest.useRealTimers();
+    }
   });
 
   it('retires and rethrows WASM traps in Note.deserialize and listCommittedNoteIdsByTagBounded', async () => {

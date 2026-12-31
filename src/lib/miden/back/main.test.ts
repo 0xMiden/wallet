@@ -39,6 +39,7 @@ jest.mock('lib/miden/storage-health', () => {
   const actual = jest.requireActual('lib/miden/storage-health');
   return {
     ...actual,
+    assertWalletStorageAvailable: jest.fn(actual.assertWalletStorageAvailable),
     markWalletStorageUnavailable: jest.fn(actual.markWalletStorageUnavailable)
   };
 });
@@ -3187,6 +3188,76 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     await flushStorage();
     expect(proxyMock.handleOffscreenSubmitGate).toHaveBeenCalledWith(message);
     expect(reply).toHaveBeenCalledWith({ ok: true });
+  });
+
+  it('answers an OFFSCREEN_SUBMIT_GATE with reason storage_unavailable when assertWalletStorageAvailable rejects', async () => {
+    const storageHealth = await import('lib/miden/storage-health');
+    const storageSpy = jest.mocked(storageHealth.assertWalletStorageAvailable);
+    proxyMock.handleOffscreenSubmitGate.mockClear();
+
+    storageSpy.mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+    const directReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage' }, ownSender, directReply);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(directReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'Wallet storage unavailable',
+      reason: 'storage_unavailable'
+    });
+
+    storageSpy.mockRejectedValueOnce(
+      new Error('wrapped storage fault', { cause: new storageHealth.WalletStorageUnavailableError() })
+    );
+    const wrappedReply = jest.fn();
+    signListener()(
+      { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage-wrapped' },
+      ownSender,
+      wrappedReply
+    );
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(wrappedReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'wrapped storage fault',
+      reason: 'storage_unavailable'
+    });
+
+    storageSpy.mockRejectedValueOnce(new Error('storage read failed'));
+    const rawReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage-raw' }, ownSender, rawReply);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(rawReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'storage read failed',
+      reason: 'storage_unavailable'
+    });
+
+    proxyMock.handleOffscreenSubmitGate.mockRejectedValueOnce(
+      new Error('wrapped gate fault', { cause: new storageHealth.WalletStorageUnavailableError() })
+    );
+    const wrappedGateReply = jest.fn();
+    signListener()(
+      { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-wrapped-fault' },
+      ownSender,
+      wrappedGateReply
+    );
+    await flushStorage();
+    expect(wrappedGateReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'wrapped gate fault',
+      reason: 'storage_unavailable'
+    });
+
+    proxyMock.handleOffscreenSubmitGate.mockClear();
+    mockPlatformStartup.mockRejectedValueOnce(new Error('startup failed'));
+    await start().catch(() => undefined);
+    const startupReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-startup' }, ownSender, startupReply);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+    expect(startupReply).toHaveBeenCalledWith({ ok: false, error: 'startup failed' });
   });
 
   it('routes OFFSCREEN_SUBMIT_GATE retract actions and rejects invalid gate actions (#2325)', async () => {

@@ -163,6 +163,7 @@ import {
   markSubmitGateRefusal,
   snapshotOffscreenGuardian,
   toOffscreenSignFailureReason,
+  toOffscreenSubmitGateFailureReason,
   type OffscreenGuardianPass,
   type OffscreenGuardianSignFailureReason,
   type OffscreenGuardianSubstep
@@ -591,10 +592,19 @@ async function offscreenSignViaSW(
 // A missing op_id, a settled dispatch, a refusal or no answer at all all mean no submit, failed before it like any other
 // pre-submit step.
 async function sendSubmitGate(request: OffscreenSubmitGateRequest, refusalLabel: string): Promise<void> {
-  const resp = (await chrome.runtime.sendMessage(request)) as OffscreenSubmitGateResponse | undefined;
+  let resp: OffscreenSubmitGateResponse | undefined;
+  try {
+    resp = (await chrome.runtime.sendMessage(request)) as OffscreenSubmitGateResponse | undefined;
+  } catch (sendError) {
+    markSubmitGateRefusal(sendError, 'no_response');
+    throw sendError;
+  }
   if (resp?.ok !== true) {
     const err = new Error(`${refusalLabel}: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
-    markSubmitGateRefusal(err);
+    markSubmitGateRefusal(
+      err,
+      !resp ? 'no_response' : toOffscreenSubmitGateFailureReason(safeOwnDiagnosticData(resp, 'reason'))
+    );
     if (resp && !resp.ok && resp.errorBeforeSubmit) markErrorBeforeSubmit(err);
     throw err;
   }
@@ -604,7 +614,7 @@ async function passSubmitGate(context: DispatchContext, evidence?: SubmitEvidenc
   const { op_id } = context;
   if (!op_id || context.settled || context.gateClosed) {
     const err = new Error('offscreen submit gate: no live op to submit for');
-    markSubmitGateRefusal(err);
+    markSubmitGateRefusal(err, 'offscreen_inactive');
     throw err;
   }
   await sendSubmitGate(
@@ -636,7 +646,7 @@ async function retractSubmitGate(context: DispatchContext): Promise<void> {
   const { op_id } = context;
   if (!op_id || context.settled || context.gateClosed) {
     const err = new Error('offscreen submit gate retract: no live op to retract');
-    markSubmitGateRefusal(err);
+    markSubmitGateRefusal(err, 'offscreen_inactive');
     throw err;
   }
   await sendSubmitGate(
@@ -2187,7 +2197,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
                 offscreenGuardianSubstep: 'unobserved',
                 offscreenGuardianPass: 'unavailable',
                 offscreenGuardianErrorClass: 'error',
-                offscreenGuardianSignReason: 'none'
+                offscreenGuardianSignReason: 'none',
+                offscreenGuardianSubmitGateReason: 'none'
               }
             : undefined
       });

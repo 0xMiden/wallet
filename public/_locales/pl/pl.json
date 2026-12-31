@@ -423,6 +423,7 @@
   "transactionStepGuardianApproved": "Guardian zatwierdzono",
   "transactionStepSignedLocally": "Podpisano na tym urządzeniu",
   "transactionStepProofGenerated": "Wygenerowano dowód",
+  "transactionStepVerifyingWindow": "Okno weryfikacji sieci",
   "transactionStepSubmitting": "Przesyłanie",
   "transactionStepSyncingGuardian": "Synchronizacja z Guardian",
   "transactionStepDeliveringNote": "Dostarczenie do odbiorcy",

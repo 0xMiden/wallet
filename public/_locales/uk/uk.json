@@ -424,6 +424,7 @@
   "transactionStepGuardianApproved": "Guardian затверджено",
   "transactionStepSignedLocally": "Підписано на цьому пристрої",
   "transactionStepProofGenerated": "Створено доказ",
+  "transactionStepVerifyingWindow": "Вікно перевірки мережі",
   "transactionStepSubmitting": "Відправлення",
   "transactionStepSyncingGuardian": "Синхронізація з Guardian",
   "transactionStepDeliveringNote": "Доставка одержувачу",
