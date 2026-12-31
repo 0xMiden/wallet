@@ -16,10 +16,13 @@ import {
   type BridgeReceiveFailure,
   bridgeReceiveLibraryError,
   bridgeReceiveNativeFailure,
+  classifyReownAbsenceReason,
   markNativeSessionPrecheck,
+  markReownAbsenceReason,
   NATIVE_SESSION_PRECHECK_FAILURES,
   NATIVE_SESSION_PRECHECK_RECOVERIES,
   readNativeSessionPrecheck,
+  REOWN_ABSENCE_REASONS,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -1222,4 +1225,56 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     epochSolveRevertFamily: fakeHash
   });
   expect(snapshotCrashDiagnostics(target)).toEqual({});
+});
+
+describe('reown absence reason classification', () => {
+  it('classifies every closed reason without reading free text or throwing on hostile causes', () => {
+    expect(REOWN_ABSENCE_REASONS).toEqual([
+      'terms_changed',
+      'invalid_tx_hash',
+      'wallet_raised',
+      'string_rejection',
+      'non_object_rejection',
+      'unmarked_object'
+    ]);
+    const terms = markReownAbsenceReason(walletRaised(new Error('terms changed')), 'terms_changed');
+    expect(classifyReownAbsenceReason(terms)).toBe('terms_changed');
+    expect(classifyReownAbsenceReason(new Error('outer', { cause: terms }))).toBe('terms_changed');
+
+    const badHash = markReownAbsenceReason(walletRaised(new Error('no hash')), 'invalid_tx_hash');
+    expect(classifyReownAbsenceReason(badHash)).toBe('invalid_tx_hash');
+    expect(classifyReownAbsenceReason(walletRaised(new Error('unmarked wallet error')))).toBe('wallet_raised');
+    expect(classifyReownAbsenceReason(walletRaised(new Error('outer', { cause: new Error('inner') })))).toBe(
+      'unmarked_object'
+    );
+    expect(
+      classifyReownAbsenceReason(
+        'REOWN_NATIVE_REQUEST_FAILURE:{"nativeOrigin":"wallet_error","walletResponseCode":"internal_error","requestAge":"unknown","published":"unobserved"} 0x' +
+          'ab'.repeat(20)
+      )
+    ).toBe('string_rejection');
+    expect(
+      classifyReownAbsenceReason(walletRaised(new Error('outer', { cause: 'REOWN_NATIVE_REQUEST_FAILURE:{}' })))
+    ).toBe('string_rejection');
+    expect(classifyReownAbsenceReason('')).toBe('string_rejection');
+    for (const primitive of [null, undefined, 4001, false, () => undefined]) {
+      expect(classifyReownAbsenceReason(primitive)).toBe('non_object_rejection');
+    }
+    expect(classifyReownAbsenceReason(walletRaised(new Error('outer', { cause: null })))).toBe('non_object_rejection');
+    expect(classifyReownAbsenceReason(new Error('plain unmarked'))).toBe('unmarked_object');
+
+    const cycle: Error & { cause?: unknown } = walletRaised(new Error('cycle'));
+    cycle.cause = cycle;
+    expect(classifyReownAbsenceReason(cycle)).toBe('wallet_raised');
+
+    const hostile = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('hostile getter');
+        }
+      }
+    );
+    expect(classifyReownAbsenceReason(hostile)).toBe('unmarked_object');
+  });
 });

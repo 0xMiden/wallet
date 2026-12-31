@@ -26,9 +26,11 @@ import {
   annotateBridgeEpochDiagnostics,
   annotateBridgeRelayDiagnostics,
   annotateBridgeTimeout,
+  annotateReownAbsenceReason,
   type BridgeReceiveFailure,
   type BridgeRelayDiagnostics,
   bridgeReceiveNativeFailure,
+  classifyReownAbsenceReason,
   describeBridgeReceiveFailure,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
@@ -1360,6 +1362,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     delete inherited.reownRequestAge;
     delete inherited.reownPublished;
     delete inherited.reownBackgrounded;
+    delete inherited.reownAbsenceReason;
     delete inherited.proofWaitAvailability;
     annotateCrash(report, inherited);
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
@@ -1528,6 +1531,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         reownPublished: native.published,
         reownBackgrounded: native.backgrounded
       });
+    } else if (
+      type === 'bridged-receive' &&
+      (platform === 'android' || platform === 'ios') &&
+      bridgeSource?.requestClient === 'native_reown' &&
+      (bridgeSource.step === 'wallet_approve' ||
+        bridgeSource.step === 'wallet_deposit' ||
+        bridgeSource.step === 'epoch_solve' ||
+        bridgeSource.step === 'epoch_execute')
+    ) {
+      annotateReownAbsenceReason(report, classifyReownAbsenceReason(bridgeSource.cause));
     }
     // A queued row with no stage expired untried (the loop's requeues stamp one, and every requeue clears `attemptId`):
     // whatever held the queue has its own report, and each row behind it would otherwise add another error.

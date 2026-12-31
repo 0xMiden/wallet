@@ -24,6 +24,7 @@ import {
   EPOCH_EXECUTE_TRANSPORT_ERRORS,
   EPOCH_SOLVE_REVERT_FAMILIES,
   EPOCH_SOLVE_SUBSTEPS,
+  REOWN_ABSENCE_REASONS,
   BRIDGE_TIMEOUT_CCTP_FORWARDED,
   BRIDGE_TIMEOUT_CCTP_FORWARD_STATES,
   BRIDGE_TIMEOUT_CCTP_PROOFS,
@@ -297,7 +298,8 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['`epochExecutePhase`', EPOCH_EXECUTE_PHASES],
   ['`epochExecuteTransportError`', EPOCH_EXECUTE_TRANSPORT_ERRORS],
   ['`epochSolveSubstep`', EPOCH_SOLVE_SUBSTEPS],
-  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES]
+  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES],
+  ['`reownAbsenceReason`', REOWN_ABSENCE_REASONS]
 ];
 
 it.each(FIELDS)('the privacy policy lists exactly the values a crash report can carry after "%s"', (phrase, values) => {

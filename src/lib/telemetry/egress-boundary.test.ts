@@ -34,7 +34,9 @@ import {
 import {
   BRIDGE_EPOCH_DIAGNOSTIC_KEYS,
   BRIDGE_RELAY_DIAGNOSTIC_KEYS,
-  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS
+  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS,
+  markReownAbsenceReason,
+  walletRaised
 } from './bridge-receive-failure';
 import {
   annotateClaimElsewhereDiagnostics,
@@ -1379,7 +1381,7 @@ describe('crash-report egress', () => {
     }
   );
 
-  it.each(['internal_error', 'provider_unauthorized', 'rpc_limited'])(
+  it.each(['internal_error', 'provider_unauthorized', 'rpc_limited', 'execution_reverted', 'rpc_server_error'])(
     'real native rejection sends only closed diagnostics for %s',
     async category => {
       consentOn();
@@ -4803,3 +4805,63 @@ it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics with
     expect(leaksIn(wireText())).toEqual([]);
   }
 });
+
+it.each([
+  ['terms_changed', (): unknown => markReownAbsenceReason(walletRaised(new Error('terms changed')), 'terms_changed')],
+  ['invalid_tx_hash', (): unknown => markReownAbsenceReason(walletRaised(new Error('no hash')), 'invalid_tx_hash')],
+  ['wallet_raised', (): unknown => walletRaised(new Error('other wallet error'))],
+  [
+    'string_rejection',
+    (): unknown =>
+      `REOWN_NATIVE_REQUEST_FAILURE:{"nativeOrigin":"wallet_error","walletResponseCode":"internal_error","requestAge":"unknown","published":"unobserved"} 0x${'c3'.repeat(20)} 1234.5678`
+  ],
+  ['non_object_rejection', (): unknown => undefined],
+  ['unmarked_object', (): unknown => new Error(`unmarked 0x${'d4'.repeat(20)} 99.5`)]
+] as const)(
+  'sends closed reownAbsenceReason=%s in walletDiagnostics without leaking secrets or adding tags',
+  async (expectedReason, makeCause) => {
+    consentOn();
+    jest.mocked(Capacitor.getPlatform).mockReturnValue('android');
+    const fakeAddr = `0x${'e5'.repeat(20)}`;
+    const fakeHash = `0x${'f6'.repeat(32)}`;
+    captured.length = 0;
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        sourceRoute: 'cctp_executor',
+        requestClient: 'native_reown',
+        cause: makeCause()
+      },
+      error: `Failed for ${fakeAddr} tx ${fakeHash} amount 1234.5678 req-987654`
+    });
+    await flushEgress();
+
+    const events = sentryEvents();
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    if (event === undefined) throw new Error('Expected one Sentry event');
+    const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(walletDiagnostics).toMatchObject({
+      bridgeSourceRoute: 'cctp_executor',
+      reownAbsenceReason: expectedReason
+    });
+    expect(walletDiagnostics).not.toHaveProperty('reownNativeOrigin');
+    const tags = objectAt(event, 'tags');
+    expect(tags).not.toHaveProperty('reownAbsenceReason');
+    expect(tags).not.toHaveProperty('reown_absence_reason');
+    for (const secret of [
+      fakeAddr,
+      fakeHash,
+      `0x${'c3'.repeat(20)}`,
+      `0x${'d4'.repeat(20)}`,
+      '1234.5678',
+      'req-987654'
+    ]) {
+      for (const variant of encodingVariantsOf(secret)) expect(wireText()).not.toContain(variant);
+    }
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);

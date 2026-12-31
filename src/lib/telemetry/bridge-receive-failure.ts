@@ -407,6 +407,69 @@ export function walletRaised<E extends Error>(error: E): E {
   return error;
 }
 
+/** Closed reason why a `native_reown` bridge failure carried no `reown*` native diagnostic snapshot. */
+export const REOWN_ABSENCE_REASONS = [
+  'terms_changed',
+  'invalid_tx_hash',
+  'wallet_raised',
+  'string_rejection',
+  'non_object_rejection',
+  'unmarked_object'
+] as const;
+export type ReownAbsenceReason = (typeof REOWN_ABSENCE_REASONS)[number];
+type MarkedReownAbsenceReason = 'terms_changed' | 'invalid_tx_hash';
+
+const REOWN_ABSENCE_MARKS = new WeakMap<object, MarkedReownAbsenceReason>();
+const reownAbsenceStore = rootDiagnosticStore(value => pickClosed(value, REOWN_ABSENCE_REASONS));
+export const annotateReownAbsenceReason = reownAbsenceStore.annotate;
+export const snapshotReownAbsenceReason = reownAbsenceStore.snapshot;
+
+/** Records a closed non-native failure reason on `error` by identity without adding enumerable fields. */
+export function markReownAbsenceReason<E extends Error>(error: E, reason: MarkedReownAbsenceReason): E {
+  REOWN_ABSENCE_MARKS.set(error, reason);
+  return error;
+}
+
+/** Classifies why a `native_reown` bridge failure had no boundary-marked native snapshot, without reading free text. */
+export function classifyReownAbsenceReason(cause: unknown): ReownAbsenceReason {
+  const seen = new Set<unknown>();
+  let current: unknown = cause;
+  let firstUnwrapped: unknown = cause;
+  let sawWalletRaised = false;
+  let stillUnwrapping = true;
+  while (seen.size < MAX_LINKS && !seen.has(current)) {
+    seen.add(current);
+    if (typeof current === 'string' || current === null || typeof current !== 'object') {
+      if (stillUnwrapping) {
+        firstUnwrapped = current;
+        stillUnwrapping = false;
+      }
+      break;
+    }
+    const marked = REOWN_ABSENCE_MARKS.get(current);
+    if (marked !== undefined) return marked;
+    try {
+      const raised = Reflect.get(current, WALLET_RAISED) === true;
+      if (stillUnwrapping) {
+        if (raised) sawWalletRaised = true;
+        else {
+          firstUnwrapped = current;
+          stillUnwrapping = false;
+        }
+      }
+      const next: unknown = Reflect.get(current, 'cause');
+      if (raised && next === undefined) return 'wallet_raised';
+      current = next;
+    } catch {
+      return 'unmarked_object';
+    }
+  }
+  if (stillUnwrapping && sawWalletRaised) return 'wallet_raised';
+  if (typeof firstUnwrapped === 'string') return 'string_rejection';
+  if (firstUnwrapped === null || typeof firstUnwrapped !== 'object') return 'non_object_rejection';
+  return 'unmarked_object';
+}
+
 /** The library errors the report can name; `http_` is followed by the HTTP status. */
 export const BRIDGE_RECEIVE_LIBRARY_ERRORS = [
   'user_rejected',

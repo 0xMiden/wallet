@@ -1,7 +1,7 @@
 import type { Abi, Address, ContractFunctionArgs, ContractFunctionName, Hash } from 'viem';
 import { encodeFunctionData, isHash, toHex } from 'viem';
 
-import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { markReownAbsenceReason, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 
 import { readNativeFeeFields } from './fees';
 import { NativeReown, unwrapNativeResult } from './native';
@@ -88,7 +88,10 @@ export async function sendEvmContractTransaction<
     });
   }
   if (typeof hash !== 'string' || !isHash(hash)) {
-    throw walletRaised(new Error('The wallet returned no transaction hash.'));
+    throw markReownAbsenceReason(
+      walletRaised(new Error('The wallet returned no transaction hash.')),
+      'invalid_tx_hash'
+    );
   }
   return hash;
 }
