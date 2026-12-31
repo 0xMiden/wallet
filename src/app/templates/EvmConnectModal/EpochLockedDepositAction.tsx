@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -71,6 +71,7 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
   const { openWalletPicker, error: pickerError } = useEvmWalletPicker();
   const [busy, setBusy] = useState<RecoveryAction>();
   const [error, setError] = useState<LockedDepositErrorDisplay>();
+  const runningRef = useRef(false);
   // The error line below is a plain alert paragraph, so this component reports it. A withdrawn row shows no error line.
   const shownError = error ?? (pickerError ? { text: pickerError, id: EVM_WALLET_PICKER_ERROR_ID } : undefined);
   useUserVisibleError(readOnly || state === 'withdrawn' ? null : shownError?.id, 'inline');
@@ -82,7 +83,7 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
   const secondsLeft = withdrawableAt === undefined ? undefined : secondsUntilWithdrawable(withdrawableAt, now);
   const relaySponsor = isRelaySponsor(lock.sponsorAddress);
   const relaySponsored = useRelayRecoverySponsored(
-    relaySponsor && state !== 'withdrawn' ? lock.sponsorAddress : null,
+    relaySponsor && !readOnly && state !== 'withdrawn' ? lock.sponsorAddress : null,
     lock.chainId
   );
   // A sponsor that is the relay address of an account of this wallet needs no connected wallet.
@@ -90,7 +91,8 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
 
   const run = useCallback(
     async (action: RecoveryAction, operation: () => Promise<unknown>) => {
-      if (busy !== undefined) return;
+      if (runningRef.current) return;
+      runningRef.current = true;
       hapticMedium();
       setBusy(action);
       setError(undefined);
@@ -100,11 +102,12 @@ export const EpochLockedDepositAction: React.FC<EpochLockedDepositActionProps> =
         console.error(`[EpochLockedDepositAction] ${action} failed`, cause);
         setError(lockedDepositErrorDisplay(cause, t, { network, address: sponsor }));
       } finally {
+        runningRef.current = false;
         setBusy(undefined);
         requestLockRescan();
       }
     },
-    [busy, network, sponsor, t]
+    [network, sponsor, t]
   );
 
   const handleRetry = useCallback(() => run('retry', () => retryLockedDeposit(txId)), [run, txId]);

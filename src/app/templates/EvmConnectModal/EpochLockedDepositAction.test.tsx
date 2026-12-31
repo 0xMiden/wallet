@@ -35,8 +35,10 @@ jest.mock('lib/walletconnect/useEvmWalletPicker', () => ({
 // The relay address of an account of this wallet, which signs with no connected wallet: none unless a case sets one.
 let mockRelaySponsor: string | undefined;
 let mockRelaySponsored = true;
+const mockUseRelayRecoverySponsored = jest.fn((_sponsor: string | null, _chainId: number) => mockRelaySponsored);
 jest.mock('lib/evm-relay/use-relay-account', () => ({
-  useRelayRecoverySponsored: () => mockRelaySponsored
+  useRelayRecoverySponsored: (sponsor: string | null, chainId: number) =>
+    mockUseRelayRecoverySponsored(sponsor, chainId)
 }));
 jest.mock('lib/epoch/bridge-in-recovery', () => ({
   LockedDepositError: class extends Error {
@@ -79,6 +81,7 @@ beforeEach(() => {
   mockConnection.address = undefined;
   mockConnection.connected = false;
   mockRelaySponsor = undefined;
+  mockUseRelayRecoverySponsored.mockImplementation(() => mockRelaySponsored);
 });
 
 describe('EpochLockedDepositAction', () => {
@@ -138,6 +141,41 @@ describe('EpochLockedDepositAction', () => {
     await act(async () => finish('77'));
     expect(screen.queryByTestId('epoch-deposit-relay-note')).not.toBeInTheDocument();
     mockRelaySponsored = true;
+  });
+
+  it('skips querying relay sponsorship when readOnly or withdrawn', () => {
+    mockRelaySponsor = SPONSOR;
+    const { rerender } = render(
+      <EpochLockedDepositAction txId="row-1" lock={LOCK} state="locked" amountLabel="1 USDC" readOnly />
+    );
+    expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 11155111);
+
+    rerender(<EpochLockedDepositAction txId="row-1" lock={LOCK} state="withdrawn" amountLabel="1 USDC" />);
+    expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 11155111);
+  });
+
+  it('ignores rapid double-taps across recovery actions in the same tick', async () => {
+    mockRelaySponsor = SPONSOR;
+    let finish: (nonce: string) => void = () => {};
+    jest.mocked(retryLockedDeposit).mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    renderRow();
+
+    const retry = screen.getByTestId('epoch-deposit-retry');
+    const withdraw = screen.getByTestId('epoch-deposit-withdraw');
+    act(() => {
+      retry.click();
+      retry.click();
+      withdraw.click();
+    });
+
+    expect(retryLockedDeposit).toHaveBeenCalledTimes(1);
+    expect(startLockedDepositWithdrawal).not.toHaveBeenCalled();
+
+    await act(async () => finish('77'));
   });
 
   it('keeps the texts of an external wallet, with no relay line', () => {

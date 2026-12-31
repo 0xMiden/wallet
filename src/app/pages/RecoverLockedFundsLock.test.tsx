@@ -49,8 +49,10 @@ jest.mock('lib/walletconnect/signing-error', () => ({
 
 jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({}) }));
 let mockRelaySponsored = true;
+const mockUseRelayRecoverySponsored = jest.fn((_sponsor: string | null, _chainId: number) => mockRelaySponsored);
 jest.mock('lib/evm-relay/use-relay-account', () => ({
-  useRelayRecoverySponsored: () => mockRelaySponsored
+  useRelayRecoverySponsored: (sponsor: string | null, chainId: number) =>
+    mockUseRelayRecoverySponsored(sponsor, chainId)
 }));
 const USDC_TOKEN = {
   key: 'USDC',
@@ -140,6 +142,7 @@ beforeEach(() => {
   mockRetry.mockResolvedValue('77');
   mockRelaySponsor = undefined;
   mockCanDepositAgain = false;
+  mockUseRelayRecoverySponsored.mockImplementation(() => mockRelaySponsored);
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -225,6 +228,44 @@ describe('RecoverLockedFundsLock', () => {
       expect(screen.getByTestId('recover-funds-lock-empty')).toBeInTheDocument();
       expect(screen.queryByTestId('recover-funds-lock-notice')).not.toBeInTheDocument();
       expect(screen.queryByTestId('recover-funds-lock-relay-note')).not.toBeInTheDocument();
+      expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 11155111);
+    });
+
+    it('keeps the relay fee note while Disable withdrawal stays active after withdrawal, then clears it', async () => {
+      await withdrawDue();
+
+      expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(SPONSOR, 11155111);
+      expect(screen.getByTestId('recover-funds-lock-relay-note')).toHaveTextContent('epochDepositRelayPaysFee');
+
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-cancel')));
+      expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 11155111);
+      expect(screen.queryByTestId('recover-funds-lock-relay-note')).not.toBeInTheDocument();
+    });
+
+    it('ignores rapid double-taps across recovery actions in the same tick', async () => {
+      mockDepositsOnLock.mockResolvedValue([
+        { id: 'row-1', lock: { taskTypeString: 'task', intentData: { amount: '1' } } }
+      ]);
+      let finish: (nonce: string) => void = () => {};
+      mockRetry.mockReturnValue(
+        new Promise(resolve => {
+          finish = resolve;
+        })
+      );
+      await renderLock();
+
+      const retry = screen.getByTestId('recover-funds-lock-retry');
+      const withdraw = screen.getByTestId('recover-funds-lock-withdraw');
+      act(() => {
+        retry.click();
+        retry.click();
+        withdraw.click();
+      });
+
+      expect(mockRetry).toHaveBeenCalledTimes(1);
+      expect(mockStart).not.toHaveBeenCalled();
+
+      await act(async () => finish('77'));
     });
 
     it('opens a new deposit after the withdrawal, in the place of Home', async () => {
@@ -506,6 +547,22 @@ describe('RecoverLockedFundsLock', () => {
 
     expect(screen.getByTestId('recover-funds-lock-empty')).toBeInTheDocument();
     expect(screen.queryByTestId('recover-funds-lock-withdraw')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['no wallet is connected', undefined, false],
+    ['another wallet is connected', OTHER, true]
+  ])('hides the connect button on an empty lock for an external sponsor when %s', async (_case, address, connected) => {
+    mockConnection.address = address;
+    mockConnection.connected = connected;
+    mockPicker.error = 'picker failed';
+    mockReadState.mockResolvedValue({ balance: 0n, withdrawal: { status: 'Disabled' } });
+    await renderLock();
+
+    expect(screen.getByTestId('recover-funds-lock-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('recover-funds-lock-connect')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('recover-funds-lock-notice')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('recover-funds-lock-error')).not.toBeInTheDocument();
   });
 
   it('refuses a link with a bad lock id or address', async () => {

@@ -65,7 +65,10 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
   const network = getChain(chainId)?.name ?? String(chainId);
   // The relay sends the transaction of a deposit address; promise free gas only when the chain confirms it.
   const relaySponsor = isRelaySponsor(sponsorAddress);
-  const relaySponsored = useRelayRecoverySponsored(relaySponsor ? sponsorAddress : null, chainId);
+  const relaySponsored = useRelayRecoverySponsored(
+    relaySponsor && check.status === 'ready' && check.active ? sponsorAddress : null,
+    chainId
+  );
 
   useEffect(() => {
     mounted.current = true;

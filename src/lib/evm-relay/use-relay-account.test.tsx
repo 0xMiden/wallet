@@ -146,6 +146,17 @@ describe('useRelayRecoverySponsored', () => {
 
   it.each<[string, RelayAccount, boolean]>([
     ['sponsor mode', ACCOUNT, true],
+    ['sponsor mode with sponsorsRecovery false', { ...ACCOUNT, sponsorsRecovery: false }, false],
+    [
+      'sponsor mode without sponsorsRecovery and Compact allowed',
+      { ...ACCOUNT, allowedTargets: ['0x00000000000000171ede64904551eeDF3C6C9788'] },
+      true
+    ],
+    [
+      'sponsor mode without sponsorsRecovery and Compact excluded',
+      { ...ACCOUNT, allowedTargets: [FEE_RECIPIENT] },
+      false
+    ],
     [
       'deduct mode with sponsorsRecovery true',
       { ...ACCOUNT, mode: 'deduct', feeRecipient: FEE_RECIPIENT, sponsorsRecovery: true },
@@ -188,5 +199,21 @@ describe('useRelayRecoverySponsored', () => {
     const { result } = renderSponsored(RELAY_ADDRESS, CHAIN.chainId);
     await waitFor(() => expect(mockFetchRelayAccount).toHaveBeenCalled());
     expect(result.current).toBe(false);
+  });
+
+  it('does not poll every 10 seconds for the static sponsorship check', async () => {
+    jest.useFakeTimers();
+    try {
+      const { result } = renderSponsored(RELAY_ADDRESS, CHAIN.chainId);
+      await waitFor(() => expect(result.current).toBe(true));
+      expect(mockFetchRelayAccount).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        jest.advanceTimersByTime(20_000);
+      });
+      expect(mockFetchRelayAccount).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

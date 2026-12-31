@@ -24,8 +24,10 @@ jest.mock('lib/epoch/bridge-in-lock-scan', () => ({
 // True while the sponsor is a deposit address of this wallet: an external wallet unless a case sets it.
 let mockRelaySponsor = false;
 let mockRelaySponsored = true;
+const mockUseRelayRecoverySponsored = jest.fn((_sponsor: string | null, _chainId: number) => mockRelaySponsored);
 jest.mock('lib/evm-relay/use-relay-account', () => ({
-  useRelayRecoverySponsored: () => mockRelaySponsored
+  useRelayRecoverySponsored: (sponsor: string | null, chainId: number) =>
+    mockUseRelayRecoverySponsored(sponsor, chainId)
 }));
 jest.mock('lib/epoch/bridge-in-recovery', () => ({
   cancelLockWithdrawal: jest.fn(),
@@ -78,6 +80,7 @@ beforeEach(() => {
   mockOnDisabled.mockResolvedValue(undefined);
   mockRelaySponsor = false;
   mockRelaySponsored = true;
+  mockUseRelayRecoverySponsored.mockImplementation(() => mockRelaySponsored);
 });
 
 describe.each([
@@ -147,6 +150,31 @@ it('omits the fee-payment promise when the relay does not sponsor recovery on th
   fireEvent.click(screen.getByTestId('bridge-withdrawal-disable'));
   expect(screen.getByText('epochDepositRelaySending')).toBeInTheDocument();
   await act(async () => refuse(new Error('refused')));
+});
+
+it('queries relay sponsorship only when the lock check is ready with an active withdrawal', async () => {
+  mockRelaySponsor = true;
+  let finishRead: (state: CompactLockState) => void = () => {};
+  jest.mocked(readCompactLockState).mockReturnValueOnce(
+    new Promise(resolve => {
+      finishRead = resolve;
+    })
+  );
+  const view = renderGate();
+  expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 137);
+
+  await act(async () => finishRead({ balance: 0n, withdrawal: { status: 'Disabled' } }));
+  expect(screen.getByRole('button', { name: 'Continue bridge' })).toBeInTheDocument();
+  expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 137);
+
+  jest.mocked(readCompactLockState).mockResolvedValueOnce({ balance: 0n, withdrawal: { status: 'Enabled' } });
+  view.rerender(
+    <EpochWithdrawalGate {...props} key="active">
+      <button>Continue bridge</button>
+    </EpochWithdrawalGate>
+  );
+  await screen.findByRole('button', { name: 'bridgeWithdrawalDisable' });
+  expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(SPONSOR, 137);
 });
 
 it('holds submission while the status read is pending, then opens a disabled lock without signing', async () => {

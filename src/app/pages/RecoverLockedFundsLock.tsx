@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -133,6 +133,7 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
   const [error, setError] = useState<LockedDepositErrorDisplay>();
   const [withdrawn, setWithdrawn] = useState(false);
   const [withdrawalDisabled, setWithdrawalDisabled] = useState(false);
+  const runningRef = useRef(false);
 
   const network = getChain(lock.chainId)?.name ?? String(lock.chainId);
   const sponsor = shortenAddress(lock.sponsorAddress);
@@ -179,9 +180,12 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
   const secondsLeft = withdrawableAt === undefined ? undefined : secondsUntilWithdrawable(withdrawableAt, now);
   const phase = withdrawPhaseOf(state.chain.withdrawal?.status, state.local.enabledAt !== undefined, secondsLeft);
   const withdrawalOn = phase === 'pending' || phase === 'due';
+  const balance = state.chain.balance;
+  const empty = balance === 0n && !withdrawalOn;
+  const showCancellationUi = withdrawn ? !withdrawalDisabled : !empty;
   const relaySponsor = isRelaySponsor(lock.sponsorAddress);
   const relaySponsored = useRelayRecoverySponsored(
-    relaySponsor && !withdrawn ? lock.sponsorAddress : null,
+    relaySponsor && (withdrawn ? !withdrawalDisabled : state.loaded && !empty) ? lock.sponsorAddress : null,
     lock.chainId
   );
   const canDepositAgain = useRelayRedeposit(lock.sponsorAddress);
@@ -190,7 +194,8 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
 
   const run = useCallback(
     async (action: LockAction, operation: () => Promise<unknown>) => {
-      if (busy !== undefined) return;
+      if (runningRef.current) return;
+      runningRef.current = true;
       hapticMedium();
       setBusy(action);
       setError(undefined);
@@ -200,11 +205,12 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
         console.error(`[RecoverLockedFundsLock] ${action} failed`, cause);
         setError(lockedDepositErrorDisplay(cause, t, { network, address: sponsor, disabling: action === 'cancel' }));
       } finally {
+        runningRef.current = false;
         setBusy(undefined);
         requestLockRescan();
       }
     },
-    [busy, network, sponsor, t]
+    [network, sponsor, t]
   );
 
   const handleWithdraw = useCallback(
@@ -233,7 +239,6 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
     [retryTxId, run]
   );
 
-  const balance = state.chain.balance;
   const balanceContent = (() => {
     if (!state.loaded) return t('recoverFundsChecking');
     if (balance === undefined) return t('recoverFundsCouldNotCheckShort');
@@ -265,7 +270,6 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
         return t('recoverFundsCouldNotCheckShort');
     }
   })();
-  const empty = balance === 0n && !withdrawalOn;
 
   const connectHint = (() => {
     switch (refusal) {
@@ -335,7 +339,7 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
       );
     }
     // An empty lock with no withdrawal on leaves the sponsor nothing to do.
-    if (refusal === undefined && empty) return undefined;
+    if (empty) return undefined;
     if (refusal !== undefined) return connectButton;
     return (
       <>
@@ -362,7 +366,6 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
     );
   })();
 
-  const showCancellationUi = withdrawn ? !withdrawalDisabled : !empty;
   // The line under the lock: how a relay sponsor's actions run, or which wallet an external sponsor must connect.
   const actionNote = (() => {
     if (!relaySponsor) return connectHint;
