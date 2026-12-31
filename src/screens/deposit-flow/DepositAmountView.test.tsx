@@ -6,6 +6,7 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { DepositAmountView, type DepositAmountViewProps } from './DepositAmountView';
+import type { DepositRouteOption } from './DepositRoutePicker';
 import type { DepositFee } from './types';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
@@ -15,7 +16,7 @@ jest.mock('react-i18next', () => ({
     t: (key: string, params?: Record<string, string>) => (params ? `${key} ${JSON.stringify(params)}` : key)
   })
 }));
-jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
+jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 jest.mock('components/TokenLogo', () => ({
   TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => <span data-testid={`logo-${faucetId}`} />
 }));
@@ -26,6 +27,9 @@ jest.mock('components/NetworkChip', () => ({
 const USDC = { symbol: 'USDC', logoFaucetId: 'usdcx-faucet' };
 const USDCX = { symbol: 'USDCx', logoFaucetId: 'usdcx-faucet' };
 const ETHEREUM = { id: 'ethereum', name: 'Ethereum' };
+
+const EPOCH: DepositRouteOption = { id: 'epoch', name: 'Epoch', arrivesIn: 'About 2 minutes', selected: true };
+const CIRCLE: DepositRouteOption = { id: 'usdcx', name: 'Circle', arrivesIn: 'About 2 minutes', selected: false };
 
 function props(overrides: Partial<DepositAmountViewProps> = {}): DepositAmountViewProps {
   return {
@@ -38,8 +42,8 @@ function props(overrides: Partial<DepositAmountViewProps> = {}): DepositAmountVi
     onSelectToken: jest.fn(),
     bridgeFee: { kind: 'rate', text: '0.3%' },
     routeName: 'Epoch',
-    routeCount: 1,
-    onChangeRoute: jest.fn(),
+    routes: [EPOCH],
+    onSelectRoute: jest.fn(),
     arrivesIn: 'About 2 minutes',
     isValidAmount: false,
     onReview: jest.fn(),
@@ -55,15 +59,16 @@ afterEach(() => {
 describe('DepositAmountView', () => {
   it('draws the empty receipt: the rate, the route, the arrival, the gas and a 0.00 total', () => {
     render(<DepositAmountView {...props()} />);
-    expect(screen.getByText('depositFlowDepositAmount')).toBeInTheDocument();
-    expect(screen.getByTestId('deposit-amount-input')).toHaveAttribute('placeholder', '0.00');
+    expect(screen.queryByText('depositFlowDepositAmount')).not.toBeInTheDocument();
+    expect(screen.getByTestId('deposit-amount-input')).toHaveAccessibleName('amount');
+    expect(screen.getByTestId('deposit-amount-input')).toHaveAttribute('placeholder', '0');
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('0.3%');
     expect(screen.getByTestId('deposit-receipt-route')).toHaveTextContent('Epoch');
     expect(screen.queryByTestId('deposit-route-change')).not.toBeInTheDocument();
     expect(screen.getByTestId('deposit-receipt-arrival')).toHaveTextContent('About 2 minutes');
     expect(screen.getByTestId('deposit-receipt-gas')).toHaveTextContent('depositFlowPaidByBread');
     expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('0.00 USDCx');
-    expect(screen.getByTestId('deposit-amount-usd')).toHaveTextContent('');
+    expect(screen.getByTestId('deposit-amount-usd')).toHaveTextContent('depositFlowUsdEstimate {"value":"$0.00"}');
     expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
     expect(screen.queryByTestId('deposit-cap-notice')).not.toBeInTheDocument();
   });
@@ -85,9 +90,14 @@ describe('DepositAmountView', () => {
     expect(screen.getByTestId('deposit-amount-usd')).toHaveTextContent('depositFlowUsdEstimate {"value":"$70.25"}');
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('− 0.21 USDC');
     expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveTextContent('70.04 USDCx');
-    expect(screen.getByTestId('deposit-receipt-total-amount')).not.toHaveClass('text-[20px]');
+    expect(screen.getByTestId('deposit-receipt-total-amount').parentElement).not.toHaveClass('text-[20px]');
     expect(screen.getByTestId('deposit-receipt-total')).toHaveTextContent('depositFlowUsdEstimate {"value":"$70.04"}');
     expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
+  });
+
+  it('shows no USD line for a typed amount with no price', () => {
+    render(<DepositAmountView {...props({ amount: '5' })} />);
+    expect(screen.getByTestId('deposit-amount-usd')).toBeEmptyDOMElement();
   });
 
   it('marks the total as an estimate and shows the minimum in its own row, only when there is a minimum', () => {
@@ -106,10 +116,10 @@ describe('DepositAmountView', () => {
 
   it('drops the total to 20px when it is longer than 8 characters', () => {
     render(<DepositAmountView {...props({ received: { amount: '123456.78' } })} />);
-    expect(screen.getByTestId('deposit-receipt-total-amount')).toHaveClass('text-[20px]');
+    expect(screen.getByTestId('deposit-receipt-total-amount').parentElement).toHaveClass('text-[20px]');
   });
 
-  it('shows "None" for a route with no fee and leaves out the arrival row when there is none', () => {
+  it('shows "None" for a route with no fee and leaves out the arrival time when there is none', () => {
     render(<DepositAmountView {...props({ bridgeFee: { kind: 'none' }, arrivesIn: undefined })} />);
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('none');
     expect(screen.queryByTestId('deposit-receipt-arrival')).not.toBeInTheDocument();
@@ -154,10 +164,10 @@ describe('DepositAmountView', () => {
     expect(onAmountChange).not.toHaveBeenCalled();
   });
 
-  it('opens the token sheet and, with more than one route, the route sheet', () => {
+  it('opens the token sheet and, with more than one route, the list of routes', () => {
     const onSelectToken = jest.fn();
-    const onChangeRoute = jest.fn();
-    render(<DepositAmountView {...props({ onSelectToken, onChangeRoute, routeCount: 2 })} />);
+    const onSelectRoute = jest.fn();
+    render(<DepositAmountView {...props({ onSelectToken, onSelectRoute, routes: [EPOCH, CIRCLE] })} />);
     const selector = screen.getByTestId('deposit-token-selector');
     expect(selector).toHaveAttribute(
       'aria-label',
@@ -167,7 +177,8 @@ describe('DepositAmountView', () => {
     fireEvent.click(selector);
     expect(onSelectToken).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId('deposit-route-change'));
-    expect(onChangeRoute).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('deposit-route-usdcx'));
+    expect(onSelectRoute).toHaveBeenCalledWith('usdcx');
     expect(hapticLight).toHaveBeenCalledTimes(2);
   });
 
@@ -187,7 +198,6 @@ describe('DepositAmountView', () => {
 
   it('takes the extension sizes', () => {
     render(<DepositAmountView {...props({ layout: 'extension' })} />);
-    expect(screen.getByTestId('deposit-amount-input')).toHaveClass('text-[48px]');
     expect(screen.getByTestId('deposit-receipt')).toHaveClass('mt-3.5');
   });
 

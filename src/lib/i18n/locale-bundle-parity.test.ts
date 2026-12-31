@@ -88,15 +88,15 @@ describe('runtime locale bundles (the files src/i18n.ts actually renders from)',
     const messages = loadMessages(locale);
     expect(flat.alertsActionReview).toBe(flat.viewDetails);
     expect(msg(messages, 'alertsActionReview')).toBe(msg(messages, 'viewDetails'));
-    expect(messages.alertsActionReview?.englishSource).toBe('View Details');
+    expect(messages.alertsActionReview?.englishSource).toBe('View details');
   });
 
   it('keeps the ordinary Japanese amount label translated', () => {
     expect(loadFlat('ja').amount).toBe('金額');
   });
 
-  it('names the Earn catalog Available Vaults (#1322)', () => {
-    expect(enSource['earnVaultsTitle']).toBe('Available Vaults');
+  it('names the Earn catalog Available vaults (#1322)', () => {
+    expect(enSource['earnVaultsTitle']).toBe('Available vaults');
   });
 
   it('checks every non-English bundle src/i18n.ts imports', () => {

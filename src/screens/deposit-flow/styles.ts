@@ -16,8 +16,8 @@ export const TOP_AFTER_HEADER: {
   address: Record<DepositLayout, string>;
   processing: string;
 } = {
-  /** `.b3` padding-top 26px. */
-  amount: { mobile: 'pt-[18px]', extension: 'pt-[18px]' },
+  /** Pulled up on a phone: the large figure's line is 108px for 62px digits, which left it floating under the rule. */
+  amount: { mobile: '-mt-5', extension: 'pt-[18px]' },
   /** `.body` padding-top 16px, 12px in the extension. */
   body: { mobile: 'pt-2', extension: 'pt-1' },
   /** `.h8` padding-top 18px, in the two layouts: the mock-up has no popup rule for `.h8`. */
@@ -31,19 +31,9 @@ export const BODY_STACK = 'flex flex-col gap-3 pb-4';
 
 // Amount screen
 
-/** `.lab3`: 22/26 bold, `muted`. */
-export const LAB3 = 'text-[22px] leading-[26px] font-bold text-muted';
-/** `.n3`: 64/72 extrabold, -0.01em, tabular figures. */
-export const N3 =
-  'mt-3 w-full border-0 bg-transparent p-0 text-[64px] leading-[72px] font-extrabold tracking-[-0.01em] tabular-nums text-ink outline-none placeholder:text-muted placeholder:opacity-50';
-/** `.phone.ext .n3`: 48/56, 6px above. */
-export const N3_EXT = 'mt-1.5 text-[48px] leading-[56px]';
-/** `.est3`: 14/20 semibold, `muted`, 8px under it (10px in the extension). */
-export const EST3 = 'mb-2 min-h-5 text-[14px] leading-5 font-semibold tabular-nums text-muted';
-export const EST3_EXT = 'mb-2.5';
 /** `.tk4`: the 36px token-and-network button on `page` with a 1.5px `fill-pressed` edge. */
 export const TK4 =
-  'inline-flex h-9 shrink-0 self-start rounded-[18px] border-[1.5px] border-fill-pressed bg-page text-[15px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
+  'inline-flex h-9 shrink-0 self-center rounded-[18px] border-[1.5px] border-fill-pressed bg-page text-[15px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
 /** `.tk4 .sg` (first segment). */
 export const TK4_SEG = 'flex items-center gap-1.5 pr-2.5 pl-[5px]';
 /** `.tk4 .sg + .sg`. */
@@ -52,12 +42,7 @@ export const TK4_SEG_NEXT = 'flex items-center gap-2 border-l-[1.5px] border-fil
 export const ICON_14 = '!size-3.5 shrink-0';
 /** `.tk4 .logo.sm`: 24px. */
 export const LOGO_24 = '!h-6 !w-6';
-/** `.rc3 span`. */
-export const ROW_LABEL = 'text-muted';
-/** `.chg`: the Change pill on the Route row. */
-export const CHG =
-  'inline-flex h-8 items-center gap-1 rounded-2xl bg-fill pr-2.5 pl-3 text-[14px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
-/** `.chg svg`: 12px. */
+/** A 12px glyph. */
 export const ICON_12 = '!size-3 shrink-0';
 /** `.rc3 > .tot`: the ruled total. */
 export const TOT = 'flex items-start justify-between gap-3 pt-4 pb-3.5';
@@ -205,28 +190,25 @@ export const LGROUP = 'overflow-hidden rounded-2xl bg-fill';
 /** `.lg`. */
 export const LG =
   'grid w-full grid-cols-[40px_1fr_auto] items-center gap-3 px-4 py-3 text-left font-bold text-ink active:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary disabled:cursor-default disabled:opacity-50';
-/** `.opt5.sep6`. */
-export const OPT5 =
-  'grid w-full grid-cols-[22px_1fr_auto] items-start gap-x-3 gap-y-px rounded-2xl bg-fill py-3.5 pr-4 pl-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
-/** `.opt5.sep6[aria-pressed="true"]`. */
-export const OPT5_SELECTED =
-  'bg-page shadow-[0_0_0_1px_var(--ds-hairline),0_1px_2px_rgba(0,0,0,0.06),0_2px_8px_rgba(0,0,0,0.08)]';
-/** `.opt5 > i`. */
-export const OPT5_MARK =
-  'row-span-2 mt-px grid size-[22px] place-items-center rounded-full border-2 border-[color-mix(in_srgb,var(--ds-ink)_28%,transparent)]';
-/** `.opt5[aria-pressed="true"] > i`. */
-export const OPT5_MARK_ON = 'border-0 bg-accent-send text-accent-send-on';
-/** `.opt5 b`. */
-export const OPT5_STRONG = 'text-[17px] leading-6 font-bold tabular-nums text-ink';
-/** `.opt5 small`. */
-export const OPT5_SMALL = 'text-[14px] leading-5 font-normal tabular-nums text-muted';
-/** `.opt5 .ft6`. */
-export const FT6 = 'col-[2/-1] mt-2.5 flex min-h-6 items-center gap-1.5';
-/** `.opt5 .tg`. */
-export const TG =
-  'h-6 whitespace-nowrap rounded-xl bg-page px-2.5 text-[12px] leading-6 font-bold text-ink shadow-[inset_0_0_0_1px_var(--ds-hairline)]';
-/** `.opt5 .tg.k`. */
-export const TG_K = 'bg-ink text-page shadow-none';
+// Route row
+
+/** The Route row: its label over the arrival time, and the route at the end. */
+export const RT_ROW =
+  'group/route flex min-h-[68px] w-full items-center justify-between gap-4 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
+/** The row's label: both texts share one cell while one gives way to the other. */
+export const RT_LABEL = 'grid min-w-0 text-[14px] leading-5 font-semibold text-ink';
+export const RT_SMALL = 'block text-[14px] leading-5 font-semibold tabular-nums text-muted';
+/** The route as a control: the 36px outlined pill of the token button. */
+export const RT_PILL =
+  'relative flex h-9 shrink-0 items-center gap-[7px] pr-[11px] pl-3.5 text-[15px] leading-5 font-bold text-ink';
+export const RT_PILL_EDGE = 'absolute inset-0 border-[1.5px] border-fill-pressed bg-page';
+/** One route of the list. */
+export const RT_OPTION =
+  'flex min-h-[62px] w-full items-center gap-3 border-b border-hairline py-2 text-left active:opacity-60 disabled:cursor-default disabled:active:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
+export const RT_NAME = 'text-[16px] leading-[22px] font-bold text-ink';
+export const RT_MARK =
+  'relative size-[22px] shrink-0 rounded-full border-2 border-[color-mix(in_srgb,var(--ds-ink)_28%,transparent)]';
+export const RT_MARK_ON = 'absolute -inset-0.5 grid place-items-center rounded-full bg-accent-send text-accent-send-on';
 
 // Token sheet
 
@@ -237,12 +219,7 @@ export const SEARCH =
 export const SEARCH_INPUT =
   'min-w-0 flex-1 border-0 bg-transparent p-0 text-[16px] leading-[22px] font-semibold text-ink outline-none placeholder:text-muted';
 /** `.nets`: the network chips in one row that scrolls sideways, edge to edge over the sheet's 16px gutter. */
-export const NETS = 'no-scrollbar -mx-4 flex shrink-0 gap-1.5 overflow-x-auto px-4';
-/** `.chip`: 32px, `fill`, 14px bold, a 1px edge that shows only when pressed. */
-export const CHIP =
-  'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-2xl border border-transparent bg-fill px-3 text-[14px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
-/** `.phone .chip[aria-pressed="true"]`: an `ink` edge. */
-export const CHIP_PRESSED = 'border-ink';
+export const NETS = '-mx-4 shrink-0 px-4';
 /** `p.sec`: 13/18 bold `muted`, 12px above (none for the first) and 2px under. */
 export const SEC = 'pt-3 pb-0.5 text-[13px] leading-[18px] font-bold text-muted first:pt-0';
 /** `.asset`: logo, name and subtitle, mark; 10px above and under. */
@@ -254,17 +231,16 @@ export const ASSET_NAME = 'block leading-5 font-bold text-ink';
 export const ASSET_SMALL = 'text-[13px] leading-[19px] font-semibold text-muted';
 // Field (not in the mock-up: the refund address of a NEAR Intents deposit from a chain with no wallet address)
 
-/** The field: its label, the `.search` pill and a line under it, 6px apart. */
-export const FIELD = 'flex flex-col gap-1.5';
-/** The field's label: `p.sec` (13/18 bold `muted`), 4px in from the edge as `.note`. */
-export const FIELD_LABEL = 'px-1 text-[13px] leading-[18px] font-bold text-muted';
-/** The field's pill with an error: a 2px `negative-ink` edge, the shape of the `.search` focus edge. */
-export const FIELD_BOX_ERROR =
-  'shadow-[0_0_0_2px_var(--ds-negative-ink)] focus-within:shadow-[0_0_0_2px_var(--ds-negative-ink)]';
+/** The field: a rule over it, then the text, its line and the Paste pill. */
+export const FIELD = 'flex flex-col pt-2';
+export const FIELD_ROW = 'flex items-start pt-4';
+/** The type of the Send page's recipient field. */
+export const FIELD_INPUT =
+  'block min-w-0 flex-1 resize-none overflow-hidden bg-transparent p-0 text-entry-address wrap-break-word text-ink caret-accent-primary outline-none placeholder:text-muted/70';
 /** The line under the field: `.notice` type (13/17), `muted`. */
-export const FIELD_HINT = 'px-1 text-[13px] leading-[17px] font-semibold text-muted';
+export const FIELD_HINT = 'pt-1.5 text-[13px] leading-[17px] font-semibold text-muted';
 /** The error line under the field: `.notice.neg b` colour. */
-export const FIELD_ERROR = 'px-1 text-[13px] leading-[17px] font-semibold text-negative-ink';
+export const FIELD_ERROR = 'pt-1.5 text-[13px] leading-[17px] font-semibold text-negative-ink';
 
 // Processing and success
 

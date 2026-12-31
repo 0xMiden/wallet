@@ -2,12 +2,12 @@ import React, { memo, RefObject, useMemo } from 'react';
 
 import classNames from 'clsx';
 import { format } from 'date-fns';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion, type Transition, useIsPresent, useReducedMotion, type Variants } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import InfiniteScroll from 'react-infinite-scroller';
 
 import { guardianEndpointDisplayName } from 'app/hooks/useCurrentGuardianEndpoint';
-import guardianSwitchAvatarUrl from 'app/icons/guardian-switch-avatar.svg?url';
+import guardianSwitchAvatarUrl from 'app/icons/guardian-switch-avatar.webp';
 import { ReactComponent as PendingIcon } from 'app/icons/rotate.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import { ReactComponent as FailedCrossIcon } from 'app/icons/v2/failed-cross.svg';
@@ -15,8 +15,10 @@ import { ReactComponent as SwapIcon } from 'app/icons/v2/swap.svg';
 import { useSettleLayoutTransition, useTabShownAgain } from 'app/layouts/page-active';
 import { ActivityRow, ActivityRowProps, Card, Spinner, Status } from 'components/ui';
 import { EmptyState } from 'components/ui/EmptyState';
+import { outlineSurfaceClassName } from 'components/ui/surfaces';
 import { TextAction } from 'components/ui/TextAction';
 import { UnreadDot } from 'components/ui/UnreadDot';
+import { durations, easings, tabBarSwap } from 'lib/animation';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
 import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { isUnconfirmedRotation } from 'lib/miden/guardian/rotation-verdict';
@@ -33,7 +35,8 @@ import { historyEntryActionTitle } from './guardianHistoryLabels';
 import HistoryItem from './HistoryItem';
 import { HistoryEntryType, IHistoryEntry, midenNameRowTitle } from './IHistoryEntry';
 import type { PendingActivityItem } from './PendingActivityCard';
-import { isGuardianOp } from './TransactionIcon';
+import { useReceiptRows } from './receipt-flight';
+import { isAppTransaction, isGuardianOp } from './TransactionIcon';
 import {
   bridgeInRowDisplay,
   bridgeRowDisplay,
@@ -65,10 +68,11 @@ type HistoryViewProps = {
   /** Replaces the generic "no transactions" card in the centred empty state, for a filter with its own copy. */
   emptyState?: React.ReactNode;
   /**
-   * `caption`: each day is a small grey caption ("Monday, October 5") rather than the bold date and
-   * coloured weekday, for a list that already sits under its own section heading (Token Detail).
+   * `row`: every settled row sits in one outlined card and carries its own date under the amount, with a
+   * status only while there is something to say (never "Confirmed"), for the short list under Token
+   * Detail's own heading. Claims waiting for the user keep their own cards, above it.
    */
-  dateStyle?: 'header' | 'caption';
+  dateStyle?: 'header' | 'row';
   pendingItems?: PendingActivityItem[];
   renderPendingItem?: (item: PendingActivityItem) => React.ReactNode;
   /** The most rows the timeline draws, counted after the claim cards are merged in. */
@@ -105,12 +109,22 @@ function groupEntriesByDate(entries: TimelineEntry[]): Map<number, TimelineEntry
   return groups;
 }
 
-/** A day as a small grey caption: weekday and date, the year only when it is not this year. */
-const DateCaption: React.FC<{ dateMs: number }> = ({ dateMs }) => {
-  const d = new Date(dateMs);
-  const pattern = d.getFullYear() === new Date().getFullYear() ? 'EEEE, MMMM d' : 'EEEE, MMMM d, yyyy';
-  return <span className="text-caption-heading text-muted">{format(d, pattern)}</span>;
-};
+/** A row's own short date, the year only when it is not this year. Nothing for a time that is not a date. */
+function rowDate(timestamp: number): string | undefined {
+  const d = new Date(timestamp * 1000);
+  if (!Number.isFinite(d.getTime())) return undefined;
+  return format(d, d.getFullYear() === new Date().getFullYear() ? 'MMM d' : 'MMM d, yyyy');
+}
+
+/** Whether an amount is in the page's own token, which the page already names. */
+function isPageToken(entry: IHistoryEntry, tokenId: string | undefined, symbol: string | undefined): boolean {
+  if (!tokenId || symbol === undefined) return false;
+  return [
+    { faucetId: entry.faucetId, token: entry.token },
+    { faucetId: entry.requestedFaucetId, token: entry.requestedToken },
+    ...(entry.extraAmounts ?? [])
+  ].some(line => line.faucetId === tokenId && line.token === symbol);
+}
 
 const DateSeparator: React.FC<{ dateMs: number }> = ({ dateMs }) => {
   const d = new Date(dateMs);
@@ -119,7 +133,7 @@ const DateSeparator: React.FC<{ dateMs: number }> = ({ dateMs }) => {
   return (
     <div className="flex items-center justify-between font-heading font-extrabold text-ink dark:text-pure-white text-base leading-[100%]">
       <span className="">{longDate}</span>
-      <span className="text-accent-primary">{day}</span>
+      <span className="text-muted">{day}</span>
     </div>
   );
 };
@@ -236,7 +250,7 @@ function buildRowProps(
   } else if (entry.txType === 'switch-guardian') {
     // A full avatar (ring, cream disc and the Guardian robot), drawn as an image so the row's
     // 16px glyph sizing does not shrink it.
-    iconNode = <img src={guardianSwitchAvatarUrl} alt="" className="h-10 w-10 rounded-full" />;
+    iconNode = <img src={guardianSwitchAvatarUrl} alt="" className="h-10 w-10 rounded-full border border-hairline" />;
     iconBg = 'bg-page';
   } else if (isGuardianOp(entry.txType)) {
     iconNode = <Icon name={IconName.Key} size="sm" fill="currentColor" className="text-pure-white" />;
@@ -274,6 +288,9 @@ function buildRowProps(
     );
     iconBg = earnFailed ? 'bg-status-negative' : 'bg-tx-earn';
     amountDirection = 'negative';
+  } else if (isAppTransaction(entry)) {
+    iconNode = <Icon name={IconName.Apps} size="sm" fill="currentColor" className="text-pure-white" />;
+    iconBg = 'bg-tx-bridge';
   } else {
     iconNode = <Icon name={IconName.More} size="sm" fill="currentColor" className="text-ink" />;
   }
@@ -482,17 +499,14 @@ function buildRowProps(
 }
 
 /** A failed history read with nothing on screen: says so, with Retry, in place of "no activity". */
-export const HistoryLoadErrorCard: React.FC<{ surface?: 'fill' | 'dashed'; onRetry?: () => void }> = ({
-  surface = 'fill',
-  onRetry
-}) => {
+export const HistoryLoadErrorCard: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => {
   const { t } = useTranslation();
   useUserVisibleError('tokenActivityLoadError', 'inline');
   return (
     <EmptyState
       role="alert"
       icon={IconName.ArrowUpDown}
-      surface={surface}
+      surface="dashed"
       title={t('tokenActivityLoadError')}
       secondaryAction={
         onRetry ? { label: t('retry'), onClick: onRetry, 'data-testid': 'history-load-retry' } : undefined
@@ -531,6 +545,66 @@ export function shortAddr(addr: string): string {
   return `${addr.slice(0, 6)}…${addr.slice(-7)}`;
 }
 
+/** How a row, a date group or the empty card comes and goes. `custom` (from `AnimatePresence`) is "at once". */
+const listItemVariants: Variants = {
+  hidden: { opacity: 0 },
+  shown: { opacity: 1 },
+  gone: (instant: boolean) => ({
+    opacity: 0,
+    transition: instant ? tabBarSwap : { duration: durations.fast, ease: easings.leave }
+  })
+};
+
+interface ListItemProps {
+  /** Take the new state without the fade: reduced motion, or a list that changed while it was hidden. */
+  instant: boolean;
+  /** The item's own slide into a new place. A row leaves it out: `ActivityRow` brings its own. */
+  move?: Transition;
+  /** Comes in only once what leaves has gone: a card over a whole list, whose words would cross. */
+  afterExit?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}
+
+/**
+ * One item of the Activity list, inside an `AnimatePresence mode="popLayout"`. One that leaves is out of the layout at
+ * once, so the rest slide up over it as it fades, and one that arrives fades in as they make room. The list is an
+ * `isolate`d stack, which is what puts a leaving item under its neighbours.
+ */
+const ListItem = React.forwardRef<HTMLDivElement, ListItemProps>(function ListItem(
+  { instant, move, afterExit, className, children },
+  ref
+) {
+  const present = useIsPresent();
+  const fade: Transition = instant
+    ? tabBarSwap
+    : {
+        duration: durations.fast,
+        delay: afterExit ? durations.fast : durations.exit,
+        ease: easings.easeOutCubic
+      };
+  const setItemRef = (node: HTMLDivElement | null) => {
+    node?.toggleAttribute('inert', !present);
+    if (typeof ref === 'function') ref(node);
+    else if (ref) ref.current = node;
+  };
+  return (
+    <motion.div
+      ref={setItemRef}
+      layout={move ? 'position' : undefined}
+      variants={listItemVariants}
+      initial={instant ? false : 'hidden'}
+      animate="shown"
+      exit="gone"
+      transition={{ ...move, opacity: fade }}
+      className={classNames('bg-app-bg', !present && 'pointer-events-none -z-1', className)}
+      aria-hidden={!present || undefined}
+    >
+      {children}
+    </motion.div>
+  );
+});
+
 const HistoryView = memo<HistoryViewProps>(
   ({
     entries,
@@ -563,9 +637,11 @@ const HistoryView = memo<HistoryViewProps>(
     // together when a filter empties part of the list.
     const layoutTransition = useSettleLayoutTransition();
     const shownAgain = useTabShownAgain();
+    const instant = !!useReducedMotion() || shownAgain;
+    const openReceipt = useReceiptRows();
     const readState = useActivityReadState();
     const bridgeConfig = useBridgeConfigSnapshot({ load: false });
-    const timeline = useMemo(() => {
+    const timeline = useMemo<TimelineEntry[]>(() => {
       if (!pendingItems?.length) return entries;
       const pending: TimelineEntry[] = pendingItems.map(item => ({
         key: `note-${item.note.id}`,
@@ -591,6 +667,15 @@ const HistoryView = memo<HistoryViewProps>(
     useNearIntentsExpiryRender(fullHistory ? entries : NO_HISTORY_ENTRIES);
 
     const canPage = fullHistory && hasMore && scrollParentRef && !loadError && !initialLoading;
+    // The full Activity list keeps its frame while it is empty, so its rows can leave and the card arrive in it.
+    const inCard = dateStyle === 'row';
+    const feed = Boolean(fullHistory && centerEmptyState) && !inCard;
+    // A failed read with nothing to show must not read as "no activity": in every empty mode the
+    // card says the load failed and offers Retry instead.
+    const loadErrorCard = noEntries && loadError ? <HistoryLoadErrorCard onRetry={onRetry} /> : null;
+    const emptyCard = loadErrorCard ?? emptyState ?? (
+      <EmptyState surface="dashed" icon={IconName.ArrowUpDown} title={t('noOperationsFound')} className="w-full" />
+    );
     if (noEntries && !canPage) {
       if (initialLoading && !loadError && hideLoadingSpinner) return null;
       // One read failing while the other still loads is already a failure worth a Retry.
@@ -600,46 +685,42 @@ const HistoryView = memo<HistoryViewProps>(
             <Spinner />
           </div>
         );
-      // A failed read with nothing to show must not read as "no activity": in every empty mode the
-      // card says the load failed and offers Retry instead.
-      const loadErrorCard = loadError ? (
-        <HistoryLoadErrorCard surface={tokenId ? 'dashed' : 'fill'} onRetry={onRetry} />
-      ) : null;
-      if (centerEmptyState) {
+      if (centerEmptyState && !feed) {
         // Sits right under the filters, at the same top offset the first date
         // group gets once the list has entries (`pt-4` on the first `dateGroups`
         // row below) — not vertically centered in the remaining tab height.
+        return <div className="flex flex-col pt-4">{emptyCard}</div>;
+      }
+      if (!feed) {
         return (
-          <div className="flex flex-col pt-4">
-            {loadErrorCard ?? emptyState ?? (
-              <EmptyState icon={IconName.ArrowUpDown} title={t('noOperationsFound')} className="w-full" />
-            )}
+          // Full history outside the Activity tab (the token page) sits under its own section
+          // header, which already spaces it; the summary view keeps its own margin. One token's history
+          // is a slot waiting to be filled, so it gets the dashed card and its own copy.
+          <div className={classNames('flex flex-col justify-left', !fullHistory && 'm-4')}>
+            {loadErrorCard ??
+              (tokenId ? (
+                <EmptyState
+                  icon={IconName.ArrowUpDown}
+                  surface="dashed"
+                  title={t('tokenActivityEmptyTitle')}
+                  description={t('tokenActivityEmptyBody')}
+                  className="w-full"
+                />
+              ) : (
+                <EmptyState
+                  surface="dashed"
+                  icon={IconName.ArrowUpDown}
+                  title={t('noOperationsFound')}
+                  className="w-full"
+                />
+              ))}
           </div>
         );
       }
-      return (
-        // Full history outside the Activity tab (the token page) sits under its own section
-        // header, which already spaces it; the summary view keeps its own margin. One token's history
-        // is a slot waiting to be filled, so it gets the dashed card and its own copy.
-        <div className={classNames('flex flex-col justify-left', !fullHistory && 'm-4')}>
-          {loadErrorCard ??
-            (tokenId ? (
-              <EmptyState
-                icon={IconName.ArrowUpDown}
-                surface="dashed"
-                title={t('tokenActivityEmptyTitle')}
-                description={t('tokenActivityEmptyBody')}
-                className="w-full"
-              />
-            ) : (
-              <EmptyState icon={IconName.ArrowUpDown} title={t('noOperationsFound')} className="w-full" />
-            ))}
-        </div>
-      );
     }
 
     // Rows on screen with a failed read behind them are not the whole history: say so above them.
-    const loadErrorNotice = loadError ? <HistoryLoadErrorNotice onRetry={onRetry} /> : null;
+    const loadErrorNotice = loadError && !noEntries ? <HistoryLoadErrorNotice onRetry={onRetry} /> : null;
 
     // Summary view (used outside the full Activity page) keeps the legacy
     // HistoryItem look — small list of recent entries, no grouping or chrome.
@@ -659,127 +740,162 @@ const HistoryView = memo<HistoryViewProps>(
       );
     }
 
-    const dateGroups = Array.from(groupedEntries.entries());
+    const renderEntry = (entry: TimelineEntry) => {
+      if (entry.pendingActivity && renderPendingItem) {
+        return (
+          // `layout="position"`, so a pending card travels the list the way the settled
+          // rows beside it do. Every other child of this group is a Framer projection
+          // node (a `Card asChild` renders onto `ActivityRow`, which is one) and the
+          // pending card was the single exception: a plain div. It therefore JUMPED to
+          // its new place while the `ActivityRow` inside it — a projection node of its
+          // own — slid there, tearing the header row out of its own card for the length
+          // of a filter change; and it was the one child the group's `layout` squashed
+          // instead of scale-correcting while the group resized.
+          // POSITION, never full `layout`: the card's height changes when its disclosure
+          // opens, and full `layout` would animate that box — putting back, one level up,
+          // the height tween `PendingActivityCard` just dropped. Position-only snaps the
+          // size and animates the move alone.
+          <motion.div
+            layout="position"
+            transition={layoutTransition}
+            key={entry.key}
+            data-pending-note-id={entry.pendingActivity.note.id}
+          >
+            {renderPendingItem(entry.pendingActivity)}
+          </motion.div>
+        );
+      }
+      const contact = lookupContactByAddress(contactByKey, entry.secondaryAddress);
+      const props = buildRowProps(
+        bridgeConfig,
+        { ...entry, recipientName: entry.recipientName || contact?.name },
+        t,
+        tokenId,
+        counterpartyNameOf
+      );
+      const unread = isHistoryEntryUnread(readState, entry);
+      const row = (
+        <ActivityRow
+          entryKey={entry.key}
+          testId="activity-row"
+          icon={props.icon}
+          iconBg={props.iconBg}
+          title={props.title}
+          subtitle={props.subtitle}
+          amount={
+            inCard && props.amount && isPageToken(entry, tokenId, props.amount.symbol) && props.amount.value
+              ? { ...props.amount, symbol: undefined }
+              : props.amount
+          }
+          status={inCard && props.status === 'confirmed' ? undefined : props.status}
+          appearance={inCard ? 'list' : 'card'}
+          timestamp={inCard ? rowDate(entry.timestamp) : undefined}
+          className={inCard ? 'px-4 py-3.5' : undefined}
+          // The row is read the moment its detail is opened — not when the tab is,
+          // the way an inbox does not read its messages when you open it.
+          leading={
+            <UnreadDot
+              unread={unread}
+              placement={inCard ? 'row' : 'corner'}
+              label={t('activityUnread')}
+              data-testid={unread ? 'activity-row-unread' : undefined}
+            />
+          }
+          carryValue={entry.txId}
+          onClick={
+            entry.txId
+              ? row => {
+                  markActivityRead(historyEntryUnreadKey(entry), entry.timestamp);
+                  if (entry.txId) openReceipt(entry.txId, row);
+                  navigate(`/history-details/${entry.txId}`);
+                }
+              : undefined
+          }
+        />
+      );
+      if (inCard) return row;
+      return (
+        <Card
+          key={entry.key}
+          asChild
+          surface="outline"
+          padding="row"
+          pressable={Boolean(entry.txId)}
+          className="relative"
+        >
+          {row}
+        </Card>
+      );
+    };
 
-    const list = (
-      <div data-testid="history-view" className="flex flex-col">
+    // One filter's card gives way to the next one's; the query typed into a search only changes its own card.
+    const emptyKey = loadErrorCard ? 'error' : React.isValidElement(emptyState) ? emptyState.key : 'all';
+    const dateGroups = Array.from(groupedEntries.entries());
+    const claims = timeline.filter(entry => entry.pendingActivity && renderPendingItem);
+    const settled = timeline.filter(entry => !(entry.pendingActivity && renderPendingItem));
+
+    const list = inCard ? (
+      <div data-testid="history-view" className="flex flex-col gap-3">
+        {claims.map(renderEntry)}
+        {settled.length > 0 && (
+          <div className={classNames('rounded-2xl', outlineSurfaceClassName)} data-testid="history-card">
+            {settled.map((entry, index) => (
+              <React.Fragment key={entry.key}>
+                {index > 0 && <div aria-hidden="true" className="mx-4 h-px bg-hairline" />}
+                {renderEntry(entry)}
+              </React.Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+    ) : (
+      <div data-testid="history-view" className="relative isolate flex flex-col">
         {/* Each row is a layout-animated Framer element (`ActivityRow`), and
             `layout="position"` on the date group moves the groups below into the
-            space a removed row leaves. Rows and groups slide; nothing fades, so a
-            filter change behaves like a native list update. Position-only, because
+            space a removed row leaves, while the row that left fades beneath them
+            and a new one fades in (`ListItem`). Position-only, because
             a full `layout` would also scale this group and Framer cannot correct a
             radius that lives in a class rather than `style` - the row below passes
             exactly such a radius. A layout animation cannot play on a fresh mount -
             the node's first measurement IS the mount - so this does not replay when
             a filter change rebuilds the list; only the rows that survive the change
             move. */}
-        {dateGroups.map(([dateMs, dateEntries], index) => (
-          <motion.div
-            layout="position"
-            transition={layoutTransition}
-            key={dateMs}
-            // A caption sits 8px over its rows and days sit 20px apart; a header takes 12px and 24px.
-            // A caption list sits under a section heading that already leaves 12px, so its first day
-            // starts flush; a header list has only the Activity tab's filters above it.
-            className={classNames(
-              'flex flex-col',
-              dateStyle === 'caption' ? 'gap-2 py-2.5' : 'gap-3 py-3',
-              index === 0 && (dateStyle === 'caption' ? 'pt-0' : 'pt-4')
-            )}
-          >
-            {dateMs === -1 ? (
-              <span
-                className={
-                  dateStyle === 'caption'
-                    ? 'text-caption-heading text-muted'
-                    : 'font-heading font-extrabold text-ink text-base'
-                }
+        <AnimatePresence initial={false} mode="popLayout" custom={instant}>
+          {noEntries ? (
+            <ListItem
+              key={canPage ? 'loading' : `empty-${emptyKey}`}
+              instant={instant}
+              afterExit
+              className="flex flex-col pt-4"
+            >
+              {canPage ? <Spinner className="self-center" /> : emptyCard}
+            </ListItem>
+          ) : (
+            dateGroups.map(([dateMs, dateEntries], index) => (
+              <ListItem
+                key={dateMs}
+                instant={instant}
+                move={layoutTransition}
+                className={classNames('flex flex-col gap-3 py-3', index === 0 && 'pt-4')}
               >
-                {t('activityDateUnavailable')}
-              </span>
-            ) : dateStyle === 'caption' ? (
-              <DateCaption dateMs={dateMs} />
-            ) : (
-              <DateSeparator dateMs={dateMs} />
-            )}
-            <div className="flex flex-col gap-3">
-              {dateEntries.map(entry => {
-                if (entry.pendingActivity && renderPendingItem) {
-                  return (
-                    // `layout="position"`, so a pending card travels the list the way the settled
-                    // rows beside it do. Every other child of this group is a Framer projection
-                    // node (a `Card asChild` renders onto `ActivityRow`, which is one) and the
-                    // pending card was the single exception: a plain div. It therefore JUMPED to
-                    // its new place while the `ActivityRow` inside it — a projection node of its
-                    // own — slid there, tearing the header row out of its own card for the length
-                    // of a filter change; and it was the one child the group's `layout` squashed
-                    // instead of scale-correcting while the group resized.
-                    // POSITION, never full `layout`: the card's height changes when its disclosure
-                    // opens, and full `layout` would animate that box — putting back, one level up,
-                    // the height tween `PendingActivityCard` just dropped. Position-only snaps the
-                    // size and animates the move alone.
-                    <motion.div
-                      layout="position"
-                      transition={layoutTransition}
-                      key={entry.key}
-                      data-pending-note-id={entry.pendingActivity.note.id}
-                    >
-                      {renderPendingItem(entry.pendingActivity)}
-                    </motion.div>
-                  );
-                }
-                const contact = lookupContactByAddress(contactByKey, entry.secondaryAddress);
-                const props = buildRowProps(
-                  bridgeConfig,
-                  { ...entry, recipientName: entry.recipientName || contact?.name },
-                  t,
-                  tokenId,
-                  counterpartyNameOf
-                );
-                const unread = isHistoryEntryUnread(readState, entry);
-                return (
-                  <Card
-                    key={entry.key}
-                    asChild
-                    surface="outline"
-                    padding="row"
-                    pressable={Boolean(entry.txId)}
-                    className="relative"
-                  >
-                    <ActivityRow
-                      entryKey={entry.key}
-                      testId="activity-row"
-                      icon={props.icon}
-                      iconBg={props.iconBg}
-                      title={props.title}
-                      subtitle={props.subtitle}
-                      amount={props.amount}
-                      status={props.status}
-                      // The row is read the moment its detail is opened — not when the tab is,
-                      // the way an inbox does not read its messages when you open it.
-                      leading={
-                        <UnreadDot
-                          unread={unread}
-                          placement="corner"
-                          label={t('activityUnread')}
-                          data-testid={unread ? 'activity-row-unread' : undefined}
-                        />
-                      }
-                      onClick={
-                        entry.txId
-                          ? () => {
-                              markActivityRead(historyEntryUnreadKey(entry), entry.timestamp);
-                              navigate(`/history-details/${entry.txId}`);
-                            }
-                          : undefined
-                      }
-                    />
-                  </Card>
-                );
-              })}
-            </div>
-          </motion.div>
-        ))}
+                {dateMs === -1 ? (
+                  <span className="font-heading font-extrabold text-ink text-base">{t('activityDateUnavailable')}</span>
+                ) : (
+                  <DateSeparator dateMs={dateMs} />
+                )}
+                <div className="relative isolate flex flex-col gap-3">
+                  <AnimatePresence initial={false} mode="popLayout" custom={instant}>
+                    {dateEntries.map(entry => (
+                      <ListItem key={entry.key} instant={instant}>
+                        {renderEntry(entry)}
+                      </ListItem>
+                    ))}
+                  </AnimatePresence>
+                </div>
+              </ListItem>
+            ))
+          )}
+        </AnimatePresence>
       </div>
     );
 
@@ -793,11 +909,11 @@ const HistoryView = memo<HistoryViewProps>(
             // list before framer reads the swap above. Deferred to a microtask, it runs after that read
             // and loads the same page (#1198).
             loadMore={shownAgain ? (page: number) => queueMicrotask(() => void loadMore(page)) : loadMore}
-            hasMore={hasMore}
+            hasMore={noEntries ? Boolean(canPage) : hasMore}
             useWindow={false}
             getScrollParent={() => scrollParentRef.current}
           >
-            {noEntries ? <Spinner /> : list}
+            {noEntries && !feed ? <Spinner /> : list}
           </InfiniteScroll>
         ) : (
           list

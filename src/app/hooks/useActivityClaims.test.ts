@@ -83,6 +83,8 @@ jest.mock('react-i18next', () => ({
 }));
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 jest.mock('lib/animation', () => ({
+  durations: { fast: 0, normal: 0 },
+  easings: {},
   springs: { standard: {} },
   useMotion: () => ({ duration: 0 }),
   usePreset: () => ({

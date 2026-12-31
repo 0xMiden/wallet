@@ -58,11 +58,14 @@ jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => (
     <span data-testid={name === 'ArrowRight' ? 'transition-icon' : 'row-icon'}>{name}</span>
   ),
-  IconName: { ArrowRight: 'ArrowRight', ShieldCheck: 'ShieldCheck', Coins: 'Coins', Globe: 'Globe', Refresh: 'Refresh' }
-}));
-
-jest.mock('app/icons/guardian-switch-success.svg', () => ({
-  ReactComponent: (props: { className?: string }) => <svg data-testid="hero-art" className={props.className} />
+  IconName: {
+    ArrowRight: 'ArrowRight',
+    ShieldCheck: 'ShieldCheck',
+    Coins: 'Coins',
+    Globe: 'Globe',
+    Refresh: 'Refresh',
+    SwitchArrows: 'SwitchArrows'
+  }
 }));
 
 jest.mock('components/Button', () => ({
@@ -221,7 +224,7 @@ describe('GuardianSwitchSuccess', () => {
     expect(body()).not.toHaveTextContent('currentGuardianLabel');
     // The receipt itself still stands up.
     expect(screen.getByTestId('title')).toHaveTextContent("You've successfully rotated your Guardian!");
-    expect(screen.getByTestId('hero-art')).toBeInTheDocument();
+    expect(screen.getByTestId('guardian-switch-mark')).toBeInTheDocument();
   });
 
   it('renders the receipt art and the full "what changes now" primer', () => {
@@ -230,7 +233,8 @@ describe('GuardianSwitchSuccess', () => {
     // without a single test noticing.
     render(<GuardianSwitchSuccess transaction={switchGuardianTx()} onDoneClick={() => {}} />);
 
-    expect(screen.getByTestId('hero-art')).toHaveClass('-mt-4');
+    expect(screen.getByTestId('guardian-switch-mark')).toBeInTheDocument();
+    expect(mockLayoutProps?.hero).toMatchObject({ props: { large: true } });
     expect(body()).toHaveTextContent('guardianSwitchSuccessInfoTitle');
 
     const bullets = body().querySelectorAll('li');

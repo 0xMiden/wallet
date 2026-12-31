@@ -179,7 +179,9 @@ export const AssetRow: FC<AssetRowProps> = ({
           />
         ) : undefined
       }
-      price={fiatValue !== undefined ? <UsdAmount amount={fiatValue} animated grouping={false} /> : undefined}
+      price={
+        fiatValue !== undefined ? <UsdAmount amount={fiatValue} rounding="down" animated grouping={false} /> : undefined
+      }
       priceStatus={priceStatus}
       delta={
         move !== undefined && direction

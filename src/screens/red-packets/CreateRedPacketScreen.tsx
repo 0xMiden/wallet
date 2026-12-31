@@ -456,7 +456,6 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={mode}
                 onChange={setMode}
                 size="lg"
-                bubble="tint"
                 accent="packet"
                 items={PACKET_MODES.map(item => ({
                   id: item,
@@ -473,7 +472,6 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={distribution}
                 onChange={setDistribution}
                 size="lg"
-                bubble="tint"
                 accent="packet"
                 items={SPLIT_MODES.map(item => ({
                   id: item,
@@ -493,7 +491,6 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={String(expiryHours)}
                 onChange={value => setExpiryHours(Number(value))}
                 size="lg"
-                bubble="tint"
                 accent="packet"
                 items={EXPIRY_OPTIONS.map(hours => ({
                   id: String(hours),

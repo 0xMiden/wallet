@@ -14,6 +14,7 @@ import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { tokenQuote } from 'lib/miden/swap/tokens';
 import type { TokenPrices } from 'lib/prices';
+import { holdingValue } from 'lib/prices/amount';
 import { DISPLAY_QUOTE_MAX_AGE_MS } from 'lib/prices/display-feed';
 
 export function CommandAssets({
@@ -105,7 +106,7 @@ export function CommandAssets({
                   !current
                     ? t('commandBalanceUnavailable')
                     : available
-                      ? `${formatAmountDisplay(asset.balance * quote.price, displayOptions)} USD`
+                      ? `${formatAmountDisplay(holdingValue(asset.balance, quote.price), { ...displayOptions, rounding: 'down' })} USD`
                       : t('commandPriceUnavailable')
                 }
               />

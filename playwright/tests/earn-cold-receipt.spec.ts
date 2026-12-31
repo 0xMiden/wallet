@@ -165,7 +165,7 @@ test('cold FullPage history opens the original failed Earn withdrawal with Retry
       }
     )
     .toBe('receipt');
-  await expect(receipt.getByRole('heading', { name: 'Withdrawal details', exact: true })).toBeAttached();
+  await expect(receipt.getByRole('heading', { name: 'Transfer details', exact: true })).toBeAttached();
   await expect(receipt.getByText('Position owner', { exact: true })).toBeVisible();
   await expect(receipt.getByTestId('history-status-pill')).toHaveText('Failed');
   await expect(retry).toBeVisible();

@@ -244,11 +244,9 @@ jest.mock('components/ConnectivityIssueBanner', () => ({
   ConnectivityIssueBanner: () => <div data-testid="connectivity-banner" />
 }));
 
-jest.mock('components/Loader', () => ({
-  Loader: (props: React.HTMLAttributes<HTMLDivElement>) => <div data-testid="refresh-loader" {...props} />
-}));
-
 jest.mock('components/ui', () => ({
+  PullToRefresh:
+    jest.requireActual<typeof import('components/ui/PullToRefresh')>('components/ui/PullToRefresh').PullToRefresh,
   AnimatedNumber: ({ value, format }: { value: number | null; format: (value: number) => string }) =>
     typeof value === 'number' && Number.isFinite(value) ? <span>{format(value)}</span> : null,
   BalanceCard: ({
@@ -2541,8 +2539,6 @@ describe('Explore', () => {
       fireEvent.touchStart(scroller, { touches: [{ clientX: 50, clientY: 0 }] });
       fireEvent.touchMove(scroller, { touches: [{ clientX: 50, clientY: 180 }] });
 
-      expect(screen.getByTestId('pull-to-refresh-indicator').firstChild).toHaveClass('rotate-180');
-
       fireEvent.touchEnd(scroller, { changedTouches: [{ clientX: 50, clientY: 180 }] });
 
       await waitFor(() => {
@@ -2563,7 +2559,7 @@ describe('Explore', () => {
       expect(mockMutateClaimableNotes).not.toHaveBeenCalled();
     });
 
-    it('does not activate pull to refresh in dark mode', async () => {
+    it('refreshes in dark mode too', async () => {
       document.documentElement.classList.add('dark');
       await renderExplore();
       const scroller = screen.getByTestId('explore-scroll-container');
@@ -2572,8 +2568,10 @@ describe('Explore', () => {
       fireEvent.touchMove(scroller, { touches: [{ clientX: 50, clientY: 180 }] });
       fireEvent.touchEnd(scroller, { changedTouches: [{ clientX: 50, clientY: 180 }] });
 
-      expect(mockMutateBalances).not.toHaveBeenCalled();
-      expect(mockMutateClaimableNotes).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(mockMutateBalances).toHaveBeenCalledTimes(1);
+        expect(mockMutateClaimableNotes).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('is disabled outside the mobile app', async () => {

@@ -3,6 +3,7 @@ import {
   amountValueText,
   amountValueUsd,
   epochReceiveOf,
+  isEpochQuoteRefused,
   type RelayAmountsInput,
   relayReviewReceive,
   relayRouteRows,
@@ -47,7 +48,8 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
       bridgeFee: { kind: 'none' },
       relayFee: undefined,
       feeShare: 0,
-      noFit: false
+      noFit: false,
+      waiting: false
     });
   });
 
@@ -148,7 +150,8 @@ describe('relayRouteView: the typed amount is what the user sends', () => {
       bridgeFee: { kind: 'none' },
       relayFee: undefined,
       feeShare: undefined,
-      noFit: false
+      noFit: false,
+      waiting: false
     });
     expect(relayRouteView('usdcx', input({ typedUnits: null, typedText: '' })).fee).toEqual({ kind: 'none' });
     expect(relayRouteView('epoch', input({ typedUnits: null, typedText: '' })).fee).toEqual({
@@ -172,7 +175,8 @@ describe('relayRouteView: the relay fee reserve of deduct mode', () => {
       bridgeFee: { kind: 'none' },
       relayFee: { kind: 'amount', value: { amount: RESERVE, decimals: 18 } },
       feeShare: Number(RESERVE) / Number(ONE),
-      noFit: false
+      noFit: false,
+      waiting: false
     });
   });
 
@@ -281,8 +285,7 @@ describe('relayRouteView: the relay fee reserve of deduct mode', () => {
     });
 
     expect(rows.find(row => row.id === 'agglayer')).toMatchObject({
-      received: { amount: ONE - RESERVE, decimals: 18 },
-      fee: { kind: 'amount', value: { amount: RESERVE, decimals: 18 } }
+      received: { amount: ONE - RESERVE, decimals: 18 }
     });
   });
 });
@@ -359,38 +362,39 @@ describe('relayRouteRows', () => {
   const nameOf = (route: RelayRoute) => route;
   const arrivesInOf = (route: RelayRoute) => `${route}-time`;
 
-  it('tags the route that receives most and the fastest by the real numbers', () => {
-    const rows = relayRouteRows({
-      routes: ['agglayer', 'epoch'],
-      selected: 'epoch',
-      chainId: 1,
-      amounts: input({ epochReceive: { units: ONE - 10n ** 15n, decimals: 18 } }),
-      nameOf,
-      arrivesInOf
-    });
+  const rowsOf = (selected: RelayRoute, amounts: RelayAmountsInput, otherAmounts?: RelayAmountsInput) =>
+    relayRouteRows({ routes: ['agglayer', 'epoch'], selected, chainId: 1, amounts, otherAmounts, nameOf, arrivesInOf });
 
-    expect(rows.map(row => [row.id, row.best, row.fastest, row.selected])).toEqual([
-      ['agglayer', true, false, false],
-      ['epoch', false, true, true]
+  it('puts the route that receives most first, with its time and the chosen one marked', () => {
+    const rows = rowsOf('epoch', input({ epochReceive: { units: ONE - 10n ** 15n, decimals: 18 } }));
+
+    expect(rows.map(row => [row.id, row.arrivesIn, row.selected])).toEqual([
+      ['agglayer', 'agglayer-time', false],
+      ['epoch', 'epoch-time', true]
     ]);
-    expect(rows[1]?.less).toEqual({ amount: '0.001' });
-    expect(rows[1]?.fee).toEqual({ kind: 'amount', value: { amount: 10n ** 15n, decimals: 18 } });
   });
 
-  it('shows no amount and no fee for an Epoch route that is not chosen', () => {
-    const rows = relayRouteRows({
-      routes: ['agglayer', 'epoch'],
-      selected: 'agglayer',
-      chainId: 1,
-      amounts: input(),
-      nameOf,
-      arrivesInOf
-    });
+  it('prices the routes that are not chosen from their preview, and the chosen one from its own numbers', () => {
+    const preview = input({ epochReceive: { units: 2n * ONE, decimals: 18 } });
+    const rows = rowsOf('agglayer', input(), preview);
+    expect(rows.map(row => [row.id, row.received])).toEqual([
+      ['epoch', { amount: 2n * ONE, decimals: 18 }],
+      ['agglayer', { amount: ONE, decimals: 18 }]
+    ]);
 
-    const epoch = rows.find(row => row.id === 'epoch');
-    expect(epoch?.received).toBeUndefined();
-    expect(epoch?.fee).toBeUndefined();
-    expect(rows[0]).toMatchObject({ id: 'agglayer', best: true, fee: { kind: 'none' } });
+    const chosen = rowsOf('epoch', input(), preview).find(row => row.id === 'epoch');
+    expect(chosen).toMatchObject({ received: undefined, loading: true, unavailable: false });
+  });
+
+  it('marks a route unavailable when its solver refuses the amount or its fee takes all of it', () => {
+    const refused = input({ epochQuoteFailed: true, epochQuoteRefused: true });
+    expect(rowsOf('agglayer', input(), refused).find(row => row.id === 'epoch')?.unavailable).toBe(true);
+    // A quote that failed for another reason can still work: the row stays open, with no amount.
+    const failed = rowsOf('agglayer', input(), input({ epochQuoteFailed: true })).find(row => row.id === 'epoch');
+    expect(failed).toMatchObject({ unavailable: false, received: undefined, loading: false });
+
+    const tooSmall = deduct({ typedUnits: RESERVE, typedText: '0.01' });
+    expect(rowsOf('epoch', input(), tooSmall).find(row => row.id === 'agglayer')?.unavailable).toBe(true);
   });
 
   it('ranks Circle executor and Epoch by what each receives', () => {
@@ -411,7 +415,16 @@ describe('relayRouteRows', () => {
     });
 
     expect(rows.map(row => row.id)).toEqual(['epoch', 'usdcx']);
-    expect(rows[0]?.best).toBe(true);
+  });
+});
+
+describe('isEpochQuoteRefused', () => {
+  it('reads the refusal of an amount, not another failure', () => {
+    expect(isEpochQuoteRefused("Quote isn't available for this intent")).toBe(true);
+    expect(isEpochQuoteRefused('Quote is not available for this intent')).toBe(true);
+    expect(isEpochQuoteRefused('Failed to fetch')).toBe(false);
+    expect(isEpochQuoteRefused(null)).toBe(false);
+    expect(isEpochQuoteRefused(undefined)).toBe(false);
   });
 });
 

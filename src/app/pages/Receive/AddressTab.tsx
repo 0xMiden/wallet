@@ -87,7 +87,7 @@ interface ReceiveActionTileProps {
   'data-testid'?: string;
 }
 
-/** One of the Receive actions: a chunky tile on its edge, the glyph in the Receive tint centred over the label and its caption. */
+/** One of the Receive actions: a white tile on its ledge, the glyph in the Receive tint centred over the label and its caption. */
 const ReceiveActionTile: React.FC<ReceiveActionTileProps> = ({
   buttonRef,
   icon,
@@ -102,7 +102,7 @@ const ReceiveActionTile: React.FC<ReceiveActionTileProps> = ({
   return (
     <CardButton
       ref={buttonRef}
-      surface="chunky"
+      surface="ledge"
       padding="tile"
       disabled={disabled}
       onClick={onClick}
@@ -143,7 +143,7 @@ export function ReceiveBridgeTile({
     <ReceiveActionTile
       icon={IconName.CrossChain}
       iconSize="sm"
-      title={t('crossChain')}
+      title={t('homeDeposit')}
       caption={t('receiveCrossChainCaption')}
       buttonRef={discovery.ref}
       onClick={() => {

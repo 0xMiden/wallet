@@ -3,7 +3,8 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
-import { AlertSheet, Button, ButtonVariant, EmptyState, Notice, Pill, TextAction } from 'components/ui';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { AlertSheet, Button, ButtonVariant, EmptyState, Notice, SegmentedControl, TextAction } from 'components/ui';
 import {
   AlertsApiError,
   isRemoteAlertsEligible,
@@ -39,6 +40,7 @@ function isRetryableRelayFailure(error: unknown): boolean {
 
 export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all', onOpenRules }) => {
   const { t } = useTranslation();
+  const command = useFlowPresentation() === 'command';
   const network = getEffectiveNetworkName();
   const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
   const scope = buildAlertScopeKey(accountPublicKey, network);
@@ -163,23 +165,14 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
         </Notice>
       )}
 
-      <div className="flex flex-wrap items-center gap-1.5" data-testid="alerts-inbox-filters">
-        {filterChips.map(chip => {
-          const isSelected = filter === chip.id;
-          return (
-            <Pill
-              key={chip.id}
-              size="md"
-              selected={isSelected}
-              tone={isSelected ? 'selected' : 'neutral'}
-              onClick={() => setFilter(chip.id)}
-              data-testid={`alerts-filter-${chip.id}`}
-            >
-              {chip.label}
-            </Pill>
-          );
-        })}
-      </div>
+      <SegmentedControl
+        aria-label={t('alertsTabInbox')}
+        items={filterChips.map(chip => ({ ...chip, 'data-testid': `alerts-filter-${chip.id}` }))}
+        value={filter}
+        onChange={setFilter}
+        className={command ? 'px-0' : '-mx-4 px-4'}
+        data-testid="alerts-inbox-filters"
+      />
 
       {items.length > 0 && (
         <div className="flex items-center justify-between gap-2 px-0.5">
@@ -201,6 +194,7 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
 
       {isFilteredEmpty ? (
         <EmptyState
+          surface="dashed"
           icon={IconName.Bell}
           title={t('alertsInboxFilteredEmptyTitle')}
           description={t('alertsInboxFilteredEmptyDesc')}
@@ -213,6 +207,7 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
         />
       ) : filteredItems.length === 0 ? (
         <EmptyState
+          surface="dashed"
           icon={IconName.Bell}
           title={t('alertsInboxEmptyTitle')}
           description={t('alertsInboxEmptyDesc')}

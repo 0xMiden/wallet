@@ -5,8 +5,10 @@ import { useTranslation } from 'react-i18next';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { ReactComponent as ReceiveIcon } from 'app/icons/v2/receive-new.svg';
 import { ReactComponent as SendIcon } from 'app/icons/v2/send-new.svg';
+import AddressChip from 'app/templates/AddressChip';
 import HashChip from 'app/templates/HashChip';
 import { DetailSection } from 'app/templates/history/DetailSection';
+import { TransactionRows } from 'app/templates/history/TransactionRows';
 import { ExternalLinkValue, StatusPill } from 'app/templates/history/TransactionStatus';
 import { claimAccentColor, formatDate, TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
 import { ButtonVariant } from 'components/Button';
@@ -63,7 +65,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
             destinationAddress,
             destinationLabel: isConsume ? t('from') : undefined,
             amountText,
-            amountLabel: isConsume ? t('totalConsumed', { defaultValue: 'Total Accepted' }) : undefined,
+            amountLabel: isConsume ? t('totalConsumed', { defaultValue: 'Total accepted' }) : undefined,
             noteIds,
             feeText,
             txHash,
@@ -119,6 +121,18 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
     ) : undefined;
   const timestamp = transaction?.completedAt ?? transaction?.initiatedAt;
 
+  const openAccount = accountExplorerUrl
+    ? () => openExternalUrl({ url: accountExplorerUrl, title: EXPLORER_TITLE })
+    : undefined;
+  const transactionId = txHash ? (
+    <ExternalLinkValue
+      displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
+      href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
+      onClick={onViewExplorer}
+      ariaLabel={t('viewOnMidenscan')}
+    />
+  ) : undefined;
+
   if (activityLayout) {
     return (
       <TransactionSuccessLayout
@@ -140,57 +154,60 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
         onClose={onDoneClick}
       >
         <div className="w-full">
-          <DetailSection title={t('transferDetails')}>
-            <DetailRow label={t('status')}>
-              <StatusPill status={transaction?.status} />
-            </DetailRow>
-            {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
-            {txHash && (
-              <DetailRow label={t('txIdLabel')}>
-                <ExternalLinkValue
-                  displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
-                  href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
-                  onClick={onViewExplorer}
-                  ariaLabel={t('viewOnMidenscan')}
-                />
-              </DetailRow>
-            )}
-            {noteIds?.length ? (
-              <DetailRow label={t('notesConsumed', { defaultValue: 'Transfer IDs' })}>
-                <span className="flex flex-col items-end gap-1">
-                  {noteIds.map(id => (
-                    <HashChip key={id} hash={id} trimHash className="ml-2" />
-                  ))}
-                </span>
-              </DetailRow>
-            ) : null}
-            {destinationAddress && (
-              <DetailRow label={isConsume ? t('from') : t('to')}>
-                {isAccountDestination ? (
+          {isConsume ? (
+            <TransactionRows
+              status={<StatusPill status={transaction?.status} />}
+              timestamp={timestamp}
+              from={
+                destinationAddress &&
+                (isAccountDestination ? (
                   <ExternalLinkValue
-                    displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
+                    displayValue={<AddressChip address={destinationAddress} className="ml-2" />}
                     href={undefined}
-                    onClick={
-                      accountExplorerUrl
-                        ? () => openExternalUrl({ url: accountExplorerUrl, title: EXPLORER_TITLE })
-                        : undefined
-                    }
+                    onClick={openAccount}
                     ariaLabel={t('viewOnMidenscan')}
                   />
                 ) : (
                   <span className="font-extrabold">{destinationAddress}</span>
-                )}
+                ))
+              }
+              fee={feeText}
+              feeFaucetId={transaction?.feeFaucetId ?? nativeFaucetId ?? undefined}
+              transactionId={transactionId}
+            />
+          ) : (
+            <DetailSection title={t('transferDetails')}>
+              <DetailRow label={t('status')}>
+                <StatusPill status={transaction?.status} />
               </DetailRow>
-            )}
-            {feeText && (
-              <DetailRow
-                label={t('networkFee')}
-                token={{ faucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined }}
-              >
-                {feeText}
-              </DetailRow>
-            )}
-          </DetailSection>
+              {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
+              {transactionId && <DetailRow label={t('txIdLabel')}>{transactionId}</DetailRow>}
+              {destinationAddress && (
+                <DetailRow label={t('to')}>
+                  {isAccountDestination ? (
+                    <ExternalLinkValue
+                      displayValue={
+                        <span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>
+                      }
+                      href={undefined}
+                      onClick={openAccount}
+                      ariaLabel={t('viewOnMidenscan')}
+                    />
+                  ) : (
+                    <span className="font-extrabold">{destinationAddress}</span>
+                  )}
+                </DetailRow>
+              )}
+              {feeText && (
+                <DetailRow
+                  label={t('networkFee')}
+                  token={{ faucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined }}
+                >
+                  {feeText}
+                </DetailRow>
+              )}
+            </DetailSection>
+          )}
         </div>
       </TransactionSuccessLayout>
     );
@@ -199,8 +216,8 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   // "Payment Sent!" reads wrong for claim/guardian ops that fall through here.
   const title =
     transaction?.type === 'send'
-      ? t('paymentSent', { defaultValue: 'Payment Sent!' })
-      : t('transactionComplete', { defaultValue: 'Transaction Complete!' });
+      ? t('paymentSent', { defaultValue: 'Payment sent!' })
+      : t('transactionComplete', { defaultValue: 'Transaction complete!' });
 
   return (
     <TransactionSuccessLayout

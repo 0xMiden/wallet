@@ -142,8 +142,8 @@ it('takes an unearned, available badge to the page that earns it', () => {
     'text-positive-tint-ink'
   );
   expect(within(screen.getByTestId('badge-card-first-deposit')).getByText('locked').parentElement).toHaveClass(
-    'bg-negative-tint',
-    'text-negative-tint-ink'
+    'bg-fill-pressed',
+    'text-ink'
   );
 });
 

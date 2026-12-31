@@ -12,6 +12,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 
 import { Card } from './Card';
+import { usePromptSlideDismiss } from './prompt-slide-active';
 
 /** `receive`: money waiting for the wallet, on the Receive tint with its ink. `warning`: something to
  *  do for the wallet's safety (back up the recovery phrase), on the sand tint with its ink. */
@@ -223,6 +224,7 @@ export const PromptCard: FC<PromptCardProps> = ({
 }) => {
   useUserVisibleError(status === 'failure' ? errorId : null, 'prompt', undefined, errorDiagnostics);
   const { t } = useTranslation();
+  const dismissSlide = usePromptSlideDismiss();
   const look = PROMPT_CARD_VARIANT_STYLE[variant];
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -250,7 +252,8 @@ export const PromptCard: FC<PromptCardProps> = ({
     e.stopPropagation();
     if (!onDismiss) return;
     hapticLight();
-    onDismiss();
+    if (dismissSlide) dismissSlide(onDismiss);
+    else onDismiss();
   };
 
   const handleAction = (e: React.MouseEvent<HTMLButtonElement>) => {

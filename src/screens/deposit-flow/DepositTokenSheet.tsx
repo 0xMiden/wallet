@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { TokenLogo } from 'components/TokenLogo';
-import { hapticLight, hapticSelection } from 'lib/mobile/haptics';
+import { SegmentedControl } from 'components/ui/SegmentedControl';
+import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
 import { DepositSheet } from './parts';
@@ -95,23 +96,18 @@ export const DepositTokenSheet: React.FC<DepositTokenSheetProps> = ({
         />
       </label>
       {!search && (
-        <div className={s.NETS} data-testid="deposit-token-networks">
-          {networks.map(network => (
-            <button
-              key={network.id}
-              type="button"
-              aria-pressed={network.id === chip}
-              onClick={() => {
-                hapticSelection();
-                setChip(network.id);
-              }}
-              className={cn(s.CHIP, network.id === chip && s.CHIP_PRESSED)}
-              data-testid={`deposit-token-network-${network.id}`}
-            >
-              {network.name}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          items={networks.map(network => ({
+            id: network.id,
+            label: network.name,
+            'data-testid': `deposit-token-network-${network.id}`
+          }))}
+          value={chip}
+          onChange={setChip}
+          aria-label={t('network')}
+          className={s.NETS}
+          data-testid="deposit-token-networks"
+        />
       )}
       <div className="flex flex-col" data-testid="deposit-token-list">
         {shown.length > 0 && <p className={s.SEC}>{t('depositFlowTokenGroupInBread')}</p>}

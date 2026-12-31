@@ -871,7 +871,7 @@ export const ReviewTransaction: React.FC = () => {
     else commandDrafts?.clearDraft('send');
     navigate('/');
   };
-  useSwipeDownToClose(carryRef, handleClose, !command && !isSubmitting);
+  useSwipeDownToClose({ onClose: handleClose, enabled: !isSubmitting, returnsHome: true });
   useMobileBackHandler(() => {
     if (showTransferType || showCalendar || spendingLimitChallenge !== undefined) return false;
     handleBack();

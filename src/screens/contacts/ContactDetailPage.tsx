@@ -17,6 +17,7 @@ import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook'
 import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { matchContactAddress } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { WalletContact } from 'lib/shared/types';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { useConfirm } from 'lib/ui/dialog';
@@ -98,6 +99,8 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
     }
     return false;
   }, [busy, editing, leaveEdit]);
+  // A swipe down leaves the page, so it waits while the editor holds a typed name or a write runs.
+  useSwipeDownToClose({ enabled: !busy && !editing });
 
   const trimmedName = name.trim();
   // Compare against the RESOLVED network, not the raw stored one: `contactNetwork` falls back to

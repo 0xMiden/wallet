@@ -52,6 +52,8 @@ jest.mock('lib/animation', () => ({
   usePreset: () => ({}),
   resolveTransition: () => ({}),
   springs: { snappy: {} },
+  durations: { fast: 0, normal: 0 },
+  easings: {},
   tabBarMotion: { highlight: {} }
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));

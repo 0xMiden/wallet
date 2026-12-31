@@ -622,7 +622,7 @@ describe('RedPacketsScreen', () => {
     const receivedTab = screen.getByTestId('red-packets-tab-received');
     expect(sentTab).toHaveAttribute('role', 'radio');
     expect(receivedTab).toHaveAttribute('role', 'radio');
-    expect(sentTab).toHaveClass('h-11', 'text-accent-packet-ink');
+    expect(sentTab).toHaveClass('h-11', 'text-accent-packet-on');
     expect(sentTab).toHaveAttribute('aria-checked', 'true');
     expect(receivedTab).toHaveAttribute('aria-checked', 'false');
     expect(sentTab).toHaveAttribute('aria-label', 'redPacketsTabSent:{} 1');
@@ -633,7 +633,7 @@ describe('RedPacketsScreen', () => {
     sentTab.focus();
     fireEvent.keyDown(tabGroup, { key: 'ArrowRight' });
     expect(receivedTab).toHaveAttribute('aria-checked', 'true');
-    expect(receivedTab).toHaveClass('text-accent-packet-ink');
+    expect(receivedTab).toHaveClass('text-accent-packet-on');
     expect(sentTab).toHaveAttribute('aria-checked', 'false');
     expect(mockHapticSelection).toHaveBeenCalledTimes(1);
 

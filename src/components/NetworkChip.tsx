@@ -56,7 +56,7 @@ export const NetworkLogo: React.FC<{ kind: NetworkChipKind; network?: string; si
   );
 };
 
-/** A quiet network tag on the same neutral surface and soft corners as wallet fields. */
+/** A quiet network tag: a neutral pill with the network's mark. */
 export const NetworkChip: React.FC<NetworkChipProps> = ({
   kind,
   network,
@@ -70,7 +70,6 @@ export const NetworkChip: React.FC<NetworkChipProps> = ({
     <Pill
       icon={<NetworkLogo kind={kind} network={network} />}
       tone={selected ? 'inactive' : 'neutral'}
-      shape="rounded"
       onClick={onClick}
       selected={onClick ? selected : undefined}
       className={cn(

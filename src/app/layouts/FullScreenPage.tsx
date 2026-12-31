@@ -6,6 +6,7 @@ import { usePageMountedByReturn, usePageRevealedByLayer } from 'app/layouts/page
 import { useHideHomeActionsWhileOpen } from 'app/layouts/useHideHomeActionsWhileOpen';
 import { pageDissolve, usePreset } from 'lib/animation';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
+import { SwipeDownPageContext, usePageSwipeDown } from 'lib/mobile/useSwipeDownToClose';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { isMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
@@ -46,6 +47,8 @@ const FullScreenPage: FC<FullScreenPageProps> = ({ children, entrance = defaultP
   // Keep the previous tab's navbar visible under the incoming page, and give
   // it back the moment this page starts to slide out.
   useHideNavbarWhileOpen(present && (!slide || entered || arrivedOverHiddenNavbar));
+  // A page that fades in replaces the one before it, so it has nothing to swipe down onto.
+  const swipeDown = usePageSwipeDown(entrance !== 'fade');
   // A slide page is the incoming page of the `page` preset; the page beneath moves with it in
   // `MobilePageLayers`. Any other page fades in on `fade`.
   const page = usePreset('page');
@@ -70,7 +73,7 @@ const FullScreenPage: FC<FullScreenPageProps> = ({ children, entrance = defaultP
       transition={motionPreset.transition}
       onAnimationComplete={() => setEntered(true)}
     >
-      {children}
+      <SwipeDownPageContext.Provider value={swipeDown}>{children}</SwipeDownPageContext.Provider>
     </motion.div>
   );
 };

@@ -46,7 +46,7 @@ const DYNAMIC_FILE_SNIPPETS = [
   { file: 'src/screens/deposit-flow/DepositTokenSheet.tsx', snippet: 'data-testid={`deposit-token-${option.id}`}' },
   {
     file: 'src/screens/deposit-flow/DepositTokenSheet.tsx',
-    snippet: 'data-testid={`deposit-token-network-${network.id}`}'
+    snippet: "'data-testid': `deposit-token-network-${network.id}`"
   },
   { file: 'src/screens/send-flow/NetworkField.tsx', snippet: '`${testIdPrefix}-network-picker`' },
   { file: 'src/screens/send-flow/NetworkField.tsx', snippet: '`${testIdPrefix}-network-' },

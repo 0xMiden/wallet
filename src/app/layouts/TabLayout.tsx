@@ -18,6 +18,7 @@ import { useAppEnv } from 'app/env';
 import { useFeatureDiscovery } from 'app/hooks/useFeatureDiscovery';
 import { useHasUnreadActivity } from 'app/hooks/useHasUnreadActivity';
 import { Icon, IconName } from 'app/icons/v2';
+import { useHomeBeneath } from 'app/layouts/home-beneath';
 import HomePanes from 'app/layouts/HomePanes';
 import {
   PageActiveContext,
@@ -27,6 +28,7 @@ import {
   usePageRevealedByLayer
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
+import { QuickActions } from 'app/templates/QuickActions';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
 import { pagerMotion, playKeyframes, usePreset, useTabBarMotion } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
@@ -213,10 +215,10 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
       <div
         data-navbar-presentation={mobile ? presentation : undefined}
         className={classNames(
-          'pointer-events-none flex-1 min-w-0 flex justify-center',
-          'px-4',
+          'pointer-events-none flex-1 min-w-0 flex justify-center gap-2',
+          'px-4 max-[359px]:gap-1.5 max-[359px]:px-2',
           !isIOS() && 'pb-2',
-          mobile && 'items-end'
+          mobile ? 'items-end' : 'items-center'
         )}
       >
         <BottomNav
@@ -228,7 +230,9 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
             onChange(id);
           }}
           className="pointer-events-auto"
+          shared
         />
+        <QuickActions condensed={mobile && condensed} className="pointer-events-auto" />
       </div>
     );
   }
@@ -237,7 +241,16 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
 const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const { t } = useTranslation();
   const { fullPage, sidePanel } = useAppEnv();
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const homeBeneath = useHomeBeneath();
+  const wasHomeBeneathRef = useRef(homeBeneath);
+  const actionBarInstant = homeBeneath || wasHomeBeneathRef.current;
+  useEffect(() => {
+    wasHomeBeneathRef.current = homeBeneath;
+  }, [homeBeneath]);
+  const layerActive = usePageActive();
+  // A page over this layer is being swiped down to Home, so Home is what it uncovers.
+  const pathname = homeBeneath && !layerActive ? '/' : location.pathname;
   const hasUnreadActivity = useHasUnreadActivity();
   const hasUnreadBadges = useHasUnreadBadges();
   // Content of each tab that has been shown. The active tab's entry is
@@ -319,7 +332,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       : [])
   ];
 
-  const activeAction = activeActionFromPath(pathname);
+  const activeAction = homeBeneath ? 'overview' : activeActionFromPath(pathname);
   const showActionBar = HOME_GROUP_ROUTES.has(pathname);
   const onScreen = usePageOnScreen();
   // A tab change moves the old pane out and the new one in together, toward the side of the tab tapped. Under a slide
@@ -537,6 +550,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
             items={actionItems}
             activeId={activeAction}
             onChange={handleActionChange}
+            instant={actionBarInstant}
             className="min-w-0 flex-1 px-0"
           />
           <motion.button

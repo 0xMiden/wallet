@@ -251,7 +251,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   await editButton.click();
   await expect(page.getByTestId('quick-alert-drawer')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId('quick-alert-save-btn')).toContainText('Save Changes');
+  await expect(page.getByTestId('quick-alert-save-btn')).toContainText('Save changes');
   await page.getByTestId('quick-alert-target-input').fill('108765');
   await page.getByTestId('quick-alert-save-btn').click();
   await expect(page.getByTestId('quick-alert-drawer')).toHaveCount(0);

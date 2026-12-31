@@ -283,28 +283,6 @@
     "message": "Para yatırma adresi oluşturma",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "Fonlar NEAR Intents'e gönderilir. $network$'ye teslimat devam eder. Durumunu Activity'den takip edin.",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents, ödemeyi $network$ üzerinden gerçekleştirdi.",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "Alıcı (tahmini) alır",
-    "englishSource": "Recipient gets (estimate)"
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "Teslimat durumu",
     "englishSource": "Delivery status"
@@ -348,15 +326,6 @@
   "nearIntentsYouReceived": {
     "message": "Alıcı aldı",
     "englishSource": "Recipient got"
-  },
-  "nearIntentsViewOnExplorer": {
-    "message": "$network$ gezgininde görüntüle",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
   },
   "bridgeRouteUnavailableBody": {
     "message": "Bu transfer için bu rota kullanılamıyor. Kullanılabilir başka bir rotayla devam edebilirsiniz. Bu ekrandan herhangi bir işlem gönderilmedi.",
@@ -839,15 +808,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "Tümünü gör",
     "englishSource": "See all"
@@ -875,6 +835,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "Değer",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD kullanılabilir",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "Fiyat grafiği",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "Son bir saat",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "Son bir gün",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "Son bir hafta",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "Son bir ay",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "Yıl başından beri",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "Bakiye güncelleme",
@@ -1091,15 +1088,15 @@
   },
   "earnMetricTotalEarned": {
     "message": "Toplam Kazanılan",
-    "englishSource": "Total Earned"
+    "englishSource": "Total earned"
   },
   "earnMetricDailyAvg": {
     "message": "Günlük Ortalama",
-    "englishSource": "Daily Avg"
+    "englishSource": "Daily avg"
   },
   "earnMetricTimeActive": {
     "message": "Etkinlik Süresi",
-    "englishSource": "Time Active"
+    "englishSource": "Time active"
   },
   "earnMetricStarted": {
     "message": "Başladı",
@@ -1147,7 +1144,7 @@
   },
   "earnWithdrawAmount": {
     "message": "Para Çekme Tutarı",
-    "englishSource": "Withdraw Amount"
+    "englishSource": "Withdraw amount"
   },
   "earnWithdrawalLabel": {
     "message": "Para Çekme",
@@ -1223,7 +1220,7 @@
   },
   "earnDepositAmountTitle": {
     "message": "Para Yatırma Tutarı",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnOpenPosition": {
     "message": "Açık pozisyon",
@@ -1353,11 +1350,11 @@
   },
   "earnTotalDeposited": {
     "message": "Toplam Yatırılan Tutar",
-    "englishSource": "Total Deposited"
+    "englishSource": "Total deposited"
   },
   "earnEstimatedRewards": {
     "message": "Tahmini Ödüller",
-    "englishSource": "Estimated Rewards"
+    "englishSource": "Estimated rewards"
   },
   "earnPositionsTitle": {
     "message": "Pozisyonlarım",
@@ -1402,11 +1399,11 @@
   },
   "earnDepositAmountLabel": {
     "message": "Para Yatırma Tutarı",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnSeeAll": {
     "message": "Tümünü Göster",
-    "englishSource": "See All"
+    "englishSource": "See all"
   },
   "earnNoActivePositionsTitle": {
     "message": "Aktif pozisyon yok",
@@ -1416,9 +1413,13 @@
     "message": "Ödüller kazanmaya başlamak için aşağıdaki kasalardan birine para yatırın.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Ödül kazanmaya başlamak için bir kasaya para yatırın.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Kullanılabilir Kasalar",
-    "englishSource": "Available Vaults"
+    "englishSource": "Available vaults"
   },
   "earnApyLabel": {
     "message": "APY",
@@ -1453,7 +1454,7 @@
   },
   "earnCurrentPositionsTitle": {
     "message": "Mevcut Pozisyonlar",
-    "englishSource": "Current Positions"
+    "englishSource": "Current positions"
   },
   "advanced": {
     "message": "İleri Düzey",
@@ -1469,7 +1470,7 @@
   },
   "createAccount": {
     "message": "Hesap Oluştur",
-    "englishSource": "Create Account"
+    "englishSource": "Create account"
   },
   "me": {
     "message": "Ben",
@@ -1595,7 +1596,7 @@
   },
   "badgeFirstDeposit": {
     "message": "İlk Yatırma",
-    "englishSource": "First Deposit"
+    "englishSource": "First deposit"
   },
   "badgeFirstDepositDescription": {
     "message": "Para ekleyin ve harcanabilir hale gelmesini bekleyin.",
@@ -1603,7 +1604,7 @@
   },
   "badgeFirstReceive": {
     "message": "İlk Alma",
-    "englishSource": "First Receive"
+    "englishSource": "First receive"
   },
   "badgeFirstReceiveDescription": {
     "message": "Bu hesaba gelen bir transferi kabul edip alın.",
@@ -1611,7 +1612,7 @@
   },
   "badgeFirstSend": {
     "message": "İlk Gönderim",
-    "englishSource": "First Send"
+    "englishSource": "First send"
   },
   "badgeFirstSendDescription": {
     "message": "Giden bir Miden transferini onaylayın.",
@@ -1619,7 +1620,7 @@
   },
   "badgeFirstSwap": {
     "message": "İlk Takas",
-    "englishSource": "First Swap"
+    "englishSource": "First swap"
   },
   "badgeFirstSwapDescription": {
     "message": "Bir takası tamamlayın ve harcanabilir tutarı alın.",
@@ -1627,7 +1628,7 @@
   },
   "badgeRecoveryChecked": {
     "message": "Kurtarma Kontrol Edildi",
-    "englishSource": "Recovery Checked"
+    "englishSource": "Recovery checked"
   },
   "badgeRecoveryCheckedDescription": {
     "message": "Bu hesabın kurtarma yedeğini doğrulayın.",
@@ -1635,7 +1636,7 @@
   },
   "badgeMiniappExplorer": {
     "message": "Mini Uygulama Kaşifi",
-    "englishSource": "Miniapp Explorer"
+    "englishSource": "Miniapp explorer"
   },
   "badgeMiniappExplorerDescription": {
     "message": "Desteklenen bir mini uygulama deneyimini tamamlayın.",
@@ -1673,11 +1674,11 @@
   },
   "cardColor": {
     "message": "Kart Rengi",
-    "englishSource": "Card Color"
+    "englishSource": "Card color"
   },
   "cardDesign": {
     "message": "Kart tasarımı",
-    "englishSource": "Card Design"
+    "englishSource": "Card design"
   },
   "cardDesignBlank": {
     "message": "Düz",
@@ -2028,7 +2029,7 @@
   },
   "resetExtension": {
     "message": "Uzantıyı Sıfırla",
-    "englishSource": "Reset Extension"
+    "englishSource": "Reset extension"
   },
   "resetExtensionConfirmation": {
     "message": "Bread’i sıfırlamak istediğinizden emin misiniz?\nBu işlem sonucunda tüm verileriniz silinecektir.",
@@ -2056,7 +2057,7 @@
   },
   "editAccountName": {
     "message": "Hesap Adını Düzenle",
-    "englishSource": "Edit Account Name"
+    "englishSource": "Edit account name"
   },
   "delegate": {
     "message": "Temsilci",
@@ -2100,11 +2101,11 @@
   },
   "fastTransaction": {
     "message": "İşlem Hızı",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "generatingTransaction": {
     "message": "İşlem Oluşturma",
-    "englishSource": "Generating Transaction"
+    "englishSource": "Generating transaction"
   },
   "generatingTransactionDescription": {
     "message": "Ağ trafiğine bağlı olarak bu işlem bir süre alabilir. Bu pencereyi kapatabilirsiniz; işlem tamamlandığında size bildirimde bulunacağız.",
@@ -2116,11 +2117,11 @@
   },
   "transactionTitleSend": {
     "message": "Ödeme Gönderme",
-    "englishSource": "Sending Payment"
+    "englishSource": "Sending payment"
   },
   "transactionTitleSwap": {
     "message": "Takas Oluşturma",
-    "englishSource": "Generating Swap"
+    "englishSource": "Generating swap"
   },
   "transactionStepGuardianApproved": {
     "message": "Guardian onaylandı",
@@ -2358,9 +2359,139 @@
     "message": "Gönderdiniz",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "Değiştirdiniz",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "Eklediniz",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "Kaldırdınız",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "Güncellediniz",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "Onayladınız",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "Cihaz anahtarı",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "Güvenlik ayarları",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "Uygulama işlemi",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "Gönderiliyor",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "Gönderilemedi",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "Paranız hareket etmedi",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "Köprüyle aktardınız",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "Kazanç sağlayan tutar",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "Yatırdınız",
+    "englishSource": "You deposited"
+  },
+  "depositYouSentFrom": {
+    "message": "$network$ ağından <b>$amount$</b> gönderdiniz",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "bridging": {
+    "message": "Köprüleniyor",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "$network$ ağına <b>$amount$</b> gönderdiniz",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "Gönderilen tutar",
+    "englishSource": "Amount sent"
+  },
+  "depositSendFrom": {
+    "message": "$network$ ağından <b>$amount$</b> gönderin",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "earnInMarket": {
+    "message": "$market$ içinde",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "youWithdrew": {
+    "message": "Çektiniz",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Çekiliyor",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "$market$ üzerinden",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Çekilen",
+    "englishSource": "Withdrawn"
+  },
+  "earnDepositTransaction": {
+    "message": "Yatırma işlemi",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "$network$ ağına",
@@ -2386,7 +2517,7 @@
   },
   "privateKey": {
     "message": "Özel Anahtar",
-    "englishSource": "Private Key"
+    "englishSource": "Private key"
   },
   "mnemonic": {
     "message": "Anımsatıcı",
@@ -2506,11 +2637,11 @@
   },
   "revealPrivateKey": {
     "message": "Özel Anahtarı Göster",
-    "englishSource": "Reveal Private Key"
+    "englishSource": "Reveal private key"
   },
   "advancedSettings": {
     "message": "Gelişmiş Ayarlar",
-    "englishSource": "Advanced Settings"
+    "englishSource": "Advanced settings"
   },
   "resync": {
     "message": "Yeniden senkronize et",
@@ -2550,11 +2681,11 @@
   },
   "privacyPolicy": {
     "message": "Gizlilik Politikası",
-    "englishSource": "Privacy Policy"
+    "englishSource": "Privacy policy"
   },
   "termsOfService": {
     "message": "Kullanım Koşulları",
-    "englishSource": "Terms of Service"
+    "englishSource": "Terms of service"
   },
   "support": {
     "message": "Destek",
@@ -2566,11 +2697,11 @@
   },
   "termsOfUse": {
     "message": "Kullanım Koşulları",
-    "englishSource": "Terms of Use"
+    "englishSource": "Terms of use"
   },
   "recoveryPhrase": {
     "message": "Geri Yükleme İfadesi",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "viewThisInPrivatePlace": {
     "message": "Bunu gözlerden uzak bir yerde görüntüle",
@@ -2590,11 +2721,11 @@
   },
   "hideRecoveryPhrase": {
     "message": "Kurtarma İfadesini Gizle",
-    "englishSource": "Hide Recovery Phrase"
+    "englishSource": "Hide recovery phrase"
   },
   "dAppsInteraction": {
     "message": "DApps Arasındaki Etkileşim",
-    "englishSource": "DApps Interaction"
+    "englishSource": "DApps interaction"
   },
   "none": {
     "message": "Yok",
@@ -2669,7 +2800,7 @@
   },
   "termsOfUsage": {
     "message": "Kullanım Koşulları",
-    "englishSource": "Terms of Usage"
+    "englishSource": "Terms of usage"
   },
   "file": {
     "message": "Dosya",
@@ -2677,7 +2808,7 @@
   },
   "filePassword": {
     "message": "Dosya Şifresi",
-    "englishSource": "File Password"
+    "englishSource": "File password"
   },
   "create": {
     "message": "Oluştur",
@@ -2707,6 +2838,35 @@
     "message": "Şu anda herhangi bir işleminiz bulunmamaktadır.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "Bekleyen işlem yok",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "Henüz transfer yok",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "Henüz takas yok",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "Earn’de henüz bir şey yok",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "Burada henüz bir şey yok",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "\"$query$\" ile eşleşen bir şey yok",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "Kaldır",
     "englishSource": "Remove"
@@ -2721,7 +2881,7 @@
   },
   "seedPhrase": {
     "message": "Kurtarma İfadesi",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "keepSeedPhraseSecret": {
     "message": "Bunu gizli tut.",
@@ -2836,7 +2996,7 @@
   },
   "delegateProofSettings": {
     "message": "Delege Kanıtı Oluşturma",
-    "englishSource": "Delegate Proof Generation"
+    "englishSource": "Delegate proof generation"
   },
   "delegateProofSettingsDescription": {
     "message": "Varsayılan olarak açıktır. Açık olduğunda, cüzdan kanıtlar oluşturmak için işlem ayrıntılarını uzak bir servise gönderir. Kapalı olduğunda, cüzdan işlemleri cihazınızda yerel olarak doğrular; ancak köprü çekimleri ve Earn yatırımları hariçtir, bunlar yine de o uzak servisi dener. Servis kullanılamıyorsa, yerel doğrulama kullanılabilir.",
@@ -2931,7 +3091,7 @@
   },
   "addressBook": {
     "message": "Adres Defteri",
-    "englishSource": "Address Book"
+    "englishSource": "Address book"
   },
   "paste": {
     "message": "Yapıştır",
@@ -2975,7 +3135,7 @@
   },
   "selectAmount": {
     "message": "Tutar Seç",
-    "englishSource": "Select Amount"
+    "englishSource": "Select amount"
   },
   "enterAmount": {
     "message": "Tutarı girin",
@@ -3021,7 +3181,7 @@
   },
   "reviewDetails": {
     "message": "İnceleme Ayrıntıları",
-    "englishSource": "Review Details"
+    "englishSource": "Review details"
   },
   "swap": {
     "message": "Değiştir",
@@ -3037,19 +3197,19 @@
   },
   "reviewSwap": {
     "message": "Değişim İncelemesi",
-    "englishSource": "Review Swap"
+    "englishSource": "Review swap"
   },
   "youPay": {
     "message": "Ödemeyi Siz Yaparsınız",
-    "englishSource": "You Pay"
+    "englishSource": "You pay"
   },
   "youReceive": {
     "message": "Aldığınız Şeyler",
-    "englishSource": "You Receive"
+    "englishSource": "You receive"
   },
   "youSend": {
     "message": "Sen Gönderirsin",
-    "englishSource": "You Send"
+    "englishSource": "You send"
   },
   "youAreSending": {
     "message": "Şu anda gönderiyorsunuz",
@@ -3284,7 +3444,7 @@
   },
   "expirationDate": {
     "message": "Son Kullanım Tarihi",
-    "englishSource": "Expiration Date"
+    "englishSource": "Expiration date"
   },
   "recallEstimated": {
     "message": "Tahmini",
@@ -3335,7 +3495,7 @@
   },
   "addContact": {
     "message": "Kişi Ekle",
-    "englishSource": "Add Contact"
+    "englishSource": "Add contact"
   },
   "contactNamePlaceholder": {
     "message": "Bu kim?",
@@ -3368,7 +3528,7 @@
   },
   "currentContacts": {
     "message": "Mevcut Kişiler",
-    "englishSource": "Current Contacts"
+    "englishSource": "Current contacts"
   },
   "searchContacts": {
     "message": "Arama",
@@ -4053,7 +4213,7 @@
   },
   "selectTheDefaultTransactionType": {
     "message": "Varsayılan İşlem Türünü Seçin",
-    "englishSource": "Select the Default Transaction Type"
+    "englishSource": "Select the default transaction type"
   },
   "popular": {
     "message": "Popüler",
@@ -4449,7 +4609,7 @@
   },
   "additionalDownloads": {
     "message": "Diğer İndirmeler",
-    "englishSource": "Additional Downloads"
+    "englishSource": "Additional downloads"
   },
   "600megabytes": {
     "message": "600+ megabayt",
@@ -4457,7 +4617,7 @@
   },
   "transactionSpeed": {
     "message": "İşlem Hızı",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "transactionSpeedMins": {
     "message": "1-10 dakika",
@@ -4465,7 +4625,7 @@
   },
   "maximumPrivacy": {
     "message": "Maksimum Gizlilik",
-    "englishSource": "Maximum Privacy"
+    "englishSource": "Maximum privacy"
   },
   "vpnLevelPrivacy": {
     "message": "VPN düzeyinde gizlilik",
@@ -4485,11 +4645,11 @@
   },
   "delegateTransactions": {
     "message": "Delege Et\nİşlemler",
-    "englishSource": "Delegate\nTransactions"
+    "englishSource": "Delegate\ntransactions"
   },
   "generateTransactionsLocally": {
     "message": "İşlem Oluştur\nYerel Olarak",
-    "englishSource": "Generate Transactions\nLocally"
+    "englishSource": "Generate transactions\nlocally"
   },
   "resetRequired": {
     "message": "Cüzdanın Sıfırlanması Gerekiyor",
@@ -4521,7 +4681,7 @@
   },
   "biometricUnlockRequired": {
     "message": "Biyometrik Kilit Açma Gerekli",
-    "englishSource": "Biometric Unlock Required"
+    "englishSource": "Biometric unlock required"
   },
   "biometricUnlockRequiredDescription": {
     "message": "Bu cüzdan yalnızca biyometrik kimlik doğrulama kullanır. Kilidi açmak için Face ID, Touch ID veya cihazınızın şifresini kullanın. Başka bir cihazdan cüzdanınıza erişmek için 12 kelimelik kurtarma ifadenizi kullanın.",
@@ -4529,7 +4689,7 @@
   },
   "resetWallet": {
     "message": "Cüzdanı Sıfırla",
-    "englishSource": "Reset Wallet"
+    "englishSource": "Reset wallet"
   },
   "signOut": {
     "message": "Oturumu Kapat",
@@ -4541,7 +4701,7 @@
   },
   "encryptedWalletFile": {
     "message": "Şifrelenmiş Cüzdan Dosyası",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "guardianBadge": {
     "message": "Guardian",
@@ -4549,7 +4709,7 @@
   },
   "guardianSettings": {
     "message": "Guardian Ayarlar",
-    "englishSource": "Guardian Settings"
+    "englishSource": "Guardian settings"
   },
   "currentLabel": {
     "message": "Mevcut",
@@ -4557,7 +4717,7 @@
   },
   "newGuardianEndpoint": {
     "message": "Yeni Guardian Uç Noktası",
-    "englishSource": "New Guardian Endpoint"
+    "englishSource": "New Guardian endpoint"
   },
   "guardianEndpointUnchanged": {
     "message": "Bu zaten mevcut Guardian’ınız.",
@@ -4625,7 +4785,7 @@
   },
   "signatureSchemeChecking": {
     "message": "Cüzdan anahtarlarınızı kontrol etme…",
-    "englishSource": "Checking your Wallet keys…"
+    "englishSource": "Checking your wallet keys…"
   },
   "signatureSchemeGuardianRequired": {
     "message": "Aynı adreste hesap değiştirme işlemi, uygun Guardian hesapları için kullanılabilir.",
@@ -5212,15 +5372,19 @@
   },
   "encryptedWalletFileDescription": {
     "message": "Şifrelenmiş Cüzdan Dosyanıza erişmek için şifrenizi girin.",
-    "englishSource": "Enter your password to access your Encrypted Wallet File."
+    "englishSource": "Enter your password to access your encrypted wallet file."
   },
   "encryptedWalletFileDescriptionHardware": {
     "message": "Şifrelenmiş Cüzdan Dosyanıza erişmek için şifrenizle kilidi açın.",
-    "englishSource": "Unlock with your passcode to access your Encrypted Wallet File."
+    "englishSource": "Unlock with your passcode to access your encrypted wallet file."
+  },
+  "encryptedWalletFilePasscodeNeeded": {
+    "message": "Devam etmek için şifrenize ihtiyacınız olacak.",
+    "englishSource": "You will need your passcode to continue."
   },
   "encryptedWalletFileConfirmation": {
     "message": "Şifrelenmiş Cüzdan Dosyamı, Bread dahil olmak üzere kimseyle paylaşmayacağım.",
-    "englishSource": "I will not share my Encrypted Wallet File with anyone, including Bread."
+    "englishSource": "I will not share my encrypted wallet file with anyone, including Bread."
   },
   "encryptedWalletFileGuardianTitle": {
     "message": "$accountNames$ hesabının durumu bu dosyada yer almaktadır",
@@ -5233,7 +5397,7 @@
   },
   "encryptedWalletFileGuardianDesc": {
     "message": "Dosya, kurtarma ifadenizi ve Guardian operatörünüzün sizin için sakladığı hesap durumunu içerir; bu nedenle dosyaya ve şifresine sahip olan herkes her ikisini de okuyabilir. Dosyada günlük anahtar bulunmaz: geri yüklemeden sonra cüzdan, Guardian operatörünüz aracılığıyla anahtarı yeniler veya siz kaydedilmiş bir günlük anahtar çifti kullanabilirsiniz (Ayarlar → Anahtarlar → Özel Anahtarı Göster). Bu dosya bir anlık görüntüdür: para gönderdikten veya aldıktan sonra yeni bir dosya kaydedin; çünkü eski bir dosya, o andan sonra gerçekleşen işlemleri geri yükleyemez.",
-    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal Private Key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
+    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal private key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
   },
   "hotKeyRotationImportBusy": {
     "message": "Bir rotasyon hâlâ devam ediyor. Bitmesini bekleyin, ardından tekrar deneyin.",
@@ -5254,7 +5418,7 @@
   },
   "encryptedWalletFileExcludedDesc": {
     "message": "Guardian Özel anahtarlarla içe aktarılan hesaplar bir cüzdan dosyasından geri yüklenemez ve bu dosyadan geri yüklenen bir cüzdan da bunları ekleyemez. Bu hesaplar, \"Özel anahtarları içe aktar\" seçeneği ile her gün Miden ve EVM özel anahtarları kullanılarak kurulan ayrı bir cüzdan olarak geri yüklenir. Bu anahtarları güvenli bir yerde saklayın: Ayarlar → Anahtarlar → Özel Anahtarı Göster seçeneğinden o hesabı seçerek anahtarları görüntüleyin.",
-    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal Private Key with that account selected."
+    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal private key with that account selected."
   },
   "enterPasswordToEncrypt": {
     "message": "Cüzdan dosyanızı şifrelemek için bir şifre girin.",
@@ -5321,8 +5485,8 @@
     "englishSource": "New recipient"
   },
   "networkFee": {
-    "message": "Network Fee",
-    "englishSource": "Network Fee"
+    "message": "Network fee",
+    "englishSource": "Network fee"
   },
   "sendFee": {
     "message": "Ücret",
@@ -5382,7 +5546,7 @@
   },
   "encryptedWalletFileExportFailedTitle": {
     "message": "Dışa Aktarma Başarısız",
-    "englishSource": "Export Failed"
+    "englishSource": "Export failed"
   },
   "encryptedWalletFileExportFailedDesc": {
     "message": "Cüzdan dosyanız oluşturulamadı, bu nedenle hiçbir şey kaydedilmedi. Lütfen dışa aktarmayı tekrar deneyin.",
@@ -5399,7 +5563,7 @@
   },
   "encryptedWalletFileNotSavedTitle": {
     "message": "Henüz Kaydedilmedi",
-    "englishSource": "Not Saved Yet"
+    "englishSource": "Not saved yet"
   },
   "encryptedWalletFileNotSavedDesc": {
     "message": "Cüzdan dosyanız hazır, ancak dosyayı nereye kaydedeceğinizi seçmeden paylaşım penceresini kapattınız.",
@@ -5407,11 +5571,11 @@
   },
   "encryptedWalletFileSaveAgain": {
     "message": "Nereye Kaydedeceğinizi Seçin",
-    "englishSource": "Choose Where to Save"
+    "englishSource": "Choose where to save"
   },
   "encryptedWalletFileExportedTitle1": {
     "message": "Şifrelenmiş Cüzdan Dosyası",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "encryptedWalletFileExportedTitle2": {
     "message": "Dışa aktarıldı!",
@@ -5431,11 +5595,11 @@
   },
   "saveEncryptedWalletFile": {
     "message": "Şifrelenmiş Cüzdan Dosyasını Kaydet",
-    "englishSource": "Save Encrypted Wallet File"
+    "englishSource": "Save encrypted wallet file"
   },
   "permissionLabel": {
     "message": "Özel Veriler İzni",
-    "englishSource": "Private Data Permission"
+    "englishSource": "Private data permission"
   },
   "confirmPrivateDataPermissionDescription": {
     "message": "Bu, siteye tekrar sormadan hesap verilerinize sürekli erişim hakkı verir. Bunu Ayarlar → Yetkilendirilmiş DApp’ler bölümünden istediğiniz zaman iptal edebilirsiniz.",
@@ -5463,11 +5627,11 @@
   },
   "privateDataAccessAuto": {
     "message": "Özel Verilere Erişim: Otomatik",
-    "englishSource": "Private Data Access: Automatic"
+    "englishSource": "Private data access: Automatic"
   },
   "privateDataAccessUponRequest": {
     "message": "Özel Verilere Erişim: Talep Üzerine",
-    "englishSource": "Private Data Access: Upon Request"
+    "englishSource": "Private data access: Upon request"
   },
   "accessWillBeGranted": {
     "message": "Aşağıdaki verilere erişim izni verilecektir",
@@ -5479,11 +5643,11 @@
   },
   "transactionCompleted": {
     "message": "İşlem Tamamlandı",
-    "englishSource": "Transaction Completed"
+    "englishSource": "Transaction completed"
   },
   "transactionFailed": {
     "message": "İşlem Başarısız",
-    "englishSource": "Transaction Failed"
+    "englishSource": "Transaction failed"
   },
   "doNotCloseWindowNavigateHome": {
     "message": "İşlem oluşturulana kadar bu pencereyi kapatmayın",
@@ -5511,7 +5675,7 @@
   },
   "paymentSent": {
     "message": "Ödeme Yapıldı!",
-    "englishSource": "Payment Sent!"
+    "englishSource": "Payment sent!"
   },
   "bridgeWithdrawalSuccessful": {
     "message": "Para çekme işlemi başarıyla gerçekleştirildi",
@@ -5529,21 +5693,13 @@
     "message": "Agglayer aracılığıyla",
     "englishSource": "Via Agglayer"
   },
-  "bridgeRouteViaOneClick": {
-    "message": "1Click aracılığıyla",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "Hızlı",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "Yavaş",
-    "englishSource": "Slow"
+  "bridgeRouteViaCircle": {
+    "message": "Circle aracılığıyla",
+    "englishSource": "Via Circle"
   },
   "swapOrderCreated": {
     "message": "Takas Emri Oluşturuldu!",
-    "englishSource": "Swap Order Created!"
+    "englishSource": "Swap order created!"
   },
   "swapReviewHeadline": {
     "message": "$offer$ yaklaşık $request$ ile takas et",
@@ -5559,7 +5715,7 @@
   },
   "swapReviewHeadlinePrivate": {
     "message": "$offer$ varlığını yaklaşık $request$ karşılığında özel olarak takas et",
-    "englishSource": "Swap Privately $offer$ for about $request$",
+    "englishSource": "Swap privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -5589,14 +5745,29 @@
     "message": "Takas emri oluşturuldu",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "yaklaşık $amount$ karşılığında",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "Takas ettiniz",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "Takas emri",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "Ödendi",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "Teklif edilen",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "İstenen",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "Gerçekleşene kadar tahminidir",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "Gerçekleşiyor",
@@ -5614,17 +5785,13 @@
     "message": "Genellikle yaklaşık 30 saniyede gerçekleşir.",
     "englishSource": "It usually fills in about 30 seconds."
   },
-  "youreEarning": {
-    "message": "Para kazanıyorsunuz!",
-    "englishSource": "You're Earning!"
-  },
   "viewInActivities": {
     "message": "Etkinlikler'de görüntüle",
     "englishSource": "View in Activities"
   },
   "viewDetails": {
     "message": "Ayrıntıları Görüntüle",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "chooseRecoveryMethod": {
     "message": "Hesap Kurtarma İşlemini Ayarla",
@@ -5810,7 +5977,7 @@
   },
   "inProgress": {
     "message": "Devam Ediyor",
-    "englishSource": "In Progress"
+    "englishSource": "In progress"
   },
   "you": {
     "message": "Sen",
@@ -5826,7 +5993,7 @@
   },
   "downloadPrivateNoteData": {
     "message": "Note'ın Özel Verilerini İndir",
-    "englishSource": "Download Private Note Data"
+    "englishSource": "Download private note data"
   },
   "failedToParseSigningPayload": {
     "message": "İmza yükü ayrıştırılamadı",
@@ -6008,11 +6175,11 @@
   },
   "signArbitraryPayload": {
     "message": "\"Arbitrary\" yükünü imzalamak mı?",
-    "englishSource": "Sign the Arbitrary payload?"
+    "englishSource": "Sign the arbitrary payload?"
   },
   "signBlindCommitment": {
     "message": "“Blind” taahhütnamesini imzalamak mı?",
-    "englishSource": "Sign the Blind commitment?"
+    "englishSource": "Sign the blind commitment?"
   },
   "signMessageTitle": {
     "message": "Mesaj imza talebi",
@@ -6045,7 +6212,7 @@
   },
   "requestPrivateNotes": {
     "message": "Özel Mesaj İsteği Notes",
-    "englishSource": "Request Private Notes"
+    "englishSource": "Request private notes"
   },
   "requestsPrivateNotes": {
     "message": "notes adresine özel istekler",
@@ -6053,7 +6220,7 @@
   },
   "confirmSignature": {
     "message": "İmzayı Onayla",
-    "englishSource": "Confirm Signature"
+    "englishSource": "Confirm signature"
   },
   "requestsYourSignature": {
     "message": "İmzanızı rica eder",
@@ -6079,7 +6246,7 @@
   },
   "requestAssets": {
     "message": "Varlıkları İste",
-    "englishSource": "Request Assets"
+    "englishSource": "Request assets"
   },
   "requestsAssets": {
     "message": "Varlıkları ister",
@@ -6087,7 +6254,7 @@
   },
   "requestImportPrivateNote": {
     "message": "Özel Note dosyasını içe aktarma isteği",
-    "englishSource": "Request Import Private Note"
+    "englishSource": "Request import private note"
   },
   "importPrivateNote": {
     "message": "note dosyasını özel olarak içe aktar",
@@ -6095,7 +6262,7 @@
   },
   "requestConsumableNotes": {
     "message": "Sarf Malzemesi Talebi Notes",
-    "englishSource": "Request Consumable Notes"
+    "englishSource": "Request consumable notes"
   },
   "requestsConsumableNotes": {
     "message": "Sarf malzemesi talebi notes",
@@ -6195,7 +6362,7 @@
   },
   "sendPayment": {
     "message": "Ödemeyi Gönder",
-    "englishSource": "Send Payment"
+    "englishSource": "Send payment"
   },
   "pendingAssetsCount": {
     "message": "varlıklar",
@@ -6214,16 +6381,16 @@
     "englishSource": "Get tokens"
   },
   "midenFaucet": {
-    "message": "Miden Faucet",
-    "englishSource": "Miden Faucet"
+    "message": "Miden faucet",
+    "englishSource": "Miden faucet"
   },
   "accountPublicKey": {
     "message": "Hesap Açık Anahtarı",
-    "englishSource": "Account Public Key"
+    "englishSource": "Account public key"
   },
   "editMidenFaucetId": {
     "message": "Miden Faucet Kimliğini Düzenle",
-    "englishSource": "Edit Miden Faucet ID"
+    "englishSource": "Edit Miden faucet ID"
   },
   "faucetId": {
     "message": "Faucet Kimlik",
@@ -6231,11 +6398,11 @@
   },
   "faucetIdOffered": {
     "message": "Sunulan Faucet Kimlik",
-    "englishSource": "Offered Faucet ID"
+    "englishSource": "Offered faucet ID"
   },
   "faucetIdRequested": {
     "message": "İstenen Faucet Kimlik",
-    "englishSource": "Requested Faucet ID"
+    "englishSource": "Requested faucet ID"
   },
   "faucetIds": {
     "message": "Faucet IDs",
@@ -6243,7 +6410,7 @@
   },
   "setNewFaucetId": {
     "message": "Faucet'ın yeni kimliğini belirle",
-    "englishSource": "Set new Faucet ID"
+    "englishSource": "Set new faucet ID"
   },
   "setNewFaucetIdDescription": {
     "message": "Bir midenin kimlik numarasını girin: faucet",
@@ -6251,15 +6418,15 @@
   },
   "addAccount": {
     "message": "Hesap Ekle",
-    "englishSource": "Add Account"
+    "englishSource": "Add account"
   },
   "addAccountComingSoon": {
     "message": "Hesap Ekle (Yakında)",
-    "englishSource": "Add Account (Coming Soon)"
+    "englishSource": "Add account (coming soon)"
   },
   "faucetIdUpdated": {
     "message": "Faucet Kimlik Güncellendi",
-    "englishSource": "Faucet ID Updated"
+    "englishSource": "Faucet ID updated"
   },
   "connectivityNetworkTitle": {
     "message": "Çevrimdışı görünüyorsunuz",
@@ -6401,7 +6568,7 @@
   },
   "dappBrowser": {
     "message": "DApp Tarayıcısı",
-    "englishSource": "DApp Browser"
+    "englishSource": "DApp browser"
   },
   "go": {
     "message": "Git",
@@ -6715,11 +6882,11 @@
   },
   "continueWithPassword": {
     "message": "Şifre ile devam et",
-    "englishSource": "Continue with Password"
+    "englishSource": "Continue with password"
   },
   "tryBiometricAgain": {
     "message": "Biyometrik Kimlik Doğrulamasını Tekrar Deneyin",
-    "englishSource": "Try Biometric Again"
+    "englishSource": "Try biometric again"
   },
   "fingerprint": {
     "message": "Parmak izi",
@@ -6787,7 +6954,7 @@
   },
   "hapticFeedback": {
     "message": "Dokunsal Geri Bildirim",
-    "englishSource": "Haptic Feedback"
+    "englishSource": "Haptic feedback"
   },
   "noteReceivedTitle": {
     "message": "Gelen bir transferiniz var",
@@ -6840,7 +7007,7 @@
   },
   "faucetRequest": {
     "message": "Faucet Talep",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "activityGroupsUnavailable": {
     "message": "Groups could not be displayed",
@@ -6851,8 +7018,8 @@
     "englishSource": "Try again or return to List to view your activity."
   },
   "activityReturnToList": {
-    "message": "Return to List",
-    "englishSource": "Return to List"
+    "message": "Return to list",
+    "englishSource": "Return to list"
   },
   "activity": {
     "message": "Etkinlik",
@@ -6868,7 +7035,7 @@
   },
   "permissionUponRequest": {
     "message": "Talep Üzerine",
-    "englishSource": "Upon Request"
+    "englishSource": "Upon request"
   },
   "permissionAutomatic": {
     "message": "Otomatik",
@@ -6892,7 +7059,7 @@
   },
   "transferDetails": {
     "message": "Transfer Ayrıntıları",
-    "englishSource": "Transfer Details"
+    "englishSource": "Transfer details"
   },
   "advancedDetails": {
     "message": "Gelişmiş ayrıntılar",
@@ -6916,7 +7083,7 @@
   },
   "enterAddress": {
     "message": "Adresi Girin",
-    "englishSource": "Enter Address"
+    "englishSource": "Enter address"
   },
   "testnet": {
     "message": "Test ağı",
@@ -6930,10 +7097,6 @@
     "message": "Geçersiz tutar",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "Token fiyatı",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "Token bilgileri",
     "englishSource": "Token info"
@@ -6941,10 +7104,6 @@
   "tokenDetailPnlTitle": {
     "message": "Kâr ve zarar",
     "englishSource": "Profit and loss"
-  },
-  "tokenDetailPnlUnrealized": {
-    "message": "Gerçekleşmemiş",
-    "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
     "message": "Varış anındaki değer",
@@ -6954,20 +7113,8 @@
     "message": "Varıştaki ortalama değer",
     "englishSource": "Average value at arrival"
   },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ / $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
-  },
   "tokenDetailPnlPercent": {
-    "message": "$percent$",
+    "message": "$percent$%",
     "englishSource": "$percent$%",
     "placeholders": {
       "percent": {
@@ -7046,7 +7193,7 @@
   },
   "orderTracking": {
     "message": "Sipariş Takibi",
-    "englishSource": "Order Tracking"
+    "englishSource": "Order tracking"
   },
   "orderStatus": {
     "message": "Durum",
@@ -7316,7 +7463,7 @@
   },
   "faucetRequestTitle": {
     "message": "Faucet Talep",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "share": {
     "message": "Paylaş",
@@ -7442,7 +7589,7 @@
   },
   "confirmDeposit": {
     "message": "Para Yatırma İşlemini Onayla",
-    "englishSource": "Confirm Deposit"
+    "englishSource": "Confirm deposit"
   },
   "bridgeDepositProcessing": {
     "message": "Köprü yatırımı onayı",
@@ -7514,10 +7661,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Köprü başlatıldı!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Kaynak işlem onaylandı. Köprü aktarımı tamamlandığında paranız Miden'de görünecektir.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."
@@ -7559,7 +7702,7 @@
   },
   "claimAsset": {
     "message": "Varlığı Talep Et",
-    "englishSource": "Claim Asset"
+    "englishSource": "Claim asset"
   },
   "claimAssetSubmitted": {
     "message": "Talep gönderildi — fonlar bağlı EVM cüzdanında bulunmaktadır.",
@@ -7838,7 +7981,7 @@
   },
   "receivingTx": {
     "message": "Alım Tx",
-    "englishSource": "Receiving Tx"
+    "englishSource": "Receiving tx"
   },
   "preparing": {
     "message": "Bağlantı hazırlanıyor…",
@@ -7913,14 +8056,6 @@
     "message": "Pozisyon sahibi",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "Para yatırma bilgileri",
-    "englishSource": "Deposit details"
-  },
-  "earnWithdrawDetailsTitle": {
-    "message": "Para çekme ayrıntıları",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Mevduat taahhüdü",
     "englishSource": "Deposit intent"
@@ -7949,17 +8084,13 @@
     "message": "Teslimat",
     "englishSource": "Delivering"
   },
-  "withdrawalStarted": {
-    "message": "Para Çekme İşlemi Başladı!",
-    "englishSource": "Withdrawal Started!"
-  },
   "withdrawalStartedDescription": {
     "message": "Fonlarınız Miden’e geri aktarılmaktadır. Aktarımı \"Etkinlik\" bölümünden takip edebilirsiniz.",
     "englishSource": "Your funds are being bridged back to Miden. Track delivery in Activity."
   },
   "withdrawalProcessing": {
     "message": "Para Çekme İşlemi",
-    "englishSource": "Processing Withdrawal"
+    "englishSource": "Processing withdrawal"
   },
   "withdrawalProcessingDescription": {
     "message": "Gaz ücreti gerektirmeyen para çekme niyetini imzalamak ve Epoch’a göndermek. Bu işlem genellikle birkaç saniye sürer.",
@@ -7967,19 +8098,19 @@
   },
   "withdrawalFailed": {
     "message": "Para Çekme İşlemi Başarısız",
-    "englishSource": "Withdrawal Failed"
+    "englishSource": "Withdrawal failed"
   },
   "transactionComplete": {
     "message": "İşlem Tamamlandı!",
-    "englishSource": "Transaction Complete!"
+    "englishSource": "Transaction complete!"
   },
   "totalPaid": {
     "message": "Ödenen Toplam Tutar",
-    "englishSource": "Total Paid"
+    "englishSource": "Total paid"
   },
   "totalConsumed": {
     "message": "Toplam Kabul Edilen",
-    "englishSource": "Total Accepted"
+    "englishSource": "Total accepted"
   },
   "notesConsumed": {
     "message": "Transfer kimlikleri",
@@ -7991,7 +8122,7 @@
   },
   "noteTypeLabel": {
     "message": "Note Tür",
-    "englishSource": "Note Type"
+    "englishSource": "Note type"
   },
   "sourceTx": {
     "message": "İşlem Kimliği",
@@ -7999,7 +8130,7 @@
   },
   "developerSettingsTitle": {
     "message": "Geliştirici Ayarları",
-    "englishSource": "Developer Settings"
+    "englishSource": "Developer settings"
   },
   "developerSettingsWarningTitle": {
     "message": "İleri düzey kullanıcılar için",
@@ -8070,8 +8201,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Tırnak işareti kullanılmayan tokenlerin değerini 1 $ olarak belirleyin (sadece test ağları için)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Fiyatı olmayan tokenleri 1 $ olarak değerle",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Yalnızca test ağları",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Kontrol ediliyor…",
@@ -8322,7 +8457,7 @@
   },
   "activityAcceptTransfer": {
     "message": "Aktarımı Kabul Et",
-    "englishSource": "Accept Transfer"
+    "englishSource": "Accept transfer"
   },
   "activityDateUnavailable": {
     "message": "Tarih mevcut değil",
@@ -8366,7 +8501,7 @@
   },
   "acceptAll": {
     "message": "Tümünü Kabul Et",
-    "englishSource": "Accept All"
+    "englishSource": "Accept all"
   },
   "networkNoticeBody": {
     "message": "Bu ortam test amaçlıdır. Burada sahip olduğunuz her şey, parasal değeri olmayan bir test tokenidir.",
@@ -8645,7 +8780,7 @@
   },
   "pendingNotesPromptAction": {
     "message": "Şimdi Bak",
-    "englishSource": "See Now"
+    "englishSource": "See now"
   },
   "updateNotificationTitle": {
     "message": "Update available",
@@ -8925,7 +9060,7 @@
   },
   "earnTitle": {
     "message": "Kazançlarınız",
-    "englishSource": "Your Earnings"
+    "englishSource": "Your earnings"
   },
   "moreInfoAbout": {
     "message": "$label$ hakkında daha fazla bilgi",
@@ -9204,6 +9339,10 @@
     "message": "İlk onay tamamlandı. Cüzdanınız sizden tekrar onay vermenizi isteyecektir – bu ekranı açık tutun.",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
   },
+  "moreDetails": {
+    "message": "Daha fazla ayrıntı",
+    "englishSource": "More details"
+  },
   "advancedOptions": {
     "message": "Gelişmiş seçenekler",
     "englishSource": "Advanced options"
@@ -9374,7 +9513,7 @@
   },
   "bridgeRankBestPrice": {
     "message": "En İyi Fiyat",
-    "englishSource": "Best Price"
+    "englishSource": "Best price"
   },
   "bridgeRankBestValue": {
     "message": "En iyi değer",
@@ -9797,10 +9936,6 @@
     "message": "Para çekme ücreti",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Para yatırma talimatları",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Seçilen ağ üzerinden aşağıda belirtilen tam tutarı gönderin. Takas işlemi, transferin para yatırma adresine ulaşmasından sonra başlar.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9904,10 +10039,6 @@
   "oneClickDeliveryStatus": {
     "message": "Cüzdan teslimi",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Cüzdana alındı",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Miden cüzdanına varış",
@@ -10014,6 +10145,15 @@
   "nearIntentsRefundAddress": {
     "message": "Geri ödeme adresi",
     "englishSource": "Refund address"
+  },
+  "depositFlowRefundPlaceholder": {
+    "message": "$chain$ geri ödeme adresi",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
   },
   "nearIntentsRefundPlaceholder": {
     "message": "$chain$ adresiniz",
@@ -10424,6 +10564,89 @@
     "message": "Denemeniz gereken oyunlar",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "Hızlı işlemler",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread yardımcı olur",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "Paranla ne yapmak istiyorsun?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "İstediğin gibi sor.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Bread’e yaz",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "Konuş",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "Dinliyorum…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "Dinlemeyi durdur",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Bread ile konuşmak için Ayarlar’da mikrofona ve konuşma tanımaya izin ver.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "Duyamadım. Tekrar dene veya yaz.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "Şu anda yanıt veremiyorum. Birazdan tekrar dene.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "Anlayamadım. Başka şekilde söyle.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "$amount$ $from$ karşılığında $to$ al",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "Param bu hafta nasıldı?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "Bu ay ne kadar gönderdim?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "Plan bu. Her adımı aç.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "Bir ad yaz veya adres yapıştır.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "quickActionsHoldHint": {
+    "message": "Hızlı işlemler için basılı tut",
+    "englishSource": "Hold for quick actions"
+  },
   "arcadeQuickActions": {
     "message": "Arcade kısayolları",
     "englishSource": "Arcade shortcuts"
@@ -10676,19 +10899,19 @@
   },
   "epochAwaitingReturn": {
     "message": "Geri Dönüş Bekleniyor",
-    "englishSource": "Awaiting Return"
+    "englishSource": "Awaiting return"
   },
   "epochReadyToClaim": {
     "message": "Talep Etmeye Hazır",
-    "englishSource": "Ready to Claim"
+    "englishSource": "Ready to claim"
   },
   "epochReturningFunds": {
     "message": "Fonların İadesi",
-    "englishSource": "Returning Funds"
+    "englishSource": "Returning funds"
   },
   "epochFundsReturned": {
     "message": "İade Edilen Fonlar",
-    "englishSource": "Funds Returned"
+    "englishSource": "Funds returned"
   },
   "epochReturnWaiting": {
     "message": "Paralarınız Miden'de kalır. $block$ blokundan sonra bu paraları talep edebilirsiniz.",
@@ -11790,10 +12013,6 @@
     "message": "Para yatırılan tutar ile alınan tutarın farkı",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "Değişiklik",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "Şu anda",
     "englishSource": "Arrives in"
@@ -11960,36 +12179,6 @@
   "depositFlowChooseRoute": {
     "message": "Bir yol seçin",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "$fee$ ücreti",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "Ücret yok",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "En çok alınan",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "En hızlı",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$'dan az",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "Para yatırma işlemi tamamlandı. Tamamlamak için dokunun.",
@@ -12343,7 +12532,7 @@
   },
   "transactionTitleRegisterName": {
     "message": "Kayıt Adı",
-    "englishSource": "Registering Name"
+    "englishSource": "Registering name"
   },
   "historyRegisteredName": {
     "message": "$name$'de kayıtlıdır",
@@ -12650,6 +12839,36 @@
     "message": "Yaklaşık 2 dakika",
     "englishSource": "About 2 minutes"
   },
+  "depositFlowArrivesCircle": {
+    "message": "Yaklaşık 2 dakika",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "Yaklaşık 1 dakika",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "Bu tutar için kullanılamıyor",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "$route$ bu tutar için kullanılamıyor. Başka bir yol seçin.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "$route$ bu tutar için kullanılamıyor. Farklı bir tutar deneyin.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
   "depositFlowStartFailedTitle": {
     "message": "Köprü çalışmaya başlamadı",
     "englishSource": "The bridge did not start"
@@ -12754,7 +12973,7 @@
   },
   "perpsOnboardingContinue": {
     "message": "İşleme Başla",
-    "englishSource": "Start Trading"
+    "englishSource": "Start trading"
   },
   "perpsCloseOnlyTitle": {
     "message": "Sadece Kapatma Modu",
@@ -12766,11 +12985,11 @@
   },
   "perpsTotalEquity": {
     "message": "Toplam Varlık",
-    "englishSource": "Total Equity"
+    "englishSource": "Total equity"
   },
   "perpsMarginUsed": {
     "message": "Kullanılan Teminat",
-    "englishSource": "Margin Used"
+    "englishSource": "Margin used"
   },
   "perpsWithdrawable": {
     "message": "Çekilebilir",
@@ -12794,15 +13013,15 @@
   },
   "perpsOpenPositions": {
     "message": "Açık Pozisyonlar",
-    "englishSource": "Open Positions"
+    "englishSource": "Open positions"
   },
   "perpsOpenOrders": {
     "message": "Açık Emirler",
-    "englishSource": "Open Orders"
+    "englishSource": "Open orders"
   },
   "perpsOpenOrdersCount": {
     "message": "$count$ Açık Emir",
-    "englishSource": "$count$ Open Orders",
+    "englishSource": "$count$ open orders",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -12823,7 +13042,7 @@
   },
   "perpsReduceOnlyTag": {
     "message": "Sadece Azalt",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsMarkets": {
     "message": "Piyasalar",
@@ -12880,7 +13099,7 @@
   },
   "perpsSettingsTitle": {
     "message": "Perps Ayarları",
-    "englishSource": "Perps Settings"
+    "englishSource": "Perps settings"
   },
   "perpsSettingsButton": {
     "message": "Perps ayarları",
@@ -12888,7 +13107,7 @@
   },
   "perpsProModeLabel": {
     "message": "Pro Mod",
-    "englishSource": "Pro Mode"
+    "englishSource": "Pro mode"
   },
   "perpsProModeDescription": {
     "message": "Mum grafikleri, L2 emir defteri, limit/stop emirler ve TIF.",
@@ -12896,11 +13115,11 @@
   },
   "perpsSlippageLabel": {
     "message": "Varsayılan Maks. Kayma",
-    "englishSource": "Default Max Slippage"
+    "englishSource": "Default max slippage"
   },
   "perpsBuilderFeeLabel": {
     "message": "Cüzdan Builder Ücreti",
-    "englishSource": "Wallet Builder Fee"
+    "englishSource": "Wallet builder fee"
   },
   "perpsBuilderFeeValue": {
     "message": "$bps$ bps",
@@ -12913,7 +13132,7 @@
   },
   "perpsRecoveryLinkTitle": {
     "message": "Adres Kurtarma",
-    "englishSource": "Address Recovery"
+    "englishSource": "Address recovery"
   },
   "perpsRecoveryLinkSubtitle": {
     "message": "Bakiye için deterministik işlem adreslerini tara.",
@@ -12921,7 +13140,7 @@
   },
   "perpsTradingAddressTitle": {
     "message": "İşlem Adresleri",
-    "englishSource": "Trading Addresses"
+    "englishSource": "Trading addresses"
   },
   "perpsSwitchAddressLabel": {
     "message": "İşlem adresini değiştir",
@@ -12929,7 +13148,7 @@
   },
   "perpsDefaultAddressName": {
     "message": "İşlem Adresi #$num$",
-    "englishSource": "Trading Address #$num$",
+    "englishSource": "Trading address #$num$",
     "placeholders": {
       "num": {
         "content": "$1"
@@ -12958,7 +13177,7 @@
   },
   "perpsCreateAddress": {
     "message": "Yeni Adres Oluştur",
-    "englishSource": "Create New Address"
+    "englishSource": "Create new address"
   },
   "perpsCreateAddressCapReached": {
     "message": "Ardışık 5 boş adres limitine ulaştınız. Önce birini fonlayın.",
@@ -12966,7 +13185,7 @@
   },
   "perpsCreateWarningTitle": {
     "message": "HyperCore 1,00 $ Aktivasyon Ücreti",
-    "englishSource": "HyperCore $1.00 Activation Fee"
+    "englishSource": "HyperCore $1.00 activation fee"
   },
   "perpsCreateWarningBody": {
     "message": "Yeni adres pozisyonları zincir üstünde ayırır ancak HyperCore ilk yatırmada 1,00 $ USDC ücret alır. Aktif adreslerde ilk ücret 0 $ dır.",
@@ -13063,7 +13282,7 @@
   },
   "perps24hChange": {
     "message": "24s Değişim",
-    "englishSource": "24h Change"
+    "englishSource": "24h change"
   },
   "perpsFundingRate": {
     "message": "Fonlama / sa",
@@ -13071,7 +13290,7 @@
   },
   "perpsOpenInterest": {
     "message": "Açık Pozisyon",
-    "englishSource": "Open Interest"
+    "englishSource": "Open interest"
   },
   "perpsChartTab": {
     "message": "Grafik",
@@ -13079,7 +13298,7 @@
   },
   "perpsOrderBookTab": {
     "message": "Emir Defteri",
-    "englishSource": "Order Book"
+    "englishSource": "Order book"
   },
   "perpsPriceColumn": {
     "message": "Fiyat",
@@ -13170,11 +13389,11 @@
   },
   "perpsOrderTypeStopMarket": {
     "message": "Stop Piyasa",
-    "englishSource": "Stop Mkt"
+    "englishSource": "Stop mkt"
   },
   "perpsOrderTypeStopLimit": {
     "message": "Stop Limit",
-    "englishSource": "Stop Lmt"
+    "englishSource": "Stop lmt"
   },
   "perpsMarginCross": {
     "message": "Çapraz",
@@ -13231,15 +13450,15 @@
   },
   "perpsReduceOnlyLabel": {
     "message": "Sadece Azalt",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsTpLabel": {
     "message": "Kar Al (isteğe bağlı)",
-    "englishSource": "Take Profit (optional)"
+    "englishSource": "Take profit (optional)"
   },
   "perpsSlLabel": {
     "message": "Zarar Durdur (isteğe bağlı)",
-    "englishSource": "Stop Loss (optional)"
+    "englishSource": "Stop loss (optional)"
   },
   "perpsPricePlaceholder": {
     "message": "0.00",
@@ -13371,11 +13590,11 @@
   },
   "perpsSwipeLong": {
     "message": "Long için Kaydır",
-    "englishSource": "Swipe to Long"
+    "englishSource": "Swipe to long"
   },
   "perpsSwipeShort": {
     "message": "Short için Kaydır",
-    "englishSource": "Swipe to Short"
+    "englishSource": "Swipe to short"
   },
   "perpsSwipeSubmitting": {
     "message": "Emir gönderiliyor…",
@@ -13391,7 +13610,7 @@
   },
   "perpsQuickFundTitle": {
     "message": "İşlem Adresini Fonla",
-    "englishSource": "Fund Trading Address"
+    "englishSource": "Fund trading address"
   },
   "perpsFundingRailNear": {
     "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
@@ -13482,7 +13701,7 @@
   },
   "perpsClosePositionCta": {
     "message": "Kapat",
-    "englishSource": "Close Position"
+    "englishSource": "Close position"
   },
   "perpsReversePositionCta": {
     "message": "Ters Çevir",
@@ -13531,7 +13750,7 @@
   },
   "perpsMarginDrawerTitle": {
     "message": "Teminat Ayarla ($coin$)",
-    "englishSource": "Adjust Margin ($coin$)",
+    "englishSource": "Adjust margin ($coin$)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13552,11 +13771,11 @@
   },
   "perpsMarginConfirmCta": {
     "message": "Teminatı Güncelle",
-    "englishSource": "Update Margin"
+    "englishSource": "Update margin"
   },
   "perpsReverseDrawerTitle": {
     "message": "$coin$ Pozisyonunu Çevir",
-    "englishSource": "Reverse $coin$ Position",
+    "englishSource": "Reverse $coin$ position",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13603,7 +13822,7 @@
   },
   "perpsShareModalTitle": {
     "message": "PnL Paylaş",
-    "englishSource": "Share Position PnL"
+    "englishSource": "Share position PnL"
   },
   "perpsShareShowDollarLabel": {
     "message": "$ PnL tutarını göster",
@@ -13615,7 +13834,7 @@
   },
   "perpsShareCopyCta": {
     "message": "Görseli Kopyala",
-    "englishSource": "Copy Image"
+    "englishSource": "Copy image"
   },
   "perpsShareCopied": {
     "message": "Kopyalandı",
@@ -13635,7 +13854,7 @@
   },
   "perpsDepositConfirmCta": {
     "message": "Yatırmayı Gönder",
-    "englishSource": "Submit Deposit"
+    "englishSource": "Submit deposit"
   },
   "perpsDepositSubmitted": {
     "message": "Yatırma gönderildi",
@@ -13712,7 +13931,7 @@
   },
   "perpsHistoryTitle": {
     "message": "Perps Geçmişi",
-    "englishSource": "Perps History"
+    "englishSource": "Perps history"
   },
   "perpsHistoryTabFills": {
     "message": "İşlemler",
@@ -13754,7 +13973,7 @@
   },
   "perpsRecoveryTitle": {
     "message": "Adres Kurtarma",
-    "englishSource": "Trading Address Recovery"
+    "englishSource": "Trading address recovery"
   },
   "perpsRecoveryDescription": {
     "message": "HyperCore bakiyesi veya aktivasyonu için deterministik adresleri boşluk limiti 5'e kadar tarar.",
@@ -13762,7 +13981,7 @@
   },
   "perpsRecoveryRunScan": {
     "message": "Taramayı Başlat",
-    "englishSource": "Run Gap-Limit Scan"
+    "englishSource": "Run gap-limit scan"
   },
   "perpsRecoveryScanNext": {
     "message": "Sonraki 10'u Tara",
@@ -14019,7 +14238,7 @@
   },
   "predictionsCloseOnlyBadge": {
     "message": "Yalnızca kapat",
-    "englishSource": "Close-Only"
+    "englishSource": "Close-only"
   },
   "predictionsCloseOnlyBannerBody": {
     "message": "Bölgenizde yeni yatırma ve alım kapalıdır. Pozisyonları satabilir ve USDC çekebilirsiniz.",
@@ -14178,7 +14397,7 @@
   },
   "predictionsFundingRailCctp": {
     "message": "Arbitrum USDC Köprüsü",
-    "englishSource": "Arbitrum USDC Bridge"
+    "englishSource": "Arbitrum USDC bridge"
   },
   "predictionsFundingRailLabel": {
     "message": "Transfer yolu",
@@ -15149,7 +15368,7 @@
   },
   "perpsOpenOrdersCountOne": {
     "message": "1 açık emir",
-    "englishSource": "1 Open Order"
+    "englishSource": "1 open order"
   },
   "marketsSearchAllVenues": {
     "message": "Tüm piyasalarda ara ($count$)",
@@ -15183,7 +15402,7 @@
   },
   "redPacketsClaimCta": {
     "message": "Bağlantıyı Talep Et",
-    "englishSource": "Claim Link"
+    "englishSource": "Claim link"
   },
   "redPacketsClaimFailed": {
     "message": "Kırmızı Paket talep edilemedi",
@@ -15215,7 +15434,7 @@
   },
   "redPacketsCreateSubmit": {
     "message": "Kırmızı Paket Oluştur ve Paylaş",
-    "englishSource": "Create & Share Red Packet"
+    "englishSource": "Create & share Red Packet"
   },
   "redPacketsCreateTitle": {
     "message": "Yeni Kırmızı Paket",
@@ -15225,9 +15444,17 @@
     "message": "Henüz talep edilmiş Kırmızı Paket yok",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Talep ettiğiniz paketler burada görünür.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Henüz gönderilmiş Kırmızı Paket yok",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Gönderdiğiniz paketler burada görünür.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Bu Kırmızı Paketteki tüm hediyeler zaten talep edildi.",
@@ -15405,7 +15632,7 @@
   },
   "redPacketsReclaimLockedUntil": {
     "message": "#$block$ numaralı bloka kadar kilitli (~$duration$)",
-    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "englishSource": "Locked until block #$block$ (~$duration$)",
     "placeholders": {
       "block": {
         "content": "$1"
@@ -15433,7 +15660,7 @@
   },
   "redPacketsSealedGiftFallback": {
     "message": "Mühürlü Miden Hediyesi",
-    "englishSource": "Sealed Miden Gift"
+    "englishSource": "Sealed Miden gift"
   },
   "redPacketsSealedOnboardingHint": {
     "message": "Hediyenizi açmak için bir cüzdan oluşturun veya içe aktarın — burada bekliyor.",
@@ -15485,7 +15712,7 @@
   },
   "redPacketsSendIMessageLink": {
     "message": "Bağlantıyı Mesajlar’da gönder",
-    "englishSource": "Send Link in Messages"
+    "englishSource": "Send link in Messages"
   },
   "redPacketsIMessageCardReady": {
     "message": "Kart hazır. Mesajlar’da bir konuşma aç, + simgesine, ardından Bread Red Packet’a dokun. Hediyeyi seçerek taslağa ekle.",
@@ -15505,7 +15732,7 @@
   },
   "redPacketsShareCopy": {
     "message": "Bağlantıyı Kopyala",
-    "englishSource": "Copy Link"
+    "englishSource": "Copy link"
   },
   "redPacketsShareFailed": {
     "message": "Paylaşım hedefi açılamıyor",
@@ -15525,7 +15752,7 @@
   },
   "redPacketsShareQr": {
     "message": "QR Kodu",
-    "englishSource": "QR Code"
+    "englishSource": "QR code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
@@ -15565,11 +15792,11 @@
   },
   "redPacketsSplitEqual": {
     "message": "Eşit Bölüştürme",
-    "englishSource": "Equal Split"
+    "englishSource": "Equal split"
   },
   "redPacketsSplitLucky": {
     "message": "Şanslı Rastgele",
-    "englishSource": "Lucky Random"
+    "englishSource": "Lucky random"
   },
   "redPacketsSplitModeLabel": {
     "message": "Tutar dağılımı",
@@ -15585,7 +15812,7 @@
   },
   "redPacketsTapToUnwrap": {
     "message": "Zarfı açmak için dokun",
-    "englishSource": "Tap to Unwrap Envelope"
+    "englishSource": "Tap to unwrap envelope"
   },
   "redPacketsTitle": {
     "message": "Kırmızı Paketler",
@@ -15601,7 +15828,7 @@
   },
   "redPacketsUnwrappedBadge": {
     "message": "Zarf açıldı",
-    "englishSource": "Envelope Unwrapped"
+    "englishSource": "Envelope unwrapped"
   },
   "alertsActionAddMargin": {
     "message": "Teminat ekle",
@@ -15609,7 +15836,7 @@
   },
   "alertsActionReview": {
     "message": "Ayrıntıları Görüntüle",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "alertsActionTrade": {
     "message": "İşlem yap",
@@ -15617,15 +15844,15 @@
   },
   "alertsActionViewMarket": {
     "message": "Piyasayı görüntüle",
-    "englishSource": "View Market"
+    "englishSource": "View market"
   },
   "alertsAddRuleCta": {
     "message": "Uyarı ekle",
-    "englishSource": "Add Alert"
+    "englishSource": "Add alert"
   },
   "alertsBellMutedAria": {
     "message": "Uyarılar (sessizde)",
-    "englishSource": "Alerts (Muted)"
+    "englishSource": "Alerts (muted)"
   },
   "alertsBellUnreadAria": {
     "message": "Uyarılar ($count$ okunmamış)",
@@ -15638,7 +15865,7 @@
   },
   "alertsBridgeSettlementRuleTitle": {
     "message": "Köprü uzlaşma durumu",
-    "englishSource": "Bridge Settlement Update"
+    "englishSource": "Bridge settlement update"
   },
   "alertsBurnerWatchDesc": {
     "message": "Uygulama kapalıyken açık Perps ve tahmin pozisyonlarını izle.",
@@ -15646,11 +15873,11 @@
   },
   "alertsBurnerWatchTitle": {
     "message": "İşlem hesaplarını izle",
-    "englishSource": "Watch Trading Accounts"
+    "englishSource": "Watch trading accounts"
   },
   "alertsCategoriesSectionTitle": {
     "message": "Uyarı kategorileri",
-    "englishSource": "Alert Categories"
+    "englishSource": "Alert categories"
   },
   "alertsCategoryPerps": {
     "message": "Perps",
@@ -15678,19 +15905,19 @@
   },
   "alertsCreateCta": {
     "message": "Uyarı oluştur",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCreateRuleCta": {
     "message": "Uyarı oluştur",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCrossMarginCloseCta": {
     "message": "Pozisyonu azalt veya kapat",
-    "englishSource": "Reduce or Close Position"
+    "englishSource": "Reduce or close position"
   },
   "alertsCrossMarginDepositCta": {
     "message": "Teminat yatır",
-    "englishSource": "Deposit Collateral"
+    "englishSource": "Deposit collateral"
   },
   "alertsCrossMarginRescueBody": {
     "message": "$coin$-USD pozisyonunuz, hesabınızın teminatını diğer pozisyonlarla paylaşan çapraz teminat kullanıyor. Teminat yatırın veya pozisyonunuzu küçültün.",
@@ -15703,11 +15930,11 @@
   },
   "alertsCrossMarginRescueNoticeTitle": {
     "message": "Çapraz teminat koruması",
-    "englishSource": "Cross-Margin Protection"
+    "englishSource": "Cross-margin protection"
   },
   "alertsCrossMarginRescueTitle": {
     "message": "$coin$-USD için teminat uyarısı",
-    "englishSource": "$coin$-USD Margin Rescue",
+    "englishSource": "$coin$-USD margin rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15716,7 +15943,7 @@
   },
   "alertsCrossMarginTpSlCta": {
     "message": "Kâr al / zarar durdur seviyelerini düzenle",
-    "englishSource": "Edit Take Profit / Stop Loss"
+    "englishSource": "Edit take profit / stop loss"
   },
   "alertsCurrentOddsLabel": {
     "message": "$side$ için güncel olasılık",
@@ -15782,7 +16009,7 @@
   },
   "alertsEnableOsNotifications": {
     "message": "Bildirimleri etkinleştir",
-    "englishSource": "Enable Notifications"
+    "englishSource": "Enable notifications"
   },
   "alertsExistingForTarget": {
     "message": "Bu varlığa ait uyarılar",
@@ -15810,7 +16037,7 @@
   },
   "alertsFocusMuteLabel": {
     "message": "Odak sessize alma",
-    "englishSource": "Focus Mute"
+    "englishSource": "Focus mute"
   },
   "alertsFocusMutedBannerBody": {
     "message": "Uyarı sesleri ve bildirim başlıkları duraklatıldı.",
@@ -15818,7 +16045,7 @@
   },
   "alertsFocusMutedBannerTitle": {
     "message": "Odak sessize alma etkin",
-    "englishSource": "Focus Mute active"
+    "englishSource": "Focus mute active"
   },
   "alertsFocusOff": {
     "message": "Kapalı",
@@ -15867,7 +16094,7 @@
   },
   "alertsMasterToggleTitle": {
     "message": "Uyarıları etkinleştir",
-    "englishSource": "Enable Alerts"
+    "englishSource": "Enable alerts"
   },
   "alertsMismatchBody": {
     "message": "Bu bildirim $account$ hesabı için tetiklendi. Tüm ayrıntıları görmek için hesap değiştirin.",
@@ -15889,11 +16116,11 @@
   },
   "alertsModePctMove": {
     "message": "24 saatlik değişim (%)",
-    "englishSource": "24h % Move"
+    "englishSource": "24h % move"
   },
   "alertsModePriceTarget": {
     "message": "Fiyat hedefi",
-    "englishSource": "Price Target"
+    "englishSource": "Price target"
   },
   "alertsNoteTagWakeupDesc": {
     "message": "Gizliliği koruyan gelen Note uyandırmaları (14 bitlik ön ek).",
@@ -15901,11 +16128,11 @@
   },
   "alertsNoteTagWakeupTitle": {
     "message": "Note uyandırma bildirimi",
-    "englishSource": "Note Wakeup Push"
+    "englishSource": "Note wakeup push"
   },
   "alertsNoteWakeupRuleTitle": {
     "message": "Gelen Note uyandırması",
-    "englishSource": "Incoming Note Wakeup"
+    "englishSource": "Incoming note wakeup"
   },
   "alertsOsPermissionLabel": {
     "message": "Sistem izni",
@@ -15976,7 +16203,7 @@
   },
   "alertsPermissionDeniedTitle": {
     "message": "Sistem bildirimleri engellendi",
-    "englishSource": "OS Notifications Blocked"
+    "englishSource": "OS notifications blocked"
   },
   "alertsPermissionPrimerBody": {
     "message": "Bread arka plandayken veya ekran kilitliyken uyarı almak için sistem bildirimlerine izin verin.",
@@ -15992,7 +16219,7 @@
   },
   "alertsPerpsFillsRuleTitle": {
     "message": "Gerçekleşen Perps emirleri",
-    "englishSource": "Perps Order Fills"
+    "englishSource": "Perps order fills"
   },
   "alertsPickAssetEmpty": {
     "message": "Eşleşen token veya piyasa bulunamadı.",
@@ -16004,19 +16231,19 @@
   },
   "alertsPickAssetTitle": {
     "message": "Varlık seç",
-    "englishSource": "Choose Asset"
+    "englishSource": "Choose asset"
   },
   "alertsPredictionFillsRuleTitle": {
     "message": "Gerçekleşen tahmin emirleri",
-    "englishSource": "Prediction Order Fills"
+    "englishSource": "Prediction order fills"
   },
   "alertsPredictionSettlementRuleTitle": {
     "message": "Tahmin uzlaşmaları",
-    "englishSource": "Prediction Settlements"
+    "englishSource": "Prediction settlements"
   },
   "alertsPreviewLockscreenBadge": {
     "message": "Kilit ekranı önizlemesi",
-    "englishSource": "Lockscreen Preview"
+    "englishSource": "Lockscreen preview"
   },
   "alertsPreviewRedactedBody": {
     "message": "Ayrıntıları gizli olarak incelemek için Bread’i açın.",
@@ -16052,7 +16279,7 @@
   },
   "alertsPrivacyRichTitle": {
     "message": "Ayrıntılı önizleme",
-    "englishSource": "Rich Preview"
+    "englishSource": "Rich preview"
   },
   "alertsPrivacySectionSubtitle": {
     "message": "Cihazınız kilitliyken uyarıların nasıl görüneceğini ayarlayın",
@@ -16060,7 +16287,7 @@
   },
   "alertsPrivacySectionTitle": {
     "message": "Kilit ekranı gizliliği",
-    "englishSource": "Lockscreen Privacy"
+    "englishSource": "Lockscreen privacy"
   },
   "alertsQuickTitleOdds": {
     "message": "$side$ hedefe ulaştığında uyar",
@@ -16073,7 +16300,7 @@
   },
   "alertsQuickTitlePrice": {
     "message": "$asset$ fiyat uyarısı",
-    "englishSource": "$asset$ Price Alert",
+    "englishSource": "$asset$ price alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -16086,7 +16313,7 @@
   },
   "alertsQuietAllowUrgentTitle": {
     "message": "Acil uyarılara izin ver",
-    "englishSource": "Allow Urgent Alerts"
+    "englishSource": "Allow urgent alerts"
   },
   "alertsQuietEndLabel": {
     "message": "Bitiş",
@@ -16094,7 +16321,7 @@
   },
   "alertsQuietHoursSectionTitle": {
     "message": "Sessiz saatler",
-    "englishSource": "Quiet Hours"
+    "englishSource": "Quiet hours"
   },
   "alertsQuietHoursToggleDesc": {
     "message": "Belirli saatlerde acil olmayan uyarıları sessize al.",
@@ -16102,7 +16329,7 @@
   },
   "alertsQuietHoursToggleTitle": {
     "message": "Sessiz saatleri etkinleştir",
-    "englishSource": "Enable Quiet Hours"
+    "englishSource": "Enable quiet hours"
   },
   "alertsQuietStartLabel": {
     "message": "Başla",
@@ -16118,7 +16345,7 @@
   },
   "alertsRemotePushSectionTitle": {
     "message": "Arka plan bildirim aktarıcısı",
-    "englishSource": "Background Push Relay"
+    "englishSource": "Background push relay"
   },
   "alertsRemotePushToggleDesc": {
     "message": "Fiyat kurallarını eşitleyin ve uçtan uca şifreli uyandırma bildirimleri alın.",
@@ -16126,7 +16353,7 @@
   },
   "alertsRemotePushToggleTitle": {
     "message": "Uçtan uca şifreli bildirimleri etkinleştir",
-    "englishSource": "Enable E2EE Push Notifications"
+    "englishSource": "Enable E2EE push notifications"
   },
   "alertsRemotePushUnavailableDesc": {
     "message": "Bu sürümde bildirim aktarıcısı yapılandırılmamış. Yerel uyarılar çalışmaya devam eder.",
@@ -16138,7 +16365,7 @@
   },
   "alertsRepeatLabel": {
     "message": "Uyarıyı tekrarla",
-    "englishSource": "Repeat Alert"
+    "englishSource": "Repeat alert"
   },
   "alertsResumeAlerts": {
     "message": "Sürdür",
@@ -16158,7 +16385,7 @@
   },
   "alertsRuleSavedTitle": {
     "message": "Uyarı oluşturuldu",
-    "englishSource": "Alert Created"
+    "englishSource": "Alert created"
   },
   "alertsRulesEmptyDesc": {
     "message": "Herhangi bir token, Perps piyasası veya tahmin sonucu için hedef belirleyin.",
@@ -16174,7 +16401,7 @@
   },
   "alertsSendTestCta": {
     "message": "Test bildirimi gönder",
-    "englishSource": "Send Test Notification"
+    "englishSource": "Send test notification"
   },
   "alertsSettingsTitle": {
     "message": "Bildirimler",
@@ -16214,7 +16441,7 @@
   },
   "alertsSwitchAccount": {
     "message": "Hesap değiştir",
-    "englishSource": "Switch Account"
+    "englishSource": "Switch account"
   },
   "alertsTabInbox": {
     "message": "Gelen kutusu",
@@ -16350,7 +16577,7 @@
   },
   "alertsClearConfirmCta": {
     "message": "Gelen kutusunu temizle",
-    "englishSource": "Clear Inbox"
+    "englishSource": "Clear inbox"
   },
   "alertsClearConfirmTitle": {
     "message": "Tüm uyarılar temizlensin mi?",
@@ -16562,7 +16789,7 @@
   },
   "alertsEnginePredictionsBatchFillTitle": {
     "message": "$count$ tahmin emri gerçekleşti",
-    "englishSource": "$count$ Prediction orders filled",
+    "englishSource": "$count$ prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -16728,7 +16955,7 @@
   },
   "alertsSaveChangesCta": {
     "message": "Değişiklikleri kaydet",
-    "englishSource": "Save Changes"
+    "englishSource": "Save changes"
   },
   "alertsTestPushAccepted": {
     "message": "Bildirim sağlayıcısı test uyarısını kabul etti.",
@@ -17036,7 +17263,7 @@
   },
   "rewardsQuestCtaBridge": {
     "message": "Yatır / Köprü",
-    "englishSource": "Deposit / Bridge"
+    "englishSource": "Deposit / bridge"
   },
   "rewardsQuestCtaEarn": {
     "message": "Earn'ü Aç",
@@ -17044,11 +17271,11 @@
   },
   "rewardsQuestCtaExplore": {
     "message": "Ödüllere Bak",
-    "englishSource": "View Rewards"
+    "englishSource": "View rewards"
   },
   "rewardsQuestCtaName": {
     "message": "İsim Al",
-    "englishSource": "Claim Name"
+    "englishSource": "Claim name"
   },
   "rewardsQuestCtaPerps": {
     "message": "Perps İşlemi",
@@ -17393,7 +17620,7 @@
   },
   "rewardsRecapTitle": {
     "message": "Sezon $number$ Özeti",
-    "englishSource": "Season $number$ Recap",
+    "englishSource": "Season $number$ recap",
     "placeholders": {
       "number": {
         "content": "$1"
@@ -17849,7 +18076,7 @@
   },
   "rewardsTierUpTitle": {
     "message": "$tier$ Kademesi Açıldı",
-    "englishSource": "$tier$ Tier Unlocked",
+    "englishSource": "$tier$ tier unlocked",
     "placeholders": {
       "tier": {
         "content": "$1"
@@ -17964,7 +18191,7 @@
   },
   "marketDepositSuccessTitle": {
     "message": "Yatırma Tamamlandı!",
-    "englishSource": "Deposit Complete!"
+    "englishSource": "Deposit complete!"
   },
   "marketDepositAvailableDescription": {
     "message": "Fonlarınız artık Hyperliquid’de kullanılabilir.",
@@ -17972,7 +18199,7 @@
   },
   "marketDepositFailedTitle": {
     "message": "Yatırma Başarısız",
-    "englishSource": "Deposit Failed"
+    "englishSource": "Deposit failed"
   },
   "marketDepositStartNew": {
     "message": "Yeni bir yatırma başlat",
@@ -18253,11 +18480,11 @@
   },
   "shieldBurnAndRetire": {
     "message": "Çek ve emekli et",
-    "englishSource": "Burn & Retire"
+    "englishSource": "Burn & retire"
   },
   "shieldBurnSweepButton": {
     "message": "Temizle ve çek",
-    "englishSource": "Burn & Sweep"
+    "englishSource": "Burn & sweep"
   },
   "shieldBurnSweepSubtitle": {
     "message": "$site$ ($address$) varlıklarını gizli Miden ağına aktar",
@@ -18273,7 +18500,7 @@
   },
   "shieldBurnSweepTitle": {
     "message": "Miden ağına geri aktar",
-    "englishSource": "Burn & Sweep to Miden"
+    "englishSource": "Burn & sweep to Miden"
   },
   "shieldBurnerActive": {
     "message": "Aktif",
@@ -18281,7 +18508,7 @@
   },
   "shieldBurnerAddressLabel": {
     "message": "EVM Adresi",
-    "englishSource": "EVM Address"
+    "englishSource": "EVM address"
   },
   "shieldBurnerEpochLabel": {
     "message": "Kimlik yuvası",
@@ -18407,7 +18634,7 @@
   },
   "shieldFundFirstButton": {
     "message": "Önce fonla",
-    "englishSource": "Fund First"
+    "englishSource": "Fund first"
   },
   "shieldFundGaslessNote": {
     "message": "Gazsız aktarım etkin: EVM işlem ücretleri yerel ETH olmadan burner USDC ile ödenir.",
@@ -18427,7 +18654,7 @@
   },
   "shieldFundSubmit": {
     "message": "Burnerı fonla",
-    "englishSource": "Fund Burner"
+    "englishSource": "Fund burner"
   },
   "shieldFundSubmitted": {
     "message": "Fonlama Miden Transit ağına gönderildi",
@@ -18483,7 +18710,7 @@
   },
   "shieldModeOneShot": {
     "message": "Tek kullanımlık",
-    "englishSource": "One-Shot"
+    "englishSource": "One-shot"
   },
   "shieldModeSticky": {
     "message": "Kalıcı",
@@ -18554,7 +18781,7 @@
   },
   "shieldRecoveryScanButton": {
     "message": "Kurtarma tara",
-    "englishSource": "Scan Recovery"
+    "englishSource": "Scan recovery"
   },
   "shieldRecoveryScanFailed": {
     "message": "Türetilmiş yuvalar taranamadı. RPC bağlantısını kontrol edip tekrar deneyin.",
@@ -18562,7 +18789,7 @@
   },
   "shieldRecoveryScanMore": {
     "message": "Sonraki $count$ taneyi tara",
-    "englishSource": "Scan Next $count$",
+    "englishSource": "Scan next $count$",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -18599,7 +18826,7 @@
   },
   "shieldRevokeAndFund": {
     "message": "İptal et ve fonla",
-    "englishSource": "Revoke & Fund"
+    "englishSource": "Revoke & fund"
   },
   "shieldRotateButton": {
     "message": "Değiştir",
@@ -18659,7 +18886,7 @@
   },
   "shieldSweepAndRotate": {
     "message": "Temizle ve değiştir",
-    "englishSource": "Sweep & Rotate"
+    "englishSource": "Sweep & rotate"
   },
   "shieldSweepIlliquidBlocked": {
     "message": "Emekli etmeden önce NFT/LP varlıklarını aktarın veya arşiv onayını işaretleyin.",
@@ -18728,7 +18955,7 @@
   },
   "shieldZonePublicLabel": {
     "message": "Açık Burner",
-    "englishSource": "Public Burner"
+    "englishSource": "Public burner"
   },
   "shieldZonePublicShort": {
     "message": "Açık",

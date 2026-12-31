@@ -8,16 +8,22 @@ import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
-import { takeHomeReveal } from 'app/pages/home-reveal';
+import { takeHomeReveal, takeWalletOpening } from 'app/pages/home-reveal';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
 import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { AssetRow } from 'components/AssetRow';
 import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
-import { Loader } from 'components/Loader';
 import { SidebarLogoWarmProvider } from 'components/TokenLogo';
-import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
+import {
+  AccountsDrawer,
+  AssetListItemSkeleton,
+  BalanceCard,
+  ErrorLine,
+  PullToRefresh,
+  TextAction
+} from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
@@ -83,22 +89,11 @@ import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
-const PULL_TO_REFRESH_THRESHOLD = 72;
-/** Decorative aria-hidden pull-to-refresh arrow glyph (not translatable copy). */
-const PULL_TO_REFRESH_ARROW = '↓';
-const MAX_PULL_DISTANCE = 104;
-const REFRESH_INDICATOR_DISTANCE = 56;
 const SIDEBAR_CAPTURE_QUIET_MS = 100;
 const SIDEBAR_RECONNECT_BASE_MS = 250;
 const SIDEBAR_RECONNECT_MAX_MS = 5000;
 const SIDEBAR_RECONNECT_STABLE_MS = 1000;
 const SIDEBAR_RECONNECT_MAX_ATTEMPTS = 6;
-
-interface PullGesture {
-  startX: number;
-  startY: number;
-  distance: number;
-}
 
 const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => {
   const { t } = useTranslation();
@@ -111,7 +106,6 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
     // Cached Home is already settled on screen; rising the pieces on handoff shifts layout.
     return armed && !reduceMotion && !cachedHome;
   });
-  const isMobileApp = isMobile();
   const account = useAccount();
   const midenFaucetId = useMidenFaucetId();
   const feeFaucetId = useNativeFeeFaucetId();
@@ -140,11 +134,6 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
 
   const { isHidden, unhide, loaded: hiddenReady, visibilityKey } = useHiddenTokens(address);
   const hideDust = useHideDustTokens();
-
-  const [pullDistance, setPullDistance] = useState(0);
-  const [isPulling, setIsPulling] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const pullGestureRef = useRef<PullGesture | null>(null);
 
   // A rotation-pending account's native notes are the rotation gate's to claim (#805).
   // Narrower than consumeServiceFor's check (flag AND no hotPublicKey) -- deliberate:
@@ -329,66 +318,12 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   );
 
   const refreshExplore = useCallback(async () => {
-    if (isRefreshing) return;
-
-    setIsRefreshing(true);
-    setPullDistance(REFRESH_INDICATOR_DISTANCE);
     try {
       await Promise.all([mutateBalances(), mutateClaimableNotes()]);
     } catch (error) {
       console.error('Failed to refresh Explore:', error);
-    } finally {
-      setIsRefreshing(false);
-      setPullDistance(0);
     }
-  }, [isRefreshing, mutateBalances, mutateClaimableNotes]);
-
-  const handleTouchStart = useCallback(
-    (event: React.TouchEvent<HTMLDivElement>) => {
-      const isDarkMode = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-      if (isDarkMode || isRefreshing || event.touches.length !== 1 || event.currentTarget.scrollTop > 0) return;
-
-      const touch = event.touches[0]!;
-      pullGestureRef.current = { startX: touch.clientX, startY: touch.clientY, distance: 0 };
-    },
-    [isRefreshing]
-  );
-
-  const handleTouchMove = useCallback((event: React.TouchEvent<HTMLDivElement>) => {
-    const gesture = pullGestureRef.current;
-    if (!gesture || event.touches.length !== 1 || event.currentTarget.scrollTop > 0) return;
-
-    const touch = event.touches[0]!;
-    const deltaY = touch.clientY - gesture.startY;
-    const deltaX = Math.abs(touch.clientX - gesture.startX);
-
-    // Leave horizontal gestures to the content under the finger and upward
-    // gestures to the native scroller. We only take over once the intent is clearly down.
-    if (deltaY <= 0 || deltaX > deltaY) {
-      pullGestureRef.current = null;
-      setIsPulling(false);
-      setPullDistance(0);
-      return;
-    }
-
-    event.preventDefault();
-    const distance = Math.min(MAX_PULL_DISTANCE, deltaY * 0.5);
-    gesture.distance = distance;
-    setIsPulling(true);
-    setPullDistance(distance);
-  }, []);
-
-  const finishPullGesture = useCallback(() => {
-    const shouldRefresh = (pullGestureRef.current?.distance ?? 0) >= PULL_TO_REFRESH_THRESHOLD;
-    pullGestureRef.current = null;
-    setIsPulling(false);
-
-    if (shouldRefresh) {
-      void refreshExplore();
-    } else {
-      setPullDistance(0);
-    }
-  }, [refreshExplore]);
+  }, [mutateBalances, mutateClaimableNotes]);
 
   if (isHexAddress(address)) {
     return null;
@@ -400,62 +335,37 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
         <ConnectivityIssueBanner />
       </div>
 
-      <div
-        className="relative flex-1 min-h-0 overflow-y-auto overscroll-y-contain"
+      <PullToRefresh
+        enabled={isMobile()}
+        onRefresh={refreshExplore}
+        label={t('loading')}
+        contentClassName="flex flex-col gap-3 px-4 pb-24"
         data-testid="explore-scroll-container"
-        onTouchStart={isMobileApp ? handleTouchStart : undefined}
-        onTouchMove={isMobileApp ? handleTouchMove : undefined}
-        onTouchEnd={isMobileApp ? finishPullGesture : undefined}
-        onTouchCancel={isMobileApp ? finishPullGesture : undefined}
       >
-        {isMobileApp && (
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center text-muted"
-            data-testid="pull-to-refresh-indicator"
-            aria-live="polite"
-          >
-            {isRefreshing ? (
-              <Loader size="sm" aria-label={t('loading')} />
-            ) : (
-              <span
-                aria-hidden="true"
-                className={`text-xl transition-transform ${pullDistance >= PULL_TO_REFRESH_THRESHOLD ? 'rotate-180' : ''}`}
-              >
-                {PULL_TO_REFRESH_ARROW}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div
-          className={`relative flex flex-col gap-3 bg-app-bg px-4 pt-3 pb-24 ${isPulling ? '' : 'transition-transform duration-200 ease-out'}`}
-          style={{ transform: `translateY(${pullDistance}px)` }}
-        >
-          <HomeOverview
-            address={address}
-            tokenPrices={tokenPrices}
-            displayQuotes={displayQuotes}
-            balances={allTokenBalances}
-            sortedTokens={sortedTokens}
-            hiddenTokens={hiddenTokens}
-            totalPriceSymbols={totalPriceSymbols}
-            awaitingQuote={awaitingQuote}
-            marketLookupHolding={marketLookupHolding}
-            onUnhide={unhide}
-            account={account}
-            balancesLoading={balancesLoading}
-            hiddenReady={hiddenReady}
-            visibilityKey={visibilityKey}
-            balanceAction={balanceAction}
-            reveal={reveal}
-            claimableNotes={manuallyClaimableNotes}
-            // A faucet baseline has to be a LIVE list: the hook serves the list
-            // saved last session first, and a native note newer than that cache
-            // would otherwise count as this request's mint arriving.
-            fundingNotes={claimableNotesAreCached ? undefined : claimableNotes}
-          />
-        </div>
-      </div>
+        <HomeOverview
+          address={address}
+          tokenPrices={tokenPrices}
+          displayQuotes={displayQuotes}
+          balances={allTokenBalances}
+          sortedTokens={sortedTokens}
+          hiddenTokens={hiddenTokens}
+          totalPriceSymbols={totalPriceSymbols}
+          awaitingQuote={awaitingQuote}
+          marketLookupHolding={marketLookupHolding}
+          onUnhide={unhide}
+          account={account}
+          balancesLoading={balancesLoading}
+          hiddenReady={hiddenReady}
+          visibilityKey={visibilityKey}
+          balanceAction={balanceAction}
+          reveal={reveal}
+          claimableNotes={manuallyClaimableNotes}
+          // A faucet baseline has to be a LIVE list: the hook serves the list
+          // saved last session first, and a native note newer than that cache
+          // would otherwise count as this request's mint arriving.
+          fundingNotes={claimableNotesAreCached ? undefined : claimableNotes}
+        />
+      </PullToRefresh>
     </div>
   );
 };
@@ -773,7 +683,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
   useLayoutEffect(() => {
     const column = firstPieceRef.current?.parentElement;
     if (!reveal || !column) return undefined;
-    return playHomeReveal(Array.from(column.querySelectorAll<HTMLElement>(':scope > [data-home-reveal]')));
+    const pieces = Array.from(column.querySelectorAll<HTMLElement>(':scope > [data-home-reveal]'));
+    // From the passcode, its dot opens into the balance card and the rest follows.
+    return takeWalletOpening()?.openInto(pieces) ?? playHomeReveal(pieces);
     // Once, on the mount that took the reveal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -825,6 +737,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
                     <TokenAmount
                       key={address}
                       amount={balance.toNumber()}
+                      // Never more than is held, and the same figure the token rows and pages show.
+                      rounding="down"
                       animated
                       grouping
                       trimTrailingZeros={false}

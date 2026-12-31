@@ -28,6 +28,12 @@ export const pageSlideCovered: TargetAndTransition = { transform: `translateX(${
 // Opacity of the black dim over the page that sits under a slid-in page.
 export const pageSlideDim = 0.08;
 
+// A page swiped down (`useSwipeDownToClose`) is a card over the one beneath, which sits in place under this dim and
+// brightens as the card leaves. The card's top corners round and its shadow comes in over its first pixels of travel.
+export const pageCardDim = 0.2;
+export const pageCardRadiusPx = 36;
+export const pageCardShadow = '0 -4px 32px rgb(0 0 0 / 0.14)';
+
 // A step swap inside one page: the `Navigator` flows (send, swap, wallet file,
 // bridge deposit). Onboarding's steps move like pushed pages instead
 // (`OnboardingStepLayer`, on the `page` preset). Their AnimatePresence runs in `mode="wait"`,

@@ -158,7 +158,8 @@ export const TransactionStepRow: React.FC<TransactionStepRowProps> = ({
   label,
   meta,
   accent,
-  nested = false
+  nested = false,
+  flush = false
 }) => {
   const { t } = useTranslation();
   const rowTransition = useMotion(springs.snappy);
@@ -170,7 +171,7 @@ export const TransactionStepRow: React.FC<TransactionStepRowProps> = ({
       className={classNames(
         'flex items-center justify-between gap-3',
         // A sub-step starts under the label of its parent step (16px gutter + 20px glyph + 12px gap).
-        nested ? 'py-2.5 pl-12 pr-4' : 'px-4 py-3',
+        nested ? 'py-2.5 pl-12 pr-4' : flush ? 'py-3' : 'px-4 py-3',
         !isLast && 'border-b border-rule-default'
       )}
       data-transaction-step={step.id}

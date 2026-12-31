@@ -22,6 +22,14 @@ export function quoteExpiryMs(quote: TokenPriceInfo | undefined, now = Date.now(
   return observedAt + USD_QUOTE_MAX_AGE_MS + 1;
 }
 
+/**
+ * What a holding is worth. In decimals, not floats: 4.35 at $100 is 434.99999999999994 in floats, and a
+ * holding's value is shown rounded down, which would read $434.99.
+ */
+export function holdingValue(balance: number, price: number): number {
+  return new BigNumber(balance).times(price).toNumber();
+}
+
 /** Exact decimal arithmetic. Only an edited USD amount is quantized to the asset's base units. */
 export function usdToToken(value: string, price: number, decimals: number): string {
   if (!/^\d*(?:\.\d*)?$/.test(value) || !value || value === '.' || !(price > 0) || !Number.isFinite(price)) return '';

@@ -2,7 +2,9 @@ import React, { useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
+import { EmptyState } from 'components/ui/EmptyState';
 import { UsdAmount } from 'components/ui/TokenAmount';
 import { useActivityContacts } from 'lib/miden/front/use-filtered-contacts.hook';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -17,6 +19,15 @@ import { pendingNoteUnreadKey } from './activityUnread';
 import History, { ActivityFilter } from './History';
 import type { IHistoryEntry } from './IHistoryEntry';
 import { useActivityClaimList } from './useActivityClaimList';
+
+/** What a filter with nothing in it says. All keeps the list's own "no transactions": there it is true. */
+const EMPTY_FILTER_TITLES: Partial<Record<ActivityFilter, string>> = {
+  pending: 'activityEmptyPending',
+  transfer: 'activityEmptyTransfer',
+  swap: 'activityEmptySwap',
+  earn: 'activityEmptyEarn',
+  others: 'activityEmptyOthers'
+};
 
 interface ActivityPendingHistoryProps {
   search: string;
@@ -118,6 +129,27 @@ export const ActivityPendingHistory = ({
     acceptMany(claimableNotes);
   };
 
+  // The user may well have transactions: a search or a filter that leaves none says what it looked for. Keyed, so
+  // one filter's card gives way to the next.
+  const query = search.trim();
+  const emptyTitle = EMPTY_FILTER_TITLES[filter];
+  let emptyCard = emptyState;
+  if (query) {
+    emptyCard = (
+      <EmptyState
+        key="search"
+        surface="dashed"
+        icon={IconName.Search}
+        title={t('activityEmptySearch', { query })}
+        className="w-full wrap-anywhere"
+      />
+    );
+  } else if (!emptyState && emptyTitle) {
+    emptyCard = (
+      <EmptyState key={filter} surface="dashed" icon={IconName.ArrowUpDown} title={t(emptyTitle)} className="w-full" />
+    );
+  }
+
   return (
     <>
       <ClaimsLoadingBar loading={isFetching} label={t('activityFetchingHistoryAndNotes')} />
@@ -183,7 +215,7 @@ export const ActivityPendingHistory = ({
             programId={programId}
             fullHistory
             centerEmptyState
-            emptyState={emptyState}
+            emptyState={emptyCard}
             scrollParentRef={scrollRef}
             searchQuery={search}
             counterpartyNameOf={nameOf}

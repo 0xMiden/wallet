@@ -76,8 +76,6 @@ export type PillProps = PillBehaviourProps & {
   size?: PillSize;
   tone?: PillTone;
   accent?: FlowAccent;
-  /** Soft corners for network tags; other pills retain their capsule shape. */
-  shape?: 'capsule' | 'rounded';
   /**
    * Which haptic the tap fires: `'light'` (default) for an ordinary action, or `false` to fire
    * none and let the caller manage it. A single choice in a row is a `SegmentedControl`, which
@@ -97,9 +95,8 @@ export type PillProps = PillBehaviourProps & {
 };
 
 // Literal class strings, so Tailwind generates them.
-const pillVariants = cva('relative inline-flex max-w-full items-center border', {
+const pillVariants = cva('relative inline-flex max-w-full items-center rounded-full border', {
   variants: {
-    shape: { capsule: 'rounded-full', rounded: 'rounded-xl' },
     size: {
       // Semibold: at 20px the bold face reads heavier than the row title beside it.
       xs: 'h-5 gap-1 px-2 text-badge font-semibold',
@@ -129,7 +126,7 @@ const pillVariants = cva('relative inline-flex max-w-full items-center border', 
       inverse: 'border-transparent bg-surface-balance-pill text-surface-balance-fg'
     } satisfies Record<PillTone, string>
   },
-  defaultVariants: { size: 'md', tone: 'neutral', shape: 'capsule' }
+  defaultVariants: { size: 'md', tone: 'neutral' }
 });
 
 /**
@@ -185,7 +182,6 @@ export const Pill = React.forwardRef<HTMLElement, PillProps>(function Pill(
     size = 'md',
     tone = 'neutral',
     accent,
-    shape = 'capsule',
     onClick,
     haptic = 'light',
     selected,
@@ -210,7 +206,7 @@ export const Pill = React.forwardRef<HTMLElement, PillProps>(function Pill(
   // and none of the leading icon's pull towards the text.
   const iconOnly = !!icon && !hasLabel;
   const classes = cn(
-    pillVariants({ size, tone, shape }),
+    pillVariants({ size, tone }),
     tone === 'selected' &&
       accent === 'predictions' &&
       'border-transparent bg-accent-predictions-tint text-accent-predictions-ink',
@@ -224,7 +220,8 @@ export const Pill = React.forwardRef<HTMLElement, PillProps>(function Pill(
     <>
       {icon && <span className={cn(pillIconVariants({ size }), iconOnly && 'ml-0')}>{icon}</span>}
       {hasLabel && (
-        <span data-slot="pill-label" className="min-w-0 truncate">
+        // The pill's type has a line as tall as its letters, and `truncate` would cut the g, p and j at it.
+        <span data-slot="pill-label" className="min-w-0 truncate leading-snug">
           {children}
         </span>
       )}

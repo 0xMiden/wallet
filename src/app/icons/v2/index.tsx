@@ -92,12 +92,14 @@ import { ReactComponent as Loader } from './loader.svg';
 import { ReactComponent as LockFilled } from './lock-filled.svg';
 import { ReactComponent as Lock } from './lock.svg';
 import { ReactComponent as Markets } from './markets.svg';
+import { ReactComponent as Mic } from './mic.svg';
 import { ReactComponent as MidenLogoWhite } from './miden-logo-white.svg';
 import { ReactComponent as MidenLogo } from './miden-logo.svg';
 import { ReactComponent as More } from './more.svg';
 import { ReactComponent as PendingNotes } from './pending-notes.svg';
 import { ReactComponent as Perps } from './perps.svg';
 import { ReactComponent as PhoneRestore } from './phone-restore.svg';
+import { ReactComponent as PlusBold } from './plus-bold.svg';
 import { ReactComponent as Predictions } from './predictions.svg';
 import { ReactComponent as ProfileApps } from './profile-apps.svg';
 import { ReactComponent as ProfileBadge } from './profile-badge.svg';
@@ -143,6 +145,8 @@ export enum IconName {
   Activity = 'activity',
   AddCircle = 'add-circle',
   Add = 'add',
+  PlusBold = 'plus-bold',
+  Mic = 'mic',
   AddressBook = 'address-book',
   Apps = 'apps',
   Arcade = 'arcade',
@@ -288,6 +292,10 @@ const IconSwitch = (props: IconProps) => {
       return <AddCircle {...props} />;
     case IconName.Add:
       return <Add {...props} />;
+    case IconName.PlusBold:
+      return <PlusBold {...props} />;
+    case IconName.Mic:
+      return <Mic {...props} />;
     case IconName.AddressBook:
       return <AddressBook {...props} />;
     case IconName.Apps:

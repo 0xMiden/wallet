@@ -6,6 +6,7 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useCurrentGuardianEndpoint } from 'app/hooks/useCurrentGuardianEndpoint';
 import PageLayout from 'app/layouts/PageLayout';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { navigate } from 'lib/woozie';
 import { ChooseGuardianScreen } from 'screens/onboarding/common/ChooseGuardian';
@@ -25,6 +26,7 @@ const RotateGuardian: FC = () => {
     handleBack();
     return true;
   }, [handleBack]);
+  useSwipeDownToClose({ onClose: handleBack });
 
   const handleSubmit = useCallback(
     ({ guardianEndpoint }: { guardianId: string; guardianEndpoint: string }) => {

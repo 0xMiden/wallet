@@ -41,6 +41,7 @@ export const PasscodeDots: React.FC<PasscodeDotsProps> = ({ filled, length, erro
     <motion.div
       key={errorKey}
       aria-hidden="true"
+      data-passcode-dots=""
       className={cn('flex items-center gap-4', className)}
       animate={shaking ? shake.animate : undefined}
       transition={shake.transition}

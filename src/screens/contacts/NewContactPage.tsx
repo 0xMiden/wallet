@@ -24,6 +24,7 @@ import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { findContactByAddress, normalizeMidenAddress } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { isMobile } from 'lib/platform';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
 import { isUserErrorId, UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -69,6 +70,7 @@ export const NewContactPage: React.FC = () => {
 
   // Same rule as the contact detail page: the gated header back is not the only exit on mobile.
   useMobileBackHandler(() => savingRef.current || saving, [saving]);
+  useSwipeDownToClose({ enabled: !saving });
 
   const trimmedAddress = address.trim();
   const isMidenName = looksLikeMidenName(trimmedAddress);
