@@ -161,6 +161,7 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
           ? sampled.color
           : null
       : null;
+  const isTranslucentSample = sampledColor !== null && sampledColor.startsWith('rgba(');
 
   return (
     <span
@@ -174,37 +175,50 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
         className
       )}
       style={
-        showLetter ? { backgroundColor: appTint(url) } : sampledColor ? { backgroundColor: sampledColor } : undefined
+        showLetter
+          ? { backgroundColor: appTint(url) }
+          : sampledColor && !isTranslucentSample
+            ? { backgroundColor: sampledColor }
+            : undefined
       }
     >
       {showLetter ? (
         <span className={letterVariants({ size })}>{appInitial(name, url)}</span>
       ) : (
-        <img
-          src={icon}
-          alt=""
-          crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
-          referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
-          className={imageVariants}
-          onLoad={event => {
-            if (!icon) return;
-            if (sampledColorCache.has(icon)) {
-              const cached = sampledColorCache.get(icon) ?? null;
-              if (cached !== null) {
-                setSampled(prev => (prev?.icon === icon && prev.color === cached ? prev : { icon, color: cached }));
+        <>
+          {isTranslucentSample && sampledColor && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{ backgroundColor: sampledColor }}
+            />
+          )}
+          <img
+            src={icon}
+            alt=""
+            crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
+            referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
+            className={imageVariants}
+            onLoad={event => {
+              if (!icon) return;
+              if (sampledColorCache.has(icon)) {
+                const cached = sampledColorCache.get(icon) ?? null;
+                if (cached !== null) {
+                  setSampled(prev => (prev?.icon === icon && prev.color === cached ? prev : { icon, color: cached }));
+                }
+                return;
               }
-              return;
-            }
-            const img = event.currentTarget;
-            if (!img.naturalWidth || !img.naturalHeight) return;
-            const color = sampleIconCenterColor(img);
-            if (color === undefined) return;
-            cacheSampledColor(icon, color);
-            if (color !== null) setSampled({ icon, color });
-          }}
-          onError={() => setBrokenIcon(icon)}
-          draggable={false}
-        />
+              const img = event.currentTarget;
+              if (!img.naturalWidth || !img.naturalHeight) return;
+              const color = sampleIconCenterColor(img);
+              if (color === undefined) return;
+              cacheSampledColor(icon, color);
+              if (color !== null) setSampled({ icon, color });
+            }}
+            onError={() => setBrokenIcon(icon)}
+            draggable={false}
+          />
+        </>
       )}
     </span>
   );

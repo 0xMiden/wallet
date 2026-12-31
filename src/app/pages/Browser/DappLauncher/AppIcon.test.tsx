@@ -110,14 +110,16 @@ describe('AppIcon', () => {
     expect(drawImage).toHaveBeenCalledWith(img, 128, 64, 1, 1, 0, 0, 1, 1);
     expect(getImageData).toHaveBeenCalledTimes(1);
     expect(slot(container)).toHaveStyle({ backgroundColor: 'rgb(12, 34, 56)' });
+    expect(slot(container)?.querySelector('span[aria-hidden="true"]')).toBeNull();
 
     rerender(<AppIcon url="https://a.example" name="Apple" icon={url} size="hero" />);
     fireEvent.load(container.querySelector('img')!);
     expect(getImageData).toHaveBeenCalledTimes(1);
     expect(slot(container)).toHaveStyle({ backgroundColor: 'rgb(12, 34, 56)' });
+    expect(slot(container)?.querySelector('span[aria-hidden="true"]')).toBeNull();
   });
 
-  it('samples semi-transparent center pixel as rgba', () => {
+  it('composites semi-transparent center pixel over bg-fill/bg-page without remounting img', () => {
     mockCanvasPixel([10, 20, 30, 128]);
     const { container } = render(
       <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/semi.png" />
@@ -126,7 +128,30 @@ describe('AppIcon', () => {
     setNaturalSize(img, 64, 64);
     fireEvent.load(img);
 
-    expect(slot(container)?.style.backgroundColor).toBe('rgba(10, 20, 30, 0.502)');
+    const tile = slot(container);
+    const overlay = tile?.querySelector<HTMLElement>('span[aria-hidden="true"]');
+    expect(tile).toHaveClass('bg-fill');
+    expect(tile?.style.backgroundColor).toBe('');
+    expect(overlay).not.toBeNull();
+    expect(overlay).toHaveClass('pointer-events-none', 'absolute', 'inset-0');
+    expect(overlay?.style.backgroundColor).toBe('rgba(10, 20, 30, 0.502)');
+    expect(container.querySelectorAll('img')).toHaveLength(1);
+    expect(container.querySelector('img')).toBe(img);
+    expect(container.querySelector('[style*="background-image"]')).toBeNull();
+
+    const onFill = render(
+      <AppIcon
+        url="https://a.example"
+        name="Apple"
+        icon="https://raw.githubusercontent.com/org/repo/semi.png"
+        surface="fill"
+      />
+    );
+    expect(slot(onFill.container)).toHaveClass('bg-page');
+    expect(slot(onFill.container)?.style.backgroundColor).toBe('');
+    expect(slot(onFill.container)?.querySelector<HTMLElement>('span[aria-hidden="true"]')?.style.backgroundColor).toBe(
+      'rgba(10, 20, 30, 0.502)'
+    );
   });
 
   it('leaves tile background unset when the center pixel is fully transparent', () => {
@@ -140,6 +165,7 @@ describe('AppIcon', () => {
 
     expect(slot(container)?.style.backgroundColor).toBe('');
     expect(slot(container)).toHaveClass('bg-fill');
+    expect(slot(container)?.querySelector('span[aria-hidden="true"]')).toBeNull();
   });
 
   it('handles tainted cross-origin canvas errors, caches null for tainted URL, and recovers on a fresh canvas', () => {
