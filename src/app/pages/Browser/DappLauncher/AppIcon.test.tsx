@@ -277,23 +277,25 @@ describe('AppIcon', () => {
   it('does not cache null when context stays lost or is lost mid-draw', () => {
     let ctxIndex = 0;
     let mode: 'lost' | 'mid-draw' | 'healthy' = 'lost';
+    const clearRect = jest.fn();
+    const drawImage = jest.fn();
+    const getImageData = jest.fn(() => {
+      if (mode === 'mid-draw') {
+        return { data: new Uint8ClampedArray([0, 0, 0, 0]) } as ImageData;
+      }
+      return { data: new Uint8ClampedArray([11, 22, 33, 255]) } as ImageData;
+    });
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => {
       ctxIndex += 1;
       let lost = mode === 'lost';
       return {
         isContextLost: () => lost,
-        clearRect: jest.fn(),
-        drawImage: jest.fn(),
-        getImageData: jest.fn(() => {
-          if (mode === 'mid-draw') {
-            lost = true;
-            return { data: new Uint8ClampedArray([0, 0, 0, 0]) } as ImageData;
-          }
-          if (mode === 'lost') {
-            return { data: new Uint8ClampedArray([0, 0, 0, 0]) } as ImageData;
-          }
-          return { data: new Uint8ClampedArray([11, 22, 33, 255]) } as ImageData;
-        })
+        clearRect,
+        drawImage,
+        getImageData: () => {
+          if (mode === 'mid-draw') lost = true;
+          return getImageData();
+        }
       } as unknown as CanvasRenderingContext2D;
     });
 
@@ -304,15 +306,21 @@ describe('AppIcon', () => {
 
     fireEvent.load(img);
     expect(slot(container)?.style.backgroundColor).toBe('');
+    expect(ctxIndex).toBe(1);
+    expect(clearRect).not.toHaveBeenCalled();
+    expect(drawImage).not.toHaveBeenCalled();
+    expect(getImageData).not.toHaveBeenCalled();
 
     mode = 'mid-draw';
     fireEvent.load(img);
     expect(slot(container)?.style.backgroundColor).toBe('');
-    const ctxAfterMidDraw = ctxIndex;
+    expect(ctxIndex).toBe(2);
+    expect(getImageData).toHaveBeenCalledTimes(1);
 
     mode = 'healthy';
     fireEvent.load(img);
-    expect(ctxIndex).toBe(ctxAfterMidDraw + 1);
+    expect(ctxIndex).toBe(3);
+    expect(getImageData).toHaveBeenCalledTimes(2);
     expect(slot(container)).toHaveStyle({ backgroundColor: 'rgb(11, 22, 33)' });
   });
 
