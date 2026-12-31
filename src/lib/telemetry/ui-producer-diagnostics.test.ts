@@ -7,6 +7,7 @@ import {
   BRIDGE_DEPOSIT_NOTICE_REASONS,
   BRIDGE_DEPOSIT_NOTICE_ROUTES,
   BRIDGE_DEPOSIT_NOTICE_STEPS,
+  DEADLETTER_NOTE_REASONS,
   PERPS_ORDER_ERROR_CODES,
   PERPS_ORDER_SUBMIT_ORIGINS,
   annotateUiProducer,
@@ -389,4 +390,63 @@ it('accepts only closed bridge deposit notice diagnostics on raw_bridge_deposit_
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('mtst1qprivate');
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('123.456');
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('tx-42');
+});
+
+it('accepts only closed deadletterNoteReason diagnostics on deadletter notice pairs', () => {
+  expect(DEADLETTER_NOTE_REASONS).toEqual(['transport', 'malformed', 'rejected', 'unavailable', 'mixed']);
+  const ids = ['deadletteredNotesBodyOne', 'deadletteredNotesBody'] as const;
+
+  for (const id of ids) {
+    for (const reason of DEADLETTER_NOTE_REASONS) {
+      const value = { kind: 'deadletter_notes', deadletterNoteReason: reason };
+      expect(validateUiEvidence(id, 'inline', value)).toEqual(value);
+    }
+  }
+
+  const sample = { kind: 'deadletter_notes', deadletterNoteReason: 'malformed' } as const;
+  const canary = '0x1122334455667788 mtst1qsyntheticnote 420.50 attempts=9';
+  const root = new Error(canary);
+  annotateCrash(root, { userErrorId: 'deadletteredNotesBodyOne', userErrorSurface: 'inline' });
+  annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', sample);
+  expect(snapshotCrashDiagnostics(root)).toEqual({
+    userErrorId: 'deadletteredNotesBodyOne',
+    userErrorSurface: 'inline',
+    deadletterNoteReason: 'malformed'
+  });
+  expect(
+    snapshotUiProducer(new Error('wrapper', { cause: root }), 'deadletteredNotesBodyOne', 'inline')
+  ).toBeUndefined();
+
+  expect(validateUiEvidence('deadletteredNotesBodyOne', 'notice', sample)).toBeUndefined();
+  expect(validateUiEvidence('deadletteredNotesBody', 'notice', sample)).toBeUndefined();
+  expect(validateUiEvidence('invalidAmount', 'inline', sample)).toBeUndefined();
+
+  const getter = jest.fn(() => 'transport');
+  for (const hostile of [
+    { ...sample, deadletterNoteReason: canary },
+    { ...sample, deadletterNoteReason: 'toString' },
+    { ...sample, deadletterNoteReason: '__proto__' },
+    { ...sample, deadletterNoteReason: ['transport'] },
+    { ...sample, noteId: canary },
+    { ...sample, count: 1 },
+    Object.create(sample),
+    Object.defineProperty({ kind: sample.kind }, 'deadletterNoteReason', { enumerable: true, get: getter }),
+    new Proxy(sample, {
+      ownKeys() {
+        throw new Error(canary);
+      }
+    })
+  ]) {
+    annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', sample);
+    annotateUiProducer(root, 'deadletteredNotesBodyOne', 'inline', hostile);
+    expect(snapshotCrashDiagnostics(root)).toEqual({
+      userErrorId: 'deadletteredNotesBodyOne',
+      userErrorSurface: 'inline'
+    });
+  }
+  expect(getter).not.toHaveBeenCalled();
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('0x1122334455667788');
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('mtst1qsyntheticnote');
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('420.50');
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('attempts=9');
 });
