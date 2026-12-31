@@ -7,6 +7,7 @@ import {
   KERNEL_PROGRAM_EVENTS,
   KERNEL_PROGRAM_OFFSCREEN_METHODS,
   KERNEL_PROGRAM_SUBCAUSES,
+  KERNEL_PROGRAM_TEXT_SHAPES,
   KERNEL_PROGRAM_UNKNOWN_REASONS,
   snapshotKernelProgram,
   validateKernelProgramDiagnostics
@@ -123,6 +124,83 @@ describe('kernel-program-diagnostics', () => {
       get: () => 'unmatched_text'
     });
     expect(validateKernelProgramDiagnostics(unknownGetter)).toBeUndefined();
+
+    for (const shape of KERNEL_PROGRAM_TEXT_SHAPES) {
+      expect(
+        validateKernelProgramDiagnostics({
+          kernelProgramSubcause: 'unknown',
+          kernelProgramEvent: 'none',
+          kernelProgramUnknownReason: 'unmatched_text',
+          kernelProgramTextShape: shape
+        })
+      ).toEqual({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: shape
+      });
+    }
+    for (const badReason of KERNEL_PROGRAM_UNKNOWN_REASONS.filter(reason => reason !== 'unmatched_text')) {
+      expect(
+        validateKernelProgramDiagnostics({
+          kernelProgramSubcause: 'unknown',
+          kernelProgramEvent: 'none',
+          kernelProgramUnknownReason: badReason,
+          kernelProgramTextShape: 'plain_other'
+        })
+      ).toBeUndefined();
+    }
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'divide_by_zero',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: 'plain_other'
+      })
+    ).toBeUndefined();
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'signer_request',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: 'plain_other'
+      })
+    ).toBeUndefined();
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: undefined
+      })
+    ).toBeUndefined();
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: 'bogus'
+      })
+    ).toBeUndefined();
+    expect(
+      validateKernelProgramDiagnostics({
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: 'plain_other',
+        extra: 'nope'
+      })
+    ).toBeUndefined();
+    const shapeGetter = {
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text'
+    };
+    Object.defineProperty(shapeGetter, 'kernelProgramTextShape', {
+      enumerable: true,
+      get: () => 'plain_other'
+    });
+    expect(validateKernelProgramDiagnostics(shapeGetter)).toBeUndefined();
   });
 
   it('recognizes only the real transaction-execution offscreen methods and stores root-only values', () => {

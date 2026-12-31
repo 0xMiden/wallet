@@ -60,13 +60,15 @@ describe('note-deadletter', () => {
   it('summarizes only the closed reason set, preserving a safe fallback for unknown stored values', async () => {
     _g.__dlTest.store['miden-note-import-deadletter'] = [
       { bytes: 'secret-a', reason: 'transport', failedAt: 1, attempts: 8 },
-      { bytes: 'secret-b', reason: 'malformed', failedAt: 2, attempts: 3 },
-      { bytes: 'secret-c', reason: 'attacker-controlled-reason', failedAt: 3, attempts: 4 }
+      { bytes: 'secret-d', reason: 'transport', failedAt: 2, attempts: 5 },
+      { bytes: 'secret-b', reason: 'malformed', failedAt: 3, attempts: 3 },
+      { bytes: 'secret-e', reason: 'rejected', failedAt: 4, attempts: 2 },
+      { bytes: 'secret-c', reason: 'attacker-controlled-reason', failedAt: 5, attempts: 4 }
     ];
 
     await expect(getNoteDeadletterSummary()).resolves.toEqual({
-      count: 3,
-      reasons: ['transport', 'malformed', 'unavailable']
+      count: 5,
+      reasons: ['transport', 'malformed', 'rejected', 'unavailable']
     });
     expect(JSON.stringify(await getNoteDeadletterSummary())).not.toContain('secret-');
     expect(JSON.stringify(await getNoteDeadletterSummary())).not.toContain('attacker-controlled-reason');

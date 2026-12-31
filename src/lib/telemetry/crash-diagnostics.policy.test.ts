@@ -20,6 +20,10 @@ import {
   BRIDGE_RECEIVE_REQUEST_CLIENTS,
   BRIDGE_RELAY_ERRORS,
   BRIDGE_SOURCE_NETWORKS,
+  EPOCH_EXECUTE_PHASES,
+  EPOCH_EXECUTE_TRANSPORT_ERRORS,
+  EPOCH_SOLVE_REVERT_FAMILIES,
+  EPOCH_SOLVE_SUBSTEPS,
   BRIDGE_TIMEOUT_CCTP_FORWARDED,
   BRIDGE_TIMEOUT_CCTP_FORWARD_STATES,
   BRIDGE_TIMEOUT_CCTP_PROOFS,
@@ -39,6 +43,7 @@ import {
   CONFIRMATION_REGISTRY_STATES,
   CONFIRMATION_REQUEST_SHAPES,
   CONSUME_VERDICTS,
+  EARN_ACTIONS,
   GUARDIAN_SIGNER_IN_SET,
   GUARDIAN_SIGNING_KEYS,
   HOT_KEY_ROTATION_PENDING,
@@ -68,6 +73,7 @@ import {
 import {
   KERNEL_PROGRAM_EVENTS,
   KERNEL_PROGRAM_SUBCAUSES,
+  KERNEL_PROGRAM_TEXT_SHAPES,
   KERNEL_PROGRAM_UNKNOWN_REASONS
 } from './kernel-program-diagnostics';
 import {
@@ -164,7 +170,8 @@ import {
   PERPS_ORDER_SUBMIT_ORIGINS,
   BRIDGE_DEPOSIT_NOTICE_STEPS,
   BRIDGE_DEPOSIT_NOTICE_ROUTES,
-  BRIDGE_DEPOSIT_NOTICE_REASONS
+  BRIDGE_DEPOSIT_NOTICE_REASONS,
+  DEADLETTER_NOTE_REASONS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -286,7 +293,11 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the timeout CCTP reopen history', BRIDGE_TIMEOUT_CCTP_REOPENED],
   ['the relay revert error class', BRIDGE_RELAY_ERRORS],
   ['the inbound bridge failure origin', BRIDGE_RECEIVE_FAILURE_ORIGINS],
-  ['the inbound bridge source network', BRIDGE_SOURCE_NETWORKS]
+  ['the inbound bridge source network', BRIDGE_SOURCE_NETWORKS],
+  ['`epochExecutePhase`', EPOCH_EXECUTE_PHASES],
+  ['`epochExecuteTransportError`', EPOCH_EXECUTE_TRANSPORT_ERRORS],
+  ['`epochSolveSubstep`', EPOCH_SOLVE_SUBSTEPS],
+  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES]
 ];
 
 it.each(FIELDS)('the privacy policy lists exactly the values a crash report can carry after "%s"', (phrase, values) => {
@@ -369,7 +380,8 @@ it.each([
   ['perpsOrderErrorCode', PERPS_ORDER_ERROR_CODES],
   ['bridgeDepositNoticeStep', BRIDGE_DEPOSIT_NOTICE_STEPS],
   ['bridgeDepositNoticeRoute', BRIDGE_DEPOSIT_NOTICE_ROUTES],
-  ['bridgeDepositNoticeReason', BRIDGE_DEPOSIT_NOTICE_REASONS]
+  ['bridgeDepositNoticeReason', BRIDGE_DEPOSIT_NOTICE_REASONS],
+  ['deadletterNoteReason', DEADLETTER_NOTE_REASONS]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -397,6 +409,8 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
   ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
   ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
+  ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
+  ['earnAction', EARN_ACTIONS],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
@@ -436,6 +450,8 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramSubcause',
     'kernelProgramEvent',
     'kernelProgramUnknownReason',
+    'kernelProgramTextShape',
+    'earnAction',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -456,6 +472,11 @@ it('sends the closed submit report under names and values the default scrub leav
     'bridgeDepositNoticeStep',
     'bridgeDepositNoticeRoute',
     'bridgeDepositNoticeReason',
+    'deadletterNoteReason',
+    'epochExecutePhase',
+    'epochExecuteTransportError',
+    'epochSolveSubstep',
+    'epochSolveRevertFamily',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -479,6 +500,8 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_SUBCAUSES,
     ...KERNEL_PROGRAM_EVENTS,
     ...KERNEL_PROGRAM_UNKNOWN_REASONS,
+    ...KERNEL_PROGRAM_TEXT_SHAPES,
+    ...EARN_ACTIONS,
     ...PROOF_FRESHNESS_TIMEOUT_PATHS,
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,
@@ -497,7 +520,12 @@ it('sends the closed submit report under names and values the default scrub leav
     ...BRIDGE_SOURCE_NETWORKS,
     ...BRIDGE_DEPOSIT_NOTICE_STEPS,
     ...BRIDGE_DEPOSIT_NOTICE_ROUTES,
-    ...BRIDGE_DEPOSIT_NOTICE_REASONS
+    ...BRIDGE_DEPOSIT_NOTICE_REASONS,
+    ...DEADLETTER_NOTE_REASONS,
+    ...EPOCH_EXECUTE_PHASES,
+    ...EPOCH_EXECUTE_TRANSPORT_ERRORS,
+    ...EPOCH_SOLVE_SUBSTEPS,
+    ...EPOCH_SOLVE_REVERT_FAMILIES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });
