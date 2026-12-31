@@ -1027,6 +1027,15 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
       })
     ],
     ['timeout_abort', new Error('Status: 504\nTimed out waiting for relay response from /relay-deposit')],
+    [
+      'timeout_abort',
+      named(
+        'RelayUnavailableError',
+        'relay /v1/relay: the request failed (timeout)',
+        { reason: 'timeout' },
+        new SyntaxError('Unexpected end of JSON input')
+      )
+    ],
     ['timeout_abort', named('RelayUnavailableError', 'timeout', { reason: 'timeout' })],
     ['json_parse', new SyntaxError(`Unexpected token < in JSON at position 0 ${fakeUrl}`)],
     ['json_parse', named('APIError', 'API service returned an invalid /health response', { status: 502 })],
@@ -1068,6 +1077,7 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     ['compact_address', 'API service /health has no Compact address for chain 11155111'],
     ['allowance_read', `The contract function "allowance" reverted for ${fakeAddr}`],
     ['wallet_batch', `Call bundle failed with status: 400`],
+    ['wallet_batch', `Wallet call batch failed with status REVERTED`],
     ['deposit_simulate', `Transaction simulation failed after 300000ms: execution reverted ${fakeAddr}`],
     ['deposit_simulate', named('EstimateGasExecutionError', 'Unable to estimate gas')],
     [
@@ -1075,6 +1085,7 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
       `The contract function "depositERC20AndRegister" reverted with the following signature:\n${fakeSelector}`
     ],
     ['deposit_tx', `The contract function "approve" reverted.`],
+    ['deposit_tx', `Transaction with hash "${fakeHash}" reverted.`],
     ['deposit_tx', `Timed out while waiting for transaction with hash "${fakeHash}" to be confirmed.`],
     ['allocation', `Nonce has already been used; request a fresh nonce ${fakeAccount}`],
     ['allocation', `Failed to create allocation: Bad Request ${fakeNote}`],
@@ -1112,6 +1123,7 @@ it('classifies closed Epoch execute transport, solve sub-step, and revert family
     ['receipt_reverted', named('TransactionReceiptRevertedError', `Transaction with hash "${fakeHash}" reverted.`)],
     ['simulation_reverted', `Transaction simulation failed after 300000ms: Execution reverted for an unknown reason.`],
     ['batch_reverted', 'Call bundle failed with status: 400 (reverted)'],
+    ['batch_reverted', 'Wallet call batch failed with status REVERTED'],
     ['other', `reverted generically ${fakeHash} ${fakeAccount}`]
   ];
   for (const [expected, cause] of revertCases) {

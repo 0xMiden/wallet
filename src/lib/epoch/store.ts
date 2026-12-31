@@ -446,7 +446,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       const reviewedSource = quote.params.evmSourceAddress;
       epochExecutePhase = 'connection';
       let connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
-      activeConnection = connection;
+      activeConnection = connection.address && matchesReviewedAddress(connection.address) ? connection : undefined;
       // A USDCx deposit switches the web wallet to Arc or Base, so switch it back before the checks below.
       if (
         matchesReviewedAddress(connection.address) &&
@@ -458,7 +458,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         await switchWebWalletChain(sourceChainId);
         epochExecutePhase = 'connection';
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
-        activeConnection = connection;
+        activeConnection = connection.address && matchesReviewedAddress(connection.address) ? connection : undefined;
       }
       if (!connection.address) {
         throw walletRaised(new Error('Connect an EVM wallet first'));
@@ -534,13 +534,14 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       }
       const assertReviewedSigner = async () => {
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
-        activeConnection = connection;
         if (
           !matchesReviewedAddress(connection.address) ||
           (!connection.isNative && connection.chainId !== sourceChainId)
         ) {
+          activeConnection = undefined;
           throw walletRaised(new Error('Bridge operation terms changed'));
         }
+        activeConnection = connection;
       };
       epochExecutePhase = 'build_intent';
       const intent = await buildEVMToMidenIntent(

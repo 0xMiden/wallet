@@ -412,6 +412,26 @@ it('tracks epochExecutePhase and requestClient across non-relay execute failures
       origin: 'deposit_screen'
     }
   });
+
+  // Unmatched connection omits requestClient so a disconnected or foreign wallet is not mislabeled.
+  mockUpdatePhase.mockReset().mockResolvedValue(undefined);
+  mockGetRow.mockResolvedValue({
+    id: 'row-1',
+    type: 'bridged-receive',
+    extraInputs: { provider: 'epoch', phase: 'submitting', sourceAddress: '0xowner' }
+  });
+  mockConnection.mockResolvedValue({ address: '0xother', isNative: false, chainId: 11155111 });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase).toHaveBeenLastCalledWith('row-1', 'failed', {
+    error: 'Bridge operation terms changed',
+    failure: {
+      step: 'epoch_execute',
+      epochExecutePhase: 'connection',
+      cause: expect.any(Error),
+      origin: 'deposit_screen'
+    }
+  });
 });
 
 describe('a relay source', () => {

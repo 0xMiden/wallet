@@ -670,6 +670,7 @@ const EPOCH_SOLVE_SUBSTEP_RULES: ReadonlyArray<
       link.text.includes('Wallet batch completed without receipts') ||
       link.text.includes('User rejected wallet batch') ||
       link.text.includes('Wallet batch failed') ||
+      link.text.includes('Wallet call batch failed with status') ||
       link.text.includes('Call bundle failed with status:') ||
       /\bwallet_(?:sendCalls|getCallsStatus|getCapabilities)\b/.test(link.text)
   ],
@@ -691,7 +692,8 @@ const EPOCH_SOLVE_SUBSTEP_RULES: ReadonlyArray<
       /\b(?:depositERC20AndRegister|depositNativeAndRegister|sendTransactionSync|waitForTransactionReceipt)\b/.test(
         link.text
       ) ||
-      link.text.includes('Timed out while waiting for transaction with hash')
+      link.text.includes('Timed out while waiting for transaction with hash') ||
+      RECEIPT_REVERTED_TEXT.test(link.text)
   ],
   [
     'allocation',
@@ -737,6 +739,7 @@ function isEpochNetworkFetchLink(link: Link): boolean {
 
 function epochExecuteTransportErrorFromLinks(chain: readonly Link[]): EpochExecuteTransportError {
   if (chain.length === 0) return 'none';
+  if (chain.some(link => link.name === 'RelayUnavailableError' && link.reason === 'timeout')) return 'timeout_abort';
   if (chain.some(isStructuralJsonParseLink)) return 'json_parse';
   let hasOtherHttpStatus = false;
   for (const link of chain) {
