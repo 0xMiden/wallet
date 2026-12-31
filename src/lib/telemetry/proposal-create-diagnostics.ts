@@ -14,6 +14,10 @@ export const PROPOSAL_CREATE_APIS = [
   'recallable_send',
   'claim_packet_send',
   'swap',
+  'pswap_cancel',
+  'pswap_consume',
+  'claim_packet_consume',
+  'claim_packet_reclaim',
   'custom_proposal'
 ] as const;
 export type ProposalCreateApi = (typeof PROPOSAL_CREATE_APIS)[number];
@@ -31,6 +35,7 @@ const wireFamilies = {
   sdk_request_build: 'sdk_request_build',
   vault_shortfall: 'vault_shortfall',
   request_note_consumed: 'request_note_consumed',
+  empty_ignored_input_notes: 'empty_ignored_input_notes',
   unmatched: 'unmatched',
   unreadable: 'unreadable'
 } as const satisfies Record<ProposalCreateFamily, string>;
