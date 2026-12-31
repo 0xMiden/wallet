@@ -1940,15 +1940,7 @@ describe('GeneratingTransaction stage + state rendering', () => {
       'transactionStepVerifyingWindow'
     ],
     ['STALE_PROOF_ERROR', true, 'proving', 'send', STALE_PROOF_ERROR, undefined, 'transactionStepVerifyingWindow'],
-    [
-      'syncing stage on standard flow',
-      false,
-      'syncing',
-      'send',
-      'node error',
-      undefined,
-      'transactionStageSyncing'
-    ],
+    ['syncing stage on standard flow', false, 'syncing', 'send', 'node error', undefined, 'transactionStageSyncing'],
     ['executing stage', true, 'executing', 'send', 'kernel error', undefined, 'transactionStageExecuting'],
     [
       'sending stage non-prover failure on standard flow',

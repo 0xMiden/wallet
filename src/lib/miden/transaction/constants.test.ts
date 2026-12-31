@@ -728,7 +728,9 @@ describe('a sync or execute that failed on a re-execution (#2060)', () => {
     expect(resolveTransactionErrorMessage(expired, 'proving', true)).toBe(formatRawTransactionError(expired));
     expect(resolveTransactionErrorMessage(expired, 'proving', true)).not.toBe(REMOTE_PROVER_FAILED_ERROR);
     expect(resolveTransactionErrorMessage(ONE_CLICK_EXPIRED_ERROR, 'proving', true)).toBe(ONE_CLICK_EXPIRED_ERROR);
-    expect(resolveTransactionErrorMessage(ONE_CLICK_EXPIRED_ERROR, 'proving', true)).not.toBe(REMOTE_PROVER_FAILED_ERROR);
+    expect(resolveTransactionErrorMessage(ONE_CLICK_EXPIRED_ERROR, 'proving', true)).not.toBe(
+      REMOTE_PROVER_FAILED_ERROR
+    );
     const wrapped = new Error('submit gate refused', { cause: expired });
     expect(resolveTransactionErrorMessage(wrapped, 'proving', true)).toBe(formatRawTransactionError(wrapped));
   });

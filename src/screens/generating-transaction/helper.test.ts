@@ -23,8 +23,8 @@ import {
   TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
   TRANSACTION_VAULT_SHORTFALL_ERROR
 } from 'lib/miden/transaction/constants';
-import { ONE_CLICK_EXPIRED_ERROR } from 'lib/one-click/deadline';
 import { NoteTypeEnum } from 'lib/miden/types';
+import { ONE_CLICK_EXPIRED_ERROR } from 'lib/one-click/deadline';
 
 import {
   DIRECT_SWITCH_TRANSACTION_STEPS,
@@ -1051,7 +1051,15 @@ describe('NEAR Intents delivery', () => {
         undefined,
         'transactionStageSubmitting'
       ],
-      ['syncing stage', 'generating-proof', 'syncing', 'network error', undefined, undefined, 'transactionStageSyncing'],
+      [
+        'syncing stage',
+        'generating-proof',
+        'syncing',
+        'network error',
+        undefined,
+        undefined,
+        'transactionStageSyncing'
+      ],
       [
         'executing stage',
         'generating-proof',
