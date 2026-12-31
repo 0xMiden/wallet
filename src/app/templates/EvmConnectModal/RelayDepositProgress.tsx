@@ -6,6 +6,7 @@ import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
 import { recoverFundsLockPath } from 'app/pages/recover-funds-paths';
 import { PageHeader } from 'components/PageHeader';
+import { Button } from 'components/ui/Button';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { epochLockedDepositState } from 'lib/epoch/bridge-in-lock';
 import { convertUnits } from 'lib/epoch/send-amount-search';
@@ -25,6 +26,7 @@ import {
   type DepositProcessingStep
 } from 'screens/deposit-flow/DepositProcessingView';
 import { DepositSuccessView } from 'screens/deposit-flow/DepositSuccessView';
+import { DepositNotice } from 'screens/deposit-flow/parts';
 import * as s from 'screens/deposit-flow/styles';
 import type { DepositAmountValue } from 'screens/deposit-flow/types';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
@@ -191,26 +193,18 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   const trackedReceived =
     inputs?.outputAmount === undefined ? received : { ...received, value: { amount: inputs.outputAmount } };
 
+  const lock = inputs?.epochLockedDeposit;
+  const lockState =
+    lock === undefined ? undefined : epochLockedDepositState(lock, inputs?.phase, matchingRow?.restoredFromBackup === true);
+
   const failed = ((): { message: string; action?: DepositFailureAction } => {
-    const lock = inputs?.epochLockedDeposit;
     const rowFailure = { message: inputs?.error || t('transactionErrorDescription') };
-    if (lock === undefined) return rowFailure;
-    switch (epochLockedDepositState(lock, inputs?.phase, matchingRow?.restoredFromBackup === true)) {
-      case 'locked':
-        // The lock page has Retry bridge and Withdraw deposit.
-        return {
-          message: t('depositFlowRelayLocked', { network: networkName }),
-          action: { label: t('depositFlowRecoverDeposit'), onSelect: () => navigate(recoverFundsLockPath(lock)) }
-        };
-      case 'withdrawn':
-        // This page stays mounted below the lock page, so the user can come back to it after a withdrawal.
-        return {
-          message: t('epochDepositRelayWithdrawnBody', { address: shortenAddress(lock.sponsorAddress) }),
-          action: { label: t('depositFlowDepositAgain'), onSelect: onDepositAgain }
-        };
-      case undefined:
-        return rowFailure;
-    }
+    if (lock === undefined || lockState !== 'locked') return rowFailure;
+    // The lock page has Retry bridge and Withdraw deposit.
+    return {
+      message: t('depositFlowRelayLocked', { network: networkName }),
+      action: { label: t('depositFlowRecoverDeposit'), onSelect: () => navigate(recoverFundsLockPath(lock)) }
+    };
   })();
 
   if (matchingRow && claimFailure) {
@@ -223,6 +217,38 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
           <div className={cn(s.BASE, s.STATUS_STACK, s.TOP_AFTER_HEADER.processing)} data-testid="relay-deposit-claim">
             <DepositBadge sent={sent} received={trackedReceived} />
             <DepositClaimFailure deposit={matchingRow} failure={claimFailure} symbol={received.symbol} />
+          </div>
+        </HomeGroupPaneBody>
+      </>
+    );
+  }
+
+  // This page stays mounted below the lock page, so a withdrawn lock returns here as a neutral outcome with no error.
+  if (lock !== undefined && lockState === 'withdrawn') {
+    return (
+      <>
+        <div className="shrink-0 px-4">
+          <PageHeader title={t('transactionProcessingHeader')} onClose={onDone} />
+        </div>
+        <HomeGroupPaneBody
+          top="header"
+          footer={
+            <Button
+              title={t('depositFlowDepositAgain')}
+              accent="send"
+              onClick={onDepositAgain}
+              className="w-full max-w-none"
+              data-testid="deposit-processing-failure-action"
+            />
+          }
+        >
+          <div className={cn(s.BASE, s.STATUS_STACK, s.TOP_AFTER_HEADER.processing)} data-testid="deposit-processing">
+            <DepositBadge sent={sent} received={trackedReceived} />
+            <DepositNotice kind="inline" role="status" data-testid="deposit-processing-withdrawn">
+              <span className="select-text [overflow-wrap:anywhere]">
+                {t('epochDepositRelayWithdrawnBody', { address: shortenAddress(lock.sponsorAddress) })}
+              </span>
+            </DepositNotice>
           </div>
         </HomeGroupPaneBody>
       </>

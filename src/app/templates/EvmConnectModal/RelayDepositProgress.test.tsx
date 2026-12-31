@@ -18,6 +18,10 @@ import {
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
+const mockUseUserVisibleError = jest.fn();
+jest.mock('lib/telemetry/use-user-visible-error', () => ({
+  useUserVisibleError: (...args: unknown[]) => mockUseUserVisibleError(...args)
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (...args: unknown[]) => mockNavigate(...args) }));
@@ -195,14 +199,22 @@ describe('RelayDepositProgress', () => {
       expect(mockNavigate).toHaveBeenCalledWith(`/settings/recover-funds/8453/42?address=${SPONSOR}`);
     });
 
-    it('offers a new deposit after its lock was withdrawn', () => {
+    it('offers a new deposit after its lock was withdrawn without showing a failure', () => {
       const onDepositAgain = jest.fn();
+      mockUseUserVisibleError.mockClear();
       renderProgress({ onDepositAgain });
       act(() =>
         mockNext?.(rowWith({ phase: 'failed', error: ROW_ERROR, epochLockedDeposit: { ...lock, withdrawnAt: 5 } }))
       );
 
-      expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent('epochDepositRelayWithdrawnBody');
+      expect(screen.queryByTestId('deposit-processing-failed')).not.toBeInTheDocument();
+      expect(screen.queryByText('bridgeDepositFailed')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByTestId('deposit-processing-withdrawn')).toHaveTextContent('epochDepositRelayWithdrawnBody');
+      expect(screen.getByTestId('deposit-processing-withdrawn')).toHaveAttribute('role', 'status');
+      for (const [errorId] of mockUseUserVisibleError.mock.calls) {
+        expect(errorId).toBeNull();
+      }
       const again = screen.getByTestId('deposit-processing-failure-action');
       expect(again).toHaveTextContent('depositFlowDepositAgain');
       fireEvent.click(again);
