@@ -140,6 +140,20 @@ describe('offscreen guardian diagnostics', () => {
           offscreenGuardianSubmitGateReason: reason
         })
       ).toBeDefined();
+      if (reason === 'none') continue;
+      const err = new Error('retain sub-reason');
+      markSubmitGateRecordFailure(err, reason);
+      markSubmitGateRecordFailure(err, 'retain_failed');
+      expect(readSubmitGateRecordFailureReason(err)).toBe(reason);
+      const gateErr = new Error('gate refusal');
+      markSubmitGateRefusal(gateErr, toOffscreenSubmitGateFailureReason(reason));
+      expect(buildOffscreenGuardianDiagnostics(gateErr, 'submit_gate', 'initial')).toEqual({
+        offscreenGuardianSubstep: 'submit_gate',
+        offscreenGuardianPass: 'initial',
+        offscreenGuardianErrorClass: 'submit_gate_refused',
+        offscreenGuardianSignReason: 'none',
+        offscreenGuardianSubmitGateReason: reason
+      });
     }
   });
 
@@ -282,33 +296,5 @@ describe('offscreen guardian diagnostics', () => {
     markSubmitGateRecordFailure(taggedRoot, 'storage_unavailable');
     markSubmitGateRecordFailure(taggedRoot, 'retain_failed');
     expect(readSubmitGateRecordFailureReason(taggedRoot)).toBe('storage_unavailable');
-
-    const retainSubReasons = [
-      'retain_journal_lock',
-      'retain_journal_read',
-      'retain_network_changed',
-      'retain_dexie_read',
-      'retain_serialize',
-      'retain_journal_capacity',
-      'retain_journal_validate',
-      'retain_journal_encrypt',
-      'retain_storage_write',
-      'retain_readback_mismatch'
-    ] as const;
-    for (const reason of retainSubReasons) {
-      const err = new Error('retain sub-reason');
-      markSubmitGateRecordFailure(err, reason);
-      markSubmitGateRecordFailure(err, 'retain_failed');
-      expect(readSubmitGateRecordFailureReason(err)).toBe(reason);
-      const gateErr = new Error('gate refusal');
-      markSubmitGateRefusal(gateErr, toOffscreenSubmitGateFailureReason(reason));
-      expect(buildOffscreenGuardianDiagnostics(gateErr, 'submit_gate', 'initial')).toEqual({
-        offscreenGuardianSubstep: 'submit_gate',
-        offscreenGuardianPass: 'initial',
-        offscreenGuardianErrorClass: 'submit_gate_refused',
-        offscreenGuardianSignReason: 'none',
-        offscreenGuardianSubmitGateReason: reason
-      });
-    }
   });
 });
