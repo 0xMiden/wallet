@@ -545,6 +545,31 @@ describe('guardian-manager', () => {
       expect(mockMultisigServiceInit).toHaveBeenCalledTimes(1);
     });
 
+    it('uses the immutable cached endpoint and skips uncached or blank ids before calling getAccounts when warm', async () => {
+      const notesClaimedByAccount = jest.fn(async () => new Set(['abcd']));
+      const service = {
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount
+      };
+      mockMultisigServiceInit.mockResolvedValueOnce(service);
+      await getOrCreateMultisigService(GUARDIAN_PK, makeProvider([guardianAccount]));
+
+      service.guardianEndpoint = 'https://other.test';
+      await expect(
+        guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, guardianEndpoint: 'https://other.test' }]))(
+          GUARDIAN_PK
+        )
+      ).resolves.toBe('skip');
+      expect(notesClaimedByAccount).not.toHaveBeenCalled();
+
+      const siblingProvider = makeProvider([guardianAccount, onChainAccount]);
+      await expect(guardianClaimedNotesReader(siblingProvider)(OTHER_PK)).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(siblingProvider)('')).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(siblingProvider)('   ')).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(siblingProvider)(' _tag1')).resolves.toBe('skip');
+      expect(siblingProvider.getAccounts).not.toHaveBeenCalled();
+    });
+
     it('reads canonical claimed notes from a matching cached service using bare-address matching', async () => {
       const claimed = new Set(['abcd']);
       const notesClaimedByAccount = jest.fn(async () => claimed);

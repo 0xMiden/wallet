@@ -31,6 +31,7 @@ import { isWasmTrap } from '../sdk/wasm-handle';
 // composite for one account share one init and one cached service.
 type CacheEntry = {
   service: MultisigService;
+  guardianEndpoint: string;
   hotPublicKey: string;
   generation: number;
   inflightClaimedNotes?: Promise<ReadonlySet<string> | undefined>;
@@ -327,7 +328,12 @@ export async function getOrCreateMultisigService(
     // still gets the service and fails on its next WASM call, exactly as every
     // other in-flight user of the dead client does.
     if (serviceClearGeneration === startedAtClear && guardianServiceInflight.get(cacheKey)?.owner === owner) {
-      guardianServiceCache.set(cacheKey, { service, hotPublicKey, generation: startedAtGeneration });
+      guardianServiceCache.set(cacheKey, {
+        service,
+        guardianEndpoint: currentEndpoint,
+        hotPublicKey,
+        generation: startedAtGeneration
+      });
     }
 
     return service;
@@ -380,13 +386,15 @@ export const guardianClaimedNotesReader =
     if (guardianServiceCache.size === 0) return 'skip';
     let cached: CacheEntry | undefined;
     try {
+      const cacheKey = canonicalWalletAccountId(accountId);
+      if (!cacheKey || !guardianServiceCache.has(cacheKey)) return 'skip';
       const accounts = await provider.getAccounts();
       const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
       if (!account || account.type !== WalletType.Guardian || !account.hotPublicKey) return 'skip';
-      const entry = guardianServiceCache.get(canonicalWalletAccountId(accountId));
+      const entry = guardianServiceCache.get(cacheKey);
       if (
         !entry ||
-        entry.service.guardianEndpoint !== resolveGuardianEndpoint(account) ||
+        entry.guardianEndpoint !== resolveGuardianEndpoint(account) ||
         entry.hotPublicKey !== account.hotPublicKey ||
         entry.generation !== wasmClientGeneration()
       ) {
