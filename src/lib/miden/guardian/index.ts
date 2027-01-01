@@ -141,6 +141,7 @@ import {
   isGuardianCanonicalizationError,
   isKilledPipeline,
   isPipelineKillLink,
+  isSubmitCrossingUnrecorded,
   isWasmTrap,
   readWasmHandle,
   rethrowTrapOrKill,
@@ -2020,6 +2021,7 @@ export class MultisigService {
                       crossingRecorded = true;
                     } catch (beforeError) {
                       preExecuteFailed = true;
+                      if (isSubmitCrossingUnrecorded(beforeError)) crossingRecorded = true;
                       throw beforeError;
                     }
                   }

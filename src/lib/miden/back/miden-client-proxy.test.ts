@@ -6199,6 +6199,94 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     expect({ locked, unrecorded }).toEqual({ locked: false, unrecorded: false });
   });
 
+  it('guards recordOffscreenSubmitRefusal by live gate and Error, and attaches it through dispatchOffscreenWrite', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    warnSpy.mockClear();
+    const { dispatchGuardianPipeline, recordOffscreenSubmitRefusal } = await loadProxy(true);
+    const { SubmitCrossingUnrecordedError, isSubmitCrossingUnrecorded } = await import('../sdk/sdk-error-code');
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    const { markSubmitGateRecordFailure } = await import('lib/telemetry/offscreen-guardian-diagnostics');
+    const { resolveTransactionErrorMessage, SUBMIT_CROSSING_UNRECORDED_ERROR } =
+      await import('../transaction/constants');
+
+    const storageErr = new WalletStorageUnavailableError();
+    markSubmitGateRecordFailure(storageErr, 'storage_unavailable');
+    recordOffscreenSubmitRefusal(
+      'no-such-op',
+      new SubmitCrossingUnrecordedError('no-such-op', storageErr, 'storage_unavailable')
+    );
+    expect(warnSpy).not.toHaveBeenCalled();
+
+    let opId = '';
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      opId = env.op_id;
+      recordOffscreenSubmitRefusal(opId, 'not-an-error');
+      expect(warnSpy).not.toHaveBeenCalled();
+      const refusal = new SubmitCrossingUnrecordedError(opId, storageErr, 'storage_unavailable');
+      recordOffscreenSubmitRefusal(opId, refusal);
+      return { ok: false, op_id: opId, error: 'Wallet storage unavailable', errorBeforeSubmit: true };
+    });
+    const settled = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      jest.fn(async () => true)
+    ).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    const error = await settled;
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      `[submit-gate] op ${opId} could not record its submit, reason: storage_unavailable`,
+      expect.any(SubmitCrossingUnrecordedError)
+    );
+    expect(isSubmitCrossingUnrecorded(error)).toBe(true);
+    expect(((error as Error).cause as Error).cause).toBe(storageErr);
+    expect(resolveTransactionErrorMessage(error)).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
+  });
+
+  it('clears a prior submit refusal when a later record attempt starts or succeeds on the same op', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    const { SubmitCrossingUnrecordedError, isSubmitCrossingUnrecorded } = await import('../sdk/sdk-error-code');
+    const { markSubmitGateRecordFailure } = await import('lib/telemetry/offscreen-guardian-diagnostics');
+    const { isLockedError } = await import('../transaction/helper');
+
+    for (const secondOutcome of ['already_settled', 'ok'] as const) {
+      const lock = new Error('vault is null');
+      markSubmitGateRecordFailure(lock, 'wallet_locked');
+      const gate = jest
+        .fn<Promise<boolean>, []>()
+        .mockRejectedValueOnce(new SubmitCrossingUnrecordedError('tx-1', lock, 'wallet_locked'))
+        .mockResolvedValueOnce(secondOutcome === 'ok');
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+        const first = await handleOffscreenSubmitGate(gateReq(env.op_id));
+        expect(first).toMatchObject({ ok: false, reason: 'wallet_locked' });
+        const second = await handleOffscreenSubmitGate(gateReq(env.op_id));
+        expect(second).toMatchObject(secondOutcome === 'ok' ? { ok: true } : { ok: false, reason: 'already_settled' });
+        return { ok: false, op_id: env.op_id, error: 'later non-lock failure', errorBeforeSubmit: true };
+      });
+      const settled = dispatchGuardianPipeline(
+        'acc',
+        trBytes(),
+        false,
+        jest.fn(async () => new Uint8Array()),
+        undefined,
+        undefined,
+        gate
+      ).catch((error: unknown) => error);
+      await flush();
+      fireReady();
+      const error = (await settled) as Error;
+      expect(error.cause).toBeUndefined();
+      expect(isLockedError(error)).toBe(false);
+      expect(isSubmitCrossingUnrecorded(error)).toBe(false);
+    }
+  });
+
   it('refuses an op that is no longer in flight, and never asks its gate', async () => {
     const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
     const submitGate = jest.fn(async () => true);

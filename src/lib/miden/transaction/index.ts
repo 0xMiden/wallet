@@ -875,8 +875,9 @@ const stageStampFor =
           const reason = readSubmitGateRecordFailureReason(err);
           const unrecorded = new SubmitCrossingUnrecordedError(txId, err, reason);
           // The recovery copy needs the vault. A lock that lands here is before the submit, as a lock at the sign is,
-          // so the row gets the same tag: the loop puts it back in the queue and does not fail it.
-          if (reason === 'wallet_locked') tagLockedSignReason(unrecorded, 'locked');
+          // so the row gets the same tag: the loop puts it back in the queue and does not fail it. Only when an
+          // attempt exists: without one, `markMayHaveSubmitted` left a row-level flag with no entry to retire.
+          if (reason === 'wallet_locked' && attempt !== undefined) tagLockedSignReason(unrecorded, 'locked');
           throw unrecorded;
         }
         console.warn(`Stage stamp '${stage}' for transaction ${txId} failed; ignoring`, err);
@@ -4713,7 +4714,7 @@ const runInlineGuardianLeaf = async ({
       let preSubmitCleanlyRetired = !submittingStampInFlight;
       if (
         preSubmitCleanlyRetired &&
-        (submittingStampCompleted || isPostStampBridgeVeto(error)) &&
+        (submittingStampCompleted || isPostStampBridgeVeto(error) || isSubmitCrossingUnrecorded(error)) &&
         !submittingRetracted
       ) {
         if (attemptId === undefined) {
@@ -4725,7 +4726,7 @@ const runInlineGuardianLeaf = async ({
             onSubmittingStageRetracted?.();
           } catch {
             preSubmitCleanlyRetired = false;
-            if (isPostStampBridgeVeto(error)) onSubmittingStageRecorded?.();
+            if (isPostStampBridgeVeto(error) || isSubmitCrossingUnrecorded(error)) onSubmittingStageRecorded?.();
           }
         }
       }
@@ -8038,10 +8039,12 @@ export const generateTransactionsLoop = async (
     }
 
     // Exclude Sepolia burns: unlock rotates `unlockId`, invalidating the burn's review.
-    // Never requeue an attempt that already crossed submit or kept a Guardian candidate.
+    // Never requeue an attempt that already crossed submit, kept a Guardian candidate,
+    // or carries a row-level `mayHaveSubmitted` flag without attempt evidence.
     if (
       !abandoned &&
       !attemptHasCrossedOrKeptCandidate(currentRow, nextTransaction.attemptId) &&
+      !(currentRow?.mayHaveSubmitted === true && !currentRow.submitEvidence?.length) &&
       !isSepoliaBurn(nextTransaction) &&
       isLockedError(e)
     ) {

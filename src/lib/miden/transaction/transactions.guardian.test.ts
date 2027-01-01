@@ -12012,6 +12012,97 @@ describe('generateTransaction - Guardian routing', () => {
           bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(actualOperation.assertSepoliaBurnCurrent);
         }
       });
+
+      it('does not requeue a locked row that carries mayHaveSubmitted without attempt evidence', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        const service = busyService();
+        service.createConsumeNotesProposal.mockRejectedValueOnce(
+          Object.assign(new Error('vault is null'), { reason: 'locked' })
+        );
+        mockGetOrCreateMultisigService.mockResolvedValue(service);
+        const client = makeClientApi(makeResult());
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => {}),
+          client
+        });
+        const id = 'crossing-legacy-flag-locked';
+        queueRow(id, { type: 'consume', noteId: `note-${id}`, mayHaveSubmitted: true });
+        await generateTransactionsLoop(
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+        const row = stored(id);
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(row.status).toBe(ITransactionStatus.Failed);
+        expect(row.lastDeferral).not.toBe('wallet_locked');
+        expect(row.mayHaveSubmitted).toBe(true);
+        expect(row.submitEvidence).toBeUndefined();
+      });
+
+      it('attempts retirement on SubmitCrossingUnrecordedError in runInlineGuardianLeaf even when retirement fails', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        const { markSubmitGateRecordFailure } = jest.requireActual<
+          typeof import('lib/telemetry/offscreen-guardian-diagnostics')
+        >('lib/telemetry/offscreen-guardian-diagnostics');
+        const { retainWalletTransfer } = await import('../back/storage-recovery');
+        const failure = new Error('journal is full');
+        markSubmitGateRecordFailure(failure, 'retain_journal_capacity');
+        jest.mocked(retainWalletTransfer).mockRejectedValueOnce(failure);
+        const repo = jest.requireMock('lib/miden/repo') as { transactions: { where: jest.Mock } };
+        const realWhere = repo.transactions.where.getMockImplementation()!;
+        let retireAttempts = 0;
+        repo.transactions.where.mockImplementation((query: { id: string }) => ({
+          ...realWhere(query),
+          modify: async (fn: (row: Record<string, unknown>) => void) => {
+            const probe: Record<string, unknown> = {
+              attemptId: stored(query.id)?.attemptId,
+              submitEvidence: stored(query.id)?.submitEvidence
+            };
+            fn(probe);
+            const entries = probe.submitEvidence as Array<{ preSubmitEnd?: boolean }> | undefined;
+            if (entries?.some(entry => entry.preSubmitEnd === true)) {
+              retireAttempts += 1;
+              throw new Error('retirement write failed');
+            }
+            const target = txStore.find(r => r.id === query.id);
+            if (!target) return 0;
+            fn(target);
+            return 1;
+          }
+        }));
+        const service = busyService();
+        mockGetOrCreateMultisigService.mockResolvedValue(service);
+        const client = makeClientApi(makeResult());
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => {}),
+          client
+        });
+        const id = 'crossing-inline-retire-fails';
+        queueRow(id, { type: 'consume', noteId: `note-${id}` });
+        try {
+          await generateTransactionsLoop(
+            jest.fn(async () => new Uint8Array([2])),
+            false,
+            makeGuardianProvider(true)
+          );
+        } finally {
+          repo.transactions.where.mockImplementation(realWhere);
+        }
+        const row = stored(id);
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(retireAttempts).toBeGreaterThanOrEqual(1);
+        expect(row.status).toBe(ITransactionStatus.Failed);
+        expect(row.error).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
+        expect(row.mayHaveSubmitted).toBe(true);
+        expect(
+          (row.submitEvidence as Array<{ preSubmitEnd?: boolean }> | undefined)?.[0]?.preSubmitEnd
+        ).toBeUndefined();
+      });
     });
 
     it('re-reads stored Sepolia bridgeOperation after stamping on the inline Guardian path and retires on mutation', async () => {
@@ -16962,6 +17053,71 @@ describe('generateTransaction - Guardian routing', () => {
     const row = txStore.find(r => r.id === txId)!;
     expect(row.status).toBe(ITransactionStatus.Completed);
     expect(row.displayMessage).toBe('Guardian switched');
+  });
+
+  it('Guardian switch-guardian: inline direct switch retires crossing when retainWalletTransfer throws SubmitCrossingUnrecordedError', async () => {
+    delete process.env.MIDEN_USE_OFFSCREEN_CLIENT;
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { markSubmitGateRecordFailure } = jest.requireActual<
+      typeof import('lib/telemetry/offscreen-guardian-diagnostics')
+    >('lib/telemetry/offscreen-guardian-diagnostics');
+    const { retainWalletTransfer } = await import('../back/storage-recovery');
+    const failure = new Error('journal is full');
+    markSubmitGateRecordFailure(failure, 'retain_journal_capacity');
+    jest.mocked(retainWalletTransfer).mockRejectedValueOnce(failure);
+
+    const txId = 'switch-guardian-direct-inline-unrecorded';
+    txStore.push({
+      id: txId,
+      type: 'switch-guardian',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      attemptId: 'attempt-direct-1',
+      extraInputs: { newGuardianEndpoint: 'https://new.guardian' }
+    });
+    mockGetOrCreateMultisigService.mockRejectedValue(new Error('Failed to fetch'));
+    mockCreateDirectSwitchRequest.mockResolvedValue({
+      serialize: () => new Uint8Array([2]),
+      authArg: () => undefined
+    });
+    mockFinalizeDirectSwitch.mockResolvedValue(undefined);
+    mockIsGuardianAccount.mockResolvedValue(true);
+    const clientApi = makeClientApi(makeResult());
+    mockGetMidenClient.mockResolvedValue({
+      syncState: jest.fn(async () => {}),
+      getAccount: jest.fn(async () => ({ id: () => ({ toString: () => 'guardian-acc' }) })),
+      waitForTransactionCommit: jest.fn(async () => {}),
+      client: clientApi
+    });
+    const provider = {
+      getAccounts: async () => [{ publicKey: 'guardian-acc', coldPublicKey: 'cold-pub', hotPublicKey: 'hot-pub' }],
+      getPublicKeyForCommitment: async () => 'pk',
+      signWord: jest.fn(async () => 'sig')
+    };
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'switch-guardian',
+        accountId: 'guardian-acc',
+        attemptId: 'attempt-direct-1',
+        extraInputs: { newGuardianEndpoint: 'https://new.guardian' },
+        delegateTransaction: false
+      } as never,
+      jest.fn(async () => new Uint8Array([1])),
+      false,
+      provider as never
+    );
+
+    expect(clientApi.transactions.submitProven).not.toHaveBeenCalled();
+    const row = txStore.find(r => r.id === txId)!;
+    expect(row.status).toBe(ITransactionStatus.Failed);
+    expect(row.error).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
+    expect(row.mayHaveSubmitted).toBeUndefined();
+    expect(row.attemptId).toEqual(expect.any(String));
+    expect(row.submitEvidence).toEqual([
+      expect.objectContaining({ attemptId: row.attemptId, source: 'stage', raisedFlag: true, preSubmitEnd: true })
+    ]);
   });
 
   // #1644: the offscreen leaf submits only through a gate this worker opens, so the direct switch passes one too.

@@ -45,7 +45,7 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { snapshotProposalEffectRefusal } from 'lib/telemetry/crash-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 
-import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
+import { ProposalEffectRefusedError, ProposalFeeUnknownError, SUBMIT_CROSSING_UNRECORDED_ERROR } from './constants';
 import {
   cancelTransactionAfterPipelineStopped,
   EPOCH_BRIDGE_ABANDONED_ERROR,
@@ -1822,5 +1822,69 @@ describe('single-key Sepolia signing and the post-proof submit gate', () => {
     expect(saved.preSubmitStop).toBe(true);
     expect(isDefinitivelyUnretryableSepoliaBurn(saved)).toBe(true);
     expect(needsWithdrawalRecoveryNotice(saved)).toBe(true);
+  });
+
+  it('fails an Epoch reviewed bridge hit by wallet_locked at retainWalletTransfer instead of requeueing it', async () => {
+    const repo = jest.requireMock('lib/miden/repo') as { transactions: { filter: jest.Mock } };
+    const realFilterImpl = repo.transactions.filter.getMockImplementation();
+    repo.transactions.filter.mockImplementation((predicate: (tx: Record<string, unknown>) => boolean) => ({
+      toArray: jest.fn(async () => txStore.filter(predicate)),
+      first: jest.fn(async () => txStore.find(predicate))
+    }));
+    const { markSubmitGateRecordFailure } = jest.requireActual<
+      typeof import('lib/telemetry/offscreen-guardian-diagnostics')
+    >('lib/telemetry/offscreen-guardian-diagnostics');
+    const { retainWalletTransfer } = await import('../back/storage-recovery');
+    const lockErr = new Error('vault is null');
+    markSubmitGateRecordFailure(lockErr, 'wallet_locked');
+    jest.mocked(retainWalletTransfer).mockRejectedValueOnce(lockErr);
+
+    const row = new BridgedSendTransaction(
+      'acc-1',
+      1000n,
+      '0x1111111111111111111111111111111111111111',
+      11155111,
+      'epoch',
+      'faucet',
+      new Uint8Array([0xb1, 0x1d]),
+      false,
+      { recipientId: 'mtst1qallocator', noteType: NoteTypeEnum.Public, recallBlocks: 10, reclaimNoteId: 'note:epoch' }
+    );
+    row.approvedOutputNoteIds = ['note:epoch'];
+    const output: EpochReviewedOutput = {
+      minimumOutputBaseUnits: '250',
+      outputTokenAddress: '0x2222222222222222222222222222222222222222',
+      outputTokenDecimals: 6,
+      validity: { kind: 'time', expiresAt: now + 60000 }
+    };
+    row.extraInputs.epochReviewedOutput = Object.assign(output, {
+      walletScope: { network: getEffectiveNetworkName(), rpcUrl: getEffectiveRpcUrl() }
+    });
+    txStore.push(structuredClone({ ...row, status: ITransactionStatus.Queued }));
+    jest.spyOn(Date, 'now').mockReturnValue(now);
+
+    const compactProvider: GuardianAccountProvider = { ...provider, getAccounts: async () => [] };
+    mockProxyNewTransaction.mockImplementationOnce(async (...args: unknown[]) => {
+      const gate = args[5] as (() => Promise<boolean>) | undefined;
+      expect(typeof gate).toBe('function');
+      await gate!();
+      throw new Error('submit must not run');
+    });
+
+    try {
+      await generateTransactionsLoop(signCallback, false, compactProvider);
+    } finally {
+      if (realFilterImpl) repo.transactions.filter.mockImplementation(realFilterImpl);
+      else repo.transactions.filter.mockImplementation(() => ({ toArray: jest.fn(async () => []) }));
+      jest.restoreAllMocks();
+    }
+
+    const saved = txStore[0] as unknown as ITransaction;
+    expect(mockSubmit).not.toHaveBeenCalled();
+    expect(saved.mayHaveSubmitted).toBe(true);
+    expect(saved.submitEvidence).toBeUndefined();
+    expect(saved.status).toBe(ITransactionStatus.Failed);
+    expect(saved.error).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
+    expect(saved.lastDeferral).not.toBe('wallet_locked');
   });
 });

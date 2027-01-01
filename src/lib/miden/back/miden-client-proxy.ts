@@ -606,6 +606,18 @@ const opSubmitGates = new Map<string, SubmitGate>();
 const opSubmitRefusals = new Map<string, Error>();
 
 /**
+ * Record why an op's submit gate refused before {@link handleOffscreenSubmitGate} ran (for example, when storage
+ * health failed in the service-worker listener). Same guard as `handleOffscreenSubmitGate`: only while `op_id`
+ * still holds its gate, so the write's `finally` removes it.
+ */
+export function recordOffscreenSubmitRefusal(op_id: string, err: unknown): void {
+  if (!opSubmitGates.has(op_id) || !(err instanceof Error)) return;
+  const reason = readSubmitGateRecordFailureReason(err);
+  console.warn(`[submit-gate] op ${op_id} could not record its submit, reason: ${reason}`, err);
+  opSubmitRefusals.set(op_id, err);
+}
+
+/**
  * Make the recorded refusal the cause of the write's rejection, so this realm reads it as the inline path does: the row
  * gets the copy of an unrecorded crossing, and a wallet lock puts it back in the queue. Only an error that the leaf
  * raised before its submit qualifies. A kill is never tagged so, and its pipeline can still run.
@@ -1342,6 +1354,7 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
   } else {
     run = () => gate(msg.evidence);
     verb = 'record';
+    opSubmitRefusals.delete(op_id);
   }
   const task = (async (): Promise<OffscreenSubmitGateResponse> => {
     try {
@@ -1361,7 +1374,10 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
         reason
       };
     }
-    if (inFlight.has(op_id)) return { ok: true };
+    if (inFlight.has(op_id)) {
+      if (verb === 'record') opSubmitRefusals.delete(op_id);
+      return { ok: true };
+    }
     if (verb === 'record') await gate.failClosed?.();
     return {
       ok: false,
