@@ -20,9 +20,15 @@ import {
   PERPS_ORDER_SUBMIT_ORIGINS,
   PREDICTIONS_ERROR_CODES,
   PREDICTIONS_WITHDRAW_PRODUCERS,
+  RED_PACKET_COPY_FAILURE_REASONS,
+  RED_PACKET_COPY_METHODS,
+  RED_PACKET_DOCUMENT_FOCUSED,
   UI_FAILURE_KINDS,
+  annotateRedPacketCopyFailure,
   annotateUiProducer,
   classifyPerpsFundingQuoteFailure,
+  classifyRedPacketCopyFailureReason,
+  snapshotRedPacketCopyFailure,
   snapshotUiProducer,
   toDappApprovalRequestType,
   toPerpsOrderErrorCode,
@@ -731,4 +737,91 @@ it('accepts only closed dapp approval failure diagnostics and maps request types
   );
   expect(validateUiEvidence('raw_dapp_approval_failed', 'notice', hostile)).toBeUndefined();
   expect(getter).not.toHaveBeenCalled();
+});
+
+it('accepts only closed red packet copy failure diagnostics and classifies errors without leaking text', () => {
+  const id = 'redPacketsCopyFailed';
+  const canary = 'https://bread.miden.xyz/claim#v=1&p=secret 0xdeadbeef 420.50 pack-99 memo=Gift';
+  const makeError = (name: string): unknown =>
+    typeof DOMException === 'function' ? new DOMException(canary, name) : Object.assign(new Error(canary), { name });
+  expect(classifyRedPacketCopyFailureReason(Object.assign(new Error(canary), { name: 'NotAllowedError' }))).toBe(
+    'not_allowed'
+  );
+  expect(classifyRedPacketCopyFailureReason(makeError('NotAllowedError'))).toBe('not_allowed');
+  expect(classifyRedPacketCopyFailureReason(makeError('SecurityError'))).toBe('security_error');
+  expect(classifyRedPacketCopyFailureReason(makeError('InvalidStateError'))).toBe('invalid_state');
+  expect(classifyRedPacketCopyFailureReason(new TypeError(canary))).toBe('type_error');
+  expect(classifyRedPacketCopyFailureReason(new Error(canary))).toBe('other');
+  expect(classifyRedPacketCopyFailureReason(canary)).toBe('other');
+  expect(classifyRedPacketCopyFailureReason(null)).toBe('other');
+  expect(
+    classifyRedPacketCopyFailureReason(
+      new Proxy(
+        {},
+        {
+          get() {
+            throw new Error(canary);
+          }
+        }
+      )
+    )
+  ).toBe('other');
+
+  for (const copyMethod of RED_PACKET_COPY_METHODS) {
+    for (const copyFailureReason of RED_PACKET_COPY_FAILURE_REASONS) {
+      for (const documentFocused of RED_PACKET_DOCUMENT_FOCUSED) {
+        const value = { kind: 'red_packet_copy_failed', copyMethod, copyFailureReason, documentFocused };
+        expect(validateUiEvidence(id, 'notice', value)).toEqual(value);
+      }
+    }
+  }
+
+  const valid = {
+    kind: 'red_packet_copy_failed',
+    copyMethod: 'copy_fallback',
+    copyFailureReason: 'not_allowed',
+    documentFocused: 'no'
+  } as const;
+  const root = new Error(canary);
+  annotateCrash(root, { userErrorId: id, userErrorSurface: 'notice' });
+  annotateUiProducer(root, id, 'notice', valid);
+  expect(snapshotCrashDiagnostics(root)).toEqual({
+    userErrorId: id,
+    userErrorSurface: 'notice',
+    copyMethod: 'copy_fallback',
+    copyFailureReason: 'not_allowed',
+    documentFocused: 'no'
+  });
+  expect(validateUiEvidence(id, 'inline', valid)).toBeUndefined();
+  expect(validateUiEvidence('redPacketsShareFailed', 'notice', valid)).toBeUndefined();
+
+  const getter = jest.fn(() => 'not_allowed');
+  for (const hostile of [
+    { ...valid, copyMethod: 'system' },
+    { ...valid, copyFailureReason: canary },
+    { ...valid, documentFocused: false },
+    { ...valid, memo: canary },
+    Object.create(valid),
+    Object.defineProperty(
+      { kind: valid.kind, copyMethod: valid.copyMethod, documentFocused: valid.documentFocused },
+      'copyFailureReason',
+      { enumerable: true, get: getter }
+    )
+  ]) {
+    annotateUiProducer(root, id, 'notice', valid);
+    annotateUiProducer(root, id, 'notice', hostile);
+    expect(snapshotCrashDiagnostics(root)).toEqual({ userErrorId: id, userErrorSurface: 'notice' });
+  }
+  expect(getter).not.toHaveBeenCalled();
+  expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toMatch(/bread\.miden\.xyz|0xdeadbeef|420\.50|pack-99/);
+
+  const target = { shared: false, method: 'copy' };
+  annotateRedPacketCopyFailure(target, { copyFailureReason: 'security_error', documentFocused: 'yes' });
+  expect(snapshotRedPacketCopyFailure(target)).toEqual({
+    copyFailureReason: 'security_error',
+    documentFocused: 'yes'
+  });
+  expect(snapshotRedPacketCopyFailure({ ...target })).toBeUndefined();
+  annotateRedPacketCopyFailure(target, { copyFailureReason: canary, documentFocused: 'yes' });
+  expect(snapshotRedPacketCopyFailure(target)).toBeUndefined();
 });

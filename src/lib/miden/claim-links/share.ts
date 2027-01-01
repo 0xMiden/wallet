@@ -2,6 +2,12 @@ import { registerPlugin } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 
 import { isIOS, isMobile } from 'lib/platform';
+import {
+  annotateRedPacketCopyFailure,
+  classifyRedPacketCopyFailureReason,
+  type RedPacketCopyFailureReason,
+  type RedPacketDocumentFocused
+} from 'lib/telemetry/ui-producer-diagnostics';
 import { writeSecretToClipboard } from 'lib/ui/secret-clipboard';
 
 import { parseClaimLinkUrl, sanitizeClaimMemo } from './payload';
@@ -215,26 +221,55 @@ async function tryNavigatorShare(
   }
 }
 
-async function copyText(value: string): Promise<boolean> {
+type CopyTextResult =
+  | { ok: true }
+  | { ok: false; copyFailureReason: RedPacketCopyFailureReason; documentFocused: RedPacketDocumentFocused };
+
+function readDocumentFocused(): RedPacketDocumentFocused {
+  try {
+    if (typeof document === 'undefined' || typeof document.hasFocus !== 'function') return 'unavailable';
+    return document.hasFocus() ? 'yes' : 'no';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+function finishCopy(method: 'copy' | 'copy-fallback', copy: CopyTextResult): RedPacketShareResult {
+  const result: RedPacketShareResult = { shared: copy.ok, method };
+  if (!copy.ok) {
+    annotateRedPacketCopyFailure(result, {
+      copyFailureReason: copy.copyFailureReason,
+      documentFocused: copy.documentFocused
+    });
+  }
+  return result;
+}
+
+async function copyText(value: string): Promise<CopyTextResult> {
   if (isMobile()) {
     try {
       await writeSecretToClipboard(value);
-      return true;
+      return { ok: true };
     } catch {
       console.warn('[claim-links] native clipboard failed');
-      return false;
+      return { ok: false, copyFailureReason: 'native_failed', documentFocused: readDocumentFocused() };
     }
   }
 
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     try {
       await navigator.clipboard.writeText(value);
-      return true;
-    } catch {
+      return { ok: true };
+    } catch (error) {
       console.warn('[claim-links] web clipboard failed');
+      return {
+        ok: false,
+        copyFailureReason: classifyRedPacketCopyFailureReason(error),
+        documentFocused: readDocumentFocused()
+      };
     }
   }
-  return false;
+  return { ok: false, copyFailureReason: 'clipboard_api_unavailable', documentFocused: readDocumentFocused() };
 }
 
 /**
@@ -262,8 +297,7 @@ export async function shareRedPacket(
   }
 
   if (channel === 'copy') {
-    const ok = await copyText(payload.url);
-    return { shared: ok, method: 'copy' };
+    return finishCopy('copy', await copyText(payload.url));
   }
 
   if (channel === 'imessage' && (!checkIsIOS() || shelfClearInFlight)) {
@@ -298,8 +332,7 @@ export async function shareRedPacket(
     if (navStatus === 'shared') return { shared: true, method: 'system-fallback' };
     if (navStatus === 'cancelled') return { shared: false, method: channel, cancelled: true };
 
-    const copied = await copyText(fullMessage);
-    return { shared: copied, method: 'copy-fallback' };
+    return finishCopy('copy-fallback', await copyText(fullMessage));
   }
 
   const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
@@ -310,6 +343,5 @@ export async function shareRedPacket(
   if (navStatus === 'shared') return { shared: true, method: 'system' };
   if (navStatus === 'cancelled') return { shared: false, method: 'system', cancelled: true };
 
-  const copied = await copyText(payload.url);
-  return { shared: copied, method: 'copy-fallback' };
+  return finishCopy('copy-fallback', await copyText(payload.url));
 }

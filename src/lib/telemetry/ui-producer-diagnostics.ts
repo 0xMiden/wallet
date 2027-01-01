@@ -5,7 +5,7 @@ import { BURN_FEE_FAILURES, type BurnFeeFailure } from 'lib/usdcx/burn-fee-failu
 
 import { BRIDGE_SOURCE_ROUTES, type BridgeSourceRoute } from './bridge-receive-failure';
 import { classifyError } from './classify';
-import { closedDiagnosticPair, ownDiagnosticData } from './closed-root-diagnostics';
+import { closedDiagnosticPair, ownDiagnosticData, rootDiagnosticStore } from './closed-root-diagnostics';
 
 export const FEATURE_UNAVAILABLE_FEATURES = [
   'earnDeposit',
@@ -426,6 +426,41 @@ export const DAPP_APPROVAL_REQUEST_TYPES = [
   'private_data'
 ] as const;
 export type DappApprovalRequestType = (typeof DAPP_APPROVAL_REQUEST_TYPES)[number];
+export const RED_PACKET_COPY_METHODS = ['copy', 'copy_fallback', 'unavailable'] as const;
+export type RedPacketCopyMethod = (typeof RED_PACKET_COPY_METHODS)[number];
+export const RED_PACKET_COPY_FAILURE_REASONS = [
+  'clipboard_api_unavailable',
+  'not_allowed',
+  'security_error',
+  'invalid_state',
+  'type_error',
+  'native_failed',
+  'other',
+  'unavailable'
+] as const;
+export type RedPacketCopyFailureReason = (typeof RED_PACKET_COPY_FAILURE_REASONS)[number];
+export const RED_PACKET_DOCUMENT_FOCUSED = ['yes', 'no', 'unavailable'] as const;
+export type RedPacketDocumentFocused = (typeof RED_PACKET_DOCUMENT_FOCUSED)[number];
+export function classifyRedPacketCopyFailureReason(error: unknown): RedPacketCopyFailureReason {
+  try {
+    if (typeof error !== 'object' || error === null) return 'other';
+    const name: unknown = Reflect.get(error, 'name');
+    switch (name) {
+      case 'NotAllowedError':
+        return 'not_allowed';
+      case 'SecurityError':
+        return 'security_error';
+      case 'InvalidStateError':
+        return 'invalid_state';
+      case 'TypeError':
+        return 'type_error';
+      default:
+        return 'other';
+    }
+  } catch {
+    return 'other';
+  }
+}
 const DAPP_APPROVAL_REQUEST_TYPE_MAP: Readonly<Record<DAppConfirmationRequest['type'], DappApprovalRequestType>> = {
   connect: 'connect',
   sign: 'sign',
@@ -540,6 +575,12 @@ export type UiEvidenceInput =
       kind: 'dapp_approval_failure';
       dappApprovalRequestType: DappApprovalRequestType;
       uiFailureKind: UiFailureKind;
+    }
+  | {
+      kind: 'red_packet_copy_failed';
+      copyMethod: RedPacketCopyMethod;
+      copyFailureReason: RedPacketCopyFailureReason;
+      documentFocused: RedPacketDocumentFocused;
     };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
@@ -585,6 +626,9 @@ export type UiProducerDiagnostics = {
   bridgeDepositSubmitProducer?: BridgeDepositSubmitProducer;
   bridgeSourceRoute?: BridgeSourceRoute;
   dappApprovalRequestType?: DappApprovalRequestType;
+  copyMethod?: RedPacketCopyMethod;
+  copyFailureReason?: RedPacketCopyFailureReason;
+  documentFocused?: RedPacketDocumentFocused;
 };
 export const UI_PRODUCER_KEYS = [
   'confirmApprovalFailureOrigin',
@@ -629,7 +673,10 @@ export const UI_PRODUCER_KEYS = [
   'perpsFundingQuoteFailure',
   'bridgeDepositSubmitProducer',
   'bridgeSourceRoute',
-  'dappApprovalRequestType'
+  'dappApprovalRequestType',
+  'copyMethod',
+  'copyFailureReason',
+  'documentFocused'
 ] as const;
 const groups = {
   confirm_approval_failure: {
@@ -841,6 +888,15 @@ const groups = {
       dappApprovalRequestType: DAPP_APPROVAL_REQUEST_TYPES,
       uiFailureKind: UI_FAILURE_KINDS
     }
+  },
+  red_packet_copy_failed: {
+    id: 'redPacketsCopyFailed',
+    surface: 'notice',
+    fields: {
+      copyMethod: RED_PACKET_COPY_METHODS,
+      copyFailureReason: RED_PACKET_COPY_FAILURE_REASONS,
+      documentFocused: RED_PACKET_DOCUMENT_FOCUSED
+    }
   }
 } as const;
 export function validateUiEvidence(id: unknown, surface: unknown, value: unknown): UiEvidenceInput | undefined {
@@ -913,3 +969,15 @@ export const snapshotRecipientValidation = recipients.snapshot;
 const mainnetChecks = closedErrorObservation(MAINNET_ACCESS_CHECK_FAILURES);
 export const annotateMainnetAccessCheckFailure = mainnetChecks.annotate;
 export const snapshotMainnetAccessCheckFailure = mainnetChecks.snapshot;
+
+const redPacketCopyFailures = rootDiagnosticStore<{
+  copyFailureReason: RedPacketCopyFailureReason;
+  documentFocused: RedPacketDocumentFocused;
+}>(value =>
+  closedDiagnosticPair(value, {
+    copyFailureReason: RED_PACKET_COPY_FAILURE_REASONS,
+    documentFocused: RED_PACKET_DOCUMENT_FOCUSED
+  })
+);
+export const annotateRedPacketCopyFailure = redPacketCopyFailures.annotate;
+export const snapshotRedPacketCopyFailure = redPacketCopyFailures.snapshot;

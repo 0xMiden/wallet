@@ -16,6 +16,7 @@ import {
   shareRedPacket
 } from 'lib/miden/claim-links/share';
 import type { ClaimPacketMode } from 'lib/miden/claim-links/types';
+import { snapshotRedPacketCopyFailure, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
@@ -47,6 +48,19 @@ const DEFAULT_AVAILABILITY: RedPacketShareAvailability = {
   qr: true
 };
 
+function redPacketCopyDiagnostics(
+  method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback',
+  copyFailure?: ReturnType<typeof snapshotRedPacketCopyFailure>
+): UiEvidenceInput {
+  const copyMethod = method === 'copy' ? 'copy' : method === 'copy-fallback' ? 'copy_fallback' : 'unavailable';
+  return {
+    kind: 'red_packet_copy_failed',
+    copyMethod,
+    copyFailureReason: copyFailure?.copyFailureReason ?? 'unavailable',
+    documentFocused: copyFailure?.documentFocused ?? 'unavailable'
+  };
+}
+
 export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   open,
   onOpenChange,
@@ -69,6 +83,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
     slotIndex: number;
     message: string;
     errorId?: UserErrorId;
+    errorDiagnostics?: UiEvidenceInput;
   } | null>(null);
   const [sharingChannel, setSharingChannel] = useState<RedPacketShareChannel | null>(null);
   const shareRequest = useRef<symbol>();
@@ -111,7 +126,10 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
     shareRequest.current = request;
     setSharingChannel(channel);
     setFeedback(null);
-    const fail = (method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback') => {
+    const fail = (
+      method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback',
+      copyFailure?: ReturnType<typeof snapshotRedPacketCopyFailure>
+    ) => {
       if (shareRequest.current !== request) return;
       const errorId =
         method === 'imessage-card'
@@ -119,7 +137,9 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
           : method === 'copy' || method === 'copy-fallback'
             ? 'redPacketsCopyFailed'
             : 'redPacketsShareFailed';
-      setFeedback({ slotIndex: activeIndex, message: t(errorId), errorId });
+      const errorDiagnostics =
+        errorId === 'redPacketsCopyFailed' ? redPacketCopyDiagnostics(method, copyFailure) : undefined;
+      setFeedback({ slotIndex: activeIndex, message: t(errorId), errorId, errorDiagnostics });
     };
     try {
       const res = await shareRedPacket(channel, {
@@ -143,7 +163,10 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
       }
       if (res.cancelled) return;
       if (!res.shared) {
-        fail(res.method);
+        fail(
+          res.method,
+          res.method === 'copy' || res.method === 'copy-fallback' ? snapshotRedPacketCopyFailure(res) : undefined
+        );
       } else if (res.method === 'copy' || res.method === 'copy-fallback') {
         setFeedback({ slotIndex: activeIndex, message: t('redPacketsLinkCopied') });
       } else if (res.method === 'system' || res.method === 'system-fallback') {
@@ -250,6 +273,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
               tone={activeFeedback.errorId ? 'negative' : 'positive'}
               role={activeFeedback.errorId ? 'alert' : 'note'}
               errorId={activeFeedback.errorId}
+              errorDiagnostics={activeFeedback.errorDiagnostics}
               data-testid="share-feedback"
             >
               {activeFeedback.message}
