@@ -112,6 +112,7 @@ import {
   GUARDIAN_RETRY_MAX_ATTEMPTS,
   guardianRegisterBackoffMs,
   isGuardianPendingConflict,
+  isGuardianRequestTimeout,
   isGuardianStateNotOnChain,
   markNewGuardianAnswer,
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
@@ -634,6 +635,9 @@ export const GUARDIAN_CANDIDATE_HOLD_MS = 1_080_000;
 
 /** Where the delta a previous write left stands: still a `candidate`, `settled`, or `unknown`. */
 export type PriorCandidateState = 'candidate' | 'settled' | 'unknown';
+
+/** Outcome of the single delta-history page read in `notesClaimedByAccount`. */
+export type ClaimedNotesHistoryRead = 'read_timeout' | 'read_error' | 'decode_warning' | 'page_truncated' | 'complete';
 
 /**
  * What `MultisigService.abandonCandidate` hands the status poll of that abandon: the commitment of the abandoned delta
@@ -1783,15 +1787,37 @@ export class MultisigService {
    * when the Guardian gave no answer within PRIOR_CANDIDATE_CHECK_TIMEOUT_MS. HTTP only, never under the WASM
    * lock, and never rejects.
    */
-  async notesClaimedByAccount(): Promise<ReadonlySet<string> | undefined> {
+  async notesClaimedByAccount(
+    onRead?: (outcome: ClaimedNotesHistoryRead) => void
+  ): Promise<ReadonlySet<string> | undefined> {
     try {
       const page = await withTimeout(
         this.client.guardianClient.getDeltaHistory(this.accountId, { limit: CLAIMED_NOTES_HISTORY_PAGE }),
         PRIOR_CANDIDATE_CHECK_TIMEOUT_MS,
         'reading the guardian delta history'
       );
-      return notesClaimedIn(page.entries);
+      const claimed = notesClaimedIn(page.entries);
+      const hasInputNotesDecodeWarning = page.entries.some(
+        entry =>
+          Array.isArray(entry.decodeWarnings) &&
+          entry.decodeWarnings.some(w => w?.section === 'input_notes' || w?.section === 'tx_summary')
+      );
+      const hasNextCursor = typeof page.nextCursor === 'string' && page.nextCursor.length > 0;
+      const outcome: ClaimedNotesHistoryRead = hasInputNotesDecodeWarning
+        ? 'decode_warning'
+        : hasNextCursor
+          ? 'page_truncated'
+          : 'complete';
+      try {
+        onRead?.(outcome);
+      } catch {}
+      return claimed;
     } catch (error) {
+      try {
+        onRead?.(
+          error instanceof GuardianProbeTimeoutError || isGuardianRequestTimeout(error) ? 'read_timeout' : 'read_error'
+        );
+      } catch {}
       console.warn('[Guardian] could not read the delta history for the claimed notes', error);
       return undefined;
     }

@@ -4,6 +4,7 @@
 import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
 import { GuardianExecutionInDoubtError } from '@openzeppelin/miden-multisig-client';
 
+import type { ClaimedNotesHistoryRead } from 'lib/miden/guardian';
 import { ClaimStartedElsewhereError } from 'lib/miden/guardian/claims-elsewhere';
 import { GuardianExecutionFailedError } from 'lib/miden/guardian/execution';
 import * as Repo from 'lib/miden/repo';
@@ -67,7 +68,7 @@ const mockService = {
   createConsumeNotesProposal: (...a: unknown[]) => mockCreateConsumeNotesProposal(...a),
   createClaimPacketConsumeProposal: (...a: unknown[]) => mockCreateClaimPacketConsumeProposal(...a),
   createPswapCancelProposal: (...a: unknown[]) => mockCreatePswapCancelProposal(...a),
-  notesClaimedByAccount: () => mockNotesClaimedByAccount(),
+  notesClaimedByAccount: (onRead?: (outcome: ClaimedNotesHistoryRead) => void) => mockNotesClaimedByAccount(onRead),
   signAndCreateTransactionRequest: (...a: unknown[]) => mockSign(...a),
   abandonCandidate: jest.fn(async () => {}),
   sync: jest.fn(async () => {})
@@ -540,8 +541,53 @@ describe('request_note_consumed during proposal creation', () => {
     expect(row?.status).toBe(ITransactionStatus.Failed);
     expect(row?.lastDeferral).toBeUndefined();
     expect(row?.claimedElsewhereCheckUntil).toBe(expiredDeadline);
-    expect(snapshotClaimElsewhereDiagnostics(serverError)).toEqual({ claimElsewhereExit: 'deadline_exhausted' });
+    expect(snapshotClaimElsewhereDiagnostics(serverError)).toEqual({
+      claimElsewhereExit: 'deadline_exhausted',
+      claimElsewhereHistoryState: 'unavailable'
+    });
   });
+
+  it.each([
+    ['read_timeout', 'read_timeout', undefined, 'read_timeout'],
+    ['read_error', 'read_error', undefined, 'read_error'],
+    ['read_error when callback omitted', undefined, undefined, 'read_error'],
+    ['read_error when decode_warning returned undefined', 'decode_warning', undefined, 'read_error'],
+    ['read_error when page_truncated returned undefined', 'page_truncated', undefined, 'read_error'],
+    ['read_error when complete returned undefined', 'complete', undefined, 'read_error'],
+    ['decode_warning_unlisted', 'decode_warning', new Set<string>(), 'decode_warning_unlisted'],
+    ['page_truncated_unlisted', 'page_truncated', new Set<string>(), 'page_truncated_unlisted'],
+    ['complete_unlisted', 'complete', new Set<string>(), 'complete_unlisted'],
+    ['unavailable when read_timeout returned set', 'read_timeout', new Set<string>(), 'unavailable'],
+    ['unavailable when read_error returned set', 'read_error', new Set<string>(), 'unavailable'],
+    ['unavailable when callback omitted', undefined, new Set<string>(), 'unavailable']
+  ] as const)(
+    'records claimElsewhereHistoryState %s on deadline_exhausted',
+    async (_label, callbackOutcome, returnedSet, expectedState) => {
+      const serverError = requestNoteConsumed();
+      mockCreateConsumeNotesProposal.mockRejectedValueOnce(serverError);
+      mockNotesClaimedByAccount.mockImplementationOnce(async (onRead?: (outcome: ClaimedNotesHistoryRead) => void) => {
+        if (callbackOutcome !== undefined) onRead?.(callbackOutcome);
+        return returnedSet;
+      });
+      const expiredDeadline = NOW + 5;
+
+      const row = await run(
+        claim({
+          id: `deadline-${expectedState}`,
+          consumeEntryPoint: 'auto_consume',
+          claimedElsewhereCheckUntil: expiredDeadline
+        })
+      );
+
+      expect(row?.status).toBe(ITransactionStatus.Failed);
+      expect(row?.lastDeferral).toBeUndefined();
+      expect(row?.claimedElsewhereCheckUntil).toBe(expiredDeadline);
+      expect(snapshotClaimElsewhereDiagnostics(serverError)).toEqual({
+        claimElsewhereExit: 'deadline_exhausted',
+        claimElsewhereHistoryState: expectedState
+      });
+    }
+  );
 
   it('records closed claimElsewhereExit and claimElsewhereNoteState for every false return without altering control flow', async () => {
     const ineligibleErr = requestNoteConsumed();
@@ -851,7 +897,8 @@ describe('request_note_consumed during proposal creation', () => {
 
     const requeueRaceErr = requestNoteConsumed();
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(requeueRaceErr);
-    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+    mockNotesClaimedByAccount.mockImplementationOnce(async (onRead?: (outcome: ClaimedNotesHistoryRead) => void) => {
+      onRead?.('complete');
       await Repo.transactions.where({ id: 'requeue-race' }).modify(t => {
         t.mayHaveSubmitted = true;
       });
@@ -859,6 +906,7 @@ describe('request_note_consumed during proposal creation', () => {
     });
     await run(swapClaim({ id: 'requeue-race' }));
     expect(snapshotClaimElsewhereDiagnostics(requeueRaceErr)).toEqual({ claimElsewhereExit: 'requeue_lost_race' });
+    expect(snapshotClaimElsewhereDiagnostics(requeueRaceErr)).not.toHaveProperty('claimElsewhereHistoryState');
 
     const otherErr = new Error('failed to build transaction request: boom');
     mockCreateConsumeNotesProposal.mockRejectedValueOnce(otherErr);

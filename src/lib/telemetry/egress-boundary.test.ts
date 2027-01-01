@@ -40,6 +40,7 @@ import {
 } from './bridge-receive-failure';
 import {
   annotateClaimElsewhereDiagnostics,
+  CLAIM_ELSEWHERE_HISTORY_STATES,
   classifySwapSettleKind,
   validateClaimElsewhereDiagnostics
 } from './claim-elsewhere-diagnostics';
@@ -4954,6 +4955,144 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
   expect(objectAt(objectAt(fifth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
   expect(wireText()).not.toContain(noteId);
   expect(wireText()).not.toContain(orderId);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed claimElsewhereHistoryState values on deadline_exhausted with zero PII or accessor leaks', async () => {
+  consentOn();
+  const noteId = '0x' + 'cd'.repeat(32);
+  const cursor = 'opaque-cursor-secret-42';
+  const getter = jest.fn(() => {
+    throw new Error('poison getter');
+  });
+
+  expect(validateClaimElsewhereDiagnostics({ claimElsewhereExit: 'deadline_exhausted' })).toBeUndefined();
+  for (const state of CLAIM_ELSEWHERE_HISTORY_STATES) {
+    expect(
+      validateClaimElsewhereDiagnostics({
+        claimElsewhereExit: 'deadline_exhausted',
+        claimElsewhereHistoryState: state
+      })
+    ).toEqual({
+      claimElsewhereExit: 'deadline_exhausted',
+      claimElsewhereHistoryState: state
+    });
+  }
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'read_error',
+      claimElsewhereHistoryState: 'read_timeout'
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereHistoryState: 'complete_unlisted'
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'deadline_exhausted',
+      claimElsewhereNoteState: 'committed',
+      claimElsewhereHistoryState: 'complete_unlisted'
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'not_consumed_external',
+      claimElsewhereNoteState: 'committed',
+      claimElsewhereHistoryState: 'complete_unlisted'
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics({
+      claimElsewhereExit: 'deadline_exhausted',
+      claimElsewhereHistoryState: 'page_truncated_unlisted',
+      noteId
+    })
+  ).toBeUndefined();
+  expect(
+    validateClaimElsewhereDiagnostics(
+      Object.defineProperty({ claimElsewhereExit: 'deadline_exhausted' }, 'claimElsewhereHistoryState', {
+        get: getter
+      })
+    )
+  ).toBeUndefined();
+  let exitReads = 0;
+  const flippingProxy = new Proxy(
+    { claimElsewhereExit: 'deadline_exhausted', claimElsewhereHistoryState: 'read_timeout' },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'claimElsewhereExit') {
+          exitReads += 1;
+          return {
+            configurable: true,
+            enumerable: true,
+            writable: false,
+            value: exitReads === 1 ? 'deadline_exhausted' : 'read_error'
+          };
+        }
+        return Object.getOwnPropertyDescriptor(target, prop);
+      }
+    }
+  );
+  expect(validateClaimElsewhereDiagnostics(flippingProxy)).toBeUndefined();
+  expect(exitReads).toBe(2);
+  expect(getter).not.toHaveBeenCalled();
+
+  const err = new Error(
+    `failed to execute transaction: invalid transaction request: note with details commitment ${noteId} has already been consumed ${cursor}`
+  );
+  annotateClaimElsewhereDiagnostics(err, {
+    claimElsewhereExit: 'deadline_exhausted',
+    claimElsewhereHistoryState: 'page_truncated_unlisted'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'auto_consume',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'creating-proposal',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'auto_consume',
+    reason: 'stuck_reaped',
+    error: err
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'confirming',
+    entryPoint: 'auto_consume',
+    outcome: 'failed',
+    error: err
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [eligible, nonConsume, withReason, wrongStage] = events;
+  if (!eligible || !nonConsume || !withReason || !wrongStage) {
+    throw new Error('Expected four Sentry events');
+  }
+  expect(objectAt(objectAt(eligible, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      claimElsewhereExit: 'deadline_exhausted',
+      claimElsewhereHistoryState: 'page_truncated_unlisted'
+    })
+  );
+  for (const event of [nonConsume, withReason, wrongStage]) {
+    const diag = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diag).not.toHaveProperty('claimElsewhereExit');
+    expect(diag).not.toHaveProperty('claimElsewhereHistoryState');
+  }
+  expect(wireText()).not.toContain(noteId);
+  expect(wireText()).not.toContain(cursor);
   expect(leaksIn(wireText())).toEqual([]);
 });
 

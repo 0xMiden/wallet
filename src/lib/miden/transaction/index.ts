@@ -41,6 +41,7 @@ import {
   PRIOR_CANDIDATE_CHECK_TIMEOUT_MS,
   ProposalChainSyncError,
   type AbandonTicket,
+  type ClaimedNotesHistoryRead,
   type ProposalSyncPhase
 } from 'lib/miden/guardian';
 import { hasSignerCommitment } from 'lib/miden/guardian/account';
@@ -132,6 +133,7 @@ import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/c
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import {
   annotateClaimElsewhereDiagnostics,
+  type ClaimElsewhereHistoryState,
   type ClaimElsewhereNoteState
 } from 'lib/telemetry/claim-elsewhere-diagnostics';
 import { classifyError } from 'lib/telemetry/classify';
@@ -5555,6 +5557,7 @@ const settleClaimMadeElsewhere = async (
   }
   let evidence: 'none' | 'claimed' | 'not-named-yet' = 'none';
   let noteState: ClaimElsewhereNoteState = 'unavailable';
+  let historyState: ClaimElsewhereHistoryState = 'unavailable';
   let hasNoteIds = false;
   try {
     const noteIds = claimNoteIdsOf(currentRow);
@@ -5564,7 +5567,29 @@ const settleClaimMadeElsewhere = async (
     });
     if (consumed.length > 0) {
       const service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
-      const claimed = await service.notesClaimedByAccount();
+      let historyRead: ClaimedNotesHistoryRead | undefined;
+      const claimed = await service.notesClaimedByAccount(observed => {
+        historyRead = observed;
+      });
+      const missingHistoryStates: Record<ClaimedNotesHistoryRead, ClaimElsewhereHistoryState> = {
+        read_timeout: 'read_timeout',
+        read_error: 'read_error',
+        decode_warning: 'read_error',
+        page_truncated: 'read_error',
+        complete: 'read_error'
+      };
+      const unlistedHistoryStates: Record<ClaimedNotesHistoryRead, ClaimElsewhereHistoryState> = {
+        read_timeout: 'unavailable',
+        read_error: 'unavailable',
+        decode_warning: 'decode_warning_unlisted',
+        page_truncated: 'page_truncated_unlisted',
+        complete: 'complete_unlisted'
+      };
+      if (claimed === undefined) {
+        historyState = historyRead === undefined ? 'read_error' : missingHistoryStates[historyRead];
+      } else {
+        historyState = historyRead === undefined ? 'unavailable' : unlistedHistoryStates[historyRead];
+      }
       const named = claimed !== undefined && [...claimNoteKeys(consumed)].every(noteKey => claimed.has(noteKey));
       evidence = named ? 'claimed' : 'not-named-yet';
     }
@@ -5590,18 +5615,20 @@ const settleClaimMadeElsewhere = async (
       return removed;
     }
     case 'not-named-yet': {
-      let requeueExit: 'requeue_lost_race' | 'deadline_exhausted' | 'unavailable' = 'unavailable';
+      const requeueOutcome: { exit: 'requeue_lost_race' | 'deadline_exhausted' | 'unavailable' } = {
+        exit: 'unavailable'
+      };
       const requeued = await Repo.db.transaction('rw', Repo.transactions, async () => {
         const latest = await Repo.transactions.get(transaction.id);
         if (!isClaimRowEligibleForElsewhere(latest, transaction.attemptId)) {
-          requeueExit = 'requeue_lost_race';
+          requeueOutcome.exit = 'requeue_lost_race';
           return undefined;
         }
         const nowSec = Math.floor(Date.now() / 1000);
         const deadline = latest.claimedElsewhereCheckUntil ?? nowSec + CLAIMED_ELSEWHERE_CHECK_SEC;
         // Room for the next attempt to run before the deadline, as the unauthorized arm requires.
         if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) {
-          requeueExit = 'deadline_exhausted';
+          requeueOutcome.exit = 'deadline_exhausted';
           return undefined;
         }
         console.warn(
@@ -5623,7 +5650,12 @@ const settleClaimMadeElsewhere = async (
         );
       });
       if (requeued === undefined) {
-        annotateClaimElsewhereDiagnostics(error, { claimElsewhereExit: requeueExit });
+        annotateClaimElsewhereDiagnostics(
+          error,
+          requeueOutcome.exit === 'deadline_exhausted'
+            ? { claimElsewhereExit: 'deadline_exhausted', claimElsewhereHistoryState: historyState }
+            : { claimElsewhereExit: requeueOutcome.exit }
+        );
         return false;
       }
       scheduleRequeueWake(
