@@ -1414,6 +1414,7 @@ describe('withFreshProof', () => {
           proofFreshnessReexecution: '0',
           proofFreshnessUnsettledTipReads: '3'
         });
+        expect(jest.getTimerCount()).toBe(0);
       } finally {
         nowSpy.mockRestore();
       }
