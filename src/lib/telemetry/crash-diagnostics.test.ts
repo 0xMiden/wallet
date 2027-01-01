@@ -1330,7 +1330,12 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     proofFreshnessReason: 'timeout_after_error',
     proofFreshnessPhase: 'after_gate',
     proofFreshnessAttempts: '2',
-    proofFreshnessErrorClass: 'network'
+    proofFreshnessErrorClass: 'timeout',
+    proofFreshnessFirstErrorClass: 'network',
+    proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '0',
+    proofFreshnessUnsettledTipReads: '1'
   } as const;
   annotateProofFreshnessUnknown(unknownError, unknownDiag);
   expect(snapshotCrashDiagnostics(unknownError)).toEqual(unknownDiag);
@@ -1352,6 +1357,7 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
   const forged = new Error('forged');
   annotateCrash(forged, {
     proofFreshnessReason: 'timeout_silent',
+    proofFreshnessFirstErrorClass: 'network',
     proofFreshnessTimeoutPath: 'timer_fired',
     proofFreshnessElapsedBucket: 'over_15s',
     proofFreshnessReexecution: '2',

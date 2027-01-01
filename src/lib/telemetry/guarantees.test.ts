@@ -1189,6 +1189,7 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/run.ts',
       'src/lib/telemetry/sdk-observer.ts',
       'src/lib/telemetry/serialize.ts',
+      'src/lib/telemetry/signing-timeout-diagnostics.ts',
       'src/lib/telemetry/sink.ts',
       'src/lib/telemetry/state-conflict-diagnostics.ts',
       'src/lib/telemetry/storage-recovery-contract.ts',

@@ -79,6 +79,12 @@ import {
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
 import {
+  annotateSigningTimeout,
+  isSigningTimeoutProposalStep,
+  snapshotSigningTimeout,
+  type SigningTimeoutDiagnostics
+} from './signing-timeout-diagnostics';
+import {
   snapshotStateConflictReport,
   TX_GUARDIAN_ACTIONS,
   type StateConflictReportDiagnostics
@@ -232,6 +238,16 @@ export type EarnAction = (typeof EARN_ACTIONS)[number];
 const earnActionStore = rootDiagnosticStore<EarnAction>(value => EARN_ACTIONS.find(action => action === value));
 export const annotateEarnAction = earnActionStore.annotate;
 
+/** Closed actor distinguishing Guardian canonical history from external/unlisted spends on `spent_elsewhere` verdicts. */
+export const SPENT_ELSEWHERE_ACTORS = ['self_canonical_history', 'external_or_unlisted', 'read_failed'] as const;
+export type SpentElsewhereActor = (typeof SPENT_ELSEWHERE_ACTORS)[number];
+
+const spentElsewhereActorStore = rootDiagnosticStore<SpentElsewhereActor>(value =>
+  SPENT_ELSEWHERE_ACTORS.find(member => member === value)
+);
+export const annotateSpentElsewhereActor = spentElsewhereActorStore.annotate;
+export const snapshotSpentElsewhereActor = spentElsewhereActorStore.snapshot;
+
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */
 export const COMPLETION_STEPS = ['result_read', 'row_read', 'result_serialize', 'status_write'] as const;
 export type CompletionStep = (typeof COMPLETION_STEPS)[number];
@@ -267,9 +283,13 @@ export type CrashDiagnostics = Partial<
     ProofFreshnessUnknownDiagnostics &
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
+    SigningTimeoutDiagnostics &
     VaultShortfallDiagnostics &
     StateConflictReportDiagnostics &
-    TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
+    TerminalReportDiagnostics & {
+      proofWaitAvailability: ProofWaitAvailability;
+      spentElsewhereActor: SpentElsewhereActor;
+    }
 > &
   Partial<TransactionExecutionDiagnostics> &
   UiProducerDiagnostics &
@@ -476,6 +496,7 @@ function annotateCrashAtBoundary(
     if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined)) {
       annotateGuardianProving(error, undefined);
       annotateOffscreenGuardian(error, undefined);
+      annotateSigningTimeout(error, undefined);
     }
     if (
       !preserveInner &&
@@ -714,7 +735,7 @@ async function annotatingRejection<T>(
             snapshotProposalCreateDiagnostics(error) !== undefined ||
             (previousInvocation !== undefined &&
               previousInvocation < invocation &&
-              snapshotPurchaseBuild(error) !== undefined);
+              (snapshotPurchaseBuild(error) !== undefined || snapshotSigningTimeout(error) !== undefined));
         }
       }
     } catch {}
@@ -891,6 +912,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     snapshot.proposalServiceLoadPhase = own.proposalServiceLoadPhase;
   for (const key of [
     'proofWaitAvailability',
+    'spentElsewhereActor',
     'proposalCreateApi',
     'proposalCreateFamily',
     'proposalCreateNoteVerifyReason',
@@ -898,6 +920,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofFreshnessPhase',
     'proofFreshnessAttempts',
     'proofFreshnessErrorClass',
+    'proofFreshnessFirstErrorClass',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -907,6 +930,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'staleProofReexecutions',
     'staleProofPace',
     'purchaseBuildReason',
+    'signingTimeoutSource',
+    'signingStepWaitBucket',
     'vaultShortfallKind',
     'vaultBalanceState',
     'hasPendingSend',
@@ -965,6 +990,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenGuardian(error));
+  if (snapshot.completionStep === undefined && isSigningTimeoutProposalStep(snapshot.proposalStep))
+    Object.assign(snapshot, snapshotSigningTimeout(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
@@ -992,6 +1019,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotClaimElsewhereDiagnostics(error));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
+  const spentElsewhereActor = snapshotSpentElsewhereActor(error);
+  if (spentElsewhereActor !== undefined) snapshot.spentElsewhereActor = spentElsewhereActor;
   const earnAction = earnActionStore.snapshot(error);
   if (earnAction !== undefined) snapshot.earnAction = earnAction;
   for (const key of EARN_SETTLEMENT_DIAGNOSTIC_KEYS) delete snapshot[key];

@@ -267,3 +267,14 @@ export function poisonReasonOf(error: unknown): WasmClientPoisonReason | undefin
 export function isSyncWatchdogEviction(error: unknown): boolean {
   return isWasmClientPoisonedError(error) && poisonReasonOf(error) === 'watchdog';
 }
+
+// Marks only real lock-watchdog evictions (not stale-client or abandoned-hold guards that reuse 'watchdog').
+const lockWatchdogEvictions = new WeakSet<object>();
+
+export function markLockWatchdogEviction(error: unknown): void {
+  if (typeof error === 'object' && error !== null) lockWatchdogEvictions.add(error);
+}
+
+export function isLockWatchdogEviction(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && lockWatchdogEvictions.has(error);
+}
