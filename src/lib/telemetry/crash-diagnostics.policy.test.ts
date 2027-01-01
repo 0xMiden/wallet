@@ -52,9 +52,11 @@ import {
   PAGE_NAVIGATIONS,
   PAGE_VISIBILITY,
   PROPOSAL_GUARDS,
+  PROPOSAL_EFFECT_REFUSAL_REASONS,
   PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
+  SERVICE_ACCOUNT_READ_OUTCOMES,
   SPENT_ELSEWHERE_ACTORS,
   STORAGE_OPERATIONS,
   STORAGE_OWNERS
@@ -139,7 +141,13 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
-import { SIGNING_STEP_WAIT_BUCKETS, SIGNING_TIMEOUT_SOURCES } from './signing-timeout-diagnostics';
+import {
+  CHAIN_SYNC_TIMEOUT_OWNERS,
+  SIGNING_STEP_WAIT_BUCKETS,
+  SIGNING_TIMEOUT_SOURCES,
+  TIP_PREPARATION_SUBSTEPS,
+  TIP_PREPARATION_TIMEOUT_SOURCES
+} from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -283,6 +291,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['how the approval window was last loaded', PAGE_NAVIGATIONS],
   ['reconnected to the background', ['true', 'false']],
   ['the preparation step that failed', PROPOSAL_STEPS],
+  ['the local account-read outcome', SERVICE_ACCOUNT_READ_OUTCOMES],
   ['the service-load phase that failed', PROPOSAL_SERVICE_LOAD_PHASES],
   ['the GameCoin purchase build failure reason', PURCHASE_BUILD_REASONS],
   ['the proof-freshness check outcome', PROOF_FRESHNESS_REASONS],
@@ -479,6 +488,7 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
   ['earnAction', EARN_ACTIONS],
   ['spentElsewhereActor', SPENT_ELSEWHERE_ACTORS],
+  ['proposalEffectRefusalReason', PROPOSAL_EFFECT_REFUSAL_REASONS],
   ['earnSettlementFromPhase', EARN_SETTLEMENT_FROM_PHASES],
   ['earnSettlementSubmissionState', EARN_SETTLEMENT_SUBMISSION_STATES],
   ['earnSettlementStep', EARN_SETTLEMENT_STEPS],
@@ -542,6 +552,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramTextShape',
     'earnAction',
     'spentElsewhereActor',
+    'proposalEffectRefusalReason',
     'earnSettlementFromPhase',
     'earnSettlementSubmissionState',
     'earnSettlementStep',
@@ -611,6 +622,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_TEXT_SHAPES,
     ...EARN_ACTIONS,
     ...SPENT_ELSEWHERE_ACTORS,
+    ...PROPOSAL_EFFECT_REFUSAL_REASONS,
     ...EARN_SETTLEMENT_FROM_PHASES,
     ...EARN_SETTLEMENT_SUBMISSION_STATES,
     ...EARN_SETTLEMENT_STEPS,
@@ -748,7 +760,10 @@ it.each<[string, readonly string[]]>([
   ['offscreenTransportErrorKind', OFFSCREEN_TRANSPORT_ERROR_KINDS],
   ['offscreenTransportMessageShape', OFFSCREEN_TRANSPORT_MESSAGE_SHAPES],
   ['signingTimeoutSource', SIGNING_TIMEOUT_SOURCES],
-  ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS]
+  ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS],
+  ['chainSyncTimeoutOwner', CHAIN_SYNC_TIMEOUT_OWNERS],
+  ['tipPreparationSubstep', TIP_PREPARATION_SUBSTEPS],
+  ['tipPreparationTimeoutSource', TIP_PREPARATION_TIMEOUT_SOURCES]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
   expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
 });
@@ -780,6 +795,9 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenTransportMessageShape',
     'signingTimeoutSource',
     'signingStepWaitBucket',
+    'chainSyncTimeoutOwner',
+    'tipPreparationSubstep',
+    'tipPreparationTimeoutSource',
     'proposalCreateApi',
     ...PROPOSAL_CREATE_APIS,
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
@@ -806,7 +824,10 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...OFFSCREEN_TRANSPORT_ERROR_KINDS,
     ...OFFSCREEN_TRANSPORT_MESSAGE_SHAPES,
     ...SIGNING_TIMEOUT_SOURCES,
-    ...SIGNING_STEP_WAIT_BUCKETS
+    ...SIGNING_STEP_WAIT_BUCKETS,
+    ...CHAIN_SYNC_TIMEOUT_OWNERS,
+    ...TIP_PREPARATION_SUBSTEPS,
+    ...TIP_PREPARATION_TIMEOUT_SOURCES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

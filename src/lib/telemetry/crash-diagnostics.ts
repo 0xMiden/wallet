@@ -89,10 +89,16 @@ import {
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
 import {
+  annotateChainSyncTimeout,
   annotateSigningTimeout,
+  annotateTipPreparation,
   isSigningTimeoutProposalStep,
+  snapshotChainSyncTimeout,
   snapshotSigningTimeout,
-  type SigningTimeoutDiagnostics
+  snapshotTipPreparation,
+  type ChainSyncTimeoutDiagnostics,
+  type SigningTimeoutDiagnostics,
+  type TipPreparationDiagnostics
 } from './signing-timeout-diagnostics';
 import {
   snapshotStateConflictReport,
@@ -230,6 +236,19 @@ export type ProposalStep = (typeof PROPOSAL_STEPS)[number];
 export const PROPOSAL_SERVICE_LOAD_PHASES = ['client_acquire', 'sdk_load'] as const;
 export type ProposalServiceLoadPhase = (typeof PROPOSAL_SERVICE_LOAD_PHASES)[number];
 
+/** Closed outcome distinguishing absent local accounts from typed read failures on `service_account_read`. */
+export const SERVICE_ACCOUNT_READ_OUTCOMES = [
+  'missing_local',
+  'lock_evicted',
+  'offscreen_aborted',
+  'storage_unavailable',
+  'storage_stalled',
+  'client_terminated',
+  'wasm_trap',
+  'read_rejected'
+] as const;
+export type ServiceAccountReadOutcome = (typeof SERVICE_ACCOUNT_READ_OUTCOMES)[number];
+
 /** The wallet's own checks that refuse to build a Guardian service for an account, or to use one. */
 export const PROPOSAL_GUARDS = ['account_not_guardian', 'hot_key_missing', 'guardian_out_of_sync'] as const;
 export type ProposalGuard = (typeof PROPOSAL_GUARDS)[number];
@@ -257,6 +276,39 @@ const spentElsewhereActorStore = rootDiagnosticStore<SpentElsewhereActor>(value 
 );
 export const annotateSpentElsewhereActor = spentElsewhereActorStore.annotate;
 export const snapshotSpentElsewhereActor = spentElsewhereActorStore.snapshot;
+
+/** Closed refusal check that stopped a proposal before signing on `proposal_effect_refused` pipeline reports. */
+export const PROPOSAL_EFFECT_REFUSAL_REASONS = [
+  'missing_request_bytes',
+  'missing_recorded_note',
+  'claim_packet_notes_invalid',
+  'missing_summary',
+  'summary_unreadable',
+  'not_transaction_summary',
+  'wrong_account',
+  'approved_amounts_unreadable',
+  'switch_fee_refused',
+  'switch_input_note_unapproved',
+  'sponsored_fee_exceeded',
+  'sponsored_fee_unreadable',
+  'sponsorship_note_mismatch',
+  'sponsorship_ambiguous',
+  'consumed_notes_unreadable',
+  'asset_outflow_exceeded',
+  'unapproved_nft_outflow',
+  'unlisted_vault_change',
+  'created_notes_unreadable',
+  'unapproved_created_note',
+  'mixed',
+  'unavailable'
+] as const;
+export type ProposalEffectRefusalReason = (typeof PROPOSAL_EFFECT_REFUSAL_REASONS)[number];
+
+const proposalEffectRefusalReasonStore = rootDiagnosticStore<ProposalEffectRefusalReason>(value =>
+  PROPOSAL_EFFECT_REFUSAL_REASONS.find(member => member === value)
+);
+export const annotateProposalEffectRefusal = proposalEffectRefusalReasonStore.annotate;
+export const snapshotProposalEffectRefusal = proposalEffectRefusalReasonStore.snapshot;
 
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */
 export const COMPLETION_STEPS = ['result_read', 'row_read', 'result_serialize', 'status_write'] as const;
@@ -295,11 +347,14 @@ export type CrashDiagnostics = Partial<
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
     SigningTimeoutDiagnostics &
+    ChainSyncTimeoutDiagnostics &
+    TipPreparationDiagnostics &
     VaultShortfallDiagnostics &
     StateConflictReportDiagnostics &
     TerminalReportDiagnostics & {
       proofWaitAvailability: ProofWaitAvailability;
       spentElsewhereActor: SpentElsewhereActor;
+      proposalEffectRefusalReason: ProposalEffectRefusalReason;
     }
 > &
   Partial<TransactionExecutionDiagnostics> &
@@ -339,6 +394,7 @@ export type CrashDiagnostics = Partial<
     userErrorSurface?: UserErrorSurface;
     proposalStep?: ProposalStep;
     proposalServiceLoadPhase?: ProposalServiceLoadPhase;
+    serviceAccountReadOutcome?: ServiceAccountReadOutcome;
     proposalGuard?: ProposalGuard;
     securityChange?: SecurityChangeAction;
     earnAction?: EarnAction;
@@ -508,6 +564,8 @@ function annotateCrashAtBoundary(
       annotateGuardianProving(error, undefined);
       annotateOffscreenGuardian(error, undefined);
       annotateSigningTimeout(error, undefined);
+      annotateChainSyncTimeout(error, undefined);
+      annotateTipPreparation(error, undefined);
     }
     if (
       !preserveInner &&
@@ -575,11 +633,13 @@ function annotateCrashAtBoundary(
     if (isUserErrorId(userErrorId)) safe.userErrorId = userErrorId;
     const userErrorSurface = USER_ERROR_SURFACES.find(surface => surface === suppliedSurface);
     if (userErrorSurface !== undefined) safe.userErrorSurface = userErrorSurface;
+    const suppliedServiceAccountReadOutcome = safeOwnDiagnosticData(diagnostics, 'serviceAccountReadOutcome');
     const previous = { ...diagnosticsByError.get(error) };
     if (refreshProposal) {
       delete previous.proposalStep;
       delete previous.proposalGuard;
       delete previous.securityChange;
+      delete previous.serviceAccountReadOutcome;
     }
     const effectiveFailureReason = safe.storageFailureReason ?? previous.storageFailureReason;
     if (
@@ -648,6 +708,14 @@ function annotateCrashAtBoundary(
     // The innermost boundary names the step first; an outer one it propagates through only knows a broader one.
     const proposalStep = PROPOSAL_STEPS.find(step => step === suppliedStep);
     if (proposalStep !== undefined || suppliedCompletionStep !== undefined) delete previous.proposalServiceLoadPhase;
+    if (
+      !preserveInner &&
+      (proposalStep !== undefined ||
+        suppliedCompletionStep !== undefined ||
+        Object.prototype.hasOwnProperty.call(diagnostics, 'serviceAccountReadOutcome'))
+    ) {
+      delete previous.serviceAccountReadOutcome;
+    }
     if (proposalStep !== undefined && previous.proposalStep === undefined) {
       safe.proposalStep = proposalStep;
       const proposalGuard = PROPOSAL_GUARDS.find(guard => guard === suppliedGuard);
@@ -659,6 +727,13 @@ function annotateCrashAtBoundary(
     if (proposalStep === 'service_load' && (safe.proposalStep ?? previous.proposalStep) === 'service_load') {
       const phase = PROPOSAL_SERVICE_LOAD_PHASES.find(value => value === suppliedServiceLoadPhase);
       if (phase !== undefined) safe.proposalServiceLoadPhase = phase;
+    }
+    if (
+      proposalStep === 'service_account_read' &&
+      (safe.proposalStep ?? previous.proposalStep) === 'service_account_read'
+    ) {
+      const outcome = SERVICE_ACCOUNT_READ_OUTCOMES.find(value => value === suppliedServiceAccountReadOutcome);
+      if (outcome !== undefined) safe.serviceAccountReadOutcome = outcome;
     }
     const completionStep = COMPLETION_STEPS.find(step => step === suppliedCompletionStep);
     if (completionStep !== undefined && previous.completionStep === undefined) {
@@ -746,7 +821,10 @@ async function annotatingRejection<T>(
             snapshotProposalCreateDiagnostics(error) !== undefined ||
             (previousInvocation !== undefined &&
               previousInvocation < invocation &&
-              (snapshotPurchaseBuild(error) !== undefined || snapshotSigningTimeout(error) !== undefined));
+              (snapshotPurchaseBuild(error) !== undefined ||
+                snapshotSigningTimeout(error) !== undefined ||
+                snapshotChainSyncTimeout(error) !== undefined ||
+                snapshotTipPreparation(error) !== undefined));
         }
       }
     } catch {}
@@ -921,9 +999,17 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   delete snapshot.proposalServiceLoadPhase;
   if (snapshot.proposalStep === 'service_load' && own?.proposalServiceLoadPhase !== undefined)
     snapshot.proposalServiceLoadPhase = own.proposalServiceLoadPhase;
+  delete snapshot.serviceAccountReadOutcome;
+  if (
+    snapshot.completionStep === undefined &&
+    snapshot.proposalStep === 'service_account_read' &&
+    own?.serviceAccountReadOutcome !== undefined
+  )
+    snapshot.serviceAccountReadOutcome = own.serviceAccountReadOutcome;
   for (const key of [
     'proofWaitAvailability',
     'spentElsewhereActor',
+    'proposalEffectRefusalReason',
     'proposalCreateApi',
     'proposalCreateFamily',
     'proposalCreateNoteVerifyReason',
@@ -943,6 +1029,9 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'purchaseBuildReason',
     'signingTimeoutSource',
     'signingStepWaitBucket',
+    'chainSyncTimeoutOwner',
+    'tipPreparationSubstep',
+    'tipPreparationTimeoutSource',
     'vaultShortfallKind',
     'vaultBalanceState',
     'hasPendingSend',
@@ -1009,6 +1098,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotOffscreenGuardian(error));
   if (snapshot.completionStep === undefined && isSigningTimeoutProposalStep(snapshot.proposalStep))
     Object.assign(snapshot, snapshotSigningTimeout(error));
+  if (snapshot.completionStep === undefined && snapshot.proposalStep === 'chain_sync')
+    Object.assign(snapshot, snapshotChainSyncTimeout(error));
+  if (snapshot.completionStep === undefined && snapshot.proposalStep === undefined)
+    Object.assign(snapshot, snapshotTipPreparation(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
@@ -1042,6 +1135,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   const spentElsewhereActor = snapshotSpentElsewhereActor(error);
   if (spentElsewhereActor !== undefined) snapshot.spentElsewhereActor = spentElsewhereActor;
+  const proposalEffectRefusalReason = snapshotProposalEffectRefusal(error);
+  if (proposalEffectRefusalReason !== undefined) snapshot.proposalEffectRefusalReason = proposalEffectRefusalReason;
   const earnAction = earnActionStore.snapshot(error);
   if (earnAction !== undefined) snapshot.earnAction = earnAction;
   for (const key of EARN_SETTLEMENT_DIAGNOSTIC_KEYS) delete snapshot[key];

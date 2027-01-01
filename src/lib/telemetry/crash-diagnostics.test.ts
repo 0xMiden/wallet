@@ -18,11 +18,14 @@ import {
   PROPOSAL_GUARDS,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
+  SERVICE_ACCOUNT_READ_OUTCOMES,
   type StorageOperation,
   annotateCrash,
+  annotateProposalEffectRefusal,
   backgroundAgeOf,
   readPageNavigation,
   snapshotCrashDiagnostics,
+  snapshotProposalEffectRefusal,
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
@@ -1377,6 +1380,7 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     kernelProgramUnknownReason: 'unmatched_text',
     kernelProgramTextShape: 'plain_other',
     earnAction: 'deposit',
+    proposalEffectRefusalReason: 'missing_summary',
     earnSettlementFromPhase: 'delivering',
     earnSettlementSubmissionState: 'accepted',
     earnSettlementStep: 'delivery_poll_destination_failed',
@@ -1420,6 +1424,19 @@ it('keeps kernel-program diagnostics strictly on the root error', () => {
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: shapeRoot }))).not.toHaveProperty(
     'kernelProgramTextShape'
   );
+});
+
+it('keeps proposalEffectRefusalReason strictly on the root error and closed to valid values', () => {
+  const root = new Error('refused');
+  annotateProposalEffectRefusal(root, 'missing_summary');
+  expect(snapshotProposalEffectRefusal(root)).toBe('missing_summary');
+  expect(snapshotCrashDiagnostics(root)).toEqual({ proposalEffectRefusalReason: 'missing_summary' });
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty(
+    'proposalEffectRefusalReason'
+  );
+  annotateProposalEffectRefusal(root, 'not_a_real_reason');
+  expect(snapshotProposalEffectRefusal(root)).toBeUndefined();
+  expect(snapshotCrashDiagnostics(root)).not.toHaveProperty('proposalEffectRefusalReason');
 });
 
 it('keeps hot-key hardware diagnostics strictly on the root error', () => {
@@ -1571,4 +1588,116 @@ it('keeps bridge Epoch diagnostics root-only, clears invalid updates, and ignore
   const forged = new Error('forged');
   annotateCrash(forged, diag);
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('gates serviceAccountReadOutcome to own service_account_read errors without completionStep', () => {
+  for (const outcome of SERVICE_ACCOUNT_READ_OUTCOMES) {
+    const err = new Error('read failed');
+    annotateCrash(err, { proposalStep: 'service_account_read', serviceAccountReadOutcome: outcome });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      proposalStep: 'service_account_read',
+      serviceAccountReadOutcome: outcome
+    });
+  }
+
+  const wrongStep = new Error('wrong step');
+  annotateCrash(wrongStep, { proposalStep: 'service_load', serviceAccountReadOutcome: 'missing_local' });
+  expect(snapshotCrashDiagnostics(wrongStep)).toEqual({ proposalStep: 'service_load' });
+
+  const noStep = new Error('no step');
+  annotateCrash(noStep, { serviceAccountReadOutcome: 'missing_local' });
+  expect(snapshotCrashDiagnostics(noStep)).toEqual({});
+
+  const inheritedDiag = Object.create({ serviceAccountReadOutcome: 'missing_local' }) as Record<string, unknown>;
+  inheritedDiag.proposalStep = 'service_account_read';
+  const fromProto = new Error('proto');
+  annotateCrash(fromProto, inheritedDiag);
+  expect(snapshotCrashDiagnostics(fromProto)).toEqual({ proposalStep: 'service_account_read' });
+
+  const invalid = new Error('invalid');
+  annotateCrash(invalid, { proposalStep: 'service_account_read', serviceAccountReadOutcome: 'missing_local' });
+  annotateCrash(invalid, { proposalStep: 'service_account_read', serviceAccountReadOutcome: 'unlisted' });
+  expect(snapshotCrashDiagnostics(invalid)).toEqual({ proposalStep: 'service_account_read' });
+
+  const inner = new Error('inner');
+  annotateCrash(inner, { proposalStep: 'service_account_read', serviceAccountReadOutcome: 'storage_unavailable' });
+  const wrapper = new Error('wrapper', { cause: inner });
+  expect(snapshotCrashDiagnostics(wrapper)).toEqual({ proposalStep: 'service_account_read' });
+
+  const completed = new Error('completed');
+  annotateCrash(completed, { proposalStep: 'service_account_read', serviceAccountReadOutcome: 'missing_local' });
+  annotateCrash(completed, { completionStep: 'row_read' });
+  expect(snapshotCrashDiagnostics(completed)).toEqual({
+    proposalStep: 'service_account_read',
+    completionStep: 'row_read'
+  });
+
+  const clearedByUnrelated = new Error('unrelated');
+  annotateCrash(clearedByUnrelated, {
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'missing_local'
+  });
+  annotateCrash(clearedByUnrelated, { consumeVerdict: 'unknown' });
+  expect(snapshotCrashDiagnostics(clearedByUnrelated)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'missing_local',
+    consumeVerdict: 'unknown'
+  });
+});
+
+it('preserves inner serviceAccountReadOutcome across enclosing steps and refreshes on reused errors', async () => {
+  const innerErr = new Error('inner');
+  await expect(
+    withProposalStep('service_load', async () => {
+      await withProposalStep(
+        'service_account_read',
+        async () => {
+          throw innerErr;
+        },
+        undefined,
+        error => {
+          annotateCrash(error, {
+            proposalStep: 'service_account_read',
+            serviceAccountReadOutcome: 'storage_unavailable'
+          });
+        }
+      );
+    })
+  ).rejects.toBe(innerErr);
+  expect(snapshotCrashDiagnostics(innerErr)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'storage_unavailable'
+  });
+
+  await expect(
+    withProposalStep('chain_sync', async () => {
+      throw innerErr;
+    })
+  ).rejects.toBe(innerErr);
+  expect(snapshotCrashDiagnostics(innerErr)).toEqual({ proposalStep: 'service_account_read' });
+
+  await expect(
+    withProposalStep('service_load', async () => {
+      throw innerErr;
+    })
+  ).rejects.toBe(innerErr);
+  await expect(
+    withProposalStep(
+      'service_account_read',
+      async () => {
+        throw innerErr;
+      },
+      undefined,
+      error => {
+        annotateCrash(error, {
+          proposalStep: 'service_account_read',
+          serviceAccountReadOutcome: 'wasm_trap'
+        });
+      }
+    )
+  ).rejects.toBe(innerErr);
+  expect(snapshotCrashDiagnostics(innerErr)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'wasm_trap'
+  });
 });

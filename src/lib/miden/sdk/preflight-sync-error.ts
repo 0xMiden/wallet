@@ -1,11 +1,9 @@
 import { classifyError } from 'lib/telemetry/classify';
 import { snapshotPreflightSyncError, type PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 
-import { causeChain, isClientTerminatedError, isWasmTrap } from './sdk-error-code';
+import { boundedCauseChain, classifySdkFaultLink } from './sdk-error-code';
 import { isWasmClientPoisonedError, poisonReasonOf } from './wasm-client-poison';
-import { errorNameOf, isOperationAbortedError } from '../back/offscreen-codec';
-
-const MAX_CAUSE_LINKS = 64;
+import { isOperationAbortedError } from '../back/offscreen-codec';
 
 function safeReason(value: unknown): unknown {
   try {
@@ -34,11 +32,7 @@ function safeMessage(value: unknown): string | undefined {
  */
 export function classifyPreflightSyncError(error: unknown): PreflightSyncIpcErrorClass {
   try {
-    const chain: unknown[] = [];
-    for (const link of causeChain(error)) {
-      chain.push(link);
-      if (chain.length === MAX_CAUSE_LINKS) break;
-    }
+    const chain = boundedCauseChain(error);
 
     for (const link of chain) {
       try {
@@ -64,14 +58,9 @@ export function classifyPreflightSyncError(error: unknown): PreflightSyncIpcErro
     if (fromOffscreen !== undefined) return fromOffscreen;
 
     for (const link of chain) {
-      try {
-        if (isClientTerminatedError(link)) return 'client_terminated';
-        const name = errorNameOf(link);
-        if (isWasmTrap(link) || name === 'RuntimeError') return 'wasm_trap';
-        if (name === 'WalletStorageUnavailableError' || name === 'StorageStalledError') return 'storage';
-      } catch {
-        // Ignore hostile link accessors.
-      }
+      const fault = classifySdkFaultLink(link);
+      if (fault === 'storage_unavailable' || fault === 'storage_stalled') return 'storage';
+      if (fault !== undefined) return fault;
     }
 
     for (const link of chain) {

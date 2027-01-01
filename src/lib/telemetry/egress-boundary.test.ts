@@ -46,7 +46,12 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
-import { annotateCrash, annotateSpentElsewhereActor } from './crash-diagnostics';
+import {
+  annotateCrash,
+  annotateProposalEffectRefusal,
+  annotateSpentElsewhereActor,
+  SERVICE_ACCOUNT_READ_OUTCOMES
+} from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { containsSeedMaterial } from './redact';
@@ -54,7 +59,11 @@ import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diag
 import { beginFlow, classifyError } from './report-flow';
 import { __resetRunForTest } from './run';
 import { WIRE_KEYS } from './serialize';
-import { annotateSigningTimeout } from './signing-timeout-diagnostics';
+import {
+  annotateChainSyncTimeout,
+  annotateSigningTimeout,
+  annotateTipPreparation
+} from './signing-timeout-diagnostics';
 import { sendEvent } from './sink';
 import {
   _resetStorageRecoveryTelemetryForTest,
@@ -5147,6 +5156,86 @@ it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics with
   }
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('sends closed chainSyncTimeoutOwner and tipPreparation diagnostics without changing grouping or leaking text', async () => {
+  consentOn();
+  const secretSuffix = `${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`;
+  const chainWithOwner = new Error(`chain sync before the proposal failed: request timed out ${secretSuffix}`);
+  const chainPlain = new Error(`chain sync before the proposal failed: request timed out ${secretSuffix}`);
+  const tipWithDiag = new Error(
+    `grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load ${secretSuffix}`
+  );
+  const tipPlain = new Error(
+    `grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load ${secretSuffix}`
+  );
+
+  annotateCrash(chainWithOwner, { proposalStep: 'chain_sync' });
+  annotateChainSyncTimeout(chainWithOwner, { chainSyncTimeoutOwner: 'proposal_sync_chain' });
+  annotateCrash(chainPlain, { proposalStep: 'chain_sync' });
+  annotateTipPreparation(tipWithDiag, {
+    tipPreparationSubstep: 'sync_chain',
+    tipPreparationTimeoutSource: 'node_deadline'
+  });
+
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    delegateTransaction: true,
+    error: chainWithOwner
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    delegateTransaction: true,
+    error: chainPlain
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'executing',
+    delegateTransaction: true,
+    error: tipWithDiag
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'executing',
+    delegateTransaction: true,
+    error: tipPlain
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [chainDiag, chainNoDiag, tipDiag, tipNoDiag] = events;
+  if (!chainDiag || !chainNoDiag || !tipDiag || !tipNoDiag) throw new Error('Expected four Sentry events');
+
+  expect(chainDiag.fingerprint).toEqual(chainNoDiag.fingerprint);
+  expect(objectAt(chainDiag, 'exception')).toEqual(objectAt(chainNoDiag, 'exception'));
+  expect(objectAt(chainDiag, 'tags')).toEqual(objectAt(chainNoDiag, 'tags'));
+  expect(objectAt(objectAt(chainDiag, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'proposal_sync_chain'
+    })
+  );
+  expect(objectAt(objectAt(chainNoDiag, 'extra'), 'walletDiagnostics')).not.toHaveProperty('chainSyncTimeoutOwner');
+
+  expect(tipDiag.fingerprint).toEqual(tipNoDiag.fingerprint);
+  expect(objectAt(tipDiag, 'exception')).toEqual(objectAt(tipNoDiag, 'exception'));
+  expect(objectAt(tipDiag, 'tags')).toEqual(objectAt(tipNoDiag, 'tags'));
+  expect(objectAt(objectAt(tipDiag, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'node_deadline'
+    })
+  );
+  expect(objectAt(objectAt(tipNoDiag, 'extra'), 'walletDiagnostics')).not.toHaveProperty('tipPreparationSubstep');
+  expect(objectAt(objectAt(tipNoDiag, 'extra'), 'walletDiagnostics')).not.toHaveProperty('tipPreparationTimeoutSource');
+
+  for (const needle of [POISON.noteId, POISON.addressMainnet, POISON.amount, POISON.rpcUrlWithCredentials]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
 it('sends only closed spentElsewhereActor in walletDiagnostics without changing tags, message, or grouping', async () => {
   consentOn();
   const baseFailure: TransactionFailure = {
@@ -5264,6 +5353,116 @@ it.each([
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+it('sends only closed proposalEffectRefusalReason in walletDiagnostics without changing tags, message, or grouping', async () => {
+  consentOn();
+  const baseFailure: TransactionFailure = {
+    type: 'send',
+    stage: 'creating-proposal',
+    point: 'pipeline',
+    reason: 'proposal_effect_refused',
+    error: new Error(`Refused ${POISON.noteId} ${POISON.addressMainnet} ${POISON.amount}`)
+  };
+  captured.length = 0;
+  reportTransactionFailure(baseFailure);
+  await flushEgress();
+  const baseline = sentryEvents()[0];
+  if (baseline === undefined) throw new Error('Expected baseline Sentry event');
+  const baselineDiagnostics = objectAt(objectAt(baseline, 'extra'), 'walletDiagnostics');
+  expect(baselineDiagnostics).toMatchObject({ proposalEffectRefusalReason: 'unavailable' });
+  const baselineException = objectAt(baseline, 'exception');
+  if (!Array.isArray(baselineException.values)) throw new Error('Expected baseline exception values');
+  const baselineMessage = stringAt(baselineException.values[0] as Record<string, unknown>, 'value');
+  const baselineTags = objectAt(baseline, 'tags');
+
+  captured.length = 0;
+  const taggedError = new Error(`Refused ${POISON.noteId} ${POISON.addressMainnet} ${POISON.amount}`);
+  annotateProposalEffectRefusal(taggedError, 'missing_summary');
+  reportTransactionFailure({ ...baseFailure, error: taggedError });
+  await flushEgress();
+  const event = sentryEvents()[0];
+  if (event === undefined) throw new Error('Expected tagged Sentry event');
+  const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(diagnostics).toMatchObject({ proposalEffectRefusalReason: 'missing_summary' });
+  const tags = objectAt(event, 'tags');
+  expect(tags).toEqual(baselineTags);
+  expect(tags).not.toHaveProperty('proposalEffectRefusalReason');
+  expect(tags).not.toHaveProperty('proposal_effect_refusal_reason');
+  expect(event.fingerprint).toEqual(baseline.fingerprint);
+  const exception = objectAt(event, 'exception');
+  if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+  expect(stringAt(exception.values[0] as Record<string, unknown>, 'value')).toBe(baselineMessage);
+  expect(wireText()).not.toContain(POISON.noteId);
+  expect(wireText()).not.toContain(POISON.addressMainnet);
+  expect(wireText()).not.toContain(POISON.amount);
+  expect(leaksIn(wireText())).toEqual([]);
+
+  captured.length = 0;
+  const forged = new Error(`Refused ${POISON.noteId}`);
+  annotateProposalEffectRefusal(forged, POISON.noteId);
+  Object.defineProperty(forged, 'proposalEffectRefusalReason', { value: 'missing_summary', enumerable: true });
+  reportTransactionFailure({ ...baseFailure, error: forged });
+  await flushEgress();
+  const forgedEvent = sentryEvents()[0];
+  if (forgedEvent === undefined) throw new Error('Expected forged Sentry event');
+  expect(objectAt(objectAt(forgedEvent, 'extra'), 'walletDiagnostics')).toMatchObject({
+    proposalEffectRefusalReason: 'unavailable'
+  });
+  expect(wireText()).not.toContain(POISON.noteId);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed serviceAccountReadOutcome in walletDiagnostics without changing tags, message, or grouping', async () => {
+  consentOn();
+  const baseError = new Error(`Account not found ${POISON.addressMainnet} ${POISON.noteId} ${POISON.amount}`);
+  annotateCrash(baseError, { proposalStep: 'service_account_read' });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: baseError });
+  await flushEgress();
+
+  const baseline = sentryEvents()[0];
+  if (baseline === undefined) throw new Error('Expected baseline Sentry event');
+  const baselineException = objectAt(baseline, 'exception');
+  if (!Array.isArray(baselineException.values)) throw new Error('Expected baseline exception values');
+  const baselineMessage = stringAt(baselineException.values[0] as Record<string, unknown>, 'value');
+  const baselineTags = objectAt(baseline, 'tags');
+
+  for (const outcome of SERVICE_ACCOUNT_READ_OUTCOMES) {
+    captured.length = 0;
+    const error = new Error(`Account not found ${POISON.addressMainnet} ${POISON.noteId} ${POISON.amount}`);
+    annotateCrash(error, { proposalStep: 'service_account_read', serviceAccountReadOutcome: outcome });
+    reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error });
+    await flushEgress();
+
+    const event = sentryEvents()[0];
+    if (event === undefined) throw new Error('Expected Sentry event');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({
+      proposalStep: 'service_account_read',
+      serviceAccountReadOutcome: outcome
+    });
+    const tags = objectAt(event, 'tags');
+    expect(tags).toEqual(baselineTags);
+    expect(tags).not.toHaveProperty('serviceAccountReadOutcome');
+    expect(tags).not.toHaveProperty('service_account_read_outcome');
+    expect(event.fingerprint).toEqual(baseline.fingerprint);
+    const exception = objectAt(event, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    expect(stringAt(exception.values[0] as Record<string, unknown>, 'value')).toBe(baselineMessage);
+    expect(wireText()).not.toContain(POISON.addressMainnet);
+    expect(wireText()).not.toContain(POISON.noteId);
+    expect(wireText()).not.toContain(POISON.amount);
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+
+  captured.length = 0;
+  const forged = new Error(`forged ${POISON.addressMainnet}`);
+  annotateCrash(forged, { proposalStep: 'service_account_read', serviceAccountReadOutcome: POISON.noteId });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: forged });
+  await flushEgress();
+  const forgedEvent = sentryEvents()[0];
+  if (forgedEvent === undefined) throw new Error('Expected forged Sentry event');
+  expect(objectAt(objectAt(forgedEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('serviceAccountReadOutcome');
+  expect(leaksIn(wireText())).toEqual([]);
+});
 
 it('sends only closed offscreen deadline facts, timeoutOrigin, and transport diagnostics without changing message or tags', async () => {
   consentOn();

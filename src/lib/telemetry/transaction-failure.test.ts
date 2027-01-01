@@ -30,7 +30,7 @@ import {
 } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
-import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
+import { annotateCrash, annotateProposalEffectRefusal, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import {
@@ -3207,6 +3207,65 @@ describe('kernel-program subcause diagnostics', () => {
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({ earnAction: 'withdraw' });
   });
 
+  it('emits proposalEffectRefusalReason only on pipeline proposal_effect_refused reports without changing message', () => {
+    const tagged = new Error('Refused to sign this send transaction: 500 of fA leaves');
+    annotateProposalEffectRefusal(tagged, 'missing_summary');
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'pipeline',
+      type: 'send',
+      stage: 'creating-proposal',
+      reason: 'proposal_effect_refused',
+      error: new Error('untagged refusal')
+    });
+    const baseline = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(baseline)).toEqual({ proposalEffectRefusalReason: 'unavailable' });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'pipeline',
+      type: 'send',
+      stage: 'creating-proposal',
+      reason: 'proposal_effect_refused',
+      error: tagged
+    });
+    const reported = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(reported.message).toBe(baseline.message);
+    expect(snapshotCrashDiagnostics(reported)).toEqual({ proposalEffectRefusalReason: 'missing_summary' });
+
+    const forged = new Error('wrapper', { cause: tagged });
+    annotateCrash(forged, { proposalEffectRefusalReason: 'missing_summary' });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'pipeline',
+      type: 'send',
+      stage: 'creating-proposal',
+      reason: 'proposal_effect_refused',
+      error: forged
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({
+      proposalEffectRefusalReason: 'unavailable'
+    });
+
+    for (const outOfScope of [
+      { point: 'node_verdict' as const, reason: 'proposal_effect_refused' as const },
+      { point: 'pipeline' as const, reason: 'user_cancelled' as const },
+      { point: 'pipeline' as const, reason: undefined }
+    ]) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        ...outOfScope,
+        type: 'send',
+        stage: 'creating-proposal',
+        error: tagged
+      });
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+        'proposalEffectRefusalReason'
+      );
+    }
+  });
+
   it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {
     expect(bucketDeferralCount(undefined)).toBe('unavailable');
     expect(bucketDeferralCount(0)).toBe('unavailable');
@@ -4376,5 +4435,96 @@ describe('ERR_MULTISIG_APPROVAL_EXPIRED pre-submit diagnostics', () => {
     ]) {
       expect(landed).not.toHaveProperty(key);
     }
+  });
+});
+
+describe('chain_sync and tip-preparation timeout diagnostics', () => {
+  it('gates chainSyncTimeoutOwner on chain_sync without completionStep', async () => {
+    const { annotateChainSyncTimeout } = await import('./signing-timeout-diagnostics');
+    jest.mocked(captureCrash).mockClear();
+    const syncError = new Error('chain sync before the proposal failed: request timed out');
+    annotateCrash(syncError, { proposalStep: 'chain_sync' });
+    annotateChainSyncTimeout(syncError, { chainSyncTimeoutOwner: 'proposal_sync_chain' });
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'creating-proposal',
+      delegateTransaction: true,
+      error: syncError
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'proposal_sync_chain',
+      timeoutOrigin: 'unclassified'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    const wrongStep = new Error('request timed out');
+    annotateCrash(wrongStep, { proposalStep: 'proposal_sign' });
+    annotateChainSyncTimeout(wrongStep, { chainSyncTimeoutOwner: 'proposal_sync_chain' });
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'signing-proposal',
+      delegateTransaction: true,
+      error: wrongStep
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'chainSyncTimeoutOwner'
+    );
+  });
+
+  it('gates tipPreparation diagnostics on inline failures without proposalStep or completionStep', async () => {
+    const { annotateTipPreparation } = await import('./signing-timeout-diagnostics');
+    jest.mocked(captureCrash).mockClear();
+    const inlineError = new Error(
+      'grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load'
+    );
+    annotateTipPreparation(inlineError, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'node_deadline'
+    });
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'executing',
+      delegateTransaction: true,
+      error: inlineError
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'node_deadline',
+      timeoutOrigin: 'grpc_deadline_exceeded'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    const offscreenError = new Error("Offscreen call 'guardianPipeline' failed: request timed out");
+    annotateTipPreparation(offscreenError, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'other_timeout'
+    });
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'sending',
+      delegateTransaction: true,
+      error: offscreenError
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'tipPreparationSubstep'
+    );
+
+    jest.mocked(captureCrash).mockClear();
+    const proposedError = new Error('request timed out');
+    annotateCrash(proposedError, { proposalStep: 'proposal_sign' });
+    annotateTipPreparation(proposedError, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'other_timeout'
+    });
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'signing-proposal',
+      delegateTransaction: true,
+      error: proposedError
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'tipPreparationSubstep'
+    );
   });
 });

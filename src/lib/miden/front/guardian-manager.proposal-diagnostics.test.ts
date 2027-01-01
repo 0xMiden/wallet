@@ -3,17 +3,28 @@ import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 
 import { clearGuardianCache, getOrCreateMultisigService, type GuardianAccountProvider } from './guardian-manager';
+import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 
 const mockAccountRead = jest.fn(async () => ({ id: () => ({ toString: () => 'sdk-account' }) }));
 const mockSignerRead = jest.fn(async (): Promise<string | undefined> => 'commitment');
 const mockServiceLoad = jest.fn(async () => ({ guardianEndpoint: 'https://guardian.invalid' }));
 const hold = {};
+let mockLockEviction: Promise<never> | undefined;
 
 jest.mock('../back/miden-client-proxy', () => ({
   midenClientProxy: { getAccount: () => mockAccountRead() }
 }));
 jest.mock('../sdk/miden-client', () => ({
-  withWasmClientLock: async <T>(body: (held: object) => Promise<T>) => body(hold),
+  withWasmClientLock: async <T>(body: (held: object) => Promise<T>, options?: { onEvicted?: () => void }) => {
+    if (!mockLockEviction) return body(hold);
+    const running = body(hold);
+    running.catch(() => {});
+    const aborted = mockLockEviction.catch(error => {
+      options?.onEvicted?.();
+      throw error;
+    });
+    return Promise.race([running, aborted]);
+  },
   assertWasmHoldCurrent: () => {}
 }));
 jest.mock('../sdk/helpers', () => ({
@@ -55,6 +66,7 @@ const privateFailure = () =>
 beforeEach(() => {
   clearGuardianCache();
   jest.clearAllMocks();
+  mockLockEviction = undefined;
 });
 
 it('names a provider read rejection without replacing its Error', async () => {
@@ -121,9 +133,123 @@ it.each(['service_account_read', 'service_signer_read', 'service_load'])(
           : mockServiceLoad;
     boundary.mockRejectedValueOnce(error);
     await expect(getOrCreateMultisigService(account.publicKey, providerFor([account]))).rejects.toBe(error);
-    expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: step });
+    expect(snapshotCrashDiagnostics(error)).toEqual(
+      step === 'service_account_read'
+        ? { proposalStep: step, serviceAccountReadOutcome: 'read_rejected' }
+        : { proposalStep: step }
+    );
   }
 );
+
+it('names missing_local at service_account_read when local storage returns no account', async () => {
+  mockAccountRead.mockResolvedValueOnce(null as never);
+  const error: unknown = await getOrCreateMultisigService(account.publicKey, providerFor([account])).catch(
+    value => value
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'missing_local'
+  });
+  expect(mockServiceLoad).not.toHaveBeenCalled();
+});
+
+it('names storage_unavailable when service_account_read rejects with WalletStorageUnavailableError', async () => {
+  const error = Object.assign(new Error('Wallet storage unavailable'), { name: 'WalletStorageUnavailableError' });
+  mockAccountRead.mockRejectedValueOnce(error);
+  await expect(getOrCreateMultisigService(account.publicKey, providerFor([account]))).rejects.toBe(error);
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'storage_unavailable'
+  });
+  expect(mockServiceLoad).not.toHaveBeenCalled();
+});
+
+it('records lock_evicted on inline lock eviction while service_account_read is pending', async () => {
+  const eviction = new WasmClientPoisonedError('watchdog');
+  let evict!: (err: unknown) => void;
+  let markEntered!: () => void;
+  const entered = new Promise<void>(resolve => {
+    markEntered = resolve;
+  });
+  mockLockEviction = new Promise<never>((_resolve, reject) => {
+    evict = reject;
+  });
+  mockAccountRead.mockImplementationOnce(() => {
+    markEntered();
+    return new Promise(() => {});
+  });
+  const pending = getOrCreateMultisigService(account.publicKey, providerFor([account]));
+  await entered;
+  evict(eviction);
+  await expect(pending).rejects.toBe(eviction);
+  expect(snapshotCrashDiagnostics(eviction)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'lock_evicted'
+  });
+  expect(mockServiceLoad).not.toHaveBeenCalled();
+});
+
+it.each(['resolve', 'reject'] as const)(
+  'records lock_evicted when getAccount settles (%s) in the same turn as inline lock eviction',
+  async settlement => {
+    const eviction = new WasmClientPoisonedError('watchdog');
+    let evict!: (err: unknown) => void;
+    let resolveRead!: (value: { id: () => { toString: () => 'sdk-account' } }) => void;
+    let rejectRead!: (err: unknown) => void;
+    let markEntered!: () => void;
+    const entered = new Promise<void>(resolve => {
+      markEntered = resolve;
+    });
+    mockLockEviction = new Promise<never>((_resolve, reject) => {
+      evict = reject;
+    });
+    mockAccountRead.mockImplementationOnce(() => {
+      markEntered();
+      return new Promise((resolve, reject) => {
+        resolveRead = resolve;
+        rejectRead = reject;
+      });
+    });
+    const pending = getOrCreateMultisigService(account.publicKey, providerFor([account]));
+    await entered;
+    evict(eviction);
+    if (settlement === 'resolve') resolveRead({ id: () => ({ toString: () => 'sdk-account' }) });
+    else rejectRead(privateFailure());
+    await expect(pending).rejects.toBe(eviction);
+    expect(snapshotCrashDiagnostics(eviction)).toEqual({
+      proposalStep: 'service_account_read',
+      serviceAccountReadOutcome: 'lock_evicted'
+    });
+    expect(mockServiceLoad).not.toHaveBeenCalled();
+  }
+);
+
+it('does not misattribute post-read inline lock eviction during service_signer_read to service_account_read', async () => {
+  const eviction = new WasmClientPoisonedError('watchdog');
+  let evict!: (err: unknown) => void;
+  mockLockEviction = new Promise<never>((_resolve, reject) => {
+    evict = reject;
+  });
+  mockSignerRead.mockImplementationOnce(async () => {
+    evict(eviction);
+    return new Promise<string | undefined>(() => {});
+  });
+  await expect(getOrCreateMultisigService(account.publicKey, providerFor([account]))).rejects.toBe(eviction);
+  expect(snapshotCrashDiagnostics(eviction)).toEqual({});
+  expect(mockServiceLoad).not.toHaveBeenCalled();
+});
+
+it('annotates direct WasmClientPoisonedError rejections from getAccount as lock_evicted', async () => {
+  const error = new WasmClientPoisonedError('watchdog');
+  mockAccountRead.mockRejectedValueOnce(error);
+  await expect(getOrCreateMultisigService(account.publicKey, providerFor([account]))).rejects.toBe(error);
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'lock_evicted'
+  });
+  expect(mockServiceLoad).not.toHaveBeenCalled();
+});
 
 it('does not infer a local guard from an unrelated load error message', async () => {
   const error = new Error('Account is not a Guardian account; hotPublicKey missing private-account');
