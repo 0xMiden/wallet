@@ -66,6 +66,7 @@ import { WalletAccount } from 'lib/shared/types';
 import { captureDiagnosticLog } from 'lib/telemetry/crash';
 import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { _resetDiagnosticLogLimitsForTest } from 'lib/telemetry/diagnostic-log';
+import * as proofFreshnessDiagnostics from 'lib/telemetry/proof-freshness-diagnostics';
 import type { ChainSyncTimeoutOwner } from 'lib/telemetry/signing-timeout-diagnostics';
 import { snapshotStateConflictReport } from 'lib/telemetry/state-conflict-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
@@ -470,6 +471,12 @@ jest.mock('../sdk/sdk-error-code', () => ({
   ...jest.requireActual<typeof import('../sdk/sdk-error-code')>('../sdk/sdk-error-code'),
   markErrorBeforeSubmit: (...args: unknown[]) => mockMarkErrorBeforeSubmit(args[0])
 }));
+jest.mock('lib/telemetry/proof-freshness-diagnostics', () => ({
+  __esModule: true,
+  ...jest.requireActual<typeof import('lib/telemetry/proof-freshness-diagnostics')>(
+    'lib/telemetry/proof-freshness-diagnostics'
+  )
+}));
 const mockGetRealmReaderClient = jest.fn();
 jest.mock('../sdk/miden-client-interface', () => ({
   ...jest.requireActual('../sdk/miden-client-interface'),
@@ -621,7 +628,8 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
     ...actual,
     TransactionProver: {
       newLocalProver: jest.fn(() => 'local-prover'),
-      newCallbackProver: jest.fn(() => 'callback-prover')
+      newCallbackProver: jest.fn(() => 'callback-prover'),
+      newRemoteProver: jest.fn(() => undefined)
     },
     WasmWebClient: {
       createClient: (endpoint: string) => mockCreateWasmWebClient(endpoint)
@@ -9449,6 +9457,276 @@ describe('generateTransaction - Guardian routing', () => {
       expect(client.transactions.submitProven).toHaveBeenCalledTimes(1);
       expect(client.transactions.submitProven.mock.calls[0]?.[0]).toBe(fresh);
       expect(txStore.find(row => row.id === txId)?.status).toBe(ITransactionStatus.Completed);
+    });
+
+    it('emits 8-field stale_proof diagnostics across inline prover, fallback, freeze-retry, and leg branches', async () => {
+      const annotateSpy = jest.spyOn(proofFreshnessDiagnostics, 'annotateStaleProof');
+      const newRemoteProver = TransactionProver.newRemoteProver as jest.Mock;
+      const runRetractFailed = async (
+        txId: string,
+        delegateTransaction: boolean,
+        setup: (client: ReturnType<typeof arrangeSend>['client'], tick: (ms: number) => void) => void
+      ) => {
+        annotateSpy.mockClear();
+        let clock = 1_000;
+        let tip = REF_BLOCK;
+        let sawSubmitting = false;
+        const tick = (ms: number) => {
+          clock += ms;
+        };
+        const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => clock);
+        const { tx, client } = arrangeSend(txId, delegateTransaction);
+        const prevReadTip = mockReadChainTip.getMockImplementation();
+        mockReadChainTip.mockImplementation(async () => tip);
+        const repo = jest.requireMock('lib/miden/repo') as { transactions: { where: jest.Mock } };
+        const realWhere = repo.transactions.where.getMockImplementation()!;
+        repo.transactions.where.mockImplementation((query: { id: string }) => {
+          const handle = realWhere(query) as {
+            modify: (fn: (row: Record<string, unknown>) => unknown) => Promise<number>;
+          };
+          return {
+            ...handle,
+            modify: async (fn: (row: Record<string, unknown>) => unknown) => {
+              const live = txStore.find(row => row.id === query.id);
+              const probe = live ? structuredClone(live) : {};
+              fn(probe);
+              if (query.id === txId && sawSubmitting && probe.stage === 'proving') {
+                throw new Error('retract refused');
+              }
+              const updated = await handle.modify(fn);
+              const current = txStore.find(row => row.id === query.id);
+              if (query.id === txId && !sawSubmitting && current?.stage === 'submitting') {
+                sawSubmitting = true;
+                tip = PAST_THE_WINDOW + 10;
+              }
+              return updated;
+            }
+          };
+        });
+        try {
+          setup(client, tick);
+          await run(tx);
+        } finally {
+          repo.transactions.where.mockImplementation(realWhere);
+          mockReadChainTip.mockImplementation(prevReadTip ?? (async () => PAST_THE_WINDOW));
+          nowSpy.mockRestore();
+          newRemoteProver.mockReset().mockReturnValue(undefined);
+        }
+        const call = annotateSpy.mock.calls.at(-1);
+        expect(call).toBeDefined();
+        return proofFreshnessDiagnostics.snapshotStaleProof(call?.[0]);
+      };
+
+      try {
+        // 1. local_preferred with execute_request dominant.
+        expect(
+          await runRetractFailed('inline-stale-local-exec', false, (client, tick) => {
+            const origExec = client.transactions.executeRequest.getMockImplementation()!;
+            client.transactions.executeRequest.mockImplementationOnce(async () => {
+              tick(500);
+              return origExec();
+            });
+            client.transactions.prove.mockImplementationOnce(async () => {
+              tick(100);
+              return proofOnRefBlock(REF_BLOCK);
+            });
+          })
+        ).toEqual({
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: 'under_16s',
+          staleProofPassProver: 'local_preferred',
+          staleProofFallbackReason: 'none',
+          staleProofDominantLeg: 'execute_request',
+          staleProofPriorPhase: 'none'
+        });
+
+        // 2. delegated success with remote prover dominant.
+        expect(
+          await runRetractFailed('inline-stale-delegated-ok', true, (client, tick) => {
+            newRemoteProver.mockReturnValue('remote-prover');
+            client.syncChain.mockImplementationOnce(async () => {
+              tick(20);
+            });
+            client.transactions.prove.mockImplementationOnce(async () => {
+              tick(300);
+              return proofOnRefBlock(REF_BLOCK);
+            });
+          })
+        ).toEqual({
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: 'under_16s',
+          staleProofPassProver: 'delegated',
+          staleProofFallbackReason: 'none',
+          staleProofDominantLeg: 'prove_delegated',
+          staleProofPriorPhase: 'none'
+        });
+
+        // 3. remote_unavailable prove({}) success never attributes time to prove_delegated.
+        expect(
+          await runRetractFailed('inline-stale-unavail-ok', true, (client, tick) => {
+            newRemoteProver.mockReturnValue(undefined);
+            const origExec = client.transactions.executeRequest.getMockImplementation()!;
+            client.transactions.executeRequest.mockImplementationOnce(async () => {
+              tick(100);
+              return origExec();
+            });
+            client.transactions.prove.mockImplementationOnce(async () => {
+              tick(30_000);
+              return proofOnRefBlock(REF_BLOCK);
+            });
+          })
+        ).toEqual({
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: '16_to_48s',
+          staleProofPassProver: 'delegated',
+          staleProofFallbackReason: 'none',
+          staleProofDominantLeg: 'execute_request',
+          staleProofPriorPhase: 'none'
+        });
+
+        // 4. remote_unavailable fallback never attributes prove({}) time to prove_delegated.
+        expect(
+          await runRetractFailed('inline-stale-unavail-fail', true, (client, tick) => {
+            newRemoteProver.mockReturnValue(undefined);
+            client.transactions.prove
+              .mockImplementationOnce(async () => {
+                tick(30_000);
+                throw new Error('remote failed');
+              })
+              .mockImplementationOnce(async () => {
+                tick(5_000);
+                return proofOnRefBlock(REF_BLOCK);
+              });
+          })
+        ).toEqual({
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: 'under_16s',
+          staleProofPassProver: 'delegated_fallback',
+          staleProofFallbackReason: 'remote_unavailable',
+          staleProofDominantLeg: 'prove_local',
+          staleProofPriorPhase: 'none'
+        });
+
+        // 5. timeout fallback with prove_delegated > prove_local.
+        expect(
+          await runRetractFailed('inline-stale-timeout', true, (client, tick) => {
+            newRemoteProver.mockReturnValue('remote-prover');
+            client.transactions.prove
+              .mockImplementationOnce(async () => {
+                tick(30_000);
+                throw new Error('DeadlineExceeded: request timed out');
+              })
+              .mockImplementationOnce(async () => {
+                tick(5_000);
+                return proofOnRefBlock(REF_BLOCK);
+              });
+          })
+        ).toEqual({
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: 'under_16s',
+          staleProofPassProver: 'delegated_fallback',
+          staleProofFallbackReason: 'timeout',
+          staleProofDominantLeg: 'prove_delegated',
+          staleProofPriorPhase: 'none'
+        });
+
+        // 6. freeze retry (undefined -> remote): attempt 1 prove({}) is NOT attributed to prove_delegated.
+        jest.useFakeTimers();
+        __resetBackgroundTimeForTest();
+        const doc1 = installHiddenDocument();
+        try {
+          initBackgroundTimeTracking();
+          expect(
+            await runRetractFailed('inline-stale-freeze-undef-to-remote', true, (client, tick) => {
+              newRemoteProver.mockReturnValueOnce(undefined).mockReturnValueOnce('remote-prover');
+              client.transactions.prove
+                .mockImplementationOnce(async () => {
+                  doc1.setHidden(true);
+                  tick(40_000);
+                  doc1.freezeFor(40_000);
+                  doc1.setHidden(false);
+                  throw new Error('transport dropped across freeze');
+                })
+                .mockImplementationOnce(async () => {
+                  tick(2_000);
+                  throw new Error('transport refused');
+                })
+                .mockImplementationOnce(async () => {
+                  tick(5_000);
+                  return proofOnRefBlock(REF_BLOCK);
+                });
+            })
+          ).toEqual({
+            staleProofReason: 'retract_failed',
+            staleProofPhase: 'after_gate',
+            staleProofReexecutions: '0',
+            staleProofPace: 'under_16s',
+            staleProofPassProver: 'delegated_fallback',
+            staleProofFallbackReason: 'error',
+            staleProofDominantLeg: 'prove_local',
+            staleProofPriorPhase: 'none'
+          });
+        } finally {
+          __resetBackgroundTimeForTest();
+          doc1.restore();
+          jest.useRealTimers();
+        }
+
+        // 7. freeze retry (remote -> undefined): attempt 1 prove_delegated IS preserved and not mislabeled remote_unavailable.
+        jest.useFakeTimers();
+        __resetBackgroundTimeForTest();
+        const doc2 = installHiddenDocument();
+        try {
+          initBackgroundTimeTracking();
+          expect(
+            await runRetractFailed('inline-stale-freeze-remote-to-undef', true, (client, tick) => {
+              newRemoteProver.mockReturnValueOnce('remote-prover').mockReturnValueOnce(undefined);
+              client.transactions.prove
+                .mockImplementationOnce(async () => {
+                  tick(20_000);
+                  doc2.setHidden(true);
+                  tick(40_000);
+                  doc2.freezeFor(40_000);
+                  doc2.setHidden(false);
+                  throw new Error('transport dropped across freeze');
+                })
+                .mockImplementationOnce(async () => {
+                  tick(1_000);
+                  throw new Error('transport refused');
+                })
+                .mockImplementationOnce(async () => {
+                  tick(5_000);
+                  return proofOnRefBlock(REF_BLOCK);
+                });
+            })
+          ).toEqual({
+            staleProofReason: 'retract_failed',
+            staleProofPhase: 'after_gate',
+            staleProofReexecutions: '0',
+            staleProofPace: 'under_16s',
+            staleProofPassProver: 'delegated_fallback',
+            staleProofFallbackReason: 'error',
+            staleProofDominantLeg: 'prove_delegated',
+            staleProofPriorPhase: 'none'
+          });
+        } finally {
+          __resetBackgroundTimeForTest();
+          doc2.restore();
+          jest.useRealTimers();
+        }
+      } finally {
+        annotateSpy.mockRestore();
+      }
     });
 
     it('asks the remote prover again on a re-execution when it never failed', async () => {

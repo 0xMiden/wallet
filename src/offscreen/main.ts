@@ -1684,13 +1684,13 @@ const DISPATCH: Record<string, DispatchFn> = {
                 executedTx.prove(delegatedProver ? { prover: delegatedProver } : {}),
                 'Delegated guardian prove'
               );
-              recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
+              if (delegatedProver) recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
               proven = provenTx.proof;
               submit = () => provenTx.submit();
               reportProve({ startedAt: proveStartedAt, step: 'prove_delegate' });
               clearConnectivityIssue('prover');
             } catch (proveError) {
-              recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
+              if (delegatedProver) recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
               // Same rule as the inline pipeline: the delegated prove was this hold's
               // longest parking await, and the fallback is a WASM call on `executedTx`,
               // itself a borrow of the client's RefCell. An eviction while the delegated

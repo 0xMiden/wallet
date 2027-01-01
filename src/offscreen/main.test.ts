@@ -348,9 +348,9 @@ jest.mock('lib/miden/sdk/miden-client-interface', () => {
       return p;
     },
     isDelegatedProveTimeoutError: (error: unknown) =>
-      g.__off.isDelegatedProveTimeoutError
-        ? g.__off.isDelegatedProveTimeoutError(error)
-        : error instanceof Error && /timed?\s*out|deadline/i.test(error.message)
+      jest
+        .requireActual<typeof import('lib/miden/sdk/miden-client-interface')>('lib/miden/sdk/miden-client-interface')
+        .isDelegatedProveTimeoutError(error)
   };
 });
 
@@ -6569,6 +6569,191 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
             staleProofFallbackReason: expectedReason,
             staleProofDominantLeg: 'prove_local',
             staleProofPriorPhase: 'before_gate'
+          }
+        });
+      }
+    );
+
+    it.each([
+      {
+        label: 'delegated success dominates prove_delegated',
+        delegate: true,
+        prover: { prove: true },
+        syncMs: 10,
+        execMs: 20,
+        delegatedMs: 30_000,
+        delegatedThrows: undefined,
+        localMs: 0,
+        expectedProver: 'delegated',
+        expectedFallback: 'none',
+        expectedLeg: 'prove_delegated'
+      },
+      {
+        label: 'delegated failure dominates prove_delegated over shorter fallback',
+        delegate: true,
+        prover: { prove: true },
+        syncMs: 10,
+        execMs: 20,
+        delegatedMs: 30_000,
+        delegatedThrows: new Error('transport refused'),
+        localMs: 5_000,
+        expectedProver: 'delegated_fallback',
+        expectedFallback: 'error',
+        expectedLeg: 'prove_delegated'
+      },
+      {
+        label: 'fallback prove_local dominates shorter delegated failure',
+        delegate: true,
+        prover: { prove: true },
+        syncMs: 10,
+        execMs: 20,
+        delegatedMs: 5_000,
+        delegatedThrows: new Error('transport refused'),
+        localMs: 30_000,
+        expectedProver: 'delegated_fallback',
+        expectedFallback: 'error',
+        expectedLeg: 'prove_local'
+      },
+      {
+        label: 'remote_unavailable failure never attributes prove({}) time to prove_delegated',
+        delegate: true,
+        prover: undefined,
+        syncMs: 10,
+        execMs: 20,
+        delegatedMs: 30_000,
+        delegatedThrows: new Error('remote failed'),
+        localMs: 5_000,
+        expectedProver: 'delegated_fallback',
+        expectedFallback: 'remote_unavailable',
+        expectedLeg: 'prove_local'
+      },
+      {
+        label: 'remote_unavailable success never attributes prove({}) time to prove_delegated',
+        delegate: true,
+        prover: undefined,
+        syncMs: 10,
+        execMs: 100,
+        delegatedMs: 30_000,
+        delegatedThrows: undefined,
+        localMs: 0,
+        expectedProver: 'delegated',
+        expectedFallback: 'none',
+        expectedLeg: 'execute_request'
+      },
+      {
+        label: 'local_preferred records prepare_tip as dominant leg',
+        delegate: false,
+        prover: undefined,
+        syncMs: 500,
+        execMs: 20,
+        delegatedMs: 0,
+        delegatedThrows: undefined,
+        localMs: 100,
+        expectedProver: 'local_preferred',
+        expectedFallback: 'none',
+        expectedLeg: 'prepare_tip'
+      },
+      {
+        label: 'local_preferred records execute_request as dominant leg',
+        delegate: false,
+        prover: undefined,
+        syncMs: 20,
+        execMs: 500,
+        delegatedMs: 0,
+        delegatedThrows: undefined,
+        localMs: 100,
+        expectedProver: 'local_preferred',
+        expectedFallback: 'none',
+        expectedLeg: 'execute_request'
+      },
+      {
+        label: 'local_preferred records non-delegated prove_local as dominant leg',
+        delegate: false,
+        prover: undefined,
+        syncMs: 20,
+        execMs: 50,
+        delegatedMs: 0,
+        delegatedThrows: undefined,
+        localMs: 500,
+        expectedProver: 'local_preferred',
+        expectedFallback: 'none',
+        expectedLeg: 'prove_local'
+      }
+    ])(
+      'records pass-0 stale_proof leg and prover diagnostics: $label',
+      async ({
+        delegate,
+        prover,
+        syncMs,
+        execMs,
+        delegatedMs,
+        delegatedThrows,
+        localMs,
+        expectedProver,
+        expectedFallback,
+        expectedLeg
+      }) => {
+        await arrange([1_000], 1_000);
+        let chainTip = 1_000;
+        let now = 1_000;
+        const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+        G.__off.remoteProver = jest.fn(() => prover);
+        G.__off.readChainTip = jest.fn(async () => chainTip);
+        G.__off.clientSyncChain = jest.fn(async () => {
+          now += syncMs;
+        });
+        G.__off.guardianExecuteRequest = jest.fn(async () => {
+          now += execMs;
+          return {
+            result: retryableResult(),
+            id: { toHex: () => '0xlanded' },
+            prove: jest.fn(async () => {
+              now += delegatedMs;
+              if (delegatedThrows) throw delegatedThrows;
+              return { proof: proofOnBlock(1_000), submit: jest.fn() };
+            })
+          };
+        });
+        mockProveTransport.prove.mockImplementation(async () => {
+          now += localMs;
+          return { proven: new Uint8Array([1]), durationMs: localMs };
+        });
+        G.__off.deserializeProof = jest.fn(() => proofOnBlock(1_000));
+        G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+          if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+            if (m.action === 'retract') return { ok: false, error: 'retract refused' };
+            chainTip = 1_025;
+            return { ok: true };
+          }
+          return undefined;
+        });
+        const sendResponse = jest.fn();
+        try {
+          capturedListener!(
+            callReq({
+              method: 'guardianPipeline',
+              argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(delegate)]
+            }),
+            {},
+            sendResponse
+          );
+          await waitForReply(sendResponse);
+        } finally {
+          nowSpy.mockRestore();
+        }
+
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({
+          ok: false,
+          errorName: 'StaleProofError',
+          errorBeforeSubmit: true,
+          errorStaleProof: {
+            staleProofReason: 'retract_failed',
+            staleProofPhase: 'after_gate',
+            staleProofReexecutions: '0',
+            staleProofPassProver: expectedProver,
+            staleProofFallbackReason: expectedFallback,
+            staleProofDominantLeg: expectedLeg,
+            staleProofPriorPhase: 'none'
           }
         });
       }

@@ -4351,8 +4351,13 @@ const runGuardianPipeline = async (
         // health - and this fallback exists precisely BECAUSE delegated proving was
         // failing under load, so it is the last path that should be silent about it.
         const proveStartedAt = performance.now();
-        const delegatedProveLegStartedAt = runningNow();
-        let lastDelegatedProverAvailable = false;
+        let activeDelegatedStart: number | undefined;
+        let anyDelegatedProverAvailable = false;
+        const flushActiveDelegatedLeg = () => {
+          if (activeDelegatedStart === undefined) return;
+          recordLeg('prove_delegated', runningNow() - activeDelegatedStart);
+          activeDelegatedStart = undefined;
+        };
         let delegatedPending = true;
         try {
           // Safe to bound here in the strongest sense available: this pipeline drives
@@ -4365,17 +4370,25 @@ const runGuardianPipeline = async (
           // re-proved remotely once, and never once this hold is gone (#473).
           provenTx = await proveDelegated(
             delegatedProver => {
-              lastDelegatedProverAvailable = Boolean(delegatedProver);
+              if (delegatedProver) {
+                anyDelegatedProverAvailable = true;
+                activeDelegatedStart = runningNow();
+              } else {
+                activeDelegatedStart = undefined;
+              }
               return executedTx.prove(delegatedProver ? { prover: delegatedProver } : {});
             },
             'Delegated guardian prove',
-            () => assertStillHoldingLock(hold, 'before the remote re-prove')
+            () => {
+              assertStillHoldingLock(hold, 'before the remote re-prove');
+              flushActiveDelegatedLeg();
+            }
           );
-          recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
+          flushActiveDelegatedLeg();
           delegatedPending = false;
           reportProve({ startedAt: proveStartedAt, step: 'prove_delegate' });
         } catch (proveError) {
-          recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
+          flushActiveDelegatedLeg();
           escaped = undefined;
           annotateGuardianProving(proveError, undefined);
           // The delegated prove was the longest parking await in this hold, and the
@@ -4393,7 +4406,7 @@ const runGuardianPipeline = async (
           }
           console.warn('Delegated guardian prove failed; retrying with local prover', proveError);
           delegatedProveFailed(
-            !lastDelegatedProverAvailable
+            !anyDelegatedProverAvailable
               ? 'remote_unavailable'
               : isDelegatedProveTimeoutError(proveError)
                 ? 'timeout'
