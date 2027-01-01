@@ -4222,13 +4222,6 @@ describe('recovery transfer compact serialization', () => {
         requestBytes
       }),
       baseRow({
-        type: 'execute',
-        displayIcon: 'DEFAULT',
-        status: ITransactionStatus.Unconfirmed,
-        mayHaveSubmitted: true,
-        requestBytes
-      }),
-      baseRow({
         type: 'consume',
         displayIcon: 'RECEIVE',
         status: ITransactionStatus.Unconfirmed,
@@ -4344,5 +4337,185 @@ describe('recovery transfer compact serialization', () => {
     await importDb(JSON.stringify(parsed));
     const imported = await transactions.get('tx-export-format');
     expect(imported?.requestBytes).toBe('BAUG');
+  });
+
+  it('retains delegatedNoteFileBytes as base64 and fallback delegatedOutputNotes only during active delivery', () => {
+    const delegatedNoteFileBytes = Uint8Array.from({ length: 32 }, (_, i) => (i * 19 + 3) % 256);
+    const activeSend = baseRow({
+      id: 'tx-delegated-active',
+      type: 'send',
+      noteDelivery: 'pending',
+      delegatedNoteFileBytes,
+      delegatedOutputNotes: ['FALLBACK']
+    });
+    const activeRaw = serializeRecoveryTransfer(activeSend);
+    const activeParsed = JSON.parse(activeRaw);
+    expect(typeof activeParsed.delegatedNoteFileBytes).toBe('string');
+    expect(activeParsed.delegatedOutputNotes).toBeUndefined();
+    const [decodedActive] = deserializeRecoveryTransfers({ [activeSend.id]: activeRaw }, () => true);
+    expect(decodedActive?.delegatedNoteFileBytes).toEqual(delegatedNoteFileBytes);
+
+    const fallbackSend = baseRow({
+      id: 'tx-delegated-fallback',
+      type: 'send',
+      noteDelivery: 'undelivered',
+      delegatedOutputNotes: ['FALLBACK']
+    });
+    const fallbackParsed = JSON.parse(serializeRecoveryTransfer(fallbackSend));
+    expect(fallbackParsed.delegatedOutputNotes).toEqual(['FALLBACK']);
+
+    const multiFallbackSend = baseRow({
+      id: 'tx-delegated-multi-fallback',
+      type: 'send',
+      noteDelivery: 'pending',
+      delegatedOutputNotes: ['A', 'B']
+    });
+    expect(JSON.parse(serializeRecoveryTransfer(multiFallbackSend)).delegatedOutputNotes).toBeUndefined();
+
+    for (const settled of [
+      baseRow({ type: 'send', noteDelivery: 'confirmed', delegatedNoteFileBytes, delegatedOutputNotes: ['F'] }),
+      baseRow({
+        type: 'send',
+        noteDelivery: 'pending',
+        relayRetriesStopped: true,
+        delegatedNoteFileBytes,
+        delegatedOutputNotes: ['F']
+      }),
+      baseRow({
+        type: 'send',
+        noteDelivery: 'pending',
+        restoredFromBackup: true,
+        delegatedNoteFileBytes,
+        delegatedOutputNotes: ['F']
+      }),
+      baseRow({
+        type: 'send',
+        noteDelivery: 'relayed',
+        outputNoteIds: ['0x1'],
+        relayAckedNoteIds: ['0x1'],
+        relayVerifyPushes: 2,
+        delegatedNoteFileBytes,
+        delegatedOutputNotes: ['F']
+      })
+    ]) {
+      const parsed = JSON.parse(serializeRecoveryTransfer(settled));
+      expect(parsed.delegatedNoteFileBytes).toBeUndefined();
+      expect(parsed.delegatedOutputNotes).toBeUndefined();
+    }
+
+    const badDelegated = JSON.stringify({ ...activeSend, delegatedNoteFileBytes: 'AB==' });
+    expect(() => deserializeRecoveryTransfers({ [activeSend.id]: badDelegated }, () => true)).toThrow(
+      /canonical base64/
+    );
+  });
+
+  it('retains requestBytes on unresolved crossings for requeueable prebuilt-request types only', () => {
+    const requestBytes = Uint8Array.from({ length: 24 }, (_, i) => (i * 11 + 1) % 256);
+    const unresolvedKeep: ITransaction[] = [
+      baseRow({
+        type: 'swap',
+        displayIcon: 'SWAP',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'execute',
+        displayIcon: 'DEFAULT',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { provider: 'agglayer' }
+      }),
+      baseRow({
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { provider: 'usdcx' }
+      }),
+      baseRow({
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { claimPacket: { packId: 'pack-1', slotCount: 1 } }
+      })
+    ];
+    for (const row of unresolvedKeep) {
+      const raw = serializeRecoveryTransfer(row);
+      const parsed = JSON.parse(raw);
+      expect(typeof parsed.requestBytes).toBe('string');
+      const [decoded] = deserializeRecoveryTransfers({ [row.id]: raw }, () => true);
+      expect(decoded?.requestBytes).toEqual(requestBytes);
+    }
+
+    const stripRows: ITransaction[] = [
+      baseRow({
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { provider: 'epoch' }
+      }),
+      baseRow({
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { provider: 'near-intents' }
+      }),
+      baseRow({
+        type: 'send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'execute',
+        displayIcon: 'DEFAULT',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        restoredFromBackup: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'execute',
+        displayIcon: 'DEFAULT',
+        status: ITransactionStatus.Completed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'execute',
+        displayIcon: 'DEFAULT',
+        status: ITransactionStatus.Failed,
+        mayHaveSubmitted: true,
+        neverCommittedAt: 1_720_000_100,
+        requestBytes
+      })
+    ];
+    for (const row of stripRows) {
+      expect(JSON.parse(serializeRecoveryTransfer(row)).requestBytes).toBeUndefined();
+    }
   });
 });

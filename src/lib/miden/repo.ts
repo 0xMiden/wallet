@@ -42,6 +42,7 @@ import {
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 import { observeWalletStorageError, WalletStorageUnavailableError } from './storage-health';
+import { VERIFY_DELAYS_SECONDS } from './transaction/note-delivery-window';
 import type { orderFromSavedRequest } from './transaction/pinned-replay-check';
 import type { RowJudgement } from './transaction/reconcile-judge';
 import { evidenceKey } from './transaction/verdict-rules';
@@ -1215,7 +1216,7 @@ const isTaggedBigInt = (value: object): value is TaggedBigInt => {
  * Byte fields are written as plain number arrays (`toSerializable` turns every
  * `Uint8Array` into one) and restored by name.
  */
-const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes', 'orderNoteBytes']);
+const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes', 'orderNoteBytes', 'delegatedNoteFileBytes']);
 
 /**
  * A transaction row nests two or three levels. The bound exists so a malformed
@@ -1430,22 +1431,67 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
   };
 };
 
+const allOwedAcked = (row: ITransaction): boolean => {
+  const owed = row.relayNoteIds ?? row.outputNoteIds ?? [];
+  if (owed.length === 0) return false;
+  if (row.relayAckedNoteIds === undefined) return row.noteDelivery === 'relayed';
+  const acked = new Set(row.relayAckedNoteIds);
+  return owed.every(noteId => acked.has(noteId));
+};
+
+const verifyPushesDone = (row: ITransaction): boolean => {
+  const stored = Math.trunc(row.relayVerifyPushes ?? 0);
+  return !Number.isFinite(stored) || stored >= VERIFY_DELAYS_SECONDS.length;
+};
+
+const isUnresolvedRecoveryCrossing = (row: ITransaction): boolean =>
+  row.restoredFromBackup !== true &&
+  row.mayHaveSubmitted === true &&
+  row.status !== ITransactionStatus.Completed &&
+  row.neverCommittedAt === undefined;
+
+const hasRequeueableRequestBytes = (row: ITransaction): boolean => {
+  switch (row.type) {
+    case 'swap':
+    case 'execute':
+      return true;
+    case 'bridged-send': {
+      const provider = row.extraInputs?.provider;
+      return provider === 'agglayer' || provider === 'usdcx' || provider === undefined;
+    }
+    case 'send':
+      return row.extraInputs?.claimPacket !== undefined;
+    default:
+      return false;
+  }
+};
+
 export function serializeRecoveryTransfer(row: ITransaction): string {
-  const retainRequestBytes =
-    row.type === 'swap' &&
+  const retainRequestBytes = isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row);
+  const retainDelegatedDelivery =
+    row.type === 'send' &&
     row.restoredFromBackup !== true &&
-    row.mayHaveSubmitted === true &&
-    row.status !== ITransactionStatus.Completed &&
-    row.neverCommittedAt === undefined;
+    row.noteDelivery !== undefined &&
+    row.noteDelivery !== 'confirmed' &&
+    row.relayRetriesStopped !== true &&
+    !(row.noteDelivery === 'relayed' && allOwedAcked(row) && verifyPushesDone(row));
   const {
     dappOrigins: _origins,
     resultBytes: _result,
-    delegatedNoteFileBytes: _delegatedNoteFile,
-    delegatedOutputNotes: _delegatedOutputNotes,
+    delegatedNoteFileBytes,
+    delegatedOutputNotes,
     requestBytes,
     ...rest
   } = row;
-  const compact = retainRequestBytes && requestBytes !== undefined ? { ...rest, requestBytes } : rest;
+  const compact: Partial<ITransaction> = { ...rest };
+  if (retainRequestBytes && requestBytes !== undefined) compact.requestBytes = requestBytes;
+  if (retainDelegatedDelivery) {
+    if (delegatedNoteFileBytes !== undefined && delegatedNoteFileBytes.length > 0) {
+      compact.delegatedNoteFileBytes = delegatedNoteFileBytes;
+    } else if (delegatedOutputNotes?.length === 1) {
+      compact.delegatedOutputNotes = delegatedOutputNotes;
+    }
+  }
   return JSON.stringify(mapValues(compact, (value, key) => toSerializable(value, key, 0, false, true)));
 }
 
