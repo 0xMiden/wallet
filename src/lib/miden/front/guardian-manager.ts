@@ -11,7 +11,7 @@ import { readGuardianAuthFacts, withGuardianAuthFacts } from '../guardian/auth-f
 import { canonicalWalletAccountId, sameWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, retireWasmClientForUnheldTrap, withWasmClientLock } from '../sdk/miden-client';
 import { recordServiceAccountReadError } from '../sdk/service-account-read-error';
-import { WASM_LOCK_SYNC_WATCHDOG_MS, wasmClientGeneration } from '../sdk/wasm-client-poison';
+import { isWasmClientPoisonedError, WASM_LOCK_SYNC_WATCHDOG_MS, wasmClientGeneration } from '../sdk/wasm-client-poison';
 import { isWasmTrap } from '../sdk/wasm-handle';
 
 // Cache MultisigService instances to avoid re-initialization on every sync cycle.
@@ -247,41 +247,57 @@ export async function getOrCreateMultisigService(
     const buildLockOptions = boundAtSyncCeiling
       ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-service-build' }
       : { label: 'guardian-service-build' };
-    const { sdkAccount, commitment, accountIdHex, signerCommitments } = await withWasmClientLock(async hold => {
-      // Use the matched account's stored publicKey (the form the in-wallet path
-      // uses) rather than the possibly-bare dApp-supplied id.
-      const sdkAccount = await withProposalStep(
-        'service_account_read',
-        () => midenClientProxy.getAccount(account.publicKey),
-        undefined,
-        recordServiceAccountReadError
-      );
-      if (!sdkAccount)
-        return { sdkAccount: undefined, commitment: undefined, accountIdHex: undefined, signerCommitments: [] };
-      assertWasmHoldCurrent(hold, 'guardian service build, after the account read');
-      // Find this device's hot signer by membership. The signer set can hold more than one
-      // hot key, and a membership change moves the slots, so slot 0 is not this device.
-      const ownCommitment = await withProposalStep('service_signer_read', () =>
-        findOwnSignerCommitment(sdkAccount, hotPublicKey)
-      );
-      // AND AGAIN AFTER THE SIGNER READ, not only after the account one. The lookup derives
-      // the commitment through a dynamic SDK import, which is a parking await: an eviction
-      // in that gap hands the mutex on, and the reads below would then borrow a client that
-      // belongs to a successor.
-      assertWasmHoldCurrent(hold, 'guardian service build, after the signer read');
-      const commitment = ownCommitment?.replace(/^0x/, '');
-      // READ IN HERE, not at the log site below. `id()` is a call on a borrowed
-      // handle, so asking for it after this hold released was the very thing the
-      // comment above forbids - and a `console.log` is a silly place to take a
-      // double borrow: an eviction in the gap made it throw `isDisposed` and
-      // aborted a service build that had otherwise succeeded.
-      return {
-        sdkAccount,
-        commitment,
-        accountIdHex: sdkAccount.id().toString(),
-        signerCommitments: getSignerCommitmentsFromAccount(sdkAccount)
-      };
-    }, buildLockOptions);
+    let readingAccount = false;
+    let sdkAccount: Awaited<ReturnType<typeof midenClientProxy.getAccount>> | undefined;
+    let commitment: string | undefined;
+    let accountIdHex: string | undefined;
+    let signerCommitments: string[];
+    try {
+      ({ sdkAccount, commitment, accountIdHex, signerCommitments } = await withWasmClientLock(async hold => {
+        // Use the matched account's stored publicKey (the form the in-wallet path
+        // uses) rather than the possibly-bare dApp-supplied id.
+        readingAccount = true;
+        let readAccount: Awaited<ReturnType<typeof midenClientProxy.getAccount>>;
+        try {
+          readAccount = await withProposalStep(
+            'service_account_read',
+            () => midenClientProxy.getAccount(account.publicKey),
+            undefined,
+            recordServiceAccountReadError
+          );
+        } finally {
+          readingAccount = false;
+        }
+        if (!readAccount)
+          return { sdkAccount: undefined, commitment: undefined, accountIdHex: undefined, signerCommitments: [] };
+        assertWasmHoldCurrent(hold, 'guardian service build, after the account read');
+        // Find this device's hot signer by membership. The signer set can hold more than one
+        // hot key, and a membership change moves the slots, so slot 0 is not this device.
+        const ownCommitment = await withProposalStep('service_signer_read', () =>
+          findOwnSignerCommitment(readAccount, hotPublicKey)
+        );
+        // AND AGAIN AFTER THE SIGNER READ, not only after the account one. The lookup derives
+        // the commitment through a dynamic SDK import, which is a parking await: an eviction
+        // in that gap hands the mutex on, and the reads below would then borrow a client that
+        // belongs to a successor.
+        assertWasmHoldCurrent(hold, 'guardian service build, after the signer read');
+        const commitment = ownCommitment?.replace(/^0x/, '');
+        // READ IN HERE, not at the log site below. `id()` is a call on a borrowed
+        // handle, so asking for it after this hold released was the very thing the
+        // comment above forbids - and a `console.log` is a silly place to take a
+        // double borrow: an eviction in the gap made it throw `isDisposed` and
+        // aborted a service build that had otherwise succeeded.
+        return {
+          sdkAccount: readAccount,
+          commitment,
+          accountIdHex: readAccount.id().toString(),
+          signerCommitments: getSignerCommitmentsFromAccount(readAccount)
+        };
+      }, buildLockOptions));
+    } catch (error) {
+      if (readingAccount && isWasmClientPoisonedError(error)) recordServiceAccountReadError(error);
+      throw error;
+    }
 
     if (!sdkAccount) {
       const missing = new Error('Account not found in local storage');
