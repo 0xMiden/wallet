@@ -244,10 +244,14 @@ export async function getOrCreateMultisigService(
     // `init`'s hold is the longer of the two - it contains the client build and the
     // guardian `load()` round trip - so bounding only this read left this parameter's
     // own stated purpose unmet.
-    const buildLockOptions = boundAtSyncCeiling
-      ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-service-build' }
-      : { label: 'guardian-service-build' };
     let readingAccount = false;
+    let evictedDuringAccountRead = false;
+    const onEvicted = () => {
+      evictedDuringAccountRead = readingAccount;
+    };
+    const buildLockOptions = boundAtSyncCeiling
+      ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-service-build', onEvicted }
+      : { label: 'guardian-service-build', onEvicted };
     let sdkAccount: Awaited<ReturnType<typeof midenClientProxy.getAccount>> | undefined;
     let commitment: string | undefined;
     let accountIdHex: string | undefined;
@@ -295,7 +299,7 @@ export async function getOrCreateMultisigService(
         };
       }, buildLockOptions));
     } catch (error) {
-      if (readingAccount && isWasmClientPoisonedError(error)) recordServiceAccountReadError(error);
+      if (evictedDuringAccountRead && isWasmClientPoisonedError(error)) recordServiceAccountReadError(error);
       throw error;
     }
 
