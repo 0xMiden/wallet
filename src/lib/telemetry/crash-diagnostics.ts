@@ -236,6 +236,19 @@ export type ProposalStep = (typeof PROPOSAL_STEPS)[number];
 export const PROPOSAL_SERVICE_LOAD_PHASES = ['client_acquire', 'sdk_load'] as const;
 export type ProposalServiceLoadPhase = (typeof PROPOSAL_SERVICE_LOAD_PHASES)[number];
 
+/** Closed outcome distinguishing absent local accounts from typed read failures on `service_account_read`. */
+export const SERVICE_ACCOUNT_READ_OUTCOMES = [
+  'missing_local',
+  'lock_evicted',
+  'offscreen_aborted',
+  'storage_unavailable',
+  'storage_stalled',
+  'client_terminated',
+  'wasm_trap',
+  'read_rejected'
+] as const;
+export type ServiceAccountReadOutcome = (typeof SERVICE_ACCOUNT_READ_OUTCOMES)[number];
+
 /** The wallet's own checks that refuse to build a Guardian service for an account, or to use one. */
 export const PROPOSAL_GUARDS = ['account_not_guardian', 'hot_key_missing', 'guardian_out_of_sync'] as const;
 export type ProposalGuard = (typeof PROPOSAL_GUARDS)[number];
@@ -347,6 +360,7 @@ export type CrashDiagnostics = Partial<
     userErrorSurface?: UserErrorSurface;
     proposalStep?: ProposalStep;
     proposalServiceLoadPhase?: ProposalServiceLoadPhase;
+    serviceAccountReadOutcome?: ServiceAccountReadOutcome;
     proposalGuard?: ProposalGuard;
     securityChange?: SecurityChangeAction;
     earnAction?: EarnAction;
@@ -585,11 +599,13 @@ function annotateCrashAtBoundary(
     if (isUserErrorId(userErrorId)) safe.userErrorId = userErrorId;
     const userErrorSurface = USER_ERROR_SURFACES.find(surface => surface === suppliedSurface);
     if (userErrorSurface !== undefined) safe.userErrorSurface = userErrorSurface;
+    const suppliedServiceAccountReadOutcome = safeOwnDiagnosticData(diagnostics, 'serviceAccountReadOutcome');
     const previous = { ...diagnosticsByError.get(error) };
     if (refreshProposal) {
       delete previous.proposalStep;
       delete previous.proposalGuard;
       delete previous.securityChange;
+      delete previous.serviceAccountReadOutcome;
     }
     const effectiveFailureReason = safe.storageFailureReason ?? previous.storageFailureReason;
     if (
@@ -658,6 +674,14 @@ function annotateCrashAtBoundary(
     // The innermost boundary names the step first; an outer one it propagates through only knows a broader one.
     const proposalStep = PROPOSAL_STEPS.find(step => step === suppliedStep);
     if (proposalStep !== undefined || suppliedCompletionStep !== undefined) delete previous.proposalServiceLoadPhase;
+    if (
+      !preserveInner &&
+      (proposalStep !== undefined ||
+        suppliedCompletionStep !== undefined ||
+        Object.prototype.hasOwnProperty.call(diagnostics, 'serviceAccountReadOutcome'))
+    ) {
+      delete previous.serviceAccountReadOutcome;
+    }
     if (proposalStep !== undefined && previous.proposalStep === undefined) {
       safe.proposalStep = proposalStep;
       const proposalGuard = PROPOSAL_GUARDS.find(guard => guard === suppliedGuard);
@@ -669,6 +693,13 @@ function annotateCrashAtBoundary(
     if (proposalStep === 'service_load' && (safe.proposalStep ?? previous.proposalStep) === 'service_load') {
       const phase = PROPOSAL_SERVICE_LOAD_PHASES.find(value => value === suppliedServiceLoadPhase);
       if (phase !== undefined) safe.proposalServiceLoadPhase = phase;
+    }
+    if (
+      proposalStep === 'service_account_read' &&
+      (safe.proposalStep ?? previous.proposalStep) === 'service_account_read'
+    ) {
+      const outcome = SERVICE_ACCOUNT_READ_OUTCOMES.find(value => value === suppliedServiceAccountReadOutcome);
+      if (outcome !== undefined) safe.serviceAccountReadOutcome = outcome;
     }
     const completionStep = COMPLETION_STEPS.find(step => step === suppliedCompletionStep);
     if (completionStep !== undefined && previous.completionStep === undefined) {
@@ -934,6 +965,13 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   delete snapshot.proposalServiceLoadPhase;
   if (snapshot.proposalStep === 'service_load' && own?.proposalServiceLoadPhase !== undefined)
     snapshot.proposalServiceLoadPhase = own.proposalServiceLoadPhase;
+  delete snapshot.serviceAccountReadOutcome;
+  if (
+    snapshot.completionStep === undefined &&
+    snapshot.proposalStep === 'service_account_read' &&
+    own?.serviceAccountReadOutcome !== undefined
+  )
+    snapshot.serviceAccountReadOutcome = own.serviceAccountReadOutcome;
   for (const key of [
     'proofWaitAvailability',
     'spentElsewhereActor',
