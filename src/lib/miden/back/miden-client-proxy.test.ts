@@ -8189,6 +8189,7 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     const { midenClientProxy } = await loadProxy(true);
     const { classifyServiceAccountReadError } = await import('lib/miden/sdk/service-account-read-error');
     const { isClientTerminatedError, isWasmTrap } = await import('lib/miden/sdk/sdk-error-code');
+    const { snapshotTimeoutOrigin } = await import('lib/telemetry/offscreen-deadline-diagnostics');
 
     const forwardedOutcomes = [
       { errorName: 'RuntimeError', error: 'memory access out of bounds', outcome: 'wasm_trap' },
@@ -8265,34 +8266,48 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect((wrappedAbort as Error).name).toBe('WalletStorageUnavailableError');
     expect(classifyServiceAccountReadError(wrappedAbort)).toBe('offscreen_aborted');
 
-    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+    let outcomeGetterCalls = 0;
+    let opIdGetterCalls = 0;
+    const rejectedCases: Array<{
+      method: string;
+      build: (op_id: string) => Record<string, unknown>;
+      expectedMessage: string;
+      assert?: (thrown: unknown) => void;
+    }> = [
       {
         method: 'syncState',
-        build: op_id => ({ ok: false, op_id, error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' })
+        build: op_id => ({ ok: false, op_id, error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' }),
+        expectedMessage: "Offscreen call 'syncState' failed: trap"
       },
       {
         method: 'tryGetAccount',
-        build: op_id => ({ ok: false, op_id, error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' })
+        build: op_id => ({ ok: false, op_id, error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' }),
+        expectedMessage: "Offscreen call 'tryGetAccount' failed: trap"
       },
       {
         method: 'getAccount',
-        build: () => ({ ok: false, op_id: 'other-op', error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' })
+        build: () => ({ ok: false, op_id: 'other-op', error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: trap"
       },
       {
         method: 'getAccount',
-        build: op_id => ({ ok: false, op_id, error: 'missing', errorServiceAccountReadOutcome: 'missing_local' })
+        build: op_id => ({ ok: false, op_id, error: 'missing', errorServiceAccountReadOutcome: 'missing_local' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: missing"
       },
       {
         method: 'getAccount',
-        build: op_id => ({ ok: false, op_id, error: 'plain', errorServiceAccountReadOutcome: 'read_rejected' })
+        build: op_id => ({ ok: false, op_id, error: 'plain', errorServiceAccountReadOutcome: 'read_rejected' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: plain"
       },
       {
         method: 'getAccount',
-        build: op_id => ({ ok: false, op_id, error: 'raw', errorServiceAccountReadOutcome: 'unlisted-outcome' })
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorServiceAccountReadOutcome: 'unlisted-outcome' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: raw"
       },
       {
         method: 'getAccount',
-        build: op_id => ({ ok: false, op_id, error: 'raw', errorServiceAccountReadOutcome: 123 })
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorServiceAccountReadOutcome: 123 }),
+        expectedMessage: "Offscreen call 'getAccount' failed: raw"
       },
       {
         method: 'getAccount',
@@ -8301,7 +8316,8 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
             ok: false,
             op_id,
             error: 'trap'
-          })
+          }),
+        expectedMessage: "Offscreen call 'getAccount' failed: trap"
       },
       {
         method: 'getAccount',
@@ -8310,19 +8326,26 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
             ok: false,
             error: 'trap',
             errorServiceAccountReadOutcome: 'wasm_trap'
-          })
+          }),
+        expectedMessage: "Offscreen call 'getAccount' failed: trap"
       },
       {
         method: 'getAccount',
         build: op_id => {
-          const response = { ok: false, op_id, error: 'trap' };
+          const response = { ok: false, op_id, error: 'trap', errorTimeoutOrigin: 'rpc_timeout' };
           Object.defineProperty(response, 'errorServiceAccountReadOutcome', {
             enumerable: true,
             get: () => {
+              outcomeGetterCalls += 1;
               throw new Error('getter boom');
             }
           });
           return response;
+        },
+        expectedMessage: "Offscreen call 'getAccount' failed: trap",
+        assert: thrown => {
+          expect(outcomeGetterCalls).toBe(0);
+          expect(snapshotTimeoutOrigin(thrown)).toBe('rpc_timeout');
         }
       },
       {
@@ -8332,14 +8355,19 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
           Object.defineProperty(response, 'op_id', {
             enumerable: true,
             get: () => {
+              opIdGetterCalls += 1;
               throw new Error('op_id getter boom');
             }
           });
           return response;
+        },
+        expectedMessage: "Offscreen call 'getAccount' failed: trap",
+        assert: () => {
+          expect(opIdGetterCalls).toBe(0);
         }
       }
     ];
-    for (const { method, build } of rejectedCases) {
+    for (const { method, build, expectedMessage, assert } of rejectedCases) {
       fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
       const p = midenClientProxy
         .call(method, method === 'syncState' ? [] : ['acc'], { deadlineMs: 1000 })
@@ -8348,6 +8376,8 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       fireReady();
       const thrown = await p;
       expect(classifyServiceAccountReadError(thrown)).toBe('read_rejected');
+      expect((thrown as Error).message).toBe(expectedMessage);
+      assert?.(thrown);
     }
   });
 
