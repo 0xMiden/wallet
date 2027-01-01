@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
+import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { WalletUnlockAuthSheet } from './WalletUnlockAuthSheet';
 
@@ -37,6 +38,10 @@ jest.mock('lib/platform-auth/webauthn', () => ({
 jest.mock('lib/store', () => ({
   useWalletStore: (selector: (s: { platformUnlock: typeof mockPlatformUnlock }) => unknown) =>
     selector({ platformUnlock: mockPlatformUnlock })
+}));
+jest.mock('lib/telemetry/user-visible-error', () => ({
+  ...jest.requireActual<typeof import('lib/telemetry/user-visible-error')>('lib/telemetry/user-visible-error'),
+  reportUserVisibleError: jest.fn()
 }));
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
@@ -177,6 +182,38 @@ describe('WalletUnlockAuthSheet', () => {
       fireEvent.click(screen.getByRole('button', { name: digit }));
     }
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ credential: '123456' }));
+  });
+
+  it('forwards errorDiagnostics to PasscodeEntry on mobile passcode surface', () => {
+    jest.useFakeTimers();
+    try {
+      mockIsExtension = false;
+      mockIsMobile = true;
+      jest.mocked(reportUserVisibleError).mockClear();
+      const diagnostics = {
+        kind: 'predictions_withdraw',
+        predictionsWithdrawProducer: 'execute_withdraw_sheet',
+        predictionsErrorCode: 'rate_limited'
+      } as const;
+      render(
+        <WalletUnlockAuthSheet
+          open
+          onOpenChange={jest.fn()}
+          title="Withdraw USDC"
+          subtitle="Confirm withdrawal"
+          error="Failed"
+          errorId="predictionsWithdrawFailed"
+          errorDiagnostics={diagnostics}
+          onConfirm={jest.fn()}
+        />
+      );
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(reportUserVisibleError).toHaveBeenCalledWith('predictionsWithdrawFailed', 'passcode', diagnostics);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('ignores aborted passkey rejection after close/reopen and does not block a new attempt', async () => {

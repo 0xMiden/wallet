@@ -497,6 +497,15 @@ it('accepts only closed miden name registration diagnostics scoped by surface', 
       midenNameRegistrationFailure: 'tx_failed'
     })
   ).toBeUndefined();
+  for (const shortfall of ['short_payment', 'short_native'] as const) {
+    const claimShortfall = {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: shortfall
+    };
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'inline', claimShortfall)).toEqual(claimShortfall);
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'notice', claimShortfall)).toBeUndefined();
+  }
 });
 
 it('accepts only closed predictions withdraw diagnostics and maps raw codes safely', () => {
@@ -512,6 +521,7 @@ it('accepts only closed predictions withdraw diagnostics and maps raw codes safe
         predictionsErrorCode: code
       };
       expect(validateUiEvidence('predictionsWithdrawFailed', 'inline', value)).toEqual(value);
+      expect(validateUiEvidence('predictionsWithdrawFailed', 'passcode', value)).toEqual(value);
       expect(validateUiEvidence('predictionsWithdrawFailed', 'notice', value)).toBeUndefined();
     }
   }
@@ -519,7 +529,21 @@ it('accepts only closed predictions withdraw diagnostics and maps raw codes safe
     validateUiEvidence('predictionsWithdrawFailed', 'inline', {
       kind: 'predictions_withdraw',
       predictionsWithdrawProducer: 'execute_withdraw',
-      predictionsErrorCode: 'RATE_LIMITED',
+      predictionsErrorCode: 'RATE_LIMITED'
+    })
+  ).toBeUndefined();
+  expect(
+    validateUiEvidence('predictionsWithdrawFailed', 'inline', {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'unknown_producer',
+      predictionsErrorCode: 'rate_limited'
+    })
+  ).toBeUndefined();
+  expect(
+    validateUiEvidence('predictionsWithdrawFailed', 'inline', {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'execute_withdraw',
+      predictionsErrorCode: 'rate_limited',
       amount: '42'
     })
   ).toBeUndefined();
@@ -527,6 +551,11 @@ it('accepts only closed predictions withdraw diagnostics and maps raw codes safe
 
 it('accepts only closed perps funding quote diagnostics and classifies quote failures', () => {
   expect(classifyPerpsFundingQuoteFailure(new RangeError('Minimum Arbitrum deposit is $5'))).toBe('below_minimum');
+  expect(
+    classifyPerpsFundingQuoteFailure(
+      new RangeError("Withdrawal amount ($1) must exceed HyperCore's $1 activation reserve")
+    )
+  ).toBe('below_minimum');
   expect(classifyPerpsFundingQuoteFailure(new RangeError('Invalid USD amount: -1'))).toBe('validation');
   expect(classifyPerpsFundingQuoteFailure(new Error('Missing deposit quote parameters'))).toBe('missing_params');
   expect(classifyPerpsFundingQuoteFailure(new Error('Unable to estimate Miden USDCx burn fee: rpc'))).toBe(
@@ -535,6 +564,16 @@ it('accepts only closed perps funding quote diagnostics and classifies quote fai
   expect(classifyPerpsFundingQuoteFailure(new Error('Perps Arbitrum CCTP funding is unavailable'))).toBe(
     'config_unavailable'
   );
+  expect(
+    classifyPerpsFundingQuoteFailure(
+      new Error('Arbitrum Sepolia Perps CCTP requires Hyperliquid USDC2 (0x1), not Circle testnet USDC')
+    )
+  ).toBe('config_unavailable');
+  expect(
+    classifyPerpsFundingQuoteFailure(
+      new Error('Arbitrum Sepolia Predictions CCTP requires Hyperliquid USDC2 (0x1), not Circle testnet USDC')
+    )
+  ).toBe('config_unavailable');
   expect(classifyPerpsFundingQuoteFailure(new Error('Request timed out'))).toBe('timeout');
   expect(classifyPerpsFundingQuoteFailure(new Error('Failed to fetch'))).toBe('network');
   for (const producer of PERPS_FUNDING_QUOTE_PRODUCERS) {
@@ -598,7 +637,15 @@ it('accepts only closed bridge deposit submit diagnostics and preserves non-UI b
 it('accepts only closed dapp approval failure diagnostics and maps request types safely', () => {
   expect(toDappApprovalRequestType('guardianAuth')).toBe('guardian_request');
   expect(toDappApprovalRequestType('multisigProposalApproval')).toBe('multisig_proposal_approval');
+  expect(toDappApprovalRequestType('connect')).toBe('connect');
+  expect(toDappApprovalRequestType('sign')).toBe('sign');
+  expect(toDappApprovalRequestType('loginSign')).toBe('login_sign');
+  expect(toDappApprovalRequestType('transaction')).toBe('transaction');
+  expect(toDappApprovalRequestType('consume')).toBe('consume');
+  expect(toDappApprovalRequestType('importPrivateNote')).toBe('import_private_note');
+  expect(toDappApprovalRequestType('privateData')).toBe('private_data');
   expect(toDappApprovalRequestType('__proto__')).toBeUndefined();
+  expect(toDappApprovalRequestType('toString')).toBeUndefined();
   expect(DAPP_APPROVAL_REQUEST_TYPES.every(value => !/auth/i.test(value))).toBe(true);
   for (const requestType of DAPP_APPROVAL_REQUEST_TYPES) {
     for (const kind of UI_FAILURE_KINDS) {

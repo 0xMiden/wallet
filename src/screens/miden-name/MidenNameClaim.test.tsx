@@ -6,8 +6,14 @@ import type { SpendingLimitChallengeProps } from 'components/SpendingLimitChalle
 import type { MidenNameQuote } from 'lib/miden/name/reads';
 import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
+import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { MidenNameClaim } from './MidenNameClaim';
+
+jest.mock('lib/telemetry/user-visible-error', () => ({
+  ...jest.requireActual<typeof import('lib/telemetry/user-visible-error')>('lib/telemetry/user-visible-error'),
+  reportUserVisibleError: jest.fn()
+}));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -649,12 +655,44 @@ describe('MidenNameClaim', () => {
     expect(mockInitiateRegister).not.toHaveBeenCalled();
     expect(screen.getByTestId('miden-name-error')).toHaveTextContent('notEnoughCurrencyFunds_MIDEN');
     expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
+    jest.mocked(reportUserVisibleError).mockClear();
     await act(async () => {
       jest.advanceTimersByTime(400);
       await Promise.resolve();
     });
     expect(mockFetchMidenNameQuote).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('miden-name-claim-cta')).toBeEnabled();
+    await act(async () => {
+      jest.advanceTimersByTime(600);
+    });
+    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_miden_name_registration_failed', 'inline', {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'short_native'
+    });
+  });
+
+  it('reports short_payment when fresh priceBaseUnits rises past payment balance', async () => {
+    mockNativeFeeFaucetId = NATIVE_BECH32;
+    mockBalanceRows = [{ ...FUNDED_PAYMENT, balanceBaseUnits: '20000000' }, FUNDED_NATIVE];
+    mockAssertPreconditions.mockResolvedValueOnce(quote('alice', { priceBaseUnits: 20_000_001n }));
+    render(<MidenNameClaim />);
+    await typeLabel('alice');
+    jest.mocked(reportUserVisibleError).mockClear();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('miden-name-claim-cta'));
+    });
+
+    expect(screen.getByTestId('miden-name-error')).toHaveTextContent('notEnoughCurrencyFunds_USDCX');
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_miden_name_registration_failed', 'inline', {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'short_payment'
+    });
   });
 
   it('aborts before building without duplicating miden-name-error when balances fall short at an unchanged fee during preconditions', async () => {
@@ -708,11 +746,20 @@ describe('MidenNameClaim', () => {
 
     expect(mockInitiateRegister).not.toHaveBeenCalled();
     expect(screen.getByTestId('miden-name-error')).toHaveTextContent('tokenDetailBalanceUnavailable');
+    jest.mocked(reportUserVisibleError).mockClear();
     await act(async () => {
       jest.advanceTimersByTime(400);
       await Promise.resolve();
     });
     expect(mockFetchMidenNameQuote).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      jest.advanceTimersByTime(600);
+    });
+    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_miden_name_registration_failed', 'inline', {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'funding_unavailable'
+    });
   });
 
   it('rechecks and shows tokenDetailBalanceUnavailable when funding becomes unknown during spending assessment', async () => {
@@ -740,11 +787,20 @@ describe('MidenNameClaim', () => {
 
     expect(mockInitiateRegister).not.toHaveBeenCalled();
     expect(screen.getByTestId('miden-name-error')).toHaveTextContent('tokenDetailBalanceUnavailable');
+    jest.mocked(reportUserVisibleError).mockClear();
     await act(async () => {
       jest.advanceTimersByTime(400);
       await Promise.resolve();
     });
     expect(mockFetchMidenNameQuote).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      jest.advanceTimersByTime(600);
+    });
+    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_miden_name_registration_failed', 'inline', {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'funding_unavailable'
+    });
   });
 
   it('localizes MidenNameRegistryMismatchError to midenNameRegistryUnavailable and rechecks on scope rotation', async () => {
