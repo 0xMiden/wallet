@@ -24,9 +24,7 @@ const mockAssertHold = jest.fn((_hold: object, _label: string) => {});
 const mockRetireTrap = jest.fn();
 const mockBuildReclaim = jest.fn(async (..._args: unknown[]) => new Uint8Array([3, 4]));
 const mockConsumeProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-proposal', nonce: 7 }));
-const mockSendProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-send-proposal', nonce: 9 }));
 const mockReclaimProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-reclaim-proposal', nonce: 8 }));
-const mockSwitchProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-switch-proposal', nonce: 10 }));
 const mockSignProposal = jest.fn(async (..._args: unknown[]) => ({ metadata: { proposalType: 'consume_notes' } }));
 const mockImportProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'imported-proposal' }));
 const mockPrepareCustom = jest.fn(async (..._args: unknown[]) => ({}));
@@ -41,9 +39,6 @@ const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   prepareCustomExecution: (...args: unknown[]) => mockPrepareCustom(...args),
   createTransactionProposalRequest: (...args: unknown[]) => mockCreateRequest(...args),
   createConsumeNotesProposal: (...args: unknown[]) => mockConsumeProposal(...args),
-  createP2idProposal: (...args: unknown[]) => mockSendProposal(...args),
-  createSwitchGuardianProposal: (...args: unknown[]) => mockSwitchProposal(...args),
-  exportProposalToJson: () => '{}',
   createProposal: (...args: unknown[]) => mockReclaimProposal(...args),
   syncState() {
     return mockSyncState.call(this);
@@ -73,7 +68,6 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
 }));
 jest.mock('../sdk/helpers', () => ({
   ...jest.requireActual('../sdk/helpers'),
-  accountRefToSdk: (id: string) => ({ toString: () => id }),
   feeAwareRequestBuilder: (...args: unknown[]) => mockFeeBuilder(...args),
   randomFeeSalt: () => ({})
 }));
@@ -1048,22 +1042,6 @@ describe('chain_sync timeout owner diagnostics', () => {
       syncing: false,
       abandoned: false,
       chainSyncTimeoutOwner: 'adopt_sync_chain'
-    });
-  });
-
-  it('observes send_p2id proposalCreateFamily for non-shortfall validation rejections without leaking text', async () => {
-    const error = new Error(
-      'invalid recipient private-account 0xabcdef1234 amount 987654321 https://private-boundary.example/path'
-    );
-    mockSendProposal.mockRejectedValueOnce(error);
-    const loaded = await service();
-    await expect(loaded.createSendProposal('private-recipient', 'private-faucet', 100n, 0 as never)).rejects.toBe(
-      error
-    );
-    expect(snapshotCrashDiagnostics(error)).toEqual({
-      proposalStep: 'proposal_create',
-      proposalCreateApi: 'send_p2id',
-      proposalCreateFamily: 'unmatched'
     });
   });
 });

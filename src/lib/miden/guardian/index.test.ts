@@ -7109,7 +7109,9 @@ describe('MultisigService', () => {
 
       // createSendProposal non-shortfall also observes send_p2id and proposalCreateFamily
       mockObserveProposalCreateRejection.mockClear();
-      const sendOther = new Error('proposal refused');
+      const sendOther = new Error(
+        'invalid recipient private-account 0xabcdef1234 amount 987654321 https://private-boundary.example/path'
+      );
       const sendOtherService = new MultisigService(
         makeMultisig({ createP2idProposal: jest.fn(async () => Promise.reject(sendOther)) }) as never,
         {} as never,

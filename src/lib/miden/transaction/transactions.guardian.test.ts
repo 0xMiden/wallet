@@ -2376,6 +2376,24 @@ describe('generateTransaction - Guardian routing', () => {
     txStore.length = 0;
   });
 
+  const rejectRequestWrite = (when: (row: Record<string, unknown>) => boolean, error: Error) => {
+    const repo: { transactions: { where: jest.Mock } } = jest.requireMock('lib/miden/repo');
+    const where = repo.transactions.where.getMockImplementation();
+    repo.transactions.where.mockImplementation((query: { id: string }) => ({
+      ...where?.(query),
+      modify: jest.fn(async (fn: (tx: Record<string, unknown>) => void) => {
+        const row = txStore.find(r => r.id === query.id);
+        if (!row) return 0;
+        const draft = { ...row };
+        fn(draft);
+        if (draft.requestBytes !== row.requestBytes && when(row)) throw error;
+        fn(row);
+        return 1;
+      })
+    }));
+    return () => repo.transactions.where.mockImplementation(where);
+  };
+
   // A rotation that can run to completion: the cold service's proposal creator is
   // scripted per test, completion runs for real with its re-register stubbed, and
   // the hardening check that follows it finds the account already hardened.
@@ -5595,23 +5613,6 @@ describe('generateTransaction - Guardian routing', () => {
     const privateSwapFailure = () =>
       new Error(`swap of 987654321 for ${PRIVATE_ADDRESS} at 0x${'cd'.repeat(32)} via https://private.example/path`);
 
-    const rejectRequestWrite = (when: (row: Record<string, unknown>) => boolean, error: Error) => {
-      const repo: { transactions: { where: jest.Mock } } = jest.requireMock('lib/miden/repo');
-      const where = repo.transactions.where.getMockImplementation();
-      repo.transactions.where.mockImplementation((query: { id: string }) => ({
-        ...where?.(query),
-        modify: jest.fn(async (fn: (tx: Record<string, unknown>) => void) => {
-          const row = txStore.find(r => r.id === query.id);
-          if (!row) return;
-          const draft = { ...row };
-          fn(draft);
-          if (draft.requestBytes !== row.requestBytes && when(row)) throw error;
-          fn(row);
-        })
-      }));
-      return () => repo.transactions.where.mockImplementation(where);
-    };
-
     it('names a failed swap request build on the error the swap fails with', async () => {
       const { run, newPswapCreateTransactionRequest, multisigService } = arrangeSwap();
       const error = privateSwapFailure();
@@ -5800,24 +5801,11 @@ describe('generateTransaction - Guardian routing', () => {
       const { txId, multisigService, run } = arrangeRecallableSend();
       const error = new Error('storage write failed');
       mockBuildSendTransactionRequest.mockReturnValueOnce({ serialize: () => new Uint8Array([7, 8, 9]) });
-      const repo = jest.requireMock('lib/miden/repo') as { transactions: { where: jest.Mock } };
-      const previousWhere = repo.transactions.where.getMockImplementation();
-      repo.transactions.where.mockImplementation((query: { id: string }) => ({
-        modify: jest.fn(async (fn: (tx: Record<string, unknown>) => void) => {
-          const row = txStore.find(r => r.id === query.id);
-          if (!row) return 0;
-          const draft = { ...row };
-          fn(draft);
-          if (query.id === txId && draft.requestBytes !== row.requestBytes) throw error;
-          fn(row);
-          return 1;
-        }),
-        first: jest.fn(async () => txStore.find(r => r.id === query.id))
-      }));
+      const restore = rejectRequestWrite(row => row.id === txId && row.requestBytes === undefined, error);
       try {
         await run();
       } finally {
-        if (previousWhere) repo.transactions.where.mockImplementation(previousWhere);
+        restore();
       }
       expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
       expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'send_request_persist' });
