@@ -847,5 +847,11 @@ describe('chain_sync timeout owner diagnostics', () => {
       ).syncBeforeRotationBuild('switch-guardian-sync', { syncing: false, abandoned: false })
     ).rejects.toBe(poison);
     expect(snapshotChainSyncTimeout(poison)).toBeUndefined();
+
+    const holdPoison = new WasmClientPoisonedError('watchdog', new Error('timed out'));
+    mockSyncPhaseOverride.current = 'sync_chain';
+    mockChainSync.mockRejectedValueOnce(holdPoison);
+    await expect(loaded.createConsumeNotesProposal(['private-note'])).rejects.toBe(holdPoison);
+    expect(snapshotChainSyncTimeout(holdPoison)).toBeUndefined();
   });
 });

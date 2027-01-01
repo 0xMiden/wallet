@@ -3234,12 +3234,7 @@ export class MultisigService {
         await syncAndRecordFeeFaucet(
           client,
           () => client.syncChain(),
-          () => {
-            const previous = syncPhase;
-            syncPhase = undefined;
-            assertWasmHoldCurrent(hold, `${label}: chain sync`);
-            syncPhase = previous;
-          },
+          () => assertWasmHoldCurrent(hold, `${label}: chain sync`),
           phase => {
             syncPhase = phase;
           }
