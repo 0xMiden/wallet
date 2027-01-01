@@ -1531,6 +1531,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         reownBackgrounded: native.backgrounded
       });
     } else if (
+      candidate === undefined &&
       type === 'bridged-receive' &&
       (platform === 'android' || platform === 'ios') &&
       bridgeSource?.requestClient === 'native_reown' &&

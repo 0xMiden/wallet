@@ -3736,6 +3736,41 @@ describe('reown absence diagnostics', () => {
         'unmarked_object'
       );
 
+      nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'mainnet', platform: 'ios' });
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: 'ios unmarked error',
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_deposit',
+          requestClient: 'native_reown',
+          cause: new Error('unmarked ios error')
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBe(
+        'unmarked_object'
+      );
+
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: forged,
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_approve',
+          requestClient: 'native_reown',
+          cause: markedNative
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      const rejectedIosSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+      expect(rejectedIosSnap.reownNativeOrigin).toBeUndefined();
+      expect(rejectedIosSnap.reownAbsenceReason).toBeUndefined();
+
       nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'mainnet', platform: 'extension' });
       jest.mocked(captureCrash).mockClear();
       reportTransactionFailure({
