@@ -556,7 +556,7 @@ export async function withFreshProof<T>({
     proveLocally = true;
     paceFrom = runningNow();
     passFellBack = true;
-    if (firstFallbackReason === 'none') firstFallbackReason = reason ?? 'error';
+    if (preferDelegated !== false && firstFallbackReason === 'none') firstFallbackReason = reason ?? 'error';
   };
   const staleProofDiag = (
     reason: StaleProofReason,
