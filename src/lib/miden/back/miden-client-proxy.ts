@@ -762,7 +762,12 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             );
             if (offscreenGuardian) annotateOffscreenGuardian(error, offscreenGuardian);
           }
-          if (errorName.ownValid && errorName.value === undefined && error.name === 'Error') {
+          if (
+            errorName.ownValid &&
+            (errorName.value === undefined ||
+              (typeof errorName.value === 'string' && !isOffscreenReconstructedErrorName(errorName.value))) &&
+            error.name === 'Error'
+          ) {
             const timeoutOrigin = validateTimeoutOrigin(safeOwnDiagnosticData(resp, 'errorTimeoutOrigin'));
             if (timeoutOrigin) annotateTimeoutOrigin(error, timeoutOrigin);
           }

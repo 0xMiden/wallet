@@ -10086,7 +10086,7 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         throw rpcTimeout;
       });
       const rpcReply = await dispatch('op-timeout-rpc', 'syncState', []);
-      expect(rpcReply).toMatchObject({ ok: false, errorTimeoutOrigin: 'rpc_timeout' });
+      expect(rpcReply).toMatchObject({ ok: false, errorName: 'RpcTimeoutError', errorTimeoutOrigin: 'rpc_timeout' });
 
       const ordinary = new Error('ordinary sync failure');
       G.__off.clientSyncState = jest.fn(async () => {
