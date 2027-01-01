@@ -1,21 +1,39 @@
 import { webcrypto } from 'node:crypto';
 
+import { readSubmitGateRecordFailureReason } from 'lib/telemetry/offscreen-guardian-diagnostics';
+
 import { StorageJournal } from './storage-journal';
 import { importVaultKey } from '../passworder';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
 const mockValues: Record<string, unknown> = {};
+const mockGet = jest.fn(async (keys: string[]) =>
+  Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+);
 const mockSet = jest.fn(async (entries: Record<string, unknown>) => Object.assign(mockValues, entries));
+const mockInStorageTurn = jest.fn((_name: string, run: () => Promise<unknown>) => run());
+const mockGetEffectiveNetworkName = jest.fn(() => mockNetwork);
+const mockEncryptJson = jest.fn((...args: Parameters<typeof import('../passworder').encryptJson>) =>
+  jest.requireActual<typeof import('../passworder')>('../passworder').encryptJson(...args)
+);
 let mockNetwork = 'mainnet';
 
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
-    get: async (keys: string[]) =>
-      Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]])),
+    get: (keys: string[]) => mockGet(keys),
     set: (entries: Record<string, unknown>) => mockSet(entries)
   })
 }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveNetworkName: () => mockNetwork }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => mockGetEffectiveNetworkName()
+}));
+jest.mock('../front/storage', () => ({
+  inStorageTurn: (name: string, run: () => Promise<unknown>) => mockInStorageTurn(name, run)
+}));
+jest.mock('../passworder', () => ({
+  ...jest.requireActual('../passworder'),
+  encryptJson: (...args: Parameters<typeof import('../passworder').encryptJson>) => mockEncryptJson(...args)
+}));
 jest.mock('../storage-health', () => ({
   ...jest.requireActual('../storage-health'),
   markWalletStorageUnavailable: jest.fn(async () => {})
@@ -59,7 +77,10 @@ it('refuses a failed save and preserves the last verified generation', async () 
     throw new DOMException('No space left', 'QuotaExceededError');
   });
 
-  await expect(journal.retain(data => ({ ...data, notes: ['second'] }), noop)).rejects.toThrow('No space left');
+  const writeErr = await journal.retain(data => ({ ...data, notes: ['second'] }), noop).catch((err: unknown) => err);
+  expect(writeErr).toBeInstanceOf(Error);
+  expect((writeErr as Error).message).toBe('No space left');
+  expect(readSubmitGateRecordFailureReason(writeErr)).toBe('retain_storage_write');
 
   expect(await journal.read()).toMatchObject({ generation: 1, notes: ['first'] });
   expect(markWalletStorageUnavailable).toHaveBeenCalledTimes(1);
@@ -67,12 +88,14 @@ it('refuses a failed save and preserves the last verified generation', async () 
 });
 
 it('does not misreport a change callback error as journal_write_failed', async () => {
+  const callbackErr = new Error('dexie read failed');
   await expect(
     journal.retain(() => {
-      throw new Error('dexie read failed');
+      throw callbackErr;
     }, noop)
-  ).rejects.toThrow('dexie read failed');
+  ).rejects.toBe(callbackErr);
 
+  expect(readSubmitGateRecordFailureReason(callbackErr)).toBe('record_failed');
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
 
@@ -97,6 +120,7 @@ it.each(['wallet lock', 'RPC change'])('keeps healthy storage on %s during head 
   ).rejects.toBe(staleSession);
 
   mockNetwork = 'mainnet';
+  expect(readSubmitGateRecordFailureReason(staleSession)).toBe('record_failed');
   await expect(journal.read()).resolves.toMatchObject({ generation: 2, notes: ['second'] });
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
@@ -113,7 +137,9 @@ it('does not acknowledge an oversized journal or evict the previous notes', asyn
   await journal.retain(data => ({ ...data, notes: ['first'] }), noop);
   const notes = ['x'.repeat(2 * 1024 * 1024)];
 
-  await expect(journal.retain(data => ({ ...data, notes }), noop)).rejects.toThrow('Wallet storage unavailable');
+  const capacityErr = await journal.retain(data => ({ ...data, notes }), noop).catch((err: unknown) => err);
+  expect(capacityErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(capacityErr)).toBe('retain_journal_capacity');
 
   expect(await journal.read()).toMatchObject({ generation: 1, notes: ['first'] });
   expect(mockSet).toHaveBeenCalledTimes(3);
@@ -124,13 +150,109 @@ it('reports journal_read_failed when reading the existing slot fails during reta
   await journal.retain(data => ({ ...data, notes: ['first'] }), noop);
   mockValues['miden_recovery_v1_mainnet_slot1'] = { iv: 'corrupt', dt: 'corrupt' };
 
-  await expect(journal.retain(data => ({ ...data, notes: ['second'] }), noop)).rejects.toThrow();
-  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', expect.anything());
+  const readErr = await journal.retain(data => ({ ...data, notes: ['second'] }), noop).catch((err: unknown) => err);
+  expect((readErr as { name?: string }).name).toBe('OperationError');
+  expect(readSubmitGateRecordFailureReason(readErr)).toBe('retain_journal_read');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', readErr);
 });
 
 it('reports journal_write_failed on non-capacity validation errors from retain', async () => {
-  await expect(journal.retain(data => ({ ...data, notes: [123 as unknown as string] }), noop)).rejects.toThrow(
-    'Wallet storage unavailable'
+  const validateErr = await journal
+    .retain(data => ({ ...data, notes: [123 as unknown as string] }), noop)
+    .catch((err: unknown) => err);
+  expect(validateErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(validateErr)).toBe('retain_journal_validate');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', validateErr);
+});
+
+it('tags retain_journal_lock when acquiring the storage turn fails', async () => {
+  const lockErr = new Error('lock rejected');
+  mockInStorageTurn.mockRejectedValueOnce(lockErr);
+
+  await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(lockErr);
+  expect(readSubmitGateRecordFailureReason(lockErr)).toBe('retain_journal_lock');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', lockErr);
+});
+
+it('tags retain_journal_read when getEffectiveNetworkName throws before assertSession', async () => {
+  const initialNetworkErr = new Error('network unavailable');
+  mockGetEffectiveNetworkName.mockImplementationOnce(() => {
+    throw initialNetworkErr;
+  });
+  await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(initialNetworkErr);
+  expect(readSubmitGateRecordFailureReason(initialNetworkErr)).toBe('retain_journal_read');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', initialNetworkErr);
+});
+
+it('tags retain_network_changed when effective network changes during retain without marking storage unavailable', async () => {
+  const changedErr = await journal
+    .retain(data => {
+      mockNetwork = 'testnet';
+      return { ...data, notes: ['first'] };
+    }, noop)
+    .catch((err: unknown) => err);
+
+  expect(changedErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(changedErr)).toBe('retain_network_changed');
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
+});
+
+it('tags retain_network_changed without marking storage unavailable on write-phase network change', async () => {
+  mockSet.mockImplementationOnce(async entries => {
+    mockNetwork = 'testnet';
+    return Object.assign(mockValues, entries);
+  });
+
+  const writePhaseErr = await journal
+    .retain(data => ({ ...data, notes: ['first'] }), noop)
+    .catch((err: unknown) => err);
+
+  expect(writePhaseErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(writePhaseErr)).toBe('retain_network_changed');
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
+});
+
+it('tags retain_journal_encrypt when encryption throws', async () => {
+  const encryptErr = new Error('subtle encrypt failed');
+  mockEncryptJson.mockRejectedValueOnce(encryptErr);
+  await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(encryptErr);
+  expect(readSubmitGateRecordFailureReason(encryptErr)).toBe('retain_journal_encrypt');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', encryptErr);
+});
+
+it('tags retain_storage_write when readback storage.get throws', async () => {
+  const getErr = new Error('storage get failed');
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
   );
-  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', expect.anything());
+  mockGet.mockRejectedValueOnce(getErr);
+
+  await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(getErr);
+  expect(readSubmitGateRecordFailureReason(getErr)).toBe('retain_storage_write');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', getErr);
+});
+
+it('tags retain_readback_mismatch on slot or head verification mismatch', async () => {
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
+  mockGet.mockResolvedValueOnce({ miden_recovery_v1_mainnet_slot1: { dt: 'wrong', iv: 'wrong' } });
+  const slotErr = await journal.retain(data => ({ ...data, notes: ['first'] }), noop).catch((err: unknown) => err);
+  expect(slotErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(slotErr)).toBe('retain_readback_mismatch');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', slotErr);
+
+  jest.clearAllMocks();
+  for (const key of Object.keys(mockValues)) delete mockValues[key];
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
+  mockGet.mockResolvedValueOnce({ miden_recovery_v1_mainnet_head: 99 });
+  const headErr = await journal.retain(data => ({ ...data, notes: ['first'] }), noop).catch((err: unknown) => err);
+  expect(headErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(headErr)).toBe('retain_readback_mismatch');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', headErr);
 });
