@@ -120,27 +120,19 @@ export class StorageJournal {
         stepFailureReason = 'retain_journal_read';
         const network = getEffectiveNetworkName();
         const assertSession = () => {
-          try {
-            assertCurrent();
-          } catch (error) {
-            failureReason = null;
-            stepFailureReason = null;
-            throw error;
-          }
           let currentNetwork: string;
           try {
+            assertCurrent();
             currentNetwork = getEffectiveNetworkName();
           } catch (error) {
             failureReason = null;
-            stepFailureReason = 'retain_journal_read';
+            stepFailureReason = null;
             throw error;
           }
           if (currentNetwork !== network) {
             failureReason = null;
-            stepFailureReason = null;
-            const err = new WalletStorageUnavailableError();
-            markSubmitGateRecordFailure(err, 'retain_network_changed');
-            throw err;
+            stepFailureReason = 'retain_network_changed';
+            throw new WalletStorageUnavailableError();
           }
         };
         assertSession();
@@ -165,17 +157,14 @@ export class StorageJournal {
             capacityError: () => {
               failureReason = null;
               stepFailureReason = 'retain_journal_capacity';
-              const err = new JournalCapacityError();
-              markSubmitGateRecordFailure(err, 'retain_journal_capacity');
-              return err;
+              return new JournalCapacityError();
             }
           }
         );
-        stepFailureReason = 'retain_journal_encrypt';
         if (previous && sameRecoveryData(previous, snapshot)) return;
 
-        failureReason = 'journal_write_failed';
         const slot = slots[snapshot.generation % slots.length]!;
+        stepFailureReason = 'retain_journal_encrypt';
         const value = await encryptJson(snapshot, this.key);
         stepFailureReason = 'retain_storage_write';
         const storage = getStorageProvider();
@@ -184,16 +173,14 @@ export class StorageJournal {
         await storage.set({ [slot]: value });
         const written = (await storage.get([slot]))[slot];
         if (written?.dt !== value.dt || written?.iv !== value.iv) {
-          const err = new WalletStorageUnavailableError();
-          markSubmitGateRecordFailure(err, 'retain_readback_mismatch');
-          throw err;
+          stepFailureReason = 'retain_readback_mismatch';
+          throw new WalletStorageUnavailableError();
         }
         assertSession();
         await storage.set({ [head]: snapshot.generation });
         if ((await storage.get([head]))[head] !== snapshot.generation) {
-          const err = new WalletStorageUnavailableError();
-          markSubmitGateRecordFailure(err, 'retain_readback_mismatch');
-          throw err;
+          stepFailureReason = 'retain_readback_mismatch';
+          throw new WalletStorageUnavailableError();
         }
         assertSession();
       });

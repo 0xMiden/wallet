@@ -4,7 +4,6 @@ import { readSubmitGateRecordFailureReason } from 'lib/telemetry/offscreen-guard
 
 import { StorageJournal } from './storage-journal';
 import { importVaultKey } from '../passworder';
-import type { PersistedSpendingLimit } from '../spending-limits/types';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
 const mockValues: Record<string, unknown> = {};
@@ -175,7 +174,7 @@ it('tags retain_journal_lock when acquiring the storage turn fails', async () =>
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', lockErr);
 });
 
-it('tags retain_journal_read when getEffectiveNetworkName throws before or during assertSession', async () => {
+it('tags retain_journal_read when getEffectiveNetworkName throws before assertSession', async () => {
   const initialNetworkErr = new Error('network unavailable');
   mockGetEffectiveNetworkName.mockImplementationOnce(() => {
     throw initialNetworkErr;
@@ -183,17 +182,6 @@ it('tags retain_journal_read when getEffectiveNetworkName throws before or durin
   await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(initialNetworkErr);
   expect(readSubmitGateRecordFailureReason(initialNetworkErr)).toBe('retain_journal_read');
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', initialNetworkErr);
-
-  jest.clearAllMocks();
-  const sessionNetworkErr = new Error('network read threw');
-  mockGetEffectiveNetworkName
-    .mockImplementationOnce(() => 'mainnet')
-    .mockImplementationOnce(() => {
-      throw sessionNetworkErr;
-    });
-  await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(sessionNetworkErr);
-  expect(readSubmitGateRecordFailureReason(sessionNetworkErr)).toBe('retain_journal_read');
-  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
 
 it('tags retain_network_changed when effective network changes during retain without marking storage unavailable', async () => {
@@ -209,30 +197,12 @@ it('tags retain_network_changed when effective network changes during retain wit
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
 
-it('tags retain_journal_encrypt when encryption or same-data comparison throws', async () => {
+it('tags retain_journal_encrypt when encryption throws', async () => {
   const encryptErr = new Error('subtle encrypt failed');
   mockEncryptJson.mockRejectedValueOnce(encryptErr);
   await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(encryptErr);
   expect(readSubmitGateRecordFailureReason(encryptErr)).toBe('retain_journal_encrypt');
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', encryptErr);
-
-  jest.clearAllMocks();
-  await journal.retain(data => ({ ...data, notes: ['first'] }), noop);
-  let stringifyCalls = 0;
-  const unstableLimit = {
-    toJSON() {
-      stringifyCalls += 1;
-      if (stringifyCalls > 1) throw new Error('compare failed');
-      return { accountId: 'a', limit: '1', revision: 'r1', createdAt: 1, updatedAt: 1 };
-    }
-  } as unknown as PersistedSpendingLimit;
-  const compareErr = await journal
-    .retain(data => ({ ...data, limits: [unstableLimit] }), noop)
-    .catch((err: unknown) => err);
-  expect(compareErr).toBeInstanceOf(Error);
-  expect((compareErr as Error).message).toBe('compare failed');
-  expect(readSubmitGateRecordFailureReason(compareErr)).toBe('retain_journal_encrypt');
-  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', compareErr);
 });
 
 it('tags retain_storage_write when readback storage.get throws', async () => {
