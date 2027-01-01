@@ -131,6 +131,7 @@ import {
   type LandedTransaction,
   ApplyAfterSubmitError
 } from 'lib/miden/sdk/sdk-error-code';
+import { classifyServiceAccountReadError } from 'lib/miden/sdk/service-account-read-error';
 import { readRecoveryNoteFilesPage, restoreVerifiedRecoveryStoreInClient } from 'lib/miden/sdk/storage-recovery-ops';
 import { readSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
@@ -2511,6 +2512,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     } catch {
       /* unreadable error object — the reply below still carries the class */
     }
+    const serviceAccountReadOutcome = msg?.method === 'getAccount' ? classifyServiceAccountReadError(err) : undefined;
     sendResponse({
       ok: false,
       op_id: msg?.op_id,
@@ -2530,6 +2532,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
           ? snapshotVaultShortfall(err)
           : undefined,
       errorPreflightSyncErrorClass: msg?.method === 'syncState' ? classifyPreflightSyncError(err) : undefined,
+      errorServiceAccountReadOutcome:
+        serviceAccountReadOutcome === 'read_rejected' ? undefined : serviceAccountReadOutcome,
       errorKernelProgram:
         isKernelProgramOffscreenMethod(msg?.method) && errorName === undefined
           ? classifyKernelProgramDiagnostics(err)
