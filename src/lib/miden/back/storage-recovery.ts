@@ -845,7 +845,7 @@ export async function captureWalletAccounts(
   assertCurrent: () => void
 ): Promise<void> {
   assertCurrent();
-  const retained = await vault.storageJournal.read();
+  let retained = await vault.storageJournal.read();
   const storedGeneration = await Repo.readWalletStoreGeneration();
   assertCurrent();
   if (retained?.walletStoreGeneration && retained.walletStoreGeneration !== storedGeneration) {
@@ -873,6 +873,7 @@ export async function captureWalletAccounts(
       }
       const { quarantinedIds, quarantinedCommitments } = await readQuarantinedNoteSets();
       const retainedNotes = new Set(retained?.notes.map(recoveryNoteIdentity));
+      retained = undefined;
       const notes = await readExistingNoteFiles(retainedNotes, quarantinedIds, quarantinedCommitments, () => {
         assertCurrent();
         assertHold('reading note recovery data');

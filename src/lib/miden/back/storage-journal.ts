@@ -8,7 +8,7 @@ import {
 import type { WalletStorageRecoveryJournalStep } from 'lib/telemetry/storage-recovery-contract';
 
 import { inStorageTurn } from '../front/storage';
-import { decryptJson, encryptJson, type EncryptedPayload } from '../passworder';
+import { decryptBytes, encryptBytes, type EncryptedPayload } from '../passworder';
 import type { PersistedSpendingLimit } from '../spending-limits/types';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
@@ -21,6 +21,7 @@ export function getStorageJournalMaxBytes(): number {
 }
 
 const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 export function serializedSnapshotByteLength(snapshot: Snapshot): number {
   return textEncoder.encode(JSON.stringify(snapshot)).byteLength;
@@ -105,7 +106,7 @@ function sameRecoveryData(previous: RecoveryData, next: RecoveryData): boolean {
 
 class JournalCapacityError extends WalletStorageUnavailableError {}
 
-function validate(snapshot: Snapshot, { capacityError }: { capacityError?: () => Error } = {}): Snapshot {
+function validateSchema(snapshot: Snapshot): Snapshot {
   if (
     snapshot?.version !== 1 ||
     !Number.isSafeInteger(snapshot.generation) ||
@@ -122,9 +123,6 @@ function validate(snapshot: Snapshot, { capacityError }: { capacityError?: () =>
     (snapshot.walletStoreGeneration !== undefined && typeof snapshot.walletStoreGeneration !== 'string')
   ) {
     throw new WalletStorageUnavailableError();
-  }
-  if (serializedSnapshotByteLength(snapshot) > getStorageJournalMaxBytes()) {
-    throw capacityError ? capacityError() : new WalletStorageUnavailableError();
   }
   return snapshot;
 }
@@ -145,7 +143,16 @@ export class StorageJournal {
     const slot = slots[generation % slots.length]!;
     const value: EncryptedPayload | undefined = (await storage.get([slot]))[slot];
     if (!value) throw new WalletStorageUnavailableError();
-    const snapshot = validate(await decryptJson(value, this.key));
+    const decrypted = await decryptBytes(value, this.key);
+    if (decrypted.byteLength > getStorageJournalMaxBytes()) throw new WalletStorageUnavailableError();
+    let parsed: Snapshot;
+    try {
+      parsed = JSON.parse(textDecoder.decode(decrypted));
+    } catch (err) {
+      console.error('Failed to parse decrypted JSON:', err);
+      throw new Error('Decryption succeeded but JSON parsing failed.');
+    }
+    const snapshot = validateSchema(parsed);
     if (snapshot.network !== network || snapshot.generation !== generation) throw new WalletStorageUnavailableError();
     return snapshot;
   }
@@ -198,26 +205,23 @@ export class StorageJournal {
         assertSession();
         failureReason = 'journal_write_failed';
         stepFailureReason = 'retain_journal_validate';
-        const snapshot = validate(
-          {
-            ...data,
-            version: 1,
-            network,
-            generation: (previous?.generation ?? 0) + 1
-          },
-          {
-            capacityError: () => {
-              failureReason = null;
-              stepFailureReason = 'retain_journal_capacity';
-              return new JournalCapacityError();
-            }
-          }
-        );
+        const snapshot = validateSchema({
+          ...data,
+          version: 1,
+          network,
+          generation: (previous?.generation ?? 0) + 1
+        });
         if (previous && sameRecoveryData(previous, snapshot)) return;
+        const encoded = textEncoder.encode(JSON.stringify(snapshot));
+        if (encoded.byteLength > getStorageJournalMaxBytes()) {
+          failureReason = null;
+          stepFailureReason = 'retain_journal_capacity';
+          throw new JournalCapacityError();
+        }
 
         const slot = slots[snapshot.generation % slots.length]!;
         stepFailureReason = 'retain_journal_encrypt';
-        const value = await encryptJson(snapshot, this.key);
+        const value = await encryptBytes(encoded, this.key);
         stepFailureReason = 'retain_storage_write';
         const storage = getStorageProvider();
         assertSession();

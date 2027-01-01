@@ -13,8 +13,8 @@ const mockGet = jest.fn(async (keys: string[]) =>
 const mockSet = jest.fn(async (entries: Record<string, unknown>) => Object.assign(mockValues, entries));
 const mockInStorageTurn = jest.fn((_name: string, run: () => Promise<unknown>) => run());
 const mockGetEffectiveNetworkName = jest.fn(() => mockNetwork);
-const mockEncryptJson = jest.fn((...args: Parameters<typeof import('../passworder').encryptJson>) =>
-  jest.requireActual<typeof import('../passworder')>('../passworder').encryptJson(...args)
+const mockEncryptBytes = jest.fn((...args: Parameters<typeof import('../passworder').encryptBytes>) =>
+  jest.requireActual<typeof import('../passworder')>('../passworder').encryptBytes(...args)
 );
 let mockNetwork = 'mainnet';
 let mockIsExtension = false;
@@ -36,7 +36,7 @@ jest.mock('../front/storage', () => ({
 }));
 jest.mock('../passworder', () => ({
   ...jest.requireActual('../passworder'),
-  encryptJson: (...args: Parameters<typeof import('../passworder').encryptJson>) => mockEncryptJson(...args)
+  encryptBytes: (...args: Parameters<typeof import('../passworder').encryptBytes>) => mockEncryptBytes(...args)
 }));
 jest.mock('../storage-health', () => ({
   ...jest.requireActual('../storage-health'),
@@ -219,7 +219,7 @@ it('tags retain_network_changed without marking storage unavailable on write-pha
 
 it('tags retain_journal_encrypt when encryption throws', async () => {
   const encryptErr = new Error('subtle encrypt failed');
-  mockEncryptJson.mockRejectedValueOnce(encryptErr);
+  mockEncryptBytes.mockRejectedValueOnce(encryptErr);
   await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(encryptErr);
   expect(readSubmitGateRecordFailureReason(encryptErr)).toBe('retain_journal_encrypt');
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', encryptErr);
@@ -316,7 +316,7 @@ it('reports all 8 mapped recovery steps through onFailureStep and skips change o
 
   // 6. journal_encrypt
   const encryptErr = new Error('encrypt failed');
-  mockEncryptJson.mockRejectedValueOnce(encryptErr);
+  mockEncryptBytes.mockRejectedValueOnce(encryptErr);
   await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBe(encryptErr);
   expect(onFailureStep).toHaveBeenLastCalledWith('journal_encrypt');
 
@@ -444,4 +444,68 @@ it('reads only head and the active slot when generation >= 1, while checking slo
   await expect(journal.read()).rejects.toThrow(WalletStorageUnavailableError);
   expect(mockGet).toHaveBeenNthCalledWith(1, [headKey]);
   expect(mockGet).toHaveBeenNthCalledWith(2, [slot0Key, slot1Key]);
+});
+
+it('encodes snapshots once on retain, skips encoding on no-op retain, and checks maxBytes without JSON.stringify or JSON.parse on oversized reads', async () => {
+  await journal.retain(data => ({ ...data, notes: ['only-note'] }), noop);
+  const stringifySpy = jest.spyOn(JSON, 'stringify');
+  const parseSpy = jest.spyOn(JSON, 'parse');
+  try {
+    // No-op retain must not stringify the full snapshot or call encryptBytes.
+    mockEncryptBytes.mockClear();
+    await journal.retain(data => ({ ...data }), noop);
+    expect(stringifySpy.mock.calls.filter(([arg]) => arg && typeof arg === 'object' && 'version' in arg)).toHaveLength(
+      0
+    );
+    expect(mockEncryptBytes).not.toHaveBeenCalled();
+
+    // Over-budget retain must reject with retain_journal_capacity without calling encryptBytes.
+    mockEncryptBytes.mockClear();
+    const overBudgetErr = await journal
+      .retain(data => ({ ...data, notes: ['x'.repeat(DEFAULT_JOURNAL_MAX_BYTES + 1024)] }), noop)
+      .catch((err: unknown) => err);
+    expect(overBudgetErr).toBeInstanceOf(WalletStorageUnavailableError);
+    expect(readSubmitGateRecordFailureReason(overBudgetErr)).toBe('retain_journal_capacity');
+    expect(mockEncryptBytes).not.toHaveBeenCalled();
+
+    // Changed retain must stringify the full snapshot exactly once and encrypt those bytes once.
+    stringifySpy.mockClear();
+    mockEncryptBytes.mockClear();
+    await journal.retain(data => ({ ...data, notes: ['changed-note'] }), noop);
+    expect(stringifySpy.mock.calls.filter(([arg]) => arg && typeof arg === 'object' && 'version' in arg)).toHaveLength(
+      1
+    );
+    expect(mockEncryptBytes).toHaveBeenCalledTimes(1);
+
+    // Read must enforce maxBytes from decrypted bytes without calling JSON.stringify on the snapshot.
+    stringifySpy.mockClear();
+    await expect(journal.read()).resolves.toMatchObject({ generation: 2, notes: ['changed-note'] });
+    expect(stringifySpy.mock.calls.filter(([arg]) => arg && typeof arg === 'object' && 'version' in arg)).toHaveLength(
+      0
+    );
+
+    // Oversized decrypted payload must be rejected before JSON.parse runs.
+    const actualPassworder = jest.requireActual<typeof import('../passworder')>('../passworder');
+    const oversizedBytes = new TextEncoder().encode(
+      JSON.stringify({
+        version: 1,
+        generation: 2,
+        network: 'mainnet',
+        accounts: [],
+        notes: ['z'.repeat(DEFAULT_JOURNAL_MAX_BYTES + 1024)],
+        transfers: {},
+        limits: []
+      })
+    );
+    const key = await importVaultKey(new Uint8Array(32).fill(7));
+    mockValues.miden_recovery_v1_mainnet_head = 2;
+    mockValues.miden_recovery_v1_mainnet_slot0 = await actualPassworder.encryptBytes(oversizedBytes, key);
+    const bigJournal = new StorageJournal(key);
+    parseSpy.mockClear();
+    await expect(bigJournal.read()).rejects.toThrow(WalletStorageUnavailableError);
+    expect(parseSpy).not.toHaveBeenCalled();
+  } finally {
+    stringifySpy.mockRestore();
+    parseSpy.mockRestore();
+  }
 });

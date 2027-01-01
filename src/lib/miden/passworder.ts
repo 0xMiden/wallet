@@ -55,11 +55,10 @@ export async function decrypt<T = any>(
   return JSON.parse(stuffStr);
 }
 
-export async function encryptJson(jsonStuff: any, key: CryptoKey): Promise<EncryptedPayload> {
-  const encoder = new TextEncoder();
-  const stuffStr = JSON.stringify(jsonStuff);
-  const stuffBytes = encoder.encode(stuffStr);
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
+export async function encryptBytes(plainBytes: Uint8Array<ArrayBuffer>, key: CryptoKey): Promise<EncryptedPayload> {
   const iv = crypto.getRandomValues(new Uint8Array(16));
 
   const encryptedStuff = await crypto.subtle.encrypt(
@@ -68,7 +67,7 @@ export async function encryptJson(jsonStuff: any, key: CryptoKey): Promise<Encry
       iv: iv.buffer
     },
     key,
-    stuffBytes
+    plainBytes
   );
 
   return {
@@ -77,16 +76,23 @@ export async function encryptJson(jsonStuff: any, key: CryptoKey): Promise<Encry
   };
 }
 
-export async function decryptJson(payload: EncryptedPayload, key: CryptoKey): Promise<any> {
+export async function decryptBytes(payload: EncryptedPayload, key: CryptoKey): Promise<Uint8Array<ArrayBuffer>> {
   const { dt, iv } = payload;
 
   const encryptedData = b64ToU8(dt);
   const ivBytes = b64ToU8(iv);
 
   const decryptedStuff = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBytes }, key, encryptedData);
+  return new Uint8Array(decryptedStuff);
+}
 
-  const decoder = new TextDecoder();
-  const decryptedStr = decoder.decode(decryptedStuff);
+export async function encryptJson(jsonStuff: any, key: CryptoKey): Promise<EncryptedPayload> {
+  return encryptBytes(textEncoder.encode(JSON.stringify(jsonStuff)), key);
+}
+
+export async function decryptJson(payload: EncryptedPayload, key: CryptoKey): Promise<any> {
+  const decryptedBytes = await decryptBytes(payload, key);
+  const decryptedStr = textDecoder.decode(decryptedBytes);
 
   try {
     const parsedData = JSON.parse(decryptedStr);
