@@ -411,7 +411,12 @@ jest.mock('./useRelayFeeReserve', () => {
   };
 });
 let mockPriceMicroUsd: bigint | undefined;
-jest.mock('lib/evm-relay/fee-price', () => ({ relayFeeTokenPriceMicroUsd: async () => mockPriceMicroUsd }));
+jest.mock('lib/evm-relay/fee-price', () => ({
+  readRelayFeeTokenPriceMicroUsd: async () =>
+    mockPriceMicroUsd === undefined
+      ? { ok: false, cause: 'price_missing' }
+      : { ok: true, priceMicroUsd: mockPriceMicroUsd }
+}));
 const mockQuoteRelayFee = jest.fn();
 const mockEstimateRelayFee = jest.fn();
 jest.mock('lib/evm-relay/quote', () => ({
