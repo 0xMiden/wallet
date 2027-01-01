@@ -59,6 +59,8 @@ submitter.check(job: RelayJobRef): Promise<RelayJobCheck>
   caller stores the job durably (for example on the transaction row). A throw ends the submit, and nothing is posted.
 - `fee`: `deduct` mode only. The fee that the user reviewed, from a checked quote (see the fee rule). Each attempt and
   retry signs the reviewed fee or a replacement returned by `renewFee`.
+- `recovery`: the batch recovers locked funds, and the relay pays for it (see the recovery claim). It never goes with
+  `fee` or `renewFee`.
 
 ### Retries
 
@@ -110,7 +112,7 @@ outlives the screen in its realm, so the series goes on after the screen closes 
 
 | POST failure | Class | What the submitter does |
 | --- | --- | --- |
-| `invalid_request`, `unsupported_chain`, `target_not_allowed`, `fee_too_low`, `invalid_fee_quote`, `fee_token_not_accepted`, `fee_not_needed`, `bad_signature` (400) | refused | Passes on the error |
+| `invalid_request`, `unsupported_chain`, `target_not_allowed`, `fee_too_low`, `invalid_fee_quote`, `fee_token_not_accepted`, `fee_not_needed`, `recovery_not_sponsored`, `bad_signature` (400) | refused | Passes on the error |
 | `stale_request`, `simulation_failed`, `busy` (409) | refused | Retries as above, else passes on the error |
 | `relayer_unfunded` (503), `rate_limited` (429) | refused | Signs again with the backoff, else passes on the error |
 | `origin_not_allowed` (403), `not_found` (404), `method_not_allowed` (405), `payload_too_large` (413), `not_implemented` (501) | refused | Passes on the error |
@@ -306,20 +308,46 @@ that can put all calls in one batch
 `checkCalls(calls)` is an optional flow-specific guard. It runs on the calls of each send before `feeFor` and before
 the submitter reads relay state or signs. A refusal is passed to the caller, and no quote or signature is requested.
 
+### The recovery claim (`deduct` mode)
+
+A bridge can refuse a deposit after the relay sent it, and the funds then stay in a lock. The relay address has no
+token that can pay the fee of the call that recovers them, so the relay pays for that call. `RelaySubmitOptions.recovery`
+(`{ lockId: bigint }`) is the claim. This folder carries the claim only: the service verifies the call and the lock on
+the chain.
+
+- A batch with a claim has exactly one call, and no `fee` or `renewFee`. Another batch, or a lock id that is not a
+  uint256, is a `TypeError` before any read, in each mode.
+- `deduct` mode: the account must say `sponsorsRecovery: true`. Else (an older service does not have the field) the
+  submitter throws `RelayRefusedError` (`recovery-not-sponsored`) before it signs anything. The batch has no fee call,
+  and the submission carries `recovery: { lockId: "<decimal>" }` and no `quote`.
+- `sponsor` mode: the relay pays for each batch, so the submitter does not send the claim. An older service refuses a
+  field that it does not know.
+- Each attempt judges the mode and `sponsorsRecovery` of the account that it read, so a retry follows a change of the
+  service.
+- The service answers `400 recovery_not_sponsored` for a call or a lock that it does not accept, and `429 rate_limited`
+  with a `retryAfter` of at most one hour when a limit is reached. A `retryAfter` above 5 minutes ends the submit at
+  once (see the backoff).
+- Without `recovery` nothing changes: a `deduct` batch with no reviewed fee is refused (`no-reviewed-fee`).
+
 ## The integration point of a flow that sends its own transactions: the relay provider (`provider.ts`)
 
 A bridge flow that sends its own transactions through an EIP-1193 provider (the Agglayer helpers of
 `lib/bridge/providers`) or a viem `WalletClient` (the Epoch SDK) gets the relay provider in the place of the
 WalletConnect provider. The provider is a thin adapter over the submitter: it adds no relay rule of its own.
 
-- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, checkCalls?, fee?, feeFor? })` gives
-  `{ chainId, address, request, sendCalls, submitter }`. `checkCalls` sees the calls about to be signed before a fee
+- `createRelayProvider({ chain, address, rpcUrl, sign, beforeSign?, onJob?, checkCalls?, fee?, feeFor?, recovery?,
+  onSendError? })` gives `{ chainId, address, request, sendCalls, submitter }`. `checkCalls` sees the calls about to be signed before a fee
   quote or any relay read, and a throw stops that send. It builds one submitter from the same options (tests also
   inject the submitter's dependencies and `readRpc`). `beforeSign` and `onJob` go to EACH `submit`, so a flow that
   uses the provider also gets the review check and the durable job reference. A provider `fee` pays only the send
   that uses its quoted sequence; a later send with it is refused as `quote-expired` before signing. Use `feeFor` when
   a flow sends more than once so each send gets its own reviewed fee (see "Several relays for one user action").
   `submitter.resume(job)` follows a job that `onJob` recorded.
+- `recovery` goes to each `submit`: each send of the provider is then a recovery of that lock, with one call and no
+  fee. `recovery` with `fee` or `feeFor` is a `TypeError`. Build a provider for each lock.
+- `onSendError(error)` runs when a send ended with an error, with the typed error, before the caller gets it. A
+  library between the provider and the flow can keep the text alone; the flow takes the typed error from this hook. It
+  does not run for a request that is refused before its send starts.
 - `request` fits viem's `Pick<EIP1193Provider, 'request'>` with no cast (an overload gives the caller's result type):
   - `eth_accounts`, `eth_requestAccounts`: the relay address. `eth_chainId`: the hex chain id.
     `wallet_switchEthereumChain`: `null` for its own chain.
@@ -377,7 +405,8 @@ buildRelaySubmitter(source, chainId): RelaySubmitter  // for `check` and `resume
 - `sign` is the store's `signRelay(source.accountPublicKey, request)`, the same pattern as `buildVaultEvmWalletClient`
   (`lib/epoch/evm-account.ts`) for the other derived address. The chain and its RPC come from the wallet's chain
   definitions with the wallet's RPC (`evmRpcChain` in `lib/evm/rpc-chain.ts`, which `lib/epoch/client.ts` also uses).
-- `hooks` (`beforeSign`, `onJob`, `fee`, `feeFor`) go to each send, as in `createRelayProvider`.
+- `hooks` (`beforeSign`, `onJob`, `checkCalls`, `fee`, `feeFor`, `recovery`, `onSendError`) go to each send, as in
+  `createRelayProvider`.
 - A chain that the relay does not serve throws `RelayUnavailableError` (`not_configured`).
 
 ### Epoch (Fast bridge-in)
@@ -417,9 +446,23 @@ before. The reconciler then reads the job
 
 Recovery (`initateDepositWithdrawal`, `disableForcedWithdrawal`, `withdrawToken`, the `register` of a retry) uses
 `writeContract`, which is `eth_chainId` and one `eth_sendTransaction`. No call of these paths needs a signature that
-the relay key cannot give.
-Recovery entry points accept an optional `{ relayFeeFor }` callback for relay sponsors. In `deduct` mode it supplies
-the reviewed fee for each recovery send before signing; external-wallet sponsors do not use it.
+the relay key cannot give. Each of these sends of a relay sponsor carries the recovery claim with its lock id, so the
+relay pays for it in `deduct` mode (see the recovery claim). The SDK and the wallet client are built with the claim for
+one recovery action and are not cached, so a claim never goes with a send of another lock. An external-wallet sponsor
+sends as before, with no claim.
+
+The recovery entry points of `lib/epoch/bridge-in-recovery.ts` take the typed relay error of the send from
+`onSendError`, and throw a `LockedDepositError` with that error as its `cause`. Each send step starts with no stored
+error, so a relay error never replaces a later error. An error that is not from the relay (an allocator refusal, a
+chain read, a locked vault) goes to the caller as it is.
+
+| `reason` | Relay error |
+| --- | --- |
+| `relayNotSponsored` | `RelayRefusedError` `recovery-not-sponsored` or `target-not-allowed`; `recovery_not_sponsored`, `fee_too_low`, `target_not_allowed`, `unsupported_chain`, `invalid_request` |
+| `relayLimited` | `rate_limited` |
+| `relayPending` | `RelayStillPendingError`, `RelayUnknownOutcomeError`, `busy` |
+| `relayFailed` | `RelayRevertedError`, `RelayExpiredError`, `RelayNotSubmittedError`, `simulation_failed`, `stale_request` |
+| `relayUnavailable` | Every other relay error; also a relay sponsor on a chain that the relay does not serve now |
 
 **One batch for the Epoch deposit.** The relay answers EIP-5792, so `approve` and the deposit go as one relay batch.
 One hazard comes with it: after a failed `wallet_sendCalls` the SDK sends the same calls again one by one
@@ -564,7 +607,8 @@ Each call awaits `initBridgeConfig()` (it does not wait for the network), reads 
   job.
 - `fetchRelayJob({ id, chainId? })`: `GET /v1/relay/{id}`.
 - `relaySubmissionBody(request)`: the pure JSON body of `POST /v1/relay`. The calls are sent exactly as signed, call
-  values and the batch nonce are decimal strings, and `deadline` is a number. In deduct mode the body includes the signed quote.
+  values and the batch nonce are decimal strings, and `deadline` is a number. In `deduct` mode the body includes the
+  signed quote, or `recovery` with the lock id as a decimal string.
 
 A bad argument (a chain id, an address, a token, a job id or a deadline that is not valid) throws a `TypeError`
 before any request.
@@ -575,7 +619,8 @@ before any request.
 sequence and the gas become `bigint`, and addresses and hashes become lower case. A job `state` is `pending`,
 `succeeded`, `reverted` or `expired`. A body that does not match throws `RelayUnavailableError` (`bad_response`); there
 is no partial result. Unknown fields are ignored (also the `fees` table of an older service). An account must have
-`feeTokens`, and one token two times in it is refused.
+`feeTokens`, and one token two times in it is refused. `sponsorsRecovery` stays absent for a service that does not have
+the field, and a value that is not a boolean refuses the answer.
 
 ## Errors (`errors.ts`)
 
@@ -586,8 +631,8 @@ is no partial result. Unknown fields are ignored (also the `fees` table of an ol
 - `RelayMismatchError`: a guard refused the answer, or the backend signed something that the submitter did not ask
   for.
 - `RelayRefusedError`: the wallet refused a quote or refused to sign. `reason` is `no-reviewed-fee`,
-  `unexpected-fee`, `no-fee`, `fee-not-accepted`, `fee-price-unavailable`, `quote-expired`, `target-not-allowed` or
-  `too-many-calls`.
+  `unexpected-fee`, `no-fee`, `fee-not-accepted`, `fee-price-unavailable`, `quote-expired`, `recovery-not-sponsored`,
+  `target-not-allowed` or `too-many-calls`.
 - `RelayRevertedError`, `RelayExpiredError` (`id`, `txHash`): a final job that did not succeed.
 - `RelayStillPendingError` (`job`, `id`, `txHash`), `RelayUnknownOutcomeError` (`job`, `id`, `cause`): follow the job
   with `resume(job)`.
@@ -603,7 +648,7 @@ is no partial result. Unknown fields are ignored (also the `fees` table of an ol
     `RelayNotSubmittedError`, `RelayExpiredError`, `RelayRevertedError`, `stale_request`, `simulation_failed`,
     `fee_too_low`, `invalid_fee_quote`, `fee_not_needed`, and the
     refusals `quote-expired` and `fee-price-unavailable`.
-  - `stop`: every other error (`fee_token_not_accepted` included).
+  - `stop`: every other error (`fee_token_not_accepted` and `recovery_not_sponsored` included).
 
 ## Guards (`guards.ts`)
 

@@ -26,10 +26,11 @@ import {
   annotateBridgeEpochDiagnostics,
   annotateBridgeRelayDiagnostics,
   annotateBridgeTimeout,
+  annotateReownAbsenceReason,
   type BridgeReceiveFailure,
   type BridgeRelayDiagnostics,
-  bridgeReceiveNativeFailure,
   describeBridgeReceiveFailure,
+  isWalletRequestBridgeStep,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -50,10 +51,13 @@ import { captureCrash } from './crash';
 import {
   annotateCrash,
   annotateEarnAction,
+  annotateSpentElsewhereActor,
   errorChain,
   snapshotCrashDiagnostics,
+  snapshotSpentElsewhereActor,
   type EarnAction
 } from './crash-diagnostics';
+import { annotateEarnSettlement, type EarnSettlementDiagnostics } from './earn-settlement-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
 import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
@@ -77,6 +81,11 @@ import type {
   ReapStartRelation,
   ReapTrigger
 } from './reap-start-diagnostics';
+import {
+  annotateSigningTimeout,
+  isSigningTimeoutProposalStep,
+  snapshotSigningTimeout
+} from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   annotateStateConflictReport,
@@ -518,6 +527,8 @@ export interface TransactionFailure {
   diagnostics?: TransactionFailureDiagnostics;
   /** A failed inbound bridge's route and what failed it, each read against its closed list. */
   bridgeReceive?: BridgeReceiveFailure;
+  /** Closed settlement context for a failed `earn-withdraw` row reported at `earn_settlement`. */
+  earnSettlement?: EarnSettlementDiagnostics;
 }
 
 function diagnostic<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -1363,10 +1374,19 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     delete inherited.reownRequestAge;
     delete inherited.reownPublished;
     delete inherited.reownBackgrounded;
+    delete inherited.reownAbsenceReason;
     delete inherited.proofWaitAvailability;
+    delete inherited.spentElsewhereActor;
     annotateCrash(report, inherited);
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
+    if (
+      type === 'consume' &&
+      point === 'node_verdict' &&
+      reason === 'never_committed' &&
+      reportedNeverCommittedRule === 'spent_elsewhere'
+    )
+      annotateSpentElsewhereActor(report, snapshotSpentElsewhereActor(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
     if (type === 'consume' && outcome === 'failed') {
       if (safeOwnDiagnosticData(failure, 'entryPoint') === 'swap_settlement') {
@@ -1402,6 +1422,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
+    if (inherited.completionStep === undefined && isSigningTimeoutProposalStep(inherited.proposalStep)) {
+      annotateSigningTimeout(report, snapshotSigningTimeout(failure.error));
+    }
     if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
     if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);
     if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {
@@ -1418,6 +1441,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     const earnAction: EarnAction | undefined =
       type === 'earn-deposit' ? 'deposit' : type === 'earn-withdraw' ? 'withdraw' : undefined;
     if (earnAction !== undefined) annotateEarnAction(report, earnAction);
+    if (point === 'earn_settlement' && type === 'earn-withdraw' && outcome === 'failed') {
+      annotateEarnSettlement(report, safeOwnDiagnosticData(failure, 'earnSettlement'));
+    }
     const stateConflictNode = parsedRefusal?.node === 'state_conflict';
     const authFailedNode = parsedRefusal?.node === 'authentication_failed';
     const concurrentActiveTx =
@@ -1524,7 +1550,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')
-        ? bridgeReceiveNativeFailure(failure.bridgeReceive?.cause)
+        ? bridgeDetails?.nativeFailure
         : undefined;
     const native =
       platform === 'ios' && candidate !== undefined && !isReownIOSFailure(candidate) ? undefined : candidate;
@@ -1536,6 +1562,14 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         reownPublished: native.published,
         reownBackgrounded: native.backgrounded
       });
+    } else if (
+      candidate === undefined &&
+      type === 'bridged-receive' &&
+      (platform === 'android' || platform === 'ios') &&
+      bridgeSource?.requestClient === 'native_reown' &&
+      isWalletRequestBridgeStep(bridgeSource.step)
+    ) {
+      annotateReownAbsenceReason(report, bridgeDetails?.reownAbsenceReason ?? 'non_object_rejection');
     }
     // A queued row with no stage expired untried (the loop's requeues stamp one, and every requeue clears `attemptId`):
     // whatever held the queue has its own report, and each row behind it would otherwise add another error.

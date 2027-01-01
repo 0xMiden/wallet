@@ -22,6 +22,7 @@ import {
 } from './miden-client';
 import { isLockEvictedError } from './sdk-error-code';
 import {
+  isLockWatchdogEviction,
   isWasmClientPoisonedError,
   poisonReasonOf,
   WASM_LOCK_MIN_WATCHDOG_MS,
@@ -83,6 +84,7 @@ describe('wasm lock watchdog', () => {
     expect(ran).toBe(true);
     await firstRejects;
     expect(isLockEvictedError(firstErr)).toBe(true);
+    expect(isLockWatchdogEviction(firstErr)).toBe(true);
     await second;
   });
 
@@ -587,6 +589,7 @@ describe('assertWasmHoldCurrent (#788 follow-up)', () => {
     }
     expect(isWasmClientPoisonedError(thrown)).toBe(true);
     expect(isLockEvictedError(thrown)).toBe(true);
+    expect(isLockWatchdogEviction(thrown)).toBe(false);
     expect(((thrown as Error).cause as Error).message).toBe('operation abandoned after the account read');
 
     // A callee with several re-checks forwards its step, which follows the caller's label.
@@ -636,7 +639,11 @@ describe('realm error fast path', () => {
   });
 
   it('an uncaught WASM-trap-shaped realm error evicts the holder immediately, without waiting for the watchdog', async () => {
-    const first = withWasmClientLock(() => new Promise<never>(() => {}));
+    let firstErr: unknown;
+    const first = withWasmClientLock(() => new Promise<never>(() => {})).catch(e => {
+      firstErr = e;
+      throw e;
+    });
     const firstRejects = expectRejection(first, {
       name: 'WasmClientPoisonedError',
       reason: 'realm-error'
@@ -658,6 +665,7 @@ describe('realm error fast path', () => {
 
     expect(ran).toBe(true);
     await firstRejects;
+    expect(isLockWatchdogEviction(firstErr)).toBe(false);
     await second;
   });
 
@@ -1387,6 +1395,7 @@ describe('watchdog counts running time only (#473)', () => {
         reason: 'watchdog',
         cause: { message: 'yielded WASM lock wait never settled' }
       });
+      expect(isLockWatchdogEviction(outcome)).toBe(true);
       expect(warnSpy).toHaveBeenCalledTimes(1);
     } finally {
       warnSpy.mockRestore();

@@ -24,6 +24,7 @@ import {
   EPOCH_EXECUTE_TRANSPORT_ERRORS,
   EPOCH_SOLVE_REVERT_FAMILIES,
   EPOCH_SOLVE_SUBSTEPS,
+  REOWN_ABSENCE_REASONS,
   BRIDGE_TIMEOUT_CCTP_FORWARDED,
   BRIDGE_TIMEOUT_CCTP_FORWARD_STATES,
   BRIDGE_TIMEOUT_CCTP_PROOFS,
@@ -53,6 +54,7 @@ import {
   PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
+  SPENT_ELSEWHERE_ACTORS,
   STORAGE_OPERATIONS,
   STORAGE_OWNERS
 } from './crash-diagnostics';
@@ -64,6 +66,12 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
+import {
+  EARN_SETTLEMENT_ERROR_CLASSES,
+  EARN_SETTLEMENT_FROM_PHASES,
+  EARN_SETTLEMENT_STEPS,
+  EARN_SETTLEMENT_SUBMISSION_STATES
+} from './earn-settlement-diagnostics';
 import {
   HOT_KEY_HARDWARE_CLASSES,
   HOT_KEY_KEYSTORE_TRANSIENTS,
@@ -87,6 +95,7 @@ import {
   PROOF_FRESHNESS_ATTEMPTS,
   PROOF_FRESHNESS_ELAPSED_BUCKETS,
   PROOF_FRESHNESS_ERROR_CLASSES,
+  PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
   PROOF_FRESHNESS_PHASES,
   PROOF_FRESHNESS_REASONS,
   PROOF_FRESHNESS_REEXECUTIONS,
@@ -120,6 +129,7 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
+import { SIGNING_STEP_WAIT_BUCKETS, SIGNING_TIMEOUT_SOURCES } from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -239,6 +249,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the proof-freshness gate phase', PROOF_FRESHNESS_PHASES],
   ['the proof-freshness read attempts', PROOF_FRESHNESS_ATTEMPTS],
   ['the tip-read error class', PROOF_FRESHNESS_ERROR_CLASSES],
+  ['the proof-freshness first-attempt error class', PROOF_FRESHNESS_FIRST_ERROR_CLASSES],
   ['the proof-freshness timeout path', PROOF_FRESHNESS_TIMEOUT_PATHS],
   ['the proof-freshness elapsed bucket', PROOF_FRESHNESS_ELAPSED_BUCKETS],
   ['the proof-freshness re-execution', PROOF_FRESHNESS_REEXECUTIONS],
@@ -298,7 +309,8 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['`epochExecutePhase`', EPOCH_EXECUTE_PHASES],
   ['`epochExecuteTransportError`', EPOCH_EXECUTE_TRANSPORT_ERRORS],
   ['`epochSolveSubstep`', EPOCH_SOLVE_SUBSTEPS],
-  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES]
+  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES],
+  ['`reownAbsenceReason`', REOWN_ABSENCE_REASONS]
 ];
 
 it.each(FIELDS)('the privacy policy lists exactly the values a crash report can carry after "%s"', (phrase, values) => {
@@ -413,6 +425,11 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
   ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
   ['earnAction', EARN_ACTIONS],
+  ['spentElsewhereActor', SPENT_ELSEWHERE_ACTORS],
+  ['earnSettlementFromPhase', EARN_SETTLEMENT_FROM_PHASES],
+  ['earnSettlementSubmissionState', EARN_SETTLEMENT_SUBMISSION_STATES],
+  ['earnSettlementStep', EARN_SETTLEMENT_STEPS],
+  ['earnSettlementErrorClass', EARN_SETTLEMENT_ERROR_CLASSES],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
@@ -455,6 +472,12 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramUnknownReason',
     'kernelProgramTextShape',
     'earnAction',
+    'spentElsewhereActor',
+    'earnSettlementFromPhase',
+    'earnSettlementSubmissionState',
+    'earnSettlementStep',
+    'earnSettlementErrorClass',
+    'proofFreshnessFirstErrorClass',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -506,6 +529,12 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_UNKNOWN_REASONS,
     ...KERNEL_PROGRAM_TEXT_SHAPES,
     ...EARN_ACTIONS,
+    ...SPENT_ELSEWHERE_ACTORS,
+    ...EARN_SETTLEMENT_FROM_PHASES,
+    ...EARN_SETTLEMENT_SUBMISSION_STATES,
+    ...EARN_SETTLEMENT_STEPS,
+    ...EARN_SETTLEMENT_ERROR_CLASSES,
+    ...PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
     ...PROOF_FRESHNESS_TIMEOUT_PATHS,
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,
@@ -620,7 +649,9 @@ it.each<[string, readonly string[]]>([
   ['offscreenGuardianPass', OFFSCREEN_GUARDIAN_PASSES],
   ['offscreenGuardianErrorClass', OFFSCREEN_GUARDIAN_ERROR_CLASSES],
   ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS],
-  ['offscreenGuardianSubmitGateReason', OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS]
+  ['offscreenGuardianSubmitGateReason', OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS],
+  ['signingTimeoutSource', SIGNING_TIMEOUT_SOURCES],
+  ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
   expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
 });
@@ -643,6 +674,8 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
     'offscreenGuardianSubmitGateReason',
+    'signingTimeoutSource',
+    'signingStepWaitBucket',
     'proposalCreateApi',
     ...PROPOSAL_CREATE_APIS,
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
@@ -660,7 +693,9 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...OFFSCREEN_GUARDIAN_PASSES,
     ...OFFSCREEN_GUARDIAN_ERROR_CLASSES,
     ...OFFSCREEN_GUARDIAN_SIGN_REASONS,
-    ...OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS
+    ...OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS,
+    ...SIGNING_TIMEOUT_SOURCES,
+    ...SIGNING_STEP_WAIT_BUCKETS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

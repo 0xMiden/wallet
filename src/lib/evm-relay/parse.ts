@@ -136,6 +136,13 @@ function readRelayerFunded(value: unknown): boolean | null {
   return value;
 }
 
+/** `sponsorsRecovery` of an account: undefined for a service that does not have the field. */
+function readSponsorsRecovery(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'boolean') throw malformed('sponsorsRecovery');
+  return value;
+}
+
 function sameTokens(entries: { token: Address }[], tokens: readonly Address[]): boolean {
   return entries.length === tokens.length && entries.every((entry, index) => entry.token === tokens[index]);
 }
@@ -152,6 +159,7 @@ export function parseRelayAccount(body: unknown, tokens: readonly Address[] = []
   const feeTokens = readFeeTokens(value.feeTokens);
   const balances = readList(value.balances, readBalance, 'balances');
   if (!sameTokens(balances, tokens)) throw malformed('balances');
+  const sponsorsRecovery = readSponsorsRecovery(value.sponsorsRecovery);
   return {
     chainId,
     address: readAddress(value.address, 'address'),
@@ -165,7 +173,8 @@ export function parseRelayAccount(body: unknown, tokens: readonly Address[] = []
     feeTokens,
     allowedTargets: readAllowedTargets(value.allowedTargets),
     balances,
-    relayerFunded: readRelayerFunded(value.relayerFunded)
+    relayerFunded: readRelayerFunded(value.relayerFunded),
+    ...(sponsorsRecovery !== undefined ? { sponsorsRecovery } : {})
   };
 }
 

@@ -884,6 +884,52 @@ describe('the submit options', () => {
     ).toThrow(TypeError);
   });
 
+  describe('a recovery claim', () => {
+    const recovery = { lockId: 42n };
+    const fee = { token: USDC, amount: 1n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+
+    it('goes with each send, with no fee call', async () => {
+      const h = harness({ recovery });
+      h.accounts = [
+        { ...DEDUCT, sponsorsRecovery: true },
+        { ...DEDUCT, sponsorsRecovery: true, sequence: 4n }
+      ];
+      await sendTransaction(h.provider, { to: TARGET, data: '0xcafe0001' });
+      await sendTransaction(h.provider, { to: TARGET, data: '0xcafe0002' });
+      expect(h.submissions.map(submission => submission.recovery)).toEqual([recovery, recovery]);
+      expect(h.submissions.map(submission => submission.calls)).toEqual([[CALL], [{ ...CALL, data: '0xcafe0002' }]]);
+    });
+
+    it.each<[string, Partial<RelayProviderOptions>]>([
+      ['a fee', { fee }],
+      ['feeFor', { feeFor: async () => fee }]
+    ])('is refused together with %s', (_name, extra) => {
+      expect(() => harness({ recovery, ...extra })).toThrow(TypeError);
+    });
+
+    it('refuses a batch of two calls with -32602 before any read', async () => {
+      const h = harness({ recovery });
+      expect(await failure(h.provider.sendCalls([APPROVE_CALL, CALL]))).toMatchObject({ code: -32602 });
+      expect(h.accountQueries).toBe(0);
+    });
+  });
+
+  it('gives the typed error of a failed send to onSendError before the caller gets it, and nothing on a success', async () => {
+    const events: unknown[] = [];
+    const refusal = new RelayApiError('fee_too_low', 400, 'no');
+    const h = harness({
+      onSendError: error => {
+        events.push(error);
+      }
+    });
+    h.posts = [refusal, 'succeeded'];
+    const client = createRelayWalletClient(h.provider, base);
+    await client.sendTransaction({ account: RELAY, chain: base, to: TARGET }).catch(() => events.push('caller'));
+    await client.sendTransaction({ account: RELAY, chain: base, to: TARGET });
+    expect(events).toEqual([refusal, 'caller']);
+    expect(events[0]).toBe(refusal);
+  });
+
   it('gives the job to onJob before an answer is lost, and the submitter resumes it', async () => {
     const refs: RelayJobRef[] = [];
     const h = harness({

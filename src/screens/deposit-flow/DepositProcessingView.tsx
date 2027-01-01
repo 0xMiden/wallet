@@ -33,6 +33,12 @@ export interface DepositProcessingFailure {
   errorId: UserErrorId;
 }
 
+/** The pinned button of a failed deposit that has a way forward other than "Relay again". */
+export interface DepositFailureAction {
+  label: string;
+  onSelect: () => void;
+}
+
 export interface DepositProcessingViewProps {
   /** What the user sent, on the left of the badge. */
   sent: DepositBadgeSide;
@@ -46,6 +52,8 @@ export interface DepositProcessingViewProps {
   failure?: DepositProcessingFailure;
   /** With a failure only: the pinned "Relay again" button, which starts the relay of the deposit again. */
   onRelayAgain?: () => void;
+  /** With a failure and no `onRelayAgain` only: the pinned button of the way forward. */
+  failureAction?: DepositFailureAction;
 }
 
 /** The mock-up's arrow glyph in the badge disc. It is decoration: the disc is hidden from assistive technology. */
@@ -91,18 +99,19 @@ export const DepositProcessingView: React.FC<DepositProcessingViewProps> = ({
   activeStep,
   slow,
   failure,
-  onRelayAgain
+  onRelayAgain,
+  failureAction
 }) => {
   const { t } = useTranslation();
   useUserVisibleError(failure?.errorId ?? null, 'status_screen');
   // The three steps of a deposit, in order: detected, bridging, arrived.
   const steps = [t('depositFlowStepDetected'), t('depositFlowBridgingToMiden'), t('depositFlowStepArrived')];
-
-  return (
-    <HomeGroupPaneBody
-      top="header"
-      footer={
-        failure && onRelayAgain ? (
+  const footer = ((): React.ReactNode => {
+    switch (true) {
+      case failure === undefined:
+        return undefined;
+      case onRelayAgain !== undefined:
+        return (
           <Button
             title={t('depositFlowRelayAgain')}
             accent="send"
@@ -113,9 +122,25 @@ export const DepositProcessingView: React.FC<DepositProcessingViewProps> = ({
             className="w-full max-w-none"
             data-testid="deposit-processing-relay-again"
           />
-        ) : undefined
-      }
-    >
+        );
+      case failureAction !== undefined:
+        // The shared Button gives the tap haptic itself.
+        return (
+          <Button
+            title={failureAction.label}
+            accent="send"
+            onClick={failureAction.onSelect}
+            className="w-full max-w-none"
+            data-testid="deposit-processing-failure-action"
+          />
+        );
+      default:
+        return undefined;
+    }
+  })();
+
+  return (
+    <HomeGroupPaneBody top="header" footer={footer}>
       <div className={cn(s.BASE, s.STATUS_STACK, s.TOP_AFTER_HEADER.processing)} data-testid="deposit-processing">
         {failure ? (
           <div className="flex justify-center">

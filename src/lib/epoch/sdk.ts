@@ -68,7 +68,7 @@ export async function getEpochSdk(opts?: {
   allocatorUrl?: string;
   account?: `0x${string}`;
   relayHooks?: RelaySendHooks;
-  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+  onNativeSendFailure?: (failure: ReownNativeFailure | undefined | null) => void;
 }): Promise<EpochIntentSDK | null> {
   if (opts?.account !== undefined && !opts.forMidenFlow) {
     await initBridgeConfig();
@@ -76,6 +76,7 @@ export async function getEpochSdk(opts?: {
     if (relay !== null) {
       return getRelaySdk(relay.address, opts.chainId ?? sepolia.id, opts.allocatorUrl, opts.relayHooks);
     }
+    if (opts.relayHooks !== undefined) return null;
   }
   const onNativeSendFailure = opts?.onNativeSendFailure;
   const { address } = await getEvmConnection();

@@ -12,6 +12,7 @@ import {
   clearGuardianCache,
   clearGuardianServiceFor,
   getOrCreateMultisigService,
+  guardianClaimedNotesReader,
   HotKeySignerMissingError,
   isGuardianAccount,
   isHotKeySignerMissingError,
@@ -49,10 +50,21 @@ const mockAssertWasmHoldCurrent = jest.fn((...args: unknown[]) => {
   const { WasmClientPoisonedError } = jest.requireActual('../sdk/wasm-client-poison');
   throw new WasmClientPoisonedError('watchdog', new Error(`operation abandoned ${String(where)}`));
 });
+const mockRetireWasmClientForUnheldTrap = jest.fn();
+let mockCanonicalWalletAccountId: ((id: string) => string) | undefined;
+jest.mock('../sdk/helpers', () => {
+  const actual = jest.requireActual('../sdk/helpers');
+  return {
+    ...actual,
+    canonicalWalletAccountId: (id: string) =>
+      mockCanonicalWalletAccountId ? mockCanonicalWalletAccountId(id) : actual.canonicalWalletAccountId(id)
+  };
+});
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: (...args: unknown[]) => mockGetMidenClient(...args),
   withWasmClientLock: async <T>(fn: (hold: unknown) => Promise<T>) => fn(TEST_HOLD),
-  assertWasmHoldCurrent: (...args: unknown[]) => mockAssertWasmHoldCurrent(...args)
+  assertWasmHoldCurrent: (...args: unknown[]) => mockAssertWasmHoldCurrent(...args),
+  retireWasmClientForUnheldTrap: (...args: unknown[]) => mockRetireWasmClientForUnheldTrap(...args)
 }));
 
 const mockMultisigServiceInit = jest.fn();
@@ -475,6 +487,238 @@ describe('guardian-manager', () => {
       const provider = makeProvider([guardianAccount]);
 
       await expect(isGuardianAccount('ghost', provider)).resolves.toBe(false);
+    });
+  });
+
+  describe('guardianClaimedNotesReader', () => {
+    it('returns skip for non-Guardian accounts, missing accounts, and throwing getAccounts without initializing a service', async () => {
+      const warmNotes = jest.fn(async () => new Set(['abcd']));
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: warmNotes
+      });
+      await getOrCreateMultisigService(GUARDIAN_PK, makeProvider([guardianAccount]));
+      mockMultisigServiceInit.mockClear();
+
+      await expect(guardianClaimedNotesReader(makeProvider([onChainAccount]))(OTHER_PK)).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))('missing')).resolves.toBe('skip');
+      const throwingProvider: GuardianAccountProvider = {
+        ...makeProvider([]),
+        getAccounts: jest.fn(async () => {
+          throw new Error('accounts unavailable');
+        })
+      };
+      await expect(guardianClaimedNotesReader(throwingProvider)(GUARDIAN_PK)).resolves.toBe('skip');
+      expect(throwingProvider.getAccounts).toHaveBeenCalledTimes(1);
+      expect(warmNotes).not.toHaveBeenCalled();
+      expect(mockMultisigServiceInit).not.toHaveBeenCalled();
+    });
+
+    it('returns skip without calling getAccounts or initializing when the cache is cold, or when hotPublicKey/cache mismatches', async () => {
+      const coldProvider = makeProvider([guardianAccount]);
+      await expect(guardianClaimedNotesReader(coldProvider)(GUARDIAN_PK)).resolves.toBe('skip');
+      expect(coldProvider.getAccounts).not.toHaveBeenCalled();
+      expect(mockMultisigServiceInit).not.toHaveBeenCalled();
+
+      const notesClaimedByAccount = jest.fn(async () => new Set(['abcd']));
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount
+      });
+      await getOrCreateMultisigService(GUARDIAN_PK, makeProvider([guardianAccount]));
+      expect(mockMultisigServiceInit).toHaveBeenCalledTimes(1);
+
+      await expect(
+        guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, hotPublicKey: undefined }]))(GUARDIAN_PK)
+      ).resolves.toBe('skip');
+      await expect(
+        guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, guardianEndpoint: 'https://other.test' }]))(
+          GUARDIAN_PK
+        )
+      ).resolves.toBe('skip');
+      await expect(
+        guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, hotPublicKey: 'rotated-hot-pk' }]))(GUARDIAN_PK)
+      ).resolves.toBe('skip');
+      bumpWasmClientGeneration();
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBe('skip');
+      expect(notesClaimedByAccount).not.toHaveBeenCalled();
+      expect(mockMultisigServiceInit).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the immutable cached endpoint and skips uncached or blank ids before calling getAccounts when warm', async () => {
+      const notesClaimedByAccount = jest.fn(async () => new Set(['abcd']));
+      const service = {
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount
+      };
+      mockMultisigServiceInit.mockResolvedValueOnce(service);
+      await getOrCreateMultisigService(GUARDIAN_PK, makeProvider([guardianAccount]));
+
+      service.guardianEndpoint = 'https://other.test';
+      await expect(
+        guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, guardianEndpoint: 'https://other.test' }]))(
+          GUARDIAN_PK
+        )
+      ).resolves.toBe('skip');
+      expect(notesClaimedByAccount).not.toHaveBeenCalled();
+
+      const siblingProvider = makeProvider([guardianAccount, onChainAccount]);
+      await expect(guardianClaimedNotesReader(siblingProvider)(OTHER_PK)).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(siblingProvider)('')).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(siblingProvider)('   ')).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(siblingProvider)(' _tag1')).resolves.toBe('skip');
+      expect(siblingProvider.getAccounts).not.toHaveBeenCalled();
+    });
+
+    it('reads canonical claimed notes from a matching cached service using bare-address matching', async () => {
+      const claimed = new Set(['abcd']);
+      const notesClaimedByAccount = jest.fn(async () => claimed);
+      const compositeGuardian = { ...guardianAccount, publicKey: 'mtst1qabc_qr7suffix' };
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount
+      });
+      await getOrCreateMultisigService(compositeGuardian.publicKey, makeProvider([compositeGuardian]));
+
+      const result = await guardianClaimedNotesReader(makeProvider([compositeGuardian]))('mtst1qabc');
+
+      expect(result).toBe(claimed);
+      expect(notesClaimedByAccount).toHaveBeenCalledTimes(1);
+      expect(mockMultisigServiceInit).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns undefined when notesClaimedByAccount throws or returns undefined', async () => {
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: jest.fn(async () => {
+          throw new Error('guardian offline');
+        })
+      });
+      await getOrCreateMultisigService(GUARDIAN_PK, makeProvider([guardianAccount]));
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBeUndefined();
+
+      clearGuardianCache();
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: jest.fn(async () => undefined)
+      });
+      await getOrCreateMultisigService(GUARDIAN_PK, makeProvider([guardianAccount]));
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBeUndefined();
+    });
+
+    it('coalesces overlapping reads per cached entry, clears on settle, and isolates cache invalidations', async () => {
+      const compositeGuardian = { ...guardianAccount, publicKey: 'mtst1qabc_qr7suffix' };
+      const provider = makeProvider([compositeGuardian]);
+      let resolveFirst: (value: ReadonlySet<string>) => void = () => {};
+      const firstClaimed = new Set(['abcd']);
+      const secondClaimed = new Set(['ef01']);
+      const firstNotes = jest
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<ReadonlySet<string>>(resolve => {
+              resolveFirst = resolve;
+            })
+        )
+        .mockResolvedValueOnce(secondClaimed);
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: firstNotes
+      });
+      await getOrCreateMultisigService(compositeGuardian.publicKey, provider);
+
+      const pendingBare = guardianClaimedNotesReader(provider)('mtst1qabc');
+      const pendingComposite = guardianClaimedNotesReader(provider)(compositeGuardian.publicKey);
+      await Promise.resolve();
+      await Promise.resolve();
+      resolveFirst(firstClaimed);
+      await expect(Promise.all([pendingBare, pendingComposite])).resolves.toEqual([firstClaimed, firstClaimed]);
+      expect(firstNotes).toHaveBeenCalledTimes(1);
+
+      await expect(guardianClaimedNotesReader(provider)('mtst1qabc')).resolves.toBe(secondClaimed);
+      expect(firstNotes).toHaveBeenCalledTimes(2);
+
+      let resolveStale: (value: ReadonlySet<string>) => void = () => {};
+      const staleNotes = jest.fn(
+        () =>
+          new Promise<ReadonlySet<string>>(resolve => {
+            resolveStale = resolve;
+          })
+      );
+      const freshClaimed = new Set(['9999']);
+      const freshNotes = jest.fn(async () => freshClaimed);
+      clearGuardianCache();
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: staleNotes
+      });
+      await getOrCreateMultisigService(compositeGuardian.publicKey, provider);
+      const stalePending = guardianClaimedNotesReader(provider)('mtst1qabc');
+      await Promise.resolve();
+      clearGuardianServiceFor(compositeGuardian.publicKey);
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: freshNotes
+      });
+      await getOrCreateMultisigService(compositeGuardian.publicKey, provider);
+      await expect(guardianClaimedNotesReader(provider)('mtst1qabc')).resolves.toBe(freshClaimed);
+      expect(freshNotes).toHaveBeenCalledTimes(1);
+      resolveStale(new Set(['stale']));
+      await stalePending;
+
+      let resolveCleared: (value: ReadonlySet<string>) => void = () => {};
+      const clearedNotes = jest.fn(
+        () =>
+          new Promise<ReadonlySet<string>>(resolve => {
+            resolveCleared = resolve;
+          })
+      );
+      clearGuardianCache();
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount: clearedNotes
+      });
+      await getOrCreateMultisigService(compositeGuardian.publicKey, provider);
+      const clearedPending = guardianClaimedNotesReader(provider)('mtst1qabc');
+      await Promise.resolve();
+      clearGuardianCache();
+      await expect(guardianClaimedNotesReader(provider)('mtst1qabc')).resolves.toBe('skip');
+      resolveCleared(new Set(['old']));
+      await clearedPending;
+    });
+
+    it('retires the realm client on unheld WASM traps in canonicalWalletAccountId and skips plain errors', async () => {
+      const notesClaimedByAccount = jest.fn(async () => new Set(['abcd']));
+      mockMultisigServiceInit.mockResolvedValueOnce({
+        guardianEndpoint: 'https://default.guardian.test',
+        notesClaimedByAccount
+      });
+      const provider = makeProvider([guardianAccount]);
+      await getOrCreateMultisigService(GUARDIAN_PK, provider);
+
+      const trapError = new WebAssembly.RuntimeError('synthetic trap');
+      mockCanonicalWalletAccountId = () => {
+        throw trapError;
+      };
+      try {
+        await expect(guardianClaimedNotesReader(provider)(GUARDIAN_PK)).resolves.toBe('skip');
+      } finally {
+        mockCanonicalWalletAccountId = undefined;
+      }
+      expect(mockRetireWasmClientForUnheldTrap).toHaveBeenCalledWith(trapError);
+      expect(notesClaimedByAccount).not.toHaveBeenCalled();
+
+      mockRetireWasmClientForUnheldTrap.mockClear();
+      mockCanonicalWalletAccountId = () => {
+        throw new Error('synthetic non-trap');
+      };
+      try {
+        await expect(guardianClaimedNotesReader(provider)(GUARDIAN_PK)).resolves.toBe('skip');
+      } finally {
+        mockCanonicalWalletAccountId = undefined;
+      }
+      expect(mockRetireWasmClientForUnheldTrap).not.toHaveBeenCalled();
+      expect(notesClaimedByAccount).not.toHaveBeenCalled();
     });
   });
 

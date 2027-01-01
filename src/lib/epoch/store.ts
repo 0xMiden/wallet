@@ -27,7 +27,7 @@ import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
-import { type EpochExecutePhase, walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { type EpochExecutePhase, markReownAbsenceReason, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
@@ -403,6 +403,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
     let relayWatch: OpenRelayJobWatch | undefined;
     let activeConnection: EvmConnection | undefined;
     let epochExecutePhase: EpochExecutePhase = 'precheck';
+    let beforeSolveTermsChanged = false;
     const attemptJobIds = new Set<string>();
     try {
       if (tagged && row && operation) {
@@ -476,8 +477,21 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       const allocatorUrl = inputs?.epochAllocatorUrl ?? getEpochAllocatorUrl();
       let nativeSendFailure: ReownNativeFailure | undefined;
       // Epoch SDK 2.0.1 drops the native rejection's cause when it wraps the error.
-      const onNativeSendFailure = (failure: ReownNativeFailure) => {
-        nativeSendFailure = failure;
+      const onNativeSendFailure = (failure: ReownNativeFailure | undefined | null) => {
+        if (failure === undefined) {
+          nativeSendFailure = undefined;
+          return;
+        }
+        if (failure === null) {
+          if (nativeSendFailure?.nativeOrigin !== 'request_expired') {
+            nativeSendFailure = undefined;
+          }
+          return;
+        }
+        // Keep an unresolved request_expired safety state if a later request fails differently before succeeding.
+        if (failure.nativeOrigin === 'request_expired' || nativeSendFailure?.nativeOrigin !== 'request_expired') {
+          nativeSendFailure = failure;
+        }
       };
       const sdk = await getEpochSdk({
         chainId: sourceChainId,
@@ -501,7 +515,10 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         ),
         ...(connection.isNative ? { onNativeSendFailure } : {})
       });
-      if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
+      if (!sdk) {
+        activeConnection = undefined;
+        throw walletRaised(new Error('Connect an EVM wallet first'));
+      }
       const assertOwnedCurrent = async () => {
         if (!claimedOperation || !row) throw new Error('Bridge operation terms changed');
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
@@ -533,12 +550,15 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         relayWatch = watchOpenRelayJobs(sourceChainId, sourceAddress);
       }
       const assertReviewedSigner = async () => {
+        beforeSolveTermsChanged = false;
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
         if (
           !matchesReviewedAddress(connection.address) ||
           (!connection.isNative && connection.chainId !== sourceChainId)
         ) {
           activeConnection = undefined;
+          beforeSolveTermsChanged = true;
+          nativeSendFailure = undefined;
           throw walletRaised(new Error('Bridge operation terms changed'));
         }
         activeConnection = connection;
@@ -597,10 +617,20 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             lockedAt: Math.floor(Date.now() / 1000)
           };
           // Keep the SDK's flattened answer and the native boundary's allowlisted observations for the crash report.
-          let diagnosticCause: string | Error = solveError;
-          if (unconfirmed && nativeFailure) {
+          let diagnosticCause: string | Error | undefined = solveError;
+          if (nativeFailure) {
             const marked = new Error(solveError);
             if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
+          } else if (beforeSolveTermsChanged) {
+            diagnosticCause = walletRaised(new Error(solveError));
+          } else if (intent.errorAbsenceReason === 'terms_changed' || intent.errorAbsenceReason === 'invalid_tx_hash') {
+            diagnosticCause = markReownAbsenceReason(walletRaised(new Error(solveError)), intent.errorAbsenceReason);
+          } else if (intent.errorAbsenceReason === 'wallet_raised') {
+            diagnosticCause = walletRaised(new Error(solveError));
+          } else if (intent.errorAbsenceReason === 'unmarked_object') {
+            diagnosticCause = new Error(solveError);
+          } else if (intent.errorAbsenceReason === 'non_object_rejection') {
+            diagnosticCause = undefined;
           }
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
             ...(unconfirmed ? { errorId } : { error: solveError }),
@@ -609,7 +639,9 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
               step: 'epoch_solve',
               origin: 'deposit_screen',
               // A relay source has no external wallet request client.
-              ...(connection.isRelay ? {} : { requestClient: connection.isNative ? 'native_reown' : 'wagmi' }),
+              ...(activeConnection && !activeConnection.isRelay
+                ? { requestClient: activeConnection.isNative ? 'native_reown' : 'wagmi' }
+                : {}),
               cause: diagnosticCause
             }
           });

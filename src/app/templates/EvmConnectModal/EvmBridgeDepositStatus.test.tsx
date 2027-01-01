@@ -70,6 +70,9 @@ jest.mock('components/ui/Spinner', () => ({
   Spinner: () => <div data-testid="spinner" />
 }));
 
+let mockRelaySponsor = false;
+jest.mock('lib/evm-relay/source', () => ({ isRelayAccountAddress: () => mockRelaySponsor }));
+
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({
   ...jest.requireActual('lib/woozie'),
@@ -943,6 +946,7 @@ describe('user-visible watched bridge failures', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockTranslatedFallback = true;
+    mockRelaySponsor = false;
     jest.useFakeTimers();
     mockRowState = { loaded: false };
   });
@@ -998,6 +1002,52 @@ describe('user-visible watched bridge failures', () => {
     });
     expect(mockReportUserVisibleError.mock.calls).toEqual([]);
   });
+
+  it.each([
+    ['external sponsor', false, 'epochDepositWithdrawnBody'],
+    ['relay sponsor', true, 'epochDepositRelayWithdrawnBody']
+  ])(
+    'shows neutral withdrawn copy without reporting when a locked %s deposit withdraws',
+    async (_label, relay, bodyKey) => {
+      mockRelaySponsor = relay;
+      const baseLock = {
+        sponsorAddress: '0x1111111111111111111111111111111111111111',
+        chainId: 1,
+        lockId: '1',
+        tokenAddress: '0x2222222222222222222222222222222222222222',
+        isNative: false,
+        amount: '1000000',
+        taskTypeString: 'bridge',
+        intentData: {},
+        lockedAt: 1
+      };
+      const makeLockInputs = (withdrawnAt?: number) =>
+        makeInputs({
+          phase: 'failed',
+          error: 'legacy RPC payload',
+          errorId: 'bridgeWalletReplyUnconfirmed',
+          epochLockedDeposit: withdrawnAt === undefined ? baseLock : { ...baseLock, withdrawnAt }
+        });
+
+      mockRowState = { row: makeRow(makeLockInputs()), loaded: true };
+      const view = render(<EvmBridgeDepositStatus txId="bridge-1" newSubmissionTxId="bridge-1" onDone={jest.fn()} />);
+      expect(screen.getByText('epochDepositLocked')).toBeInTheDocument();
+
+      mockRowState = { row: makeRow(makeLockInputs(2)), loaded: true };
+      view.rerender(<EvmBridgeDepositStatus txId="bridge-1" newSubmissionTxId="bridge-1" onDone={jest.fn()} />);
+
+      expect(screen.getByText('epochDepositWithdrawn')).toBeInTheDocument();
+      const description = screen.getByTestId('bridge-deposit-processing-description');
+      expect(description).toHaveTextContent(bodyKey);
+      expect(description).toHaveAttribute('role', 'status');
+      expect(screen.queryByText('Check your wallet activity to see what happened.')).not.toBeInTheDocument();
+      expect(screen.queryByText('legacy RPC payload')).not.toBeInTheDocument();
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(mockReportUserVisibleError.mock.calls).toEqual([]);
+    }
+  );
 
   it('keeps the same raw failure episode when only its displayed details change', async () => {
     show('submitting');

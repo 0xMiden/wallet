@@ -16,7 +16,7 @@ import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { selectNativeEthFaucet } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
-import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { markReownAbsenceReason, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { CIRCLE_USDC_DECIMALS, CIRCLE_USDC_SYMBOL, USDCX_DECIMALS } from 'lib/usdcx/constant';
 import { getChain } from 'lib/walletconnect/config';
@@ -99,7 +99,7 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
       const { address } = await getEvmConnection();
       if (allowDisconnected && !address) return;
       if (address?.toLowerCase() !== evmAddress.toLowerCase()) {
-        throw walletRaised(new Error('Bridge operation terms changed'));
+        throw markReownAbsenceReason(walletRaised(new Error('Bridge operation terms changed')), 'terms_changed');
       }
     },
     [evmAddress, relaySource]

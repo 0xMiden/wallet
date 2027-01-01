@@ -23,6 +23,8 @@ enum class ReownWalletResponseCode(val wire: String) {
     RPC_UNAVAILABLE("rpc_unavailable"),
     TRANSACTION_REJECTED("transaction_rejected"),
     RPC_LIMITED("rpc_limited"),
+    EXECUTION_REVERTED("execution_reverted"),
+    RPC_SERVER_ERROR("rpc_server_error"),
     OTHER("other")
 }
 
@@ -45,18 +47,20 @@ enum class ReownBackgroundAnswer(val wire: String) {
 }
 
 fun walletResponseCategory(code: Int?): ReownWalletResponseCode = when (code) {
-    4001 -> ReownWalletResponseCode.USER_REJECTED
+    4001, 5000, 5001, 5002, 5003 -> ReownWalletResponseCode.USER_REJECTED
     -32602 -> ReownWalletResponseCode.INVALID_PARAMS
     -32603 -> ReownWalletResponseCode.INTERNAL_ERROR
-    4100 -> ReownWalletResponseCode.PROVIDER_UNAUTHORIZED
-    4200, -32601, -32004 -> ReownWalletResponseCode.METHOD_UNSUPPORTED
-    4900 -> ReownWalletResponseCode.PROVIDER_DISCONNECTED
+    4100, 3001, 3002, 3003, 3004 -> ReownWalletResponseCode.PROVIDER_UNAUTHORIZED
+    4200, -32601, -32004, 5101, 10001 -> ReownWalletResponseCode.METHOD_UNSUPPORTED
+    4900, 6000 -> ReownWalletResponseCode.PROVIDER_DISCONNECTED
     4901 -> ReownWalletResponseCode.CHAIN_DISCONNECTED
     4902 -> ReownWalletResponseCode.CHAIN_SWITCH_FAILED
-    -32700, -32600 -> ReownWalletResponseCode.REQUEST_INVALID
+    -32700, -32600, 1001, 1002, 1003, 1004, 1005 -> ReownWalletResponseCode.REQUEST_INVALID
     -32001, -32002 -> ReownWalletResponseCode.RPC_UNAVAILABLE
     -32003 -> ReownWalletResponseCode.TRANSACTION_REJECTED
     -32005 -> ReownWalletResponseCode.RPC_LIMITED
+    3 -> ReownWalletResponseCode.EXECUTION_REVERTED
+    -32000, in -32099..-32006 -> ReownWalletResponseCode.RPC_SERVER_ERROR
     else -> ReownWalletResponseCode.OTHER
 }
 

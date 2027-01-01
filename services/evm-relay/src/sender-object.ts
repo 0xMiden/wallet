@@ -51,6 +51,10 @@ export class RelaySenderObject extends DurableObject<Env> {
     return this.sender.refresh(id);
   }
 
+  recoveryRetryAfter(address: Hex): number | null {
+    return this.sender.recoveryRetryAfter(address);
+  }
+
   submit(job: SubmitJob): Promise<SubmitOutcome> {
     return this.sender.submit(job);
   }

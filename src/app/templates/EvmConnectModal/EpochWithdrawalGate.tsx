@@ -9,8 +9,9 @@ import { ErrorLine } from 'components/ui/ErrorLine';
 import { Notice } from 'components/ui/Notice';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { compactLockId, readCompactLockConfig, readCompactLockState } from 'lib/epoch/bridge-in-lock-scan';
-import { cancelLockWithdrawal, type CompactLockRef } from 'lib/epoch/bridge-in-recovery';
+import { cancelLockWithdrawal, type CompactLockRef, isRelaySponsor } from 'lib/epoch/bridge-in-recovery';
 import { requestLockRescan } from 'lib/epoch/lock-scan-refresh';
+import { useRelayRecoverySponsored } from 'lib/evm-relay/use-relay-account';
 import { getChain } from 'lib/walletconnect/config';
 
 import { lockedDepositErrorDisplay, type LockedDepositErrorDisplay } from './locked-deposit-error-text';
@@ -62,6 +63,12 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
   const running = useRef(false);
   const mounted = useRef(false);
   const network = getChain(chainId)?.name ?? String(chainId);
+  // The relay sends the transaction of a deposit address; promise free gas only when the chain confirms it.
+  const relaySponsor = isRelaySponsor(sponsorAddress);
+  const relaySponsored = useRelayRecoverySponsored(
+    relaySponsor && check.status === 'ready' && check.active ? sponsorAddress : null,
+    chainId
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -114,7 +121,9 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
       if (mounted.current) setCheck({ ...check, active: false });
     } catch (cause) {
       if (mounted.current) {
-        setError(lockedDepositErrorDisplay(cause, t, { network, address: shortenAddress(sponsorAddress) }));
+        setError(
+          lockedDepositErrorDisplay(cause, t, { network, address: shortenAddress(sponsorAddress), disabling: true })
+        );
       }
     } finally {
       running.current = false;
@@ -129,7 +138,10 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
   const copy = (() => {
     switch (check.status) {
       case 'checking':
-        return { action: t('recoverFundsChecking'), body: t('bridgeWithdrawalChecking') };
+        return {
+          action: t('recoverFundsChecking'),
+          body: t(relaySponsor ? 'bridgeWithdrawalRelayChecking' : 'bridgeWithdrawalChecking')
+        };
       case 'failed':
         return { action: t('retry'), body: t('bridgeWithdrawalCheckFailed') };
       case 'ready':
@@ -138,6 +150,13 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
           body: t('bridgeWithdrawalBody', { token: tokenLabel, network })
         };
     }
+  })();
+  const actionNote = (() => {
+    if (relaySponsor) {
+      if (busy) return t('epochDepositRelaySending');
+      return t(relaySponsored ? 'bridgeWithdrawalRelayEffect' : 'bridgeWithdrawalRelayEffectNoFee');
+    }
+    return t(busy ? 'bridgeWithdrawalWalletPrompt' : 'bridgeWithdrawalEffect', { network });
   })();
 
   return (
@@ -174,7 +193,7 @@ export const EpochWithdrawalGate: React.FC<EpochWithdrawalGateProps> = ({
       </Notice>
       {check.status === 'ready' && (
         <Notice variant="inline" className="mt-4" role="status">
-          {t(busy ? 'bridgeWithdrawalWalletPrompt' : 'bridgeWithdrawalEffect', { network })}
+          {actionNote}
         </Notice>
       )}
       <ErrorLine className="mt-4" errorId={error?.id ?? null} data-testid="bridge-withdrawal-error">

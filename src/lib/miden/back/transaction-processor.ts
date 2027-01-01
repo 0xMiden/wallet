@@ -3,7 +3,7 @@
 // init_store → init_fetchBalances → init_prices → init_store (via __esmMin async factories).
 // Direct import avoids this because transaction-processor doesn't need the
 // activity module's full init chain.
-import { type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
+import { guardianClaimedNotesReader, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import * as Repo from 'lib/miden/repo';
 import { getWalletStorageFailure } from 'lib/miden/storage-health';
 import {
@@ -211,7 +211,10 @@ export const vaultGuardianProvider: GuardianAccountProvider = {
 
 /** The service worker's reconciler pass (#1081), releasing kept Guardian candidates through the vault. */
 export const reconcileUnconfirmedInWorker = (): Promise<void> =>
-  reconcileUnconfirmedTransactions({ release: guardianCandidateRelease(vaultGuardianProvider) });
+  reconcileUnconfirmedTransactions({
+    release: guardianCandidateRelease(vaultGuardianProvider),
+    readClaimedNotes: guardianClaimedNotesReader(vaultGuardianProvider)
+  });
 
 /**
  * Start processing queued transactions, in the service worker and, off the

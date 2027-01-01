@@ -2,7 +2,15 @@
  * @jest-environment node
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { decodeFunctionData, encodeFunctionData, erc20Abi, keccak256, parseTransaction, type Hex } from 'viem';
+import {
+  decodeFunctionData,
+  encodeFunctionData,
+  erc20Abi,
+  keccak256,
+  numberToHex,
+  parseTransaction,
+  type Hex
+} from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 
 import {
@@ -25,6 +33,7 @@ import {
 import {
   CALIBUR_ABI,
   RELAY_NONCE_KEY,
+  STANDARD_NONCE_KEY,
   batchDigest,
   batchNonceOf,
   batchTypedData,
@@ -37,6 +46,8 @@ import {
 } from '../../../src/lib/evm-relay/batch';
 import { RpcUnavailableError, type RelayAuthorization } from '../src/chain';
 import { signFeeQuote } from '../src/fee-quote-proof';
+import { RECOVERY_ABI, THE_COMPACT } from '../src/recovery';
+import { MAX_RECOVERIES_PER_ADDRESS, MAX_RECOVERIES_PER_CHAIN, RECOVERY_WINDOW_MS } from '../src/sender';
 
 const NOW_MS = 1_800_000_000_000;
 const NOW_S = NOW_MS / 1000;
@@ -645,6 +656,318 @@ describe('POST /v1/relay fee rule in deduct mode', () => {
   ])('refuses a deduct batch of %s as invalid_request', async (_name, calls) => {
     const outcome = await outcomeOf(harnessFor('deduct'), (await signed({ calls })).body);
     expect(outcome).toEqual(refused(400, 'invalid_request'));
+  });
+});
+
+describe('POST /v1/relay recovery with no fee in deduct mode', () => {
+  const LOCK_TAG = 0xabcdefn << 160n;
+  const LOCK_ID = LOCK_TAG | BigInt(USDC);
+  const NATIVE_LOCK_ID = LOCK_TAG;
+  const WORD: Hex = `0x${'c1'.repeat(32)}`;
+  /** The clock of the test Sender (harness.ts). */
+  const SENDER_NOW = 1_700_000_000_000;
+
+  const compactCall = (data: Hex): BatchCall => ({ to: THE_COMPACT, value: 0n, data });
+  const register = compactCall(
+    encodeFunctionData({ abi: RECOVERY_ABI, functionName: 'register', args: [WORD, `0x${'c2'.repeat(32)}`] })
+  );
+  const enable = (id = LOCK_ID): BatchCall =>
+    compactCall(encodeFunctionData({ abi: RECOVERY_ABI, functionName: 'enableForcedWithdrawal', args: [id] }));
+  const disable = (id = LOCK_ID): BatchCall =>
+    compactCall(encodeFunctionData({ abi: RECOVERY_ABI, functionName: 'disableForcedWithdrawal', args: [id] }));
+  const withdraw = (id = LOCK_ID, recipient = EVM, value = 5n): BatchCall =>
+    compactCall(
+      encodeFunctionData({ abi: RECOVERY_ABI, functionName: 'forcedWithdrawal', args: [id, recipient, value] })
+    );
+
+  /** The body of a recovery batch of these calls. */
+  async function recoveryBody(calls: BatchCall[], lockId = LOCK_ID, batchNonce = batchNonceOf(7n)) {
+    const batch = await signed({ calls, batchNonce });
+    return { ...batch, body: { ...batch.body, recovery: { lockId: lockId.toString() } } };
+  }
+
+  /** A deduct harness whose chain shows the lock, unless `shown` is false. */
+  function recoveryHarness(shown = true, relayConfig = OPEN_CONFIG): Harness {
+    const harness = harnessFor('deduct', relayConfig);
+    harness.reader.relay = relayState({ recoveryShown: shown });
+    return harness;
+  }
+
+  /** Store recoveries of the addresses in the Sender of chain 8453, and end each one. */
+  async function storeRecoveries(harness: Harness, addresses: readonly Hex[]): Promise<void> {
+    const sender = harness.senders.senderOf(8453);
+    for (const [index, evmAddress] of addresses.entries()) {
+      await sender.submit({
+        id: numberToHex(index + 1, { size: 32 }),
+        chainId: 8453,
+        evmAddress,
+        data: '0xdeadbeef',
+        gas: 240_000n,
+        maxFeePerGas: 4_100_000_000n,
+        maxPriorityFeePerGas: 100_000_000n,
+        authorization: null,
+        deadline: NOW_S + 600,
+        chainNonce: 5,
+        sponsoredRecovery: true
+      });
+      harness.senders.databases.get(8453)?.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL");
+    }
+  }
+
+  it('pins the address of The Compact and the four selectors', () => {
+    expect(THE_COMPACT).toBe('0x00000000000000171ede64904551eedf3c6c9788');
+    expect([register, enable(), disable(), withdraw()].map(call => call.data.slice(0, 10))).toEqual([
+      '0x2f926732',
+      '0xeb35a6d2',
+      '0x70030190',
+      '0x2e3ff2f7'
+    ]);
+  });
+
+  it.each<[string, BatchCall, bigint, string]>([
+    ['register', register, LOCK_ID, 'balance'],
+    ['enableForcedWithdrawal', enable(), LOCK_ID, 'balance'],
+    ['disableForcedWithdrawal', disable(), LOCK_ID, 'forced_withdrawal'],
+    ['forcedWithdrawal', withdraw(), LOCK_ID, 'balance'],
+    ['forcedWithdrawal of the native coin', withdraw(NATIVE_LOCK_ID), NATIVE_LOCK_ID, 'balance']
+  ])('relays %s with no fee and no quote, and stores it as a recovery', async (_name, call, lockId, evidence) => {
+    const harness = recoveryHarness();
+    const { body, id, data } = await recoveryBody([call], lockId);
+    const response = await post(harness, body);
+    expect(response.status).toBe(200);
+    const raw = broadcastRaw(harness);
+    await expect(bodyOf(response)).resolves.toEqual({ id, state: 'pending', txHash: keccak256(raw) });
+    expect(parseTransaction(raw).data).toBe(data);
+    expect(harness.reader.relayCalls[0]?.call.recovery).toEqual({ lockId, evidence });
+    expect(harness.senders.rows(8453).map(row => [row.id, row.sponsored_recovery])).toEqual([[id, 1]]);
+    expect(harness.prices.requests).toEqual([]);
+  });
+
+  it('sends the authorization of an address that does not delegate', async () => {
+    const harness = recoveryHarness();
+    harness.reader.relay = relayState({ delegated: false, authorizationNonce: 3, recoveryShown: true });
+    const { body } = await recoveryBody([enable()]);
+    expect((await post(harness, { ...body, authorization: await authorizationOf(3) })).status).toBe(200);
+    expect(parseTransaction(broadcastRaw(harness)).type).toBe('eip7702');
+  });
+
+  const OTHER_LOCK_ID = LOCK_ID + (1n << 160n);
+  const WORTHLESS_LOCK_ID = LOCK_TAG | BigInt(OTHER_TOKEN);
+  /** `forcedWithdrawal` whose recipient word has a high byte that is not 0. */
+  const dirtyRecipient = compactCall(
+    `0x${withdraw().data.slice(2, 10 + 64)}01${withdraw().data.slice(2 + 8 + 64 + 2)}`
+  );
+  const notRecovery: [string, BatchCall[], bigint][] = [
+    ['a call to another target', [{ ...enable(), to: TARGET }], LOCK_ID],
+    ['a second call', [enable(), register], LOCK_ID],
+    ['a second call that pays a fee', [enable(), DEDUCT_USDC_FEE], LOCK_ID],
+    ['a call with a value', [{ ...enable(), value: 1n }], LOCK_ID],
+    ['another function', [compactCall(`0x095bcdb6${'00'.repeat(96)}`)], LOCK_ID],
+    ['no calldata', [compactCall('0x')], LOCK_ID],
+    ['only a selector', [compactCall('0xeb35a6d2')], LOCK_ID],
+    ['register with extra bytes', [compactCall(`${register.data}00`)], LOCK_ID],
+    ['enableForcedWithdrawal with an extra word', [compactCall(`${enable().data}${'00'.repeat(32)}`)], LOCK_ID],
+    ['disableForcedWithdrawal with extra bytes', [compactCall(`${disable().data}00`)], LOCK_ID],
+    ['forcedWithdrawal with extra bytes', [compactCall(`${withdraw().data}00`)], LOCK_ID],
+    ['enableForcedWithdrawal of another lock', [enable(OTHER_LOCK_ID)], LOCK_ID],
+    ['disableForcedWithdrawal of another lock', [disable(OTHER_LOCK_ID)], LOCK_ID],
+    ['forcedWithdrawal of another lock', [withdraw(OTHER_LOCK_ID)], LOCK_ID],
+    ['forcedWithdrawal to another recipient', [withdraw(LOCK_ID, STRANGER)], LOCK_ID],
+    ['forcedWithdrawal with a recipient word that is not clean', [dirtyRecipient], LOCK_ID],
+    ['forcedWithdrawal of 0', [withdraw(LOCK_ID, EVM, 0n)], LOCK_ID],
+    ['a lock of a token that the chain takes no fee in', [enable(WORTHLESS_LOCK_ID)], WORTHLESS_LOCK_ID],
+    ['register for a lock of such a token', [register], WORTHLESS_LOCK_ID]
+  ];
+
+  it.each(notRecovery)('refuses %s with recovery_not_sponsored before the chain read', async (_name, calls, lockId) => {
+    const { body } = await recoveryBody(calls, lockId);
+    expect(await outcomeOf(recoveryHarness(), body)).toEqual(refused(400, 'recovery_not_sponsored'));
+  });
+
+  it('refuses a recovery with a quote as invalid_request', async () => {
+    const harness = recoveryHarness();
+    const { quote } = await quotedBody(harness, await signed({ calls: DEDUCT_CALLS }));
+    const { body } = await recoveryBody([enable()]);
+    expect(await outcomeOf(harness, { ...body, quote })).toEqual(refused(400, 'invalid_request'));
+  });
+
+  it('refuses a recovery with the standard nonce key 0 as invalid_request', async () => {
+    const { body } = await recoveryBody([enable()], LOCK_ID, batchNonceOf(7n, STANDARD_NONCE_KEY));
+    expect(await outcomeOf(recoveryHarness(), body)).toEqual(refused(400, 'invalid_request'));
+  });
+
+  it.each<[string, unknown]>([
+    ['null', null],
+    ['a string', '1'],
+    ['no lockId', {}],
+    ['a numeric lockId', { lockId: 1 }],
+    ['a hex lockId', { lockId: '0x1' }],
+    ['a lockId of 2^256', { lockId: (2n ** 256n).toString() }],
+    ['an unknown field', { lockId: '1', token: USDC }]
+  ])('refuses a recovery of %s as invalid_request in both gas modes', async (_name, recovery) => {
+    const { body } = await signed({ calls: [enable()] });
+    for (const gasMode of ['deduct', 'sponsor']) {
+      expect(await outcomeOf(harnessFor(gasMode), { ...body, recovery })).toEqual(refused(400, 'invalid_request'));
+    }
+  });
+
+  it('applies the target rule: The Compact must be in allowedTargets', async () => {
+    const { body } = await recoveryBody([enable()]);
+    const refusedByTarget = await outcomeOf(recoveryHarness(true, TARGETED_CONFIG), body);
+    expect(refusedByTarget).toEqual(refused(400, 'target_not_allowed'));
+
+    const allowed = relayConfigOf({ '8453': chainEntry({ allowedTargets: [TARGET, THE_COMPACT] }), '1': chainEntry() });
+    expect((await post(recoveryHarness(true, allowed), body)).status).toBe(200);
+  });
+
+  it.each<[string, BatchCall]>([
+    ['register', register],
+    ['enableForcedWithdrawal', enable()],
+    ['disableForcedWithdrawal', disable()],
+    ['forcedWithdrawal', withdraw()]
+  ])('refuses %s when the chain does not show the lock, also when the simulation reverts', async (_name, call) => {
+    const { body } = await recoveryBody([call]);
+    for (const gasEstimate of [200_000n, null]) {
+      const harness = recoveryHarness(false);
+      harness.reader.relay = relayState({ recoveryShown: false, gasEstimate });
+      await expectError(await post(harness, body), 400, 'recovery_not_sponsored');
+      expect(harness.senders.rows(8453)).toEqual([]);
+    }
+  });
+
+  it('refuses a recovery when the chain state does not say that the lock is there', async () => {
+    const harness = harnessFor('deduct');
+    await expectError(await post(harness, (await recoveryBody([enable()])).body), 400, 'recovery_not_sponsored');
+    expect(harness.senders.rows(8453)).toEqual([]);
+  });
+
+  it.each([
+    ['an old sequence', relayState({ sequence: 8n, recoveryShown: false })],
+    ['no authorization', relayState({ delegated: false, recoveryShown: false })]
+  ])('answers stale_request before the lock is judged, for %s', async (_name, state) => {
+    const harness = recoveryHarness();
+    harness.reader.relay = state;
+    await expectError(await post(harness, (await recoveryBody([enable()])).body), 409, 'stale_request');
+    expect(harness.senders.rows(8453)).toEqual([]);
+  });
+
+  it('keeps the simulation, the RPC and the relayer funds checks', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { body } = await recoveryBody([enable()]);
+    const harness = recoveryHarness();
+    harness.reader.relay = relayState({ recoveryShown: true, gasEstimate: null });
+    await expectError(await post(harness, body), 409, 'simulation_failed');
+    harness.reader.relay = relayState({ recoveryShown: true, relayerBalance: 1n });
+    await expectError(await post(harness, body), 503, 'relayer_unfunded');
+    harness.reader.error = new RpcUnavailableError('The chain RPC does not answer.');
+    await expectError(await post(harness, body), 502, 'rpc_unavailable');
+    expect(harness.senders.rows(8453)).toEqual([]);
+  });
+
+  it('answers 429 with Retry-After at the limit of the address, and a known id still gives its job', async () => {
+    const harness = recoveryHarness();
+    await storeRecoveries(
+      harness,
+      Array.from({ length: MAX_RECOVERIES_PER_ADDRESS - 1 }, () => EVM)
+    );
+    const last = await recoveryBody([enable()]);
+    const stored = await bodyOf(await post(harness, last.body));
+    expect(stored).toMatchObject({ id: last.id, state: 'pending' });
+    const database = harness.senders.databases.get(8453);
+    database?.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL");
+
+    const next = await recoveryBody([withdraw()]);
+    const readsBeforeCap = harness.reader.relayCalls.length;
+    const capped = await post(harness, next.body);
+    expect(capped.status).toBe(429);
+    expect(capped.headers.get('Retry-After')).toBe('3600');
+    expect(await bodyOf(capped)).toMatchObject({ error: 'rate_limited', retryAfter: 3_600 });
+    expect(harness.reader.relayCalls).toHaveLength(readsBeforeCap);
+
+    database?.run('UPDATE inflight SET created_at = ?', SENDER_NOW - RECOVERY_WINDOW_MS + 120_000);
+    const near = await post(harness, next.body);
+    expect(near.headers.get('Retry-After')).toBe('120');
+    expect(await bodyOf(near)).toMatchObject({ error: 'rate_limited', retryAfter: 120 });
+    expect(harness.senders.rows(8453)).toHaveLength(MAX_RECOVERIES_PER_ADDRESS);
+    expect(harness.reader.relayCalls).toHaveLength(readsBeforeCap);
+
+    // An open pending row still reports 409 busy ahead of 429 rate_limited.
+    database?.run('UPDATE inflight SET state = ?, raw_tx = ? WHERE id = ?', 'pending', '0x01', last.id);
+    await expectError(await post(harness, next.body), 409, 'busy');
+    database?.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL WHERE id = ?", last.id);
+
+    const reads = harness.reader.relayCalls.length;
+    await expect(bodyOf(await post(harness, last.body))).resolves.toEqual({ ...stored, state: 'succeeded' });
+    expect(harness.reader.relayCalls).toHaveLength(reads);
+
+    // A batch that pays its fee is not a recovery, so the limit does not stop it.
+    const paid = await quotedBody(harness, await signed({ calls: DEDUCT_CALLS }));
+    expect((await post(harness, paid)).status).toBe(200);
+  });
+
+  it('returns the stored job instead of 429 when the batch commits and finishes between get and recoveryRetryAfter', async () => {
+    const harness = recoveryHarness();
+    await storeRecoveries(
+      harness,
+      Array.from({ length: MAX_RECOVERIES_PER_ADDRESS - 1 }, () => EVM)
+    );
+    const racing = await recoveryBody([enable()]);
+    const originalDirectory = harness.senders.directory;
+    let raced = false;
+    let commitStatus: number | undefined;
+    const racingHarness = {
+      ...harness,
+      senders: Object.assign(Object.create(harness.senders), {
+        directory: (chainId: number) => {
+          const client = originalDirectory(chainId);
+          return {
+            ...client,
+            get: async (id: Hex) => (raced ? client.get(id) : null),
+            recoveryRetryAfter: async (address: Hex) => {
+              if (!raced) {
+                raced = true;
+                commitStatus = (await post(harness, racing.body)).status;
+                harness.senders.databases
+                  .get(8453)
+                  ?.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL WHERE id = ?", racing.id);
+              }
+              return client.recoveryRetryAfter?.(address) ?? null;
+            }
+          };
+        }
+      })
+    };
+
+    const response = await post(racingHarness, racing.body);
+    expect(commitStatus).toBe(200);
+    expect(response.status).toBe(200);
+    await expect(bodyOf(response)).resolves.toMatchObject({ id: racing.id, state: 'succeeded' });
+  });
+
+  it('answers 429 at the limit of the chain for an address with no recovery', async () => {
+    const harness = recoveryHarness();
+    await storeRecoveries(
+      harness,
+      Array.from({ length: MAX_RECOVERIES_PER_CHAIN }, (_value, index) => numberToHex(index + 1, { size: 20 }))
+    );
+    await expectError(await post(harness, (await recoveryBody([enable()])).body), 429, 'rate_limited');
+    expect(harness.senders.rows(8453)).toHaveLength(MAX_RECOVERIES_PER_CHAIN);
+  });
+
+  it('ignores the field in sponsor mode: no lock read, no recovery rule and no recovery count', async () => {
+    const harness = harnessFor('sponsor');
+    const { body } = await signed();
+    expect((await post(harness, { ...body, recovery: { lockId: '1' } })).status).toBe(200);
+    expect(harness.reader.relayCalls[0]?.call).not.toHaveProperty('recovery');
+    expect(harness.senders.rows(8453)[0]?.sponsored_recovery).toBe(0);
+  });
+
+  it.each<[string, BatchCall[], string]>([
+    ['one recovery call', [enable()], 'invalid_request'],
+    ['two recovery calls', [register, enable()], 'fee_too_low']
+  ])('keeps the fee rule for %s without the field', async (_name, calls, error) => {
+    const { body } = await signed({ calls });
+    expect(await outcomeOf(recoveryHarness(), body)).toEqual(refused(400, error));
   });
 });
 
