@@ -1,6 +1,8 @@
 import {
   ApplyAfterSubmitError,
+  boundedCauseChain,
   carriesIndefiniteSubmitOutcome,
+  classifySdkFaultLink,
   DATA_STORE_ERROR_TEXT,
   extractLanded,
   extractSdkErrorCode,
@@ -1009,6 +1011,63 @@ describe('pre-submit kill, lock-eviction, and inside-submit-leaf WeakSet tags (#
     expect(isKilledPipeline(direct)).toBe(isRunningPipelineKill(direct) || isClientTerminatedKill(direct));
     expect(isKilledPipeline(wrapped)).toBe(isRunningPipelineKill(wrapped) || isClientTerminatedKill(wrapped));
     expect(isKilledPipeline(wrappedAfterSubmit)).toBe(false);
+  });
+
+  it('bounds cause-chain walks and classifies typed SDK fault links safely', () => {
+    let depth = 0;
+    const makeDeep = (): object => {
+      const node: { cause?: object } = {};
+      Object.defineProperty(node, 'cause', {
+        get() {
+          depth++;
+          return depth < 200 ? makeDeep() : new Error('tail');
+        }
+      });
+      return node;
+    };
+    expect(boundedCauseChain(makeDeep())).toHaveLength(64);
+    expect(depth).toBeLessThanOrEqual(64);
+
+    depth = 0;
+    expect(boundedCauseChain(makeDeep(), 5)).toHaveLength(5);
+
+    const cyclicA: { cause?: object } = {};
+    const cyclicB: { cause?: object } = { cause: cyclicA };
+    cyclicA.cause = cyclicB;
+    expect(boundedCauseChain(cyclicA)).toEqual([cyclicA, cyclicB]);
+
+    const throwingCause = {};
+    Object.defineProperty(throwingCause, 'cause', {
+      get() {
+        throw new Error('boom');
+      }
+    });
+    expect(boundedCauseChain(throwingCause)).toEqual([throwingCause]);
+
+    expect(classifySdkFaultLink(new Error('Client terminated'))).toBe('client_terminated');
+    expect(classifySdkFaultLink(new Error('WebClient terminated'))).toBe('client_terminated');
+    expect(classifySdkFaultLink(new WebAssembly.RuntimeError('trap'))).toBe('wasm_trap');
+    expect(classifySdkFaultLink(Object.assign(new Error('trap'), { name: 'RuntimeError' }))).toBe('wasm_trap');
+    expect(
+      classifySdkFaultLink(Object.assign(new Error('unavailable'), { name: 'WalletStorageUnavailableError' }))
+    ).toBe('storage_unavailable');
+    expect(classifySdkFaultLink(Object.assign(new Error('stalled'), { name: 'StorageStalledError' }))).toBe(
+      'storage_stalled'
+    );
+    expect(classifySdkFaultLink(new Error('ordinary'))).toBeUndefined();
+    expect(classifySdkFaultLink(null)).toBeUndefined();
+
+    const hostile = {};
+    Object.defineProperty(hostile, 'name', {
+      get() {
+        throw new Error('hostile');
+      }
+    });
+    expect(classifySdkFaultLink(hostile)).toBeUndefined();
+
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    expect(classifySdkFaultLink(proxy)).toBeUndefined();
   });
 });
 

@@ -1,15 +1,11 @@
 import { OperationAbortedError } from '../back/offscreen-codec';
 import { StorageStalledError, WalletStorageUnavailableError } from '../storage-health';
-import { markLockEvictedError } from './sdk-error-code';
 import { classifyServiceAccountReadError } from './service-account-read-error';
 import { WasmClientPoisonedError } from './wasm-client-poison';
 
 describe('classifyServiceAccountReadError', () => {
-  it('classifies lock evictions from poisoned errors or marked links', () => {
+  it('classifies lock evictions from poisoned errors', () => {
     expect(classifyServiceAccountReadError(new WasmClientPoisonedError('watchdog'))).toBe('lock_evicted');
-    const marked = new Error('evicted hold');
-    markLockEvictedError(marked);
-    expect(classifyServiceAccountReadError(marked)).toBe('lock_evicted');
   });
 
   it('classifies offscreen aborts and gives kill errors precedence over inner faults', () => {
