@@ -1,9 +1,10 @@
 import { Account } from '@miden-sdk/miden-sdk/lazy';
 
 import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
-import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { WasmClientPoisonedError, markLockWatchdogEviction } from 'lib/miden/sdk/wasm-client-poison';
 import { u8ToB64 } from 'lib/shared/helpers';
 import { annotateCrash, snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
+import { snapshotSigningTimeout } from 'lib/telemetry/signing-timeout-diagnostics';
 
 import { MultisigService, ProposalChainSyncError } from './index';
 import { GuardianRequestTimeoutError } from './native-http';
@@ -545,7 +546,7 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
     const loaded = await service();
     const error = new GuardianRequestTimeoutError(fakeUrl, 60_000);
     const perfSpy = jest.spyOn(performance, 'now');
-    let wallMs = 1_000;
+    let wallMs = 200_000;
     perfSpy.mockImplementation(() => wallMs);
     try {
       mockSignProposal.mockImplementationOnce(async () => {
@@ -582,12 +583,13 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
   it('annotates watchdog eviction from withWasmClientLock using immutable lock entry time', async () => {
     const loaded = await service();
     const error = new WasmClientPoisonedError('watchdog');
+    markLockWatchdogEviction(error);
     let evict!: (reason: unknown) => void;
     mockLockEviction = new Promise<never>((_resolve, reject) => {
       evict = reject;
     });
     mockLockAdmission.mockImplementationOnce(async () => {
-      nowMs += 15_000;
+      nowMs += 25_000;
     });
     mockSignProposal.mockImplementationOnce(async () => {
       nowMs += 35_000;
@@ -604,13 +606,14 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
     expect(snapshotCrashDiagnostics(error)).toEqual({
       proposalStep: 'sign_lock',
       signingTimeoutSource: 'wasm_lock_watchdog',
-      signingStepWaitBucket: '30_to_60s'
+      signingStepWaitBucket: '60_to_120s'
     });
   });
 
   it('annotates proposal_request watchdog error with the active step start time', async () => {
     const loaded = await service();
     const error = new WasmClientPoisonedError('watchdog');
+    markLockWatchdogEviction(error);
     mockLockAdmission.mockImplementationOnce(async () => {
       nowMs += 40_000;
     });
@@ -653,7 +656,7 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
       signingStepWaitBucket: '10_to_30s'
     });
 
-    const buildError = new OperationAbortedError(`op-${fakeSecrets}`, 'deadline', { started: true });
+    const buildError = new GuardianRequestTimeoutError(fakeUrl, 60_000);
     mockSignProposal.mockResolvedValueOnce({ metadata: { proposalType: 'custom' } });
     mockPrepareCustom.mockResolvedValueOnce({});
     mockRequestDeserialize.mockImplementationOnce(() => {
@@ -663,6 +666,7 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
     await expect(loaded.signAndCreateTransactionRequest('private-proposal', new Uint8Array([1]))).rejects.toBe(
       buildError
     );
+    expect(snapshotSigningTimeout(buildError)).toBeUndefined();
     expect(snapshotCrashDiagnostics(buildError)).toEqual({
       proposalStep: 'custom_request_build'
     });
