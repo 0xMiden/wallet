@@ -1460,7 +1460,11 @@ const hasRequeueableRequestBytes = (row: ITransaction): boolean => {
       return provider === 'agglayer' || provider === 'usdcx' || provider === undefined;
     }
     case 'send':
-      return row.extraInputs?.claimPacket !== undefined;
+      return (
+        row.extraInputs?.claimPacket !== undefined ||
+        Boolean(row.extraInputs?.recallBlocks) ||
+        row.extraInputs?.calendarRecallTarget !== undefined
+      );
     default:
       return false;
   }

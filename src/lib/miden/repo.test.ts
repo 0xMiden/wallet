@@ -4456,6 +4456,22 @@ describe('recovery transfer compact serialization', () => {
         mayHaveSubmitted: true,
         requestBytes,
         extraInputs: { claimPacket: { packId: 'pack-1', slotCount: 1 } }
+      }),
+      baseRow({
+        type: 'send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { recallBlocks: 10 }
+      }),
+      baseRow({
+        type: 'send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { calendarRecallTarget: '2027-02-01' }
       })
     ];
     for (const row of unresolvedKeep) {
@@ -4489,6 +4505,31 @@ describe('recovery transfer compact serialization', () => {
         status: ITransactionStatus.Unconfirmed,
         mayHaveSubmitted: true,
         requestBytes
+      }),
+      baseRow({
+        type: 'send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { recallBlocks: 0 }
+      }),
+      baseRow({
+        type: 'send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Completed,
+        mayHaveSubmitted: true,
+        requestBytes,
+        extraInputs: { recallBlocks: 10 }
+      }),
+      baseRow({
+        type: 'send',
+        displayIcon: 'SEND',
+        status: ITransactionStatus.Failed,
+        mayHaveSubmitted: true,
+        neverCommittedAt: 1_720_000_100,
+        requestBytes,
+        extraInputs: { calendarRecallTarget: '2027-02-01' }
       }),
       baseRow({
         type: 'execute',
