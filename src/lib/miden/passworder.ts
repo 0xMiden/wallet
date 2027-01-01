@@ -1,5 +1,7 @@
 import { Buffer } from 'buffer';
 
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
+
 /**
  * password => passKey
  * passKey + salt => derivedPassKey
@@ -60,44 +62,26 @@ export async function encryptJson(jsonStuff: any, key: CryptoKey): Promise<Encry
 
   const iv = crypto.getRandomValues(new Uint8Array(16));
 
-  const data = new Uint8Array(stuffBytes);
   const encryptedStuff = await crypto.subtle.encrypt(
     {
       name: 'AES-GCM',
       iv: iv.buffer
     },
     key,
-    data
+    stuffBytes
   );
 
-  const arrayBufferToBase64 = (buffer: ArrayBuffer | Uint8Array) => {
-    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-    let binary = '';
-    bytes.forEach(b => (binary += String.fromCharCode(b)));
-    return btoa(binary);
-  };
-
   return {
-    dt: arrayBufferToBase64(encryptedStuff),
-    iv: arrayBufferToBase64(iv)
+    dt: u8ToB64(new Uint8Array(encryptedStuff)),
+    iv: u8ToB64(iv)
   };
 }
 
 export async function decryptJson(payload: EncryptedPayload, key: CryptoKey): Promise<any> {
   const { dt, iv } = payload;
 
-  // Convert Base64 to ArrayBuffer
-  const base64ToArrayBuffer = (base64: string) => {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes.buffer;
-  };
-
-  const encryptedData = base64ToArrayBuffer(dt);
-  const ivBytes = base64ToArrayBuffer(iv);
+  const encryptedData = b64ToU8(dt);
+  const ivBytes = b64ToU8(iv);
 
   const decryptedStuff = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBytes }, key, encryptedData);
 

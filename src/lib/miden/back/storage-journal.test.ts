@@ -230,6 +230,9 @@ it('tags retain_storage_write when readback storage.get throws', async () => {
   mockGet.mockImplementationOnce(async (keys: string[]) =>
     Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
   );
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
   mockGet.mockRejectedValueOnce(getErr);
 
   await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop)).rejects.toBe(getErr);
@@ -241,6 +244,9 @@ it('tags retain_readback_mismatch on slot or head verification mismatch', async 
   mockGet.mockImplementationOnce(async (keys: string[]) =>
     Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
   );
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
   mockGet.mockResolvedValueOnce({ miden_recovery_v1_mainnet_slot1: { dt: 'wrong', iv: 'wrong' } });
   const slotErr = await journal.retain(data => ({ ...data, notes: ['first'] }), noop).catch((err: unknown) => err);
   expect(slotErr).toBeInstanceOf(WalletStorageUnavailableError);
@@ -249,6 +255,9 @@ it('tags retain_readback_mismatch on slot or head verification mismatch', async 
 
   jest.clearAllMocks();
   for (const key of Object.keys(mockValues)) delete mockValues[key];
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
   mockGet.mockImplementationOnce(async (keys: string[]) =>
     Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
   );
@@ -321,6 +330,9 @@ it('reports all 8 mapped recovery steps through onFailureStep and skips change o
   mockGet.mockImplementationOnce(async (keys: string[]) =>
     Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
   );
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
   mockGet.mockResolvedValueOnce({ miden_recovery_v1_mainnet_slot1: { dt: 'bad', iv: 'bad' } });
   await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBeInstanceOf(
     WalletStorageUnavailableError
@@ -328,6 +340,9 @@ it('reports all 8 mapped recovery steps through onFailureStep and skips change o
   expect(onFailureStep).toHaveBeenLastCalledWith('readback_mismatch');
 
   for (const key of Object.keys(mockValues)) delete mockValues[key];
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
   mockGet.mockImplementationOnce(async (keys: string[]) =>
     Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
   );
@@ -403,4 +418,30 @@ it('raises the journal byte budget to 8 MiB on extension while keeping 1.5 MiB e
   expect(onFailureStep).toHaveBeenCalledWith('journal_capacity');
   expect(await journal.read()).toMatchObject({ generation: 1, notes: twoMiBNotes });
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
+});
+
+it('reads only head and the active slot when generation >= 1, while checking slots when head is missing', async () => {
+  const headKey = 'miden_recovery_v1_mainnet_head';
+  const slot0Key = 'miden_recovery_v1_mainnet_slot0';
+  const slot1Key = 'miden_recovery_v1_mainnet_slot1';
+
+  await journal.retain(data => ({ ...data, notes: ['first'] }), noop);
+  mockGet.mockClear();
+  await expect(journal.read()).resolves.toMatchObject({ generation: 1, notes: ['first'] });
+  expect(mockGet).toHaveBeenNthCalledWith(1, [headKey]);
+  expect(mockGet).toHaveBeenNthCalledWith(2, [slot1Key]);
+  expect(mockGet).not.toHaveBeenCalledWith([headKey, slot0Key, slot1Key]);
+
+  mockGet.mockClear();
+  await journal.retain(data => ({ ...data, notes: ['second'] }), noop);
+  expect(mockGet).toHaveBeenNthCalledWith(1, [headKey]);
+  expect(mockGet).toHaveBeenNthCalledWith(2, [slot1Key]);
+  expect(mockGet).not.toHaveBeenCalledWith([headKey, slot0Key, slot1Key]);
+
+  // Head missing with orphaned slot data must still check slots and reject.
+  delete mockValues[headKey];
+  mockGet.mockClear();
+  await expect(journal.read()).rejects.toThrow(WalletStorageUnavailableError);
+  expect(mockGet).toHaveBeenNthCalledWith(1, [headKey]);
+  expect(mockGet).toHaveBeenNthCalledWith(2, [slot0Key, slot1Key]);
 });

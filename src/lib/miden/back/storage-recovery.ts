@@ -160,13 +160,21 @@ function sameRecoveryIdentity(current: ITransaction, retained: ITransaction): bo
   );
 }
 
+const textEncoder = new TextEncoder();
+
 export function fitRecoveryDataToBudget(
   data: RecoveryData,
   network: string,
-  options?: { requiredTransferIds?: ReadonlySet<string>; spentSince?: number; maxBytes?: number }
+  options?: {
+    requiredTransferIds?: ReadonlySet<string>;
+    spentSince?: number;
+    maxBytes?: number;
+    knownByteLength?: number;
+  }
 ): RecoveryData {
   const maxBytes = options?.maxBytes ?? getStorageJournalMaxBytes();
-  if (recoverySnapshotByteLength(data, network, Number.MAX_SAFE_INTEGER) <= maxBytes) return data;
+  const initialBytes = options?.knownByteLength ?? recoverySnapshotByteLength(data, network, Number.MAX_SAFE_INTEGER);
+  if (initialBytes <= maxBytes) return data;
   if (Object.keys(data.transfers).length === 0) return data;
 
   const spentSince = options?.spentSince ?? Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
@@ -198,7 +206,8 @@ export function fitRecoveryDataToBudget(
     }
   }
   const afterCompact: RecoveryData = { ...data, transfers };
-  if (recoverySnapshotByteLength(afterCompact, network, Number.MAX_SAFE_INTEGER) <= maxBytes) return afterCompact;
+  const afterCompactBytes = recoverySnapshotByteLength(afterCompact, network, Number.MAX_SAFE_INTEGER);
+  if (afterCompactBytes <= maxBytes) return afterCompact;
 
   // Step 2: Evict droppable terminal history oldest-first, preserving order notes longest.
   const droppable: Array<{ id: string; raw: string; hasOrderNote: boolean; initiatedAt: number }> = [];
@@ -238,15 +247,16 @@ export function fitRecoveryDataToBudget(
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 
-  const encoder = new TextEncoder();
-  let excess = recoverySnapshotByteLength(afterCompact, network, Number.MAX_SAFE_INTEGER) - maxBytes;
+  let excess = afterCompactBytes - maxBytes;
   let index = 0;
   while (excess > 0 && index < droppable.length) {
     while (excess > 0 && index < droppable.length) {
       const entry = droppable[index++]!;
       delete transfers[entry.id];
       excess -=
-        encoder.encode(JSON.stringify(entry.id)).byteLength + encoder.encode(JSON.stringify(entry.raw)).byteLength + 2;
+        textEncoder.encode(JSON.stringify(entry.id)).byteLength +
+        textEncoder.encode(JSON.stringify(entry.raw)).byteLength +
+        2;
     }
     if (excess <= 0) {
       excess = recoverySnapshotByteLength({ ...data, transfers }, network, Number.MAX_SAFE_INTEGER) - maxBytes;
@@ -390,10 +400,13 @@ export async function retainWalletTransfer(id: string): Promise<void> {
             throw err;
           }
           const nextData: RecoveryData = { ...data, limits, transfers: { ...data.transfers, [id]: serialized } };
-          if (recoverySnapshotByteLength(nextData, network, Number.MAX_SAFE_INTEGER) <= getStorageJournalMaxBytes()) {
+          const maxBytes = getStorageJournalMaxBytes();
+          const nextBytes = recoverySnapshotByteLength(nextData, network, Number.MAX_SAFE_INTEGER);
+          if (nextBytes <= maxBytes) {
             return nextData;
           }
           const refreshedTransfers: Record<string, string> = { ...nextData.transfers };
+          let refreshedAny = false;
           const candidateIds: string[] = [];
           for (const [otherId, raw] of Object.entries(data.transfers)) {
             if (otherId === id) continue;
@@ -442,16 +455,24 @@ export async function retainWalletTransfer(id: string): Promise<void> {
                 if (!journalRow || !sameRecoveryIdentity(liveRow, journalRow)) continue;
                 try {
                   const updated = Repo.serializeRecoveryTransfer(liveRow);
-                  if (typeof updated === 'string') refreshedTransfers[cid] = updated;
+                  if (typeof updated === 'string' && updated !== refreshedTransfers[cid]) {
+                    refreshedTransfers[cid] = updated;
+                    refreshedAny = true;
+                  }
                 } catch {
                   // Fail closed by keeping the existing journal entry untouched.
                 }
               }
             }
           }
-          return fitRecoveryDataToBudget({ ...nextData, transfers: refreshedTransfers }, network, {
-            requiredTransferIds: new Set([id])
-          });
+          return fitRecoveryDataToBudget(
+            refreshedAny ? { ...nextData, transfers: refreshedTransfers } : nextData,
+            network,
+            {
+              requiredTransferIds: new Set([id]),
+              ...(refreshedAny ? {} : { knownByteLength: nextBytes })
+            }
+          );
         }, assertCurrent);
       } catch (err) {
         markSubmitGateRecordFailure(err, 'retain_failed');

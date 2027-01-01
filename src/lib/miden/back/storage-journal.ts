@@ -20,6 +20,8 @@ export function getStorageJournalMaxBytes(): number {
   return isExtension() ? EXTENSION_JOURNAL_MAX_BYTES : DEFAULT_JOURNAL_MAX_BYTES;
 }
 
+const textEncoder = new TextEncoder();
+
 export function recoverySnapshotByteLength(data: RecoveryData, network: string, generation: number): number {
   const snapshot: Snapshot = {
     ...data,
@@ -27,7 +29,7 @@ export function recoverySnapshotByteLength(data: RecoveryData, network: string, 
     network,
     generation
   };
-  return new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
+  return textEncoder.encode(JSON.stringify(snapshot)).byteLength;
 }
 
 type StorageJournalRetainReason = Extract<
@@ -128,11 +130,17 @@ export class StorageJournal {
   constructor(private readonly key: CryptoKey) {}
 
   private async current(network: string, head: string, slots: string[]): Promise<Snapshot | undefined> {
-    const values = await getStorageProvider().get([head, ...slots]);
-    const generation = values[head];
-    if (generation === 0 || (generation === undefined && slots.every(slot => values[slot] === undefined))) return;
+    const storage = getStorageProvider();
+    const generation = (await storage.get([head]))[head];
+    if (generation === 0) return;
+    if (generation === undefined) {
+      const slotValues = await storage.get(slots);
+      if (slots.every(slot => slotValues[slot] === undefined)) return;
+      throw new WalletStorageUnavailableError();
+    }
     if (!Number.isSafeInteger(generation) || generation < 1) throw new WalletStorageUnavailableError();
-    const value: EncryptedPayload | undefined = values[slots[generation % slots.length]!];
+    const slot = slots[generation % slots.length]!;
+    const value: EncryptedPayload | undefined = (await storage.get([slot]))[slot];
     if (!value) throw new WalletStorageUnavailableError();
     const snapshot = validate(await decryptJson(value, this.key));
     if (snapshot.network !== network || snapshot.generation !== generation) throw new WalletStorageUnavailableError();

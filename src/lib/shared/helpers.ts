@@ -1,13 +1,17 @@
 // src/shared/encoding/base64.ts
 // Pure helpers; no imports, no extension APIs, safe in page/CS/BG/worker.
 
+const B64_CHUNK_SIZE = 0x8000;
+
 // Encode a Uint8Array to base64
 export function u8ToB64(u8: Uint8Array): string {
   // Prefer browser builtins (no polyfills)
   if (typeof globalThis.btoa === 'function') {
-    let s = '';
-    for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]!);
-    return globalThis.btoa(s);
+    const chunks: string[] = [];
+    for (let i = 0; i < u8.length; i += B64_CHUNK_SIZE) {
+      chunks.push(String.fromCharCode(...u8.subarray(i, i + B64_CHUNK_SIZE)));
+    }
+    return globalThis.btoa(chunks.join(''));
   }
   // Node/Buffer fallback (won’t be bundled if never executed in browsers)
   const Buf: any = (globalThis as any).Buffer;
@@ -16,7 +20,7 @@ export function u8ToB64(u8: Uint8Array): string {
 }
 
 // Decode base64 to Uint8Array
-export function b64ToU8(b64: string): Uint8Array {
+export function b64ToU8(b64: string): Uint8Array<ArrayBuffer> {
   if (typeof globalThis.atob === 'function') {
     const bin = globalThis.atob(b64);
     const out = new Uint8Array(bin.length);
