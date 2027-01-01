@@ -18,6 +18,7 @@ import {
   classifyOffscreenTransportError,
   classifyTimeoutOrigin,
   isOwnStartedWriteDeadline,
+  resolveTimeoutOrigin,
   snapshotOffscreenDeadline,
   snapshotOffscreenDeadlineFacts,
   snapshotOffscreenTransport,
@@ -219,6 +220,40 @@ it.each([
   [new Error('ordinary error'), undefined]
 ] as const)('classifies timeoutOrigin for %p as %s', (error, expected) => {
   expect(classifyTimeoutOrigin(error)).toBe(expected);
+});
+
+it('resolves timeoutOrigin outer-first across WeakMap annotations and cause chains up to the link bound', () => {
+  const innerAnnotated = new Error('custom wrapper with no timeout text');
+  annotateTimeoutOrigin(innerAnnotated, 'guardian_request_timeout');
+  const wrapped = new Error('outer failure', { cause: innerAnnotated });
+  expect(resolveTimeoutOrigin(wrapped)).toBe('guardian_request_timeout');
+
+  const outerAnnotated = new Error('outer annotated', { cause: innerAnnotated });
+  annotateTimeoutOrigin(outerAnnotated, 'rpc_timeout');
+  expect(resolveTimeoutOrigin(outerAnnotated)).toBe('rpc_timeout');
+
+  const outerText = new Error('Sync timeout', { cause: innerAnnotated });
+  expect(resolveTimeoutOrigin(outerText)).toBe('sync_timeout');
+
+  const throwingCause = new Error('outer no match');
+  Object.defineProperty(throwingCause, 'cause', {
+    get: () => {
+      throw new Error('hostile cause getter');
+    }
+  });
+  expect(resolveTimeoutOrigin(throwingCause)).toBeUndefined();
+
+  const buildChain = (depth: number): Error => {
+    const leaf = new Error('leaf');
+    annotateTimeoutOrigin(leaf, 'rpc_timeout');
+    let cur = leaf;
+    for (let i = 0; i < depth; i++) {
+      cur = new Error(`wrap-${i}`, { cause: cur });
+    }
+    return cur;
+  };
+  expect(resolveTimeoutOrigin(buildChain(63))).toBe('rpc_timeout');
+  expect(resolveTimeoutOrigin(buildChain(64))).toBeUndefined();
 });
 
 it('classifies transport error kinds and message shapes without leaking raw text', () => {

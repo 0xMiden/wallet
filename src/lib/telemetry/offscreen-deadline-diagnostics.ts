@@ -161,6 +161,20 @@ const timeoutOriginStore = rootDiagnosticStore(validateClassifiedTimeoutOrigin);
 export const annotateTimeoutOrigin = timeoutOriginStore.annotate;
 export const snapshotTimeoutOrigin = timeoutOriginStore.snapshot;
 
+export function resolveTimeoutOrigin(error: unknown): ClassifiedTimeoutOrigin | undefined {
+  try {
+    let links = 0;
+    for (const link of causeChain(error)) {
+      const origin = snapshotTimeoutOrigin(link) ?? timeoutOriginFromLink(link);
+      if (origin !== undefined) return origin;
+      if (++links >= MAX_TIMEOUT_CAUSE_LINKS) break;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 const timeoutOriginReports = rootDiagnosticStore(validateTimeoutOrigin);
 export const annotateTimeoutOriginReport = timeoutOriginReports.annotate;
 export const snapshotTimeoutOriginForCrash = timeoutOriginReports.snapshot;

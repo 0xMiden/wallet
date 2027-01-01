@@ -64,12 +64,11 @@ import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-d
 import {
   annotateOffscreenDeadlineFacts,
   annotateTimeoutOriginReport,
-  classifyTimeoutOrigin,
   GRPC_DEADLINE_TEXT,
   OFFSCREEN_DEADLINE_KILLERS,
   OFFSCREEN_DEADLINE_OWNERS,
   OFFSCREEN_DEADLINE_TIMERS,
-  snapshotTimeoutOrigin,
+  resolveTimeoutOrigin,
   transferOffscreenDeadline,
   transferOffscreenTransport,
   type OffscreenDeadlineFacts
@@ -1471,10 +1470,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (offscreenDeadlineFacts !== undefined) annotateOffscreenDeadlineFacts(report, offscreenDeadlineFacts);
     if (offscreenTransportLink !== undefined) transferOffscreenTransport(offscreenTransportLink, report);
     if (point === 'pipeline' && reason === undefined && identity === 'timeout') {
-      annotateTimeoutOriginReport(
-        report,
-        snapshotTimeoutOrigin(failure.error) ?? classifyTimeoutOrigin(failure.error) ?? 'unclassified'
-      );
+      annotateTimeoutOriginReport(report, resolveTimeoutOrigin(failure.error) ?? 'unclassified');
     }
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.
     const refused = parsedRefusal !== undefined;

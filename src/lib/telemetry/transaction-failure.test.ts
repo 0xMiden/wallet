@@ -3919,6 +3919,14 @@ describe('reown absence diagnostics', () => {
     expect(rpcReport.message).toContain('; point pipeline; timeout. ');
     expect(snapshotCrashDiagnostics(rpcReport).timeoutOrigin).toBe('rpc_timeout');
 
+    const wrappedRpcErr = new Error(`outer timeout ${ACCOUNT_HEX} amount ${AMOUNT}`, { cause: rpcErr });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: wrappedRpcErr });
+    const wrappedRpcReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(wrappedRpcReport.message).toContain('; point pipeline; timeout. ');
+    expect(snapshotCrashDiagnostics(wrappedRpcReport)).toMatchObject({ timeoutOrigin: 'rpc_timeout' });
+    expectNoTransactionData(wrappedRpcReport.message);
+
     const grpcErr = new Error(
       `Offscreen call 'guardianPipeline' failed: request to Miden node timed out; the node may be under heavy load`
     );
