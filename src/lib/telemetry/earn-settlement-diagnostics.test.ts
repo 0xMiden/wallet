@@ -77,6 +77,23 @@ describe('earn-settlement-diagnostics', () => {
       earnSettlementStep: 'unrecorded',
       earnSettlementErrorClass: 'other'
     });
+
+    expect(
+      buildEarnSettlementDiagnostics({
+        fromPhase: 'redeeming',
+        submissionState: 'absent',
+        step: 'resume_stale_timeout',
+        error: 'timeout'
+      }).earnSettlementSubmissionState
+    ).toBe('unknown');
+    expect(
+      buildEarnSettlementDiagnostics({
+        fromPhase: 'redeeming',
+        submissionState: undefined,
+        step: 'resume_stale_timeout',
+        error: 'timeout'
+      }).earnSettlementSubmissionState
+    ).toBe('absent');
   });
 
   it('classifies APIError HTTP statuses without leaking raw error text or numbers', () => {

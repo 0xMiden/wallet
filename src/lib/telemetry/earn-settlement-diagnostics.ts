@@ -4,7 +4,9 @@ import { closedDiagnosticPair, rootDiagnosticStore, safeOwnDiagnosticData } from
 export const EARN_SETTLEMENT_FROM_PHASES = ['redeeming', 'delivering', 'unknown'] as const;
 export type EarnSettlementFromPhase = (typeof EARN_SETTLEMENT_FROM_PHASES)[number];
 
-export const EARN_SETTLEMENT_SUBMISSION_STATES = ['preparing', 'prepared', 'accepted', 'absent', 'unknown'] as const;
+const STORED_SUBMISSION_STATES = ['preparing', 'prepared', 'accepted'] as const;
+
+export const EARN_SETTLEMENT_SUBMISSION_STATES = [...STORED_SUBMISSION_STATES, 'absent', 'unknown'] as const;
 export type EarnSettlementSubmissionState = (typeof EARN_SETTLEMENT_SUBMISSION_STATES)[number];
 
 export const EARN_SETTLEMENT_STEPS = [
@@ -115,7 +117,7 @@ export function buildEarnSettlementDiagnostics(input: {
   const earnSettlementSubmissionState =
     input.submissionState === undefined
       ? 'absent'
-      : pickClosed(input.submissionState, EARN_SETTLEMENT_SUBMISSION_STATES, 'unknown');
+      : pickClosed<EarnSettlementSubmissionState>(input.submissionState, STORED_SUBMISSION_STATES, 'unknown');
   const earnSettlementStep = pickClosed(input.step, EARN_SETTLEMENT_STEPS, 'unrecorded');
   const earnSettlementErrorClass = classifyEarnSettlementError(earnSettlementStep, input.error);
   return {
