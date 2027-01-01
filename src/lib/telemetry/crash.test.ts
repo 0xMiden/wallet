@@ -1620,7 +1620,11 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
     staleProofReason: 'retract_failed',
     staleProofPhase: 'after_gate',
     staleProofReexecutions: '1',
-    staleProofPace: 'over_48s'
+    staleProofPace: 'over_48s',
+    staleProofPassProver: 'local_forced',
+    staleProofFallbackReason: 'timeout',
+    staleProofDominantLeg: 'prove_local',
+    staleProofPriorPhase: 'before_gate'
   });
   reportTransactionFailure({
     type: 'consume',
@@ -1716,6 +1720,10 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
     extra: {
       walletDiagnostics: {
         staleProofReason: `forged-${rawTipSecret}`,
+        staleProofPassProver: `forged-${rawTipSecret}`,
+        staleProofFallbackReason: `forged-${rawTipSecret}`,
+        staleProofDominantLeg: `forged-${rawTipSecret}`,
+        staleProofPriorPhase: `forged-${rawTipSecret}`,
         raw: ADDRESS
       }
     }
@@ -1726,7 +1734,11 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
       staleProofReason: 'retract_failed',
       staleProofPhase: 'after_gate',
       staleProofReexecutions: '1',
-      staleProofPace: 'over_48s'
+      staleProofPace: 'over_48s',
+      staleProofPassProver: 'local_forced',
+      staleProofFallbackReason: 'timeout',
+      staleProofDominantLeg: 'prove_local',
+      staleProofPriorPhase: 'before_gate'
     })
   });
   const staleWire = JSON.stringify(staleEvent);

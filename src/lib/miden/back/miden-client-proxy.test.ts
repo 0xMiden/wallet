@@ -6876,6 +6876,47 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
       staleProofReexecutions: '1',
       staleProofPace: 'over_48s'
     };
+    const validStaleWithDetails = {
+      ...validStale,
+      staleProofPassProver: 'local_forced',
+      staleProofFallbackReason: 'timeout',
+      staleProofDominantLeg: 'prove_local',
+      staleProofPriorPhase: 'before_gate'
+    };
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorStaleProof: validStaleWithDetails
+    }));
+    const detailedStaleP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await detailedStaleP)).toEqual(validStaleWithDetails);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorStaleProof: {
+        ...validStale,
+        staleProofPassProver: 'delegated_fallback',
+        staleProofFallbackReason: 'none',
+        staleProofDominantLeg: 'prove_local',
+        staleProofPriorPhase: 'before_gate'
+      }
+    }));
+    const badStaleDetailsP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await badStaleDetailsP)).toBeUndefined();
 
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
       ok: false,
