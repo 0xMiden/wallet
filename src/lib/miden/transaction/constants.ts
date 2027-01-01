@@ -13,6 +13,7 @@ import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-executi
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { annotateProposalEffectRefusal, type ProposalEffectRefusalReason } from 'lib/telemetry/crash-diagnostics';
 import { snapshotOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import { isVaultShortfallMessage, VAULT_SHORTFALL_CODE } from 'lib/telemetry/vault-shortfall-diagnostics';
 
@@ -683,6 +684,13 @@ export class CustomTransactionEffectsChangedError extends Error {
   }
 }
 
+// Exact fixed details thrown outside proposal-effect-guard.ts (in transaction/index.ts).
+const EXACT_PROPOSAL_EFFECT_REFUSAL_REASONS = new Map<string, ProposalEffectRefusalReason>([
+  ['the transaction has no request bytes of its own', 'missing_request_bytes'],
+  ['the transaction has no recorded note of its own', 'missing_recorded_note'],
+  ['the Red Packet transaction has no valid recorded output notes', 'claim_packet_notes_invalid']
+]);
+
 /**
  * The signing-time guard refused a proposal before the hot key signed it (#2147): its executed effect moves assets the
  * row was not approved to move, or its summary could not be read. The message names the type and what would have left,
@@ -694,10 +702,14 @@ export class ProposalEffectRefusedError extends Error {
     readonly transactionType: string,
     detail: string,
     readonly displayMessage: string,
-    options?: { cause?: unknown }
+    options?: { cause?: unknown; reason?: ProposalEffectRefusalReason }
   ) {
-    super(`Refused to sign this ${transactionType} transaction: ${detail}`, options);
+    const errorOptions = options && 'cause' in options ? { cause: options.cause } : undefined;
+    super(`Refused to sign this ${transactionType} transaction: ${detail}`, errorOptions);
     this.name = 'ProposalEffectRefusedError';
+    const explicitReason = options?.reason;
+    const reason = explicitReason !== undefined ? explicitReason : EXACT_PROPOSAL_EFFECT_REFUSAL_REASONS.get(detail);
+    if (reason !== undefined) annotateProposalEffectRefusal(this, reason);
   }
 }
 

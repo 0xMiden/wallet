@@ -9,6 +9,7 @@ import {
   isVerificationBaseFeeKnownAbsent,
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
+import { snapshotProposalEffectRefusal } from 'lib/telemetry/crash-diagnostics';
 
 import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
 import { withEffectCheckedSigner, type RawSigner } from './effect-checked-signer';
@@ -230,9 +231,25 @@ describe('reviewed USDCx signing fee budget', () => {
   it('does not delegate signing when the combined native fee exceeds the cap', async () => {
     givenSigning(summaryInputs(sponsored()));
     const sign = baseSigner();
-    await expect(withEffectCheckedSigner(burn('4'), sign, signer => signer('pk', 'aa'))).rejects.toBeInstanceOf(
-      ProposalEffectRefusedError
+    const refused = await withEffectCheckedSigner(burn('4'), sign, signer => signer('pk', 'aa')).catch(
+      (error: unknown) => error
     );
+    expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+    expect(snapshotProposalEffectRefusal(refused)).toBe('sponsored_fee_exceeded');
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('tags invalid sponsorship approval as sponsored_fee_unreadable without changing detail', async () => {
+    givenSigning(summaryInputs(sponsored()));
+    const sign = baseSigner();
+    const refused = await withEffectCheckedSigner(burn('invalid'), sign, signer => signer('pk', 'aa')).catch(
+      (error: unknown) => error
+    );
+    expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+    expect((refused as Error).message).toBe(
+      'Refused to sign this bridged-send transaction: the transaction summary could not be read'
+    );
+    expect(snapshotProposalEffectRefusal(refused)).toBe('sponsored_fee_unreadable');
     expect(sign).not.toHaveBeenCalled();
   });
 
@@ -538,15 +555,23 @@ it.each([
   [
     'a signature over anything but a transaction summary',
     { variantType: 1 },
-    'the signature asked for is not a transaction summary'
+    'the signature asked for is not a transaction summary',
+    'not_transaction_summary'
   ],
-  ['a summary of another account', summaryInputs(tokenPayment('acct-b')), 'the summary is for another account']
-])('refuses %s', async (_case, inputs, detail) => {
+  [
+    'a summary of another account',
+    summaryInputs(tokenPayment('acct-b')),
+    'the summary is for another account',
+    'wrong_account'
+  ]
+])('refuses %s', async (_case, inputs, detail, expectedReason) => {
   const sign = baseSigner();
   givenSigning(inputs);
   const outcome = withEffectCheckedSigner(execute, sign, signer => signer('pk', 'aa'));
   await expect(outcome).rejects.toThrow(`Refused to sign this execute transaction: ${detail}`);
-  await expect(outcome).rejects.toBeInstanceOf(ProposalEffectRefusedError);
+  const refused = await outcome.catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+  expect(snapshotProposalEffectRefusal(refused)).toBe(expectedReason);
   expect(sign).not.toHaveBeenCalled();
 });
 
@@ -615,6 +640,7 @@ it.each([
     (error: unknown) => error
   );
   expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+  expect(snapshotProposalEffectRefusal(refused)).toBe('summary_unreadable');
   expect(refused).toMatchObject({
     message: 'Refused to sign this execute transaction: the transaction summary could not be read',
     cause: unreadable
