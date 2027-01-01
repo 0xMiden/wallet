@@ -5100,7 +5100,8 @@ it.each([
 it('sends only closed offscreen deadline facts, timeoutOrigin, and transport diagnostics without changing message or tags', async () => {
   consentOn();
   const { OperationAbortedError } = await import('lib/miden/back/offscreen-codec');
-  const { annotateOffscreenTransport, annotateTimeoutOrigin } = await import('./offscreen-deadline-diagnostics');
+  const { OFFSCREEN_DEADLINE_EXTRA_KEYS, annotateOffscreenTransport, annotateTimeoutOrigin } =
+    await import('./offscreen-deadline-diagnostics');
 
   captured.length = 0;
   const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
@@ -5112,6 +5113,12 @@ it('sends only closed offscreen deadline facts, timeoutOrigin, and transport dia
     deadline: { owner: 'collateral', killer: 'read', timer: 'dispatch' }
   });
   reportTransactionFailure({ type: 'send', stage: 'sending', error: collateral });
+
+  const noKill = new OperationAbortedError('op-secret-1b', 'deadline-no-kill', {
+    started: false,
+    deadline: { owner: 'own', killer: 'read', timer: 'dispatch' }
+  });
+  reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: noKill });
 
   const rpcTimeout = new Error(
     `Offscreen call 'guardianPipeline' failed: RPC "https://rpc.example/${rawAccount}" timed out after 4000ms amount ${rawAmount} ${rawHex}`
@@ -5133,9 +5140,34 @@ it('sends only closed offscreen deadline facts, timeoutOrigin, and transport dia
 
   await flushEgress();
   const events = sentryEvents();
-  expect(events).toHaveLength(3);
-  const [deadlineEvent, timeoutEvent, transportEvent] = events;
-  if (!deadlineEvent || !timeoutEvent || !transportEvent) throw new Error('Expected three Sentry events');
+  expect(events).toHaveLength(4);
+  const [deadlineEvent, noKillEvent, timeoutEvent, transportEvent] = events;
+  if (!deadlineEvent || !noKillEvent || !timeoutEvent || !transportEvent) {
+    throw new Error('Expected four Sentry events');
+  }
+
+  const messageOf = (event: Record<string, unknown>): string => {
+    const values = objectAt(event, 'exception').values;
+    if (!Array.isArray(values) || !values[0] || typeof values[0] !== 'object') {
+      throw new Error('Missing exception value');
+    }
+    return stringAt(values[0] as Record<string, unknown>, 'value');
+  };
+  const sdkVersion = packageJson.dependencies['@miden-sdk/miden-sdk'];
+  const guardianVersion = packageJson.dependencies['@openzeppelin/miden-multisig-client'];
+  const suffix = `. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable. SDK ${sdkVersion}; Guardian client ${guardianVersion}`;
+  expect(messageOf(deadlineEvent)).toBe(
+    `Transaction failed: tx_send; stage sending; realm unknown; proving preference unknown; platform extension; point pipeline; offscreen_aborted_deadline; deadline owner collateral; deadline timer dispatch; deadline op read; op start reported no${suffix}`
+  );
+  expect(messageOf(noKillEvent)).toBe(
+    `Transaction failed: tx_receive; stage sending; realm unknown; proving preference unknown; platform extension; queued by swap_settlement; last deferral none; claim fee admission unrecorded; point pipeline; offscreen_aborted_deadline_no_kill; deadline owner own; deadline timer dispatch; deadline op read; op start reported no${suffix}`
+  );
+  expect(messageOf(timeoutEvent)).toBe(
+    `Transaction failed: tx_receive; stage sending; realm offscreen; proving preference unknown; platform extension; queued by swap_settlement; last deferral none; claim fee admission unrecorded; point pipeline; timeout${suffix}`
+  );
+  expect(messageOf(transportEvent)).toBe(
+    `Transaction failed: tx_receive; stage sending; realm unknown; proving preference unknown; platform extension; queued by arcade_gc_purchase; last deferral none; claim fee admission unrecorded; point pipeline; offscreen_aborted_transport; op start reported yes; transport reason unknown${suffix}`
+  );
 
   const deadlineDiag = objectAt(objectAt(deadlineEvent, 'extra'), 'walletDiagnostics');
   expect(deadlineDiag).toMatchObject({
@@ -5143,26 +5175,57 @@ it('sends only closed offscreen deadline facts, timeoutOrigin, and transport dia
     offscreenDeadlineKiller: 'read',
     offscreenDeadlineTimer: 'dispatch'
   });
-  expect(deadlineDiag).not.toHaveProperty('offscreenDeadlineMethod');
-  expect(deadlineDiag).not.toHaveProperty('offscreenDeadlineStage');
+  for (const key of [
+    'offscreenDeadlineMethod',
+    'offscreenDeadlineStage',
+    'timeoutOrigin',
+    'offscreenTransportCallSite',
+    'offscreenTransportErrorKind',
+    'offscreenTransportMessageShape'
+  ]) {
+    expect(deadlineDiag).not.toHaveProperty(key);
+  }
 
-  expect(objectAt(objectAt(timeoutEvent, 'extra'), 'walletDiagnostics')).toMatchObject({
-    timeoutOrigin: 'rpc_timeout'
+  const noKillDiag = objectAt(objectAt(noKillEvent, 'extra'), 'walletDiagnostics');
+  expect(noKillDiag).toMatchObject({
+    offscreenDeadlineOwner: 'own',
+    offscreenDeadlineKiller: 'read',
+    offscreenDeadlineTimer: 'dispatch'
   });
+  expect(noKillDiag).not.toHaveProperty('offscreenDeadlineMethod');
+  expect(noKillDiag).not.toHaveProperty('offscreenDeadlineStage');
 
-  expect(objectAt(objectAt(transportEvent, 'extra'), 'walletDiagnostics')).toMatchObject({
+  const timeoutDiag = objectAt(objectAt(timeoutEvent, 'extra'), 'walletDiagnostics');
+  expect(timeoutDiag).toMatchObject({ timeoutOrigin: 'rpc_timeout' });
+  for (const key of OFFSCREEN_DEADLINE_EXTRA_KEYS.filter(k => k !== 'timeoutOrigin')) {
+    expect(timeoutDiag).not.toHaveProperty(key);
+  }
+
+  const transportDiag = objectAt(objectAt(transportEvent, 'extra'), 'walletDiagnostics');
+  expect(transportDiag).toMatchObject({
     offscreenTransportCallSite: 'async_reject',
     offscreenTransportErrorKind: 'error',
     offscreenTransportMessageShape: 'port_or_channel'
   });
+  for (const key of ['offscreenDeadlineOwner', 'offscreenDeadlineKiller', 'offscreenDeadlineTimer', 'timeoutOrigin']) {
+    expect(transportDiag).not.toHaveProperty(key);
+  }
 
   for (const event of events) {
     const tags = objectAt(event, 'tags');
-    expect(tags).not.toHaveProperty('offscreenDeadlineOwner');
-    expect(tags).not.toHaveProperty('timeoutOrigin');
-    expect(tags).not.toHaveProperty('offscreenTransportErrorKind');
+    for (const key of OFFSCREEN_DEADLINE_EXTRA_KEYS) {
+      expect(tags).not.toHaveProperty(key);
+    }
   }
-  for (const secret of [rawAccount, rawHex, rawAmount, 'op-secret-1', 'op-secret-2', 'https://rpc.example']) {
+  for (const secret of [
+    rawAccount,
+    rawHex,
+    rawAmount,
+    'op-secret-1',
+    'op-secret-1b',
+    'op-secret-2',
+    'https://rpc.example'
+  ]) {
     for (const variant of encodingVariantsOf(secret)) expect(wireText()).not.toContain(variant);
   }
   expect(leaksIn(wireText())).toEqual([]);
