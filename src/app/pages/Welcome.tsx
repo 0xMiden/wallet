@@ -7,6 +7,7 @@ import { formatMnemonic } from 'app/defaults';
 import { markOnboardingFinishing, navigateOnFromOnboarding } from 'app/onboarding-finish';
 import { setOnboardingRegistrationActive } from 'app/templates/onboarding-registration';
 import { OnboardingNetwork } from 'app/templates/OnboardingNetwork';
+import { noteNewWallet } from 'lib/borrow/scan-marks';
 import { forgetCarriedMainnetAccessCode } from 'lib/carried-mainnet-code';
 import { canHandoffToSidePanel, postOnboardingRoute } from 'lib/extension/side-panel-handoff';
 import { isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
@@ -581,6 +582,8 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
       // covers what happens on a different file).
       if (walletFilePayload) setCommittedFileBinding(JSON.stringify(fileRegistrationBinding(walletFilePayload)));
       if (!walletFilePayload && onboardingType === OnboardingType.Create && !reusedPhrase) {
+        // A wallet with a new recovery phrase has no loan to look for. Without this note, the wallet looks one time.
+        noteNewWallet().catch(error => console.warn('[Welcome] The new wallet note was not stored', error));
         // Idempotent and intentionally retried separately from wallet creation.
         await seedWalletPrompt(WalletPromptType.VerifySeedPhrase);
       }

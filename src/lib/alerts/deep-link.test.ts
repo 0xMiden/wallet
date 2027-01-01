@@ -157,6 +157,18 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     }
   );
 
+  it('permits the page of one loan, and no other Borrow route, here and in public/sw.js', () => {
+    const swSanitize = loadServiceWorker().sanitizeSwAlertRoute!;
+    const loan = '/earn/borrow/mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p_qr7qqq9wr6w:12';
+    expect(sanitizeAlertRoute(loan)).toBe(loan);
+    expect(swSanitize(loan)).toBe(loan);
+    for (const blocked of ['/earn/borrow', '/earn/borrow/new', `${loan}/repay`, `${loan}x`, '/earn/borrow/a%3A1']) {
+      expect(sanitizeAlertRoute(blocked)).toBe('/');
+      expect(swSanitize(blocked)).toBe('/alerts');
+    }
+    expect(sanitizeAlertRoute(`${loan}?action=repay`)).toBe(loan);
+  });
+
   it('aligns public/sw.js sanitizeSwAlertRoute with the closed allowlist', () => {
     const swSanitize = loadServiceWorker().sanitizeSwAlertRoute!;
     expect(typeof swSanitize).toBe('function');

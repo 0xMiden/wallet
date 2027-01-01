@@ -3985,5 +3985,13 @@
   "shieldZonePublicLabel": "公共 Burner",
   "shieldZonePublicShort": "公共",
   "shieldSweepNativeDesc": "检测到$symbol$余额不为零。请在清空账户前进行兑换，或确认归档覆盖操作以保留该余额。",
-  "shieldSweepPendingSettlement": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。"
+  "shieldSweepPendingSettlement": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。",
+  "borrowViewLoan": "查看贷款",
+  "borrowAlertLowTitle": "您的贷款需要关注",
+  "borrowAlertLowBody": "ETH 价格接近您的卖出价。",
+  "borrowAlertUrgentTitle": "立即行动，保护您的 ETH",
+  "borrowAlertUrgentBody": "ETH 价格非常接近您的卖出价。",
+  "borrowAlertSaleTitle": "您的一部分 ETH 已被卖出",
+  "borrowAlertSaleBody": "此次出售已偿还了您贷款的一部分。打开它查看剩余金额。",
+  "borrowAlertNear": "ETH 最多只能再下跌 $percent$"
 }

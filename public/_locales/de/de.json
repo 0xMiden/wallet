@@ -3975,5 +3975,13 @@
   "shieldZonePublicLabel": "Öffentlicher Burner",
   "shieldZonePublicShort": "Öffentlich",
   "shieldSweepNativeDesc": "Ein $symbol$-Guthaben ungleich Null wurde festgestellt. Tauschen Sie es vor dem Sweep um oder bestätigen Sie die Archiv-Überschreibung, um es zurückzulassen.",
-  "shieldSweepPendingSettlement": "Führen Sie eingereichte und noch ausstehende Abrechnungen zusammen. Der „Burner“ bleibt aktiv, bis die Abrechnung abgeschlossen ist."
+  "shieldSweepPendingSettlement": "Führen Sie eingereichte und noch ausstehende Abrechnungen zusammen. Der „Burner“ bleibt aktiv, bis die Abrechnung abgeschlossen ist.",
+  "borrowViewLoan": "Kredit anzeigen",
+  "borrowAlertLowTitle": "Ihr Darlehen erfordert Ihre Aufmerksamkeit",
+  "borrowAlertLowBody": "ETH liegt nahe an Ihrem Verkaufspreis.",
+  "borrowAlertUrgentTitle": "Handeln Sie jetzt, um Ihre ETH zu behalten",
+  "borrowAlertUrgentBody": "Der ETH-Kurs liegt sehr nahe an Ihrem Verkaufspreis.",
+  "borrowAlertSaleTitle": "Ein Teil Ihrer ETH wurde verkauft",
+  "borrowAlertSaleBody": "Durch den Verkauf wurde ein Teil Ihres Kredits getilgt. Öffnen Sie die Seite, um zu sehen, wie viel noch übrig ist.",
+  "borrowAlertNear": "ETH kann nur noch um $percent$ weiter fallen"
 }

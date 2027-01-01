@@ -19102,5 +19102,42 @@
   "shieldSweepPendingSettlement": {
     "message": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowViewLoan": {
+    "message": "Visualizar empréstimo",
+    "englishSource": "View loan"
+  },
+  "borrowAlertLowTitle": {
+    "message": "Seu empréstimo precisa de atenção",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "O preço do ETH está próximo do seu preço de venda.",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "Aja agora para manter seu ETH",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "O preço do ETH está muito próximo do seu preço de venda.",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "Parte do seu ETH foi vendida",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "A venda pagou uma parte do seu empréstimo. Abra a conta para ver o que restou.",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowAlertNear": {
+    "message": "O ETH pode cair apenas mais $percent$",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
   }
 }

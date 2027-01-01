@@ -286,6 +286,12 @@ describe('verified wallet-wide badge issuance', () => {
     await h.issuer.refresh();
     expect(h.source.readTransactions).not.toHaveBeenCalled();
   });
+  it('makes no deposit candidate from money that comes back from a loan', () => {
+    const trip = deposit();
+    const borrow = { loanId: 'account-a:0', operationId: 'operation', kind: 'open' };
+    const rows = [{ ...trip, extraInputs: { ...trip.extraInputs, borrow } }, depositClaim()];
+    expect(badgeCandidates(rows, ['account-a'], ['first-deposit'])).toEqual([]);
+  });
   it('builds and verifies candidates only for the badges not yet earned', async () => {
     const rows = [base(), swap(), fill(1, 100n), deposit(), depositClaim()];
     expect(badgeCandidates(rows, ['account-a'], ['first-deposit']).map(candidate => candidate.badge)).toEqual([

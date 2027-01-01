@@ -19,6 +19,7 @@ import * as storageRecoveryDiagnostics from 'lib/telemetry/storage-recovery-diag
 
 import { badgesFromHistory } from '../badges/backfill';
 import { BADGE_EVIDENCE_TYPES } from '../badges/evidence';
+import type { BorrowLoanRecord } from '../borrow/record';
 import * as rewardsStore from '../rewards/store';
 import { REWARDS_ARCHIVES_STORAGE_KEY, REWARDS_STATE_STORAGE_KEY } from '../rewards/types';
 import { compareAccountIds } from './activity/utils';
@@ -26,6 +27,7 @@ import { BridgedSendTransaction, ISwapExtraInputs, ITransaction, ITransactionSta
 import { withWalletRecoveryLifetime } from './guardian/history-storage';
 import {
   BADGE_EVIDENCE_ROW_TYPES,
+  borrowLoans,
   checkRecoveryStoreCompatibility,
   CLAIM_PACKETS_V4_STORE,
   createSchemaFor,
@@ -1104,6 +1106,59 @@ describe('miden repo export/import', () => {
     await expect(db.table(Table.PerpsTransfers).toArray()).resolves.toEqual([]);
   });
 
+  it('carries Borrow loans in a wallet file, and never goes on with an operation of the file', async () => {
+    const hash = `0x${'ab'.repeat(32)}` as const;
+    const loan: BorrowLoanRecord = {
+      id: 'acc-1:0',
+      accountId: 'acc-1',
+      loanIndex: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      marketId: 'aave-base',
+      chainId: 8453,
+      phase: 'open',
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      borrowedUnits: '900000000',
+      repaidUnits: '0',
+      lastKnown: { collateralWei: '5', debtUnits: '6', at: 1_700_000_000_000 },
+      operation: {
+        id: 'op-1',
+        kind: 'more',
+        status: 'running',
+        step: 'execute',
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        job: { chainId: 8453, id: hash, deadline: 1_700_000_100 }
+      }
+    };
+    expect(JSON.parse(await exportDb())).not.toHaveProperty(Table.BorrowLoans);
+    await borrowLoans.bulkAdd([
+      loan,
+      { ...loan, id: 'acc-1:1', loanIndex: 1, phase: 'opening' },
+      { ...loan, id: 'acc-1:2', loanIndex: 2, operation: undefined }
+    ]);
+    const dump = JSON.parse(await exportDb());
+    expect(dump[Table.BorrowLoans]).toHaveLength(3);
+    await borrowLoans.clear();
+    await importDb(JSON.stringify({ ...dump, [Table.BorrowLoans]: [...dump[Table.BorrowLoans], { id: 'bad' }] }));
+
+    const [first, second, third, ...others] = await borrowLoans.toArray();
+    expect(others).toEqual([]);
+    // The signed batch can still run, so its job stays and the next operation asks for its end first.
+    expect(first).toMatchObject({
+      phase: 'open',
+      borrowedUnits: '900000000',
+      lastKnown: loan.lastKnown,
+      operation: { status: 'failed', job: { id: hash } }
+    });
+    expect(second).toMatchObject({ phase: 'refused', operation: { status: 'failed' } });
+    expect(third).toMatchObject({ phase: 'open', address: loan.address });
+
+    // A file of an older wallet state has other loans: the address scan finds the missing ones.
+    await importDb(JSON.stringify({ [Table.Transactions]: [] }));
+    expect(await borrowLoans.count()).toBe(0);
+  });
+
   it('omits predictionsTransfers from exportDb, clears on importDb, and applies strict terminal allowlist neutralization', async () => {
     const predActive = {
       id: 'pred-1',
@@ -1361,7 +1416,7 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(5.3);
+      expect(upgraded.verno).toBe(5.4);
       expect(upgraded.table(Table.Recovery).schema.primKey.keyPath).toBe('id');
       const shieldBurnerSchema = upgraded.table(Table.ShieldBurners).schema;
       expect(shieldBurnerSchema.primKey.keyPath).toEqual(['accountPublicKey', 'origin']);
@@ -1426,7 +1481,7 @@ describe('spending limits schema', () => {
   it('keeps spending limits keyed by account alone after the recovery migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(5.3);
+    expect(db.verno).toBe(5.4);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
   });
@@ -1653,7 +1708,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(5.3);
+    expect(upgraded.verno).toBe(5.4);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1704,7 +1759,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(5.3);
+    expect(upgraded.verno).toBe(5.4);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1751,7 +1806,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(5.3);
+      expect(upgraded.verno).toBe(5.4);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');

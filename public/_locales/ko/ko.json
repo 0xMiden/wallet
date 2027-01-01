@@ -3985,5 +3985,13 @@
   "shieldZonePublicLabel": "공개 버너",
   "shieldZonePublicShort": "공개",
   "shieldSweepNativeDesc": "$symbol$ 잔액이 0이 아닌 것으로 감지되었습니다. 잔액을 정리하기 전에 스왑하거나, 아카이브 재정의(archive override)를 확인하여 그대로 남겨두십시오.",
-  "shieldSweepPendingSettlement": "제출된 건과 결제 대기 중인 건을 모두 처리합니다. 버너는 결제가 완료될 때까지 활성 상태를 유지합니다."
+  "shieldSweepPendingSettlement": "제출된 건과 결제 대기 중인 건을 모두 처리합니다. 버너는 결제가 완료될 때까지 활성 상태를 유지합니다.",
+  "borrowViewLoan": "대출 보기",
+  "borrowAlertLowTitle": "대출에 주의가 필요합니다",
+  "borrowAlertLowBody": "ETH는 귀하의 매도 가격에 근접해 있습니다.",
+  "borrowAlertUrgentTitle": "지금 바로 조치를 취하여 귀하의 ETH를 안전하게 지키십시오",
+  "borrowAlertUrgentBody": "ETH는 귀하의 매도 가격과 매우 근접해 있습니다.",
+  "borrowAlertSaleTitle": "귀하의 ETH 일부가 매도되었습니다",
+  "borrowAlertSaleBody": "이번 매각으로 대출금의 일부가 상환되었습니다. 잔액을 확인하려면 계정을 열어보세요.",
+  "borrowAlertNear": "ETH는 최대 $percent$만 더 하락할 수 있습니다"
 }

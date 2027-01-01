@@ -19092,5 +19092,42 @@
   "shieldSweepPendingSettlement": {
     "message": "제출된 건과 결제 대기 중인 건을 모두 처리합니다. 버너는 결제가 완료될 때까지 활성 상태를 유지합니다.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowViewLoan": {
+    "message": "대출 보기",
+    "englishSource": "View loan"
+  },
+  "borrowAlertLowTitle": {
+    "message": "대출에 주의가 필요합니다",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "ETH는 귀하의 매도 가격에 근접해 있습니다.",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "지금 바로 조치를 취하여 귀하의 ETH를 안전하게 지키십시오",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "ETH는 귀하의 매도 가격과 매우 근접해 있습니다.",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "귀하의 ETH 일부가 매도되었습니다",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "이번 매각으로 대출금의 일부가 상환되었습니다. 잔액을 확인하려면 계정을 열어보세요.",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowAlertNear": {
+    "message": "ETH는 최대 $percent$만 더 하락할 수 있습니다",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
   }
 }

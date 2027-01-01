@@ -1,3 +1,4 @@
+import { borrowLinkOf } from 'lib/borrow/link';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import { ITransactionStatus, type IConsumedNote, type ITransaction, type ITransactionType } from 'lib/miden/db/types';
@@ -194,6 +195,7 @@ export function badgeCandidates(
       badges.includes('first-deposit') &&
       row.type === 'bridged-receive' &&
       row.extraInputs?.phase === 'received' &&
+      !borrowLinkOf(row) &&
       positive(row.amount)
     ) {
       const deposited = row.amount;

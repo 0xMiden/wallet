@@ -19092,5 +19092,42 @@
   "shieldSweepPendingSettlement": {
     "message": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowViewLoan": {
+    "message": "ローンを表示",
+    "englishSource": "View loan"
+  },
+  "borrowAlertLowTitle": {
+    "message": "ローンには注意が必要です",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "ETHはあなたの売却価格に近い水準にあります。",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "今すぐ行動して、あなたのETHを守りましょう",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "ETHは、あなたの売却価格に非常に近い水準にあります。",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "一部のETHが売却されました",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "今回の売却により、ローンの一部が返済されました。残高を確認するには、アカウントを開いてください。",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowAlertNear": {
+    "message": "ETHはあと$percent$しか下落しない",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
   }
 }

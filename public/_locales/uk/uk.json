@@ -3983,5 +3983,13 @@
   "shieldZonePublicLabel": "Публічний burner",
   "shieldZonePublicShort": "Публічн.",
   "shieldSweepNativeDesc": "Виявлено ненульовий баланс $symbol$. Обміняйте його перед очищенням або підтвердьте заміну архіву, щоб залишити його.",
-  "shieldSweepPendingSettlement": "Очистіть подані та очікувані на розрахунок операції. «Бернер» залишатиметься активним до завершення розрахунку."
+  "shieldSweepPendingSettlement": "Очистіть подані та очікувані на розрахунок операції. «Бернер» залишатиметься активним до завершення розрахунку.",
+  "borrowViewLoan": "Переглянути позику",
+  "borrowAlertLowTitle": "Ваш кредит потребує уваги",
+  "borrowAlertLowBody": "Ціна ETH близька до вашої ціни продажу.",
+  "borrowAlertUrgentTitle": "Дійте зараз, щоб зберегти свої ETH",
+  "borrowAlertUrgentBody": "Ціна ETH дуже близька до вашої ціни продажу.",
+  "borrowAlertSaleTitle": "Частина ваших ETH була продана",
+  "borrowAlertSaleBody": "Завдяки продажу було погашено частину вашого кредиту. Відкрийте його, щоб побачити, що залишилося.",
+  "borrowAlertNear": "ETH може впасти лише на $percent$"
 }

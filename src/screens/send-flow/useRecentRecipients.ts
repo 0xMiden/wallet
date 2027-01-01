@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { borrowLinkOf } from 'lib/borrow/link';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { hasTransactionIndex } from 'lib/miden/db/index-query';
@@ -31,7 +32,8 @@ const EMPTY_RECENTS: RecentRecipient[] = [];
  */
 export const recipientOf = (row: ITransaction): { address: string; networkName?: string } | undefined => {
   const address = storedSendRecipientAddress(row);
-  if (!address) return undefined;
+  // The address of a loan is the wallet's own, for that loan only.
+  if (!address || borrowLinkOf(row)) return undefined;
 
   const extraInputs: IBridgedSendExtraInputs | undefined = row.type === 'bridged-send' ? row.extraInputs : undefined;
   const oneClick = nearIntentsSendTrackingOf(row);

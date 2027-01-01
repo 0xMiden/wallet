@@ -19092,5 +19092,42 @@
   "shieldSweepPendingSettlement": {
     "message": "清算已提交和待结算的订单。该“烧币者”账户将保持活跃状态，直至结算完成。",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowViewLoan": {
+    "message": "查看贷款",
+    "englishSource": "View loan"
+  },
+  "borrowAlertLowTitle": {
+    "message": "您的贷款需要关注",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "ETH 价格接近您的卖出价。",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "立即行动，保护您的 ETH",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "ETH 价格非常接近您的卖出价。",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "您的一部分 ETH 已被卖出",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "此次出售已偿还了您贷款的一部分。打开它查看剩余金额。",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowAlertNear": {
+    "message": "ETH 最多只能再下跌 $percent$",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
   }
 }

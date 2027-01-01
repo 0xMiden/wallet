@@ -29,6 +29,7 @@ import { PinExtensionPrompt } from 'app/templates/PinExtensionPrompt';
 import { RecoveryPhraseKeepPrompt } from 'app/templates/RecoveryPhraseKeepPrompt';
 import { ScreenKeyPublisher } from 'app/templates/ScreenKeyPublisher';
 import { ExtensionMessageListener } from 'components/ConnectivityIssueBanner';
+import { BorrowWatcher } from 'lib/borrow/BorrowWatcher';
 import { MidenProvider, request } from 'lib/miden/front';
 import { isDesktop as checkIsDesktop, isExtension, isMobile as checkIsMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
@@ -139,6 +140,7 @@ const App: FC<AppProps> = ({ env }) => {
                                   <RecoveryPhraseKeepPrompt />
                                   <GuardianRecoveryProvider />
                                   <PendingDepositArrivalWatcher />
+                                  <BorrowWatcher />
                                   <OpenLinkPrompt />
                                   <BreadConnectPrompt />
                                   <RedPacketClaimPrompt />
@@ -155,6 +157,7 @@ const App: FC<AppProps> = ({ env }) => {
                                 <RecoveryPhraseKeepPrompt />
                                 <GuardianRecoveryProvider />
                                 <PendingDepositArrivalWatcher />
+                                <BorrowWatcher />
                                 <RedPacketClaimPrompt />
                                 <Suspense fallback={null}>
                                   <BadgeEarnedSheet />
