@@ -92,9 +92,15 @@ export const TIMEOUT_ORIGINS = [
   'unclassified'
 ] as const;
 export type TimeoutOrigin = (typeof TIMEOUT_ORIGINS)[number];
+export type ClassifiedTimeoutOrigin = Exclude<TimeoutOrigin, 'unclassified'>;
 
 export const validateTimeoutOrigin = (value: unknown): TimeoutOrigin | undefined =>
   TIMEOUT_ORIGINS.find(origin => origin === value);
+
+export const validateClassifiedTimeoutOrigin = (value: unknown): ClassifiedTimeoutOrigin | undefined => {
+  const origin = validateTimeoutOrigin(value);
+  return origin === 'unclassified' ? undefined : origin;
+};
 
 const MAX_TIMEOUT_TEXT_LENGTH = 4096;
 const MAX_TIMEOUT_CAUSE_LINKS = 64;
@@ -106,7 +112,7 @@ const GUARDIAN_REQUEST_TIMEOUT_SUFFIX = / timed out after \d{1,12} ms$/;
 export const GRPC_DEADLINE_TEXT = 'request to Miden node timed out; the node may be under heavy load';
 const GRPC_DEADLINE_VARIANT = /\bDeadlineExceeded\b/;
 
-function timeoutOriginFromLink(link: unknown): TimeoutOrigin | undefined {
+function timeoutOriginFromLink(link: unknown): ClassifiedTimeoutOrigin | undefined {
   if (typeof link === 'object' && link !== null) {
     const name = safeOwnDiagnosticData(link, 'name');
     if (name === 'RpcTimeoutError') return 'rpc_timeout';
@@ -137,7 +143,7 @@ function timeoutOriginFromLink(link: unknown): TimeoutOrigin | undefined {
   return undefined;
 }
 
-export function classifyTimeoutOrigin(error: unknown): TimeoutOrigin | undefined {
+export function classifyTimeoutOrigin(error: unknown): ClassifiedTimeoutOrigin | undefined {
   try {
     let links = 0;
     for (const link of causeChain(error)) {
@@ -151,7 +157,7 @@ export function classifyTimeoutOrigin(error: unknown): TimeoutOrigin | undefined
   return undefined;
 }
 
-const timeoutOriginStore = rootDiagnosticStore(validateTimeoutOrigin);
+const timeoutOriginStore = rootDiagnosticStore(validateClassifiedTimeoutOrigin);
 export const annotateTimeoutOrigin = timeoutOriginStore.annotate;
 export const snapshotTimeoutOrigin = timeoutOriginStore.snapshot;
 

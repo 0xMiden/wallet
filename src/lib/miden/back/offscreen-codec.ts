@@ -261,7 +261,7 @@ export type OffscreenCallResponse =
       errorKernelProgram?: KernelProgramDiagnostics;
       errorOffscreenGuardian?: OffscreenGuardianDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
-      errorTimeoutOrigin?: TimeoutOrigin;
+      errorTimeoutOrigin?: Exclude<TimeoutOrigin, 'unclassified'>;
     };
 
 export const OFFSCREEN_RECONSTRUCTED_ERROR_NAMES = [

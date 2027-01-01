@@ -769,7 +769,7 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             error.name === 'Error'
           ) {
             const timeoutOrigin = validateTimeoutOrigin(safeOwnDiagnosticData(resp, 'errorTimeoutOrigin'));
-            if (timeoutOrigin) annotateTimeoutOrigin(error, timeoutOrigin);
+            if (timeoutOrigin && timeoutOrigin !== 'unclassified') annotateTimeoutOrigin(error, timeoutOrigin);
           }
         }
       } catch {

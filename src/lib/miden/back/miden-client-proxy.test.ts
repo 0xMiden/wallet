@@ -9149,6 +9149,18 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     await flush();
     expect(snapshotTimeoutOrigin(await badPending)).toBeUndefined();
 
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'timeout',
+      errorTimeoutOrigin: 'unclassified'
+    }));
+    const unclassifiedPending = midenClientProxy
+      .call('guardianPipeline', [], { deadlineMs: null })
+      .catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await unclassifiedPending)).toBeUndefined();
+
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
       throw new Error('The message channel closed unexpectedly.');
     });
