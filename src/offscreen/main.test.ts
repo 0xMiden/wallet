@@ -9178,9 +9178,11 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         throw new WebAssembly.RuntimeError('unreachable');
       });
       const syncReply = await dispatchAndAwait('syncState', [], 'op-sync-no-read-outcome', SW_ENDPOINTS);
+      expect(syncReply.ok).toBe(false);
       expect(syncReply.errorServiceAccountReadOutcome).toBeUndefined();
 
       const missingEndpointsSync = await dispatchAndAwait('syncState', [], 'op-sync-missing-ep-no-read-outcome');
+      expect(missingEndpointsSync).toMatchObject({ ok: false, errorBeforeSubmit: true });
       expect(missingEndpointsSync.errorServiceAccountReadOutcome).toBeUndefined();
 
       const missingEndpointsGetAccount = await dispatchAndAwait(
@@ -9214,6 +9216,7 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           throw error();
         });
         const tryReply = await dispatchAndAwait('tryGetAccount', [encodeArg('acct')], `op-try-${label}`, SW_ENDPOINTS);
+        expect(tryReply.ok).toBe(false);
         expect(tryReply.errorServiceAccountReadOutcome).toBeUndefined();
 
         const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], `op-read-${label}`, SW_ENDPOINTS);
