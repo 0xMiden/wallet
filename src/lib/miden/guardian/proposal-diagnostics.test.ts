@@ -6,7 +6,7 @@ import { u8ToB64 } from 'lib/shared/helpers';
 import { annotateCrash, snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 import { snapshotChainSyncTimeout, snapshotSigningTimeout } from 'lib/telemetry/signing-timeout-diagnostics';
 
-import { MultisigService, ProposalChainSyncError, type ProposalSyncPhase } from './index';
+import { ColdProposalAdoptionError, MultisigService, ProposalChainSyncError, type ProposalSyncPhase } from './index';
 import { GuardianRequestTimeoutError } from './native-http';
 
 const hold = {};
@@ -28,6 +28,7 @@ const mockSendProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-
 const mockReclaimProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-reclaim-proposal', nonce: 8 }));
 const mockSwitchProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-switch-proposal', nonce: 10 }));
 const mockSignProposal = jest.fn(async (..._args: unknown[]) => ({ metadata: { proposalType: 'consume_notes' } }));
+const mockImportProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'imported-proposal' }));
 const mockPrepareCustom = jest.fn(async (..._args: unknown[]) => ({}));
 const mockCreateRequest = jest.fn(async (..._args: unknown[]) => 'private-request');
 const mockSyncState = jest.fn(async () => ({ source: 'local' as const }));
@@ -36,6 +37,7 @@ const mockMultisigSyncChain = jest.fn(async () => {});
 const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   accountId: 'private-account',
   signProposal: (...args: unknown[]) => mockSignProposal(...args),
+  importProposal: (...args: unknown[]) => mockImportProposal(...args),
   prepareCustomExecution: (...args: unknown[]) => mockPrepareCustom(...args),
   createTransactionProposalRequest: (...args: unknown[]) => mockCreateRequest(...args),
   createConsumeNotesProposal: (...args: unknown[]) => mockConsumeProposal(...args),
@@ -980,6 +982,72 @@ describe('chain_sync timeout owner diagnostics', () => {
       syncing: true,
       abandoned: false,
       chainSyncTimeoutOwner: 'proposal_sync_chain'
+    });
+  });
+
+  it('keeps chainSyncTimeoutOwner unset and preserves pre-existing owner during signProposal importProposal', async () => {
+    const loaded = await service();
+    mockSignProposal.mockClear();
+
+    const emptyPhase: ProposalSyncPhase = { syncing: false, abandoned: false };
+    let seenEmpty: { syncing: boolean; hasOwner: boolean } | undefined;
+    mockImportProposal.mockImplementationOnce(async () => {
+      seenEmpty = {
+        syncing: emptyPhase.syncing,
+        hasOwner: Object.prototype.hasOwnProperty.call(emptyPhase, 'chainSyncTimeoutOwner')
+      };
+      return { id: 'imported-proposal' };
+    });
+    await loaded.signProposal('prop-id', undefined, '{}', emptyPhase);
+    expect(seenEmpty).toEqual({ syncing: true, hasOwner: false });
+    expect(emptyPhase).toEqual({ syncing: false, abandoned: false });
+    expect(Object.prototype.hasOwnProperty.call(emptyPhase, 'chainSyncTimeoutOwner')).toBe(false);
+    expect(mockSignProposal).toHaveBeenCalledWith('imported-proposal');
+
+    const ownedPhase: ProposalSyncPhase = {
+      syncing: false,
+      abandoned: false,
+      chainSyncTimeoutOwner: 'adopt_sync_chain'
+    };
+    let seenOwned: ProposalSyncPhase | undefined;
+    mockImportProposal.mockImplementationOnce(async () => {
+      seenOwned = { ...ownedPhase };
+      return { id: 'imported-owned' };
+    });
+    await loaded.signProposal('prop-id', undefined, '{}', ownedPhase);
+    expect(seenOwned).toEqual({
+      syncing: true,
+      abandoned: false,
+      chainSyncTimeoutOwner: 'adopt_sync_chain'
+    });
+    expect(ownedPhase).toEqual({
+      syncing: false,
+      abandoned: false,
+      chainSyncTimeoutOwner: 'adopt_sync_chain'
+    });
+
+    const rejectEmptyPhase: ProposalSyncPhase = { syncing: false, abandoned: false };
+    const importError = new Error('import failed');
+    mockImportProposal.mockRejectedValueOnce(importError);
+    await expect(loaded.signProposal('prop-id', undefined, '{}', rejectEmptyPhase)).rejects.toBeInstanceOf(
+      ColdProposalAdoptionError
+    );
+    expect(rejectEmptyPhase).toEqual({ syncing: false, abandoned: false });
+    expect(Object.prototype.hasOwnProperty.call(rejectEmptyPhase, 'chainSyncTimeoutOwner')).toBe(false);
+
+    const rejectOwnedPhase: ProposalSyncPhase = {
+      syncing: false,
+      abandoned: false,
+      chainSyncTimeoutOwner: 'adopt_sync_chain'
+    };
+    mockImportProposal.mockRejectedValueOnce(importError);
+    await expect(loaded.signProposal('prop-id', undefined, '{}', rejectOwnedPhase)).rejects.toBeInstanceOf(
+      ColdProposalAdoptionError
+    );
+    expect(rejectOwnedPhase).toEqual({
+      syncing: false,
+      abandoned: false,
+      chainSyncTimeoutOwner: 'adopt_sync_chain'
     });
   });
 

@@ -15927,6 +15927,7 @@ describe('generateTransaction - Guardian routing', () => {
           if (phase) {
             coldPhases.push(phase);
             phase.syncing = true;
+            phase.chainSyncTimeoutOwner = 'adopt_sync_chain';
           }
           return new Promise<never>(() => {});
         })
@@ -15966,8 +15967,7 @@ describe('generateTransaction - Guardian routing', () => {
       const reportedError: unknown = mockCaptureCrash.mock.calls[0]?.[0];
       const row = txStore.find(r => r.id === txId);
       expect(row?.rawError).toContain('chain sync before the proposal failed');
-      expect(coldPhases[0]).toMatchObject({ abandoned: true });
-      expect(coldPhases[0]?.chainSyncTimeoutOwner).toBeUndefined();
+      expect(coldPhases[0]).toMatchObject({ abandoned: true, chainSyncTimeoutOwner: 'adopt_sync_chain' });
       expect(snapshotCrashDiagnostics(reportedError)).not.toHaveProperty('chainSyncTimeoutOwner');
       expect(snapshotCrashDiagnostics(reportedError)).not.toHaveProperty('proposalStep');
     });
