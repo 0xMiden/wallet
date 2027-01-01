@@ -1,6 +1,6 @@
 import { errorNameOf, isOperationAbortedError } from 'lib/miden/back/offscreen-codec';
-import { causeChain, isClientTerminatedError } from 'lib/miden/sdk/sdk-error-code';
-import { isWasmClientPoisonedError, poisonReasonOf } from 'lib/miden/sdk/wasm-client-poison';
+import { causeChain, errorMessageParts, isClientTerminatedError } from 'lib/miden/sdk/sdk-error-code';
+import { isLockWatchdogEviction, isWasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { isHotKeyFailure } from 'lib/secure-hot-key/failure';
 
 import { classifyError } from './classify';
@@ -25,6 +25,11 @@ export interface SigningTimeoutDiagnostics {
 }
 
 const MAX_CAUSE_LINKS = 4;
+const MAX_CLIENT_TERMINATED_LINKS = 64;
+const PROTOCOL_TEXT_LIMIT = 4096;
+const ASSERTION_CODE = /assertion failed with error code:\s{0,8}(\d{1,20})(?!\d)/;
+const U32_ASSERTION_CODE =
+  /u32 assertion failed: u32assert2 requires both stack values to be valid 32-bit unsigned integers; error code:\s{0,8}(\d{1,20})(?!\d)/;
 
 const SIGNING_TIMEOUT_PROPOSAL_STEPS: ReadonlySet<unknown> = new Set([
   'sign_lock',
@@ -57,10 +62,20 @@ const safeIs = (check: (value: unknown) => boolean, value: unknown): boolean => 
   }
 };
 
-const isWebClientTerminatedText = (error: unknown): boolean => {
+const rootErrorMessage = (error: unknown): string => {
   try {
-    const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
-    return /WebClient terminated/.test(message);
+    return typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+  } catch {
+    return '';
+  }
+};
+
+const hasProtocolAssertion = (error: unknown): boolean => {
+  try {
+    return errorMessageParts(error).some(part => {
+      const text = part.slice(0, PROTOCOL_TEXT_LIMIT);
+      return ASSERTION_CODE.test(text) || U32_ASSERTION_CODE.test(text);
+    });
   } catch {
     return false;
   }
@@ -70,23 +85,34 @@ export function classifySigningTimeoutSource(error: unknown): SigningTimeoutSour
   const links: unknown[] = [];
   for (const link of causeChain(error)) {
     links.push(link);
-    if (links.length === MAX_CAUSE_LINKS) break;
+    if (links.length === MAX_CLIENT_TERMINATED_LINKS) break;
   }
+  const shallowLinks = links.slice(0, MAX_CAUSE_LINKS);
   // Match transaction-failure precedence: refusal bodies and non-timeout kills must not read as timeouts.
-  for (const link of links) {
+  for (const link of shallowLinks) {
     if (errorNameOf(link) === 'GuardianHttpError' || safeIs(isHotKeyFailure, link)) return undefined;
   }
-  for (const link of links) {
+  for (const link of shallowLinks) {
     if (safeIs(isOperationAbortedError, link)) return undefined;
     if (safeIs(isWasmClientPoisonedError, link)) {
-      return poisonReasonOf(link) === 'watchdog' ? 'wasm_lock_watchdog' : undefined;
+      return safeIs(isLockWatchdogEviction, link) ? 'wasm_lock_watchdog' : undefined;
     }
   }
-  if (links.some(link => safeIs(isClientTerminatedError, link)) || isWebClientTerminatedText(error)) return undefined;
-  for (const link of links) {
+  const rootMessage = rootErrorMessage(error);
+  if (links.some(link => safeIs(isClientTerminatedError, link)) || /WebClient terminated/.test(rootMessage)) {
+    return undefined;
+  }
+  for (const link of shallowLinks) {
     const name = errorNameOf(link);
     const source = name === undefined ? undefined : TIMEOUT_SOURCE_BY_ERROR_NAME.get(name);
     if (source !== undefined) return source;
+  }
+  if (
+    hasProtocolAssertion(error) ||
+    /advice stack read failed/i.test(rootMessage) ||
+    /failed to execute transaction/i.test(rootMessage)
+  ) {
+    return undefined;
   }
   try {
     return classifyError(error) === 'timeout' ? 'other_timeout' : undefined;

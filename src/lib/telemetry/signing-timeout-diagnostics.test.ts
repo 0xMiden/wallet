@@ -1,7 +1,7 @@
 import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { GuardianProbeTimeoutError } from 'lib/miden/guardian/discover';
 import { GuardianRequestTimeoutError } from 'lib/miden/guardian/native-http';
-import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { WasmClientPoisonedError, markLockWatchdogEviction } from 'lib/miden/sdk/wasm-client-poison';
 import { RpcTimeoutError } from 'lib/miden-chain/rpc-timeout';
 import { markHotKeyFailure } from 'lib/secure-hot-key/failure';
 
@@ -46,12 +46,17 @@ describe('signing-timeout-diagnostics', () => {
     expect(SIGNING_TIMEOUT_SOURCES).toEqual(['wasm_lock_watchdog', 'guardian_request_timeout', 'other_timeout']);
     expect(new Set<string>(SIGNING_STEP_WAIT_BUCKETS).has('60_to_120s')).toBe(true);
 
-    expect(classifySigningTimeoutSource(new WasmClientPoisonedError('watchdog'))).toBe('wasm_lock_watchdog');
+    const watchdogError = new WasmClientPoisonedError('watchdog');
+    markLockWatchdogEviction(watchdogError);
+    expect(classifySigningTimeoutSource(watchdogError)).toBe('wasm_lock_watchdog');
+    expect(classifySigningTimeoutSource(new Error(`wrapped ${secretTail}`, { cause: watchdogError }))).toBe(
+      'wasm_lock_watchdog'
+    );
     expect(
       classifySigningTimeoutSource(
-        new Error(`wrapped ${secretTail}`, { cause: new WasmClientPoisonedError('watchdog') })
+        new WasmClientPoisonedError('watchdog', new Error('sign requested on a replaced WASM client'))
       )
-    ).toBe('wasm_lock_watchdog');
+    ).toBe(undefined);
     expect(classifySigningTimeoutSource(new WasmClientPoisonedError('realm-error', new Error('timed out')))).toBe(
       undefined
     );
@@ -81,9 +86,11 @@ describe('signing-timeout-diagnostics', () => {
       'other_timeout'
     );
     expect(classifySigningTimeoutSource(new RpcTimeoutError(`rpc ${secretTail}`, 15_000))).toBe('other_timeout');
-    expect(
-      classifySigningTimeoutSource(Object.assign(new Error(`timeout ${secretTail}`), { name: 'TimeoutError' }))
-    ).toBe('other_timeout');
+    const opaqueTimeoutError = Object.assign(new Error(`deadline exceeded ${secretTail}`), { name: 'TimeoutError' });
+    expect(classifySigningTimeoutSource(opaqueTimeoutError)).toBe('other_timeout');
+    expect(classifySigningTimeoutSource(new Error(`wrapper ${secretTail}`, { cause: opaqueTimeoutError }))).toBe(
+      'other_timeout'
+    );
     expect(classifySigningTimeoutSource(new Error(`request timed out ${secretTail}`))).toBe('other_timeout');
     expect(classifySigningTimeoutSource(new Error(`plain failure ${secretTail}`))).toBe(undefined);
 
@@ -93,6 +100,46 @@ describe('signing-timeout-diagnostics', () => {
       )
     ).toBe(undefined);
     expect(classifySigningTimeoutSource(new Error(`WebClient terminated: timed out ${secretTail}`))).toBe(undefined);
+
+    const wrapDepth = (leaf: unknown, depth: number): unknown => {
+      let current = leaf;
+      for (let i = 0; i < depth; i++) {
+        current = new Error(`wrapper ${i}`, { cause: current });
+      }
+      return current;
+    };
+    const terminatedLeaf = new Error('WebClient terminated');
+    expect(classifySigningTimeoutSource(wrapDepth(terminatedLeaf, 5))).toBe(undefined);
+    expect(
+      classifySigningTimeoutSource(new Error(`timed out ${secretTail}`, { cause: wrapDepth(terminatedLeaf, 62) }))
+    ).toBe(undefined);
+    expect(
+      classifySigningTimeoutSource(new Error(`timed out ${secretTail}`, { cause: wrapDepth(terminatedLeaf, 64) }))
+    ).toBe('other_timeout');
+
+    expect(
+      classifySigningTimeoutSource(new Error(`assertion failed with error code: 123 timed out ${secretTail}`))
+    ).toBe(undefined);
+    expect(
+      classifySigningTimeoutSource(
+        new Error(`outer timed out ${secretTail}`, {
+          cause: new Error('assertion failed with error code: 123')
+        })
+      )
+    ).toBe(undefined);
+    expect(
+      classifySigningTimeoutSource(
+        new Error(
+          `u32 assertion failed: u32assert2 requires both stack values to be valid 32-bit unsigned integers; error code: 123 timed out ${secretTail}`
+        )
+      )
+    ).toBe(undefined);
+    expect(classifySigningTimeoutSource(new Error(`advice stack read failed: timed out ${secretTail}`))).toBe(
+      undefined
+    );
+    expect(classifySigningTimeoutSource(new Error(`failed to execute transaction: timed out ${secretTail}`))).toBe(
+      undefined
+    );
 
     const guardianHttp = Object.assign(new Error(`timed out ${secretTail}`), {
       name: 'GuardianHttpError',
