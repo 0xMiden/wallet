@@ -1,7 +1,7 @@
 import { Account, getWasmOrThrow, NoteFile } from '@miden-sdk/miden-sdk/lazy';
 import { GuardianHttpClient } from '@openzeppelin/guardian-client';
 
-import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import type { WalletAccount, WalletStorageRecoveryResult } from 'lib/shared/types';
@@ -181,11 +181,27 @@ export async function retainWalletTransfer(id: string): Promise<void> {
     return await withUnlocked(async ({ vault }) => {
       entered = true;
       const rpc = getEffectiveRpcUrl();
+      const network = getEffectiveNetworkName();
       const assertCurrent = () => {
         const currentVault = store.getState().vault;
-        if (currentVault !== vault || getEffectiveRpcUrl() !== rpc) {
+        if (currentVault === null) {
           const err = new WalletStorageUnavailableError();
-          markSubmitGateRecordFailure(err, currentVault === null ? 'wallet_locked' : 'storage_unavailable');
+          markSubmitGateRecordFailure(err, 'wallet_locked');
+          throw err;
+        }
+        if (currentVault !== vault) {
+          const err = new WalletStorageUnavailableError();
+          markSubmitGateRecordFailure(err, 'storage_unavailable');
+          throw err;
+        }
+        if (getEffectiveNetworkName() !== network) {
+          const err = new WalletStorageUnavailableError();
+          markSubmitGateRecordFailure(err, 'retain_network_changed');
+          throw err;
+        }
+        if (getEffectiveRpcUrl() !== rpc) {
+          const err = new WalletStorageUnavailableError();
+          markSubmitGateRecordFailure(err, 'storage_unavailable');
           throw err;
         }
       };
