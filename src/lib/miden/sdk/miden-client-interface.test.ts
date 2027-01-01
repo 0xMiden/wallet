@@ -2452,6 +2452,11 @@ describe('MidenClientInterface', () => {
         )
       });
       expect(isDelegatedProveTimeoutError(settled.error)).toBe(true);
+      if (settled.error instanceof Error) {
+        settled.error.message = 'opaque failure';
+      }
+      expect(isDelegatedProveTimeoutError(settled.error)).toBe(true);
+      expect(isDelegatedProveTimeoutError(new Error('opaque failure'))).toBe(false);
       expect(isDelegatedProveTimeoutError(new Error('request timed out'))).toBe(true);
       expect(isDelegatedProveTimeoutError(new Error('deadline exceeded'))).toBe(true);
       expect(isDelegatedProveTimeoutError(new Error('prover unavailable'))).toBe(false);
