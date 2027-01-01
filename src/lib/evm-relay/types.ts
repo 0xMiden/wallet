@@ -46,6 +46,20 @@ export interface RelayAccount {
    * service that does not have the field.
    */
   relayerFunded: boolean | null;
+  /**
+   * True when the service relays a recovery call (`RelayRecoveryClaim`) with no fee in `deduct` mode. Absent for a
+   * service that does not say it: the wallet then signs no recovery batch without a fee.
+   */
+  sponsorsRecovery?: boolean;
+}
+
+/**
+ * The claim that a batch recovers funds that are locked in The Compact, so the relay pays its gas in `deduct` mode.
+ * The claim proves nothing by itself: the service checks the call and reads the lock on the chain. `lockId` is the
+ * ERC-6909 id of the lock.
+ */
+export interface RelayRecoveryClaim {
+  lockId: bigint;
 }
 
 /**
@@ -182,4 +196,6 @@ export interface RelaySubmission {
   signature: Hex;
   authorization?: RelayAuthorization;
   quote?: RelayFeeQuoteProof;
+  /** `deduct` mode only: a recovery batch of one call and no fee call. It never goes with a `quote`. */
+  recovery?: RelayRecoveryClaim;
 }

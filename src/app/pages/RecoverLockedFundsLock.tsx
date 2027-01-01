@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,7 @@ import {
   type LockedDepositErrorDisplay
 } from 'app/templates/EvmConnectModal/locked-deposit-error-text';
 import { shortenAddress } from 'app/templates/EvmConnectModal/shared';
+import { useRelayRedeposit } from 'app/templates/EvmConnectModal/useRelayRedeposit';
 import { Button, ButtonVariant } from 'components/Button';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { EmptyState } from 'components/ui/EmptyState';
@@ -29,6 +30,7 @@ import {
 import {
   cancelLockWithdrawal,
   finishLockWithdrawal,
+  isRelaySponsor,
   lockedDepositsOnLock,
   retryableLockedDepositId,
   retryLockedDeposit,
@@ -37,6 +39,7 @@ import {
 } from 'lib/epoch/bridge-in-recovery';
 import { readForcedWithdrawalRecord } from 'lib/epoch/forced-withdrawal-record';
 import { requestLockRescan, useLockRescanGeneration } from 'lib/epoch/lock-scan-refresh';
+import { useRelayRecoverySponsored } from 'lib/evm-relay/use-relay-account';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectEpochTokens } from 'lib/remote-config/values';
@@ -44,6 +47,7 @@ import { getChain } from 'lib/walletconnect/config';
 import { useEvmWalletConnection } from 'lib/walletconnect/useEvmWalletConnection';
 import { useEvmWalletPicker } from 'lib/walletconnect/useEvmWalletPicker';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
+import { newDepositPath } from 'screens/deposit-flow/pending-deposit-route';
 
 import { parseLockRoute, RECOVER_FUNDS_PATH, type RoutedLock } from './recover-funds-paths';
 
@@ -94,7 +98,8 @@ interface RecoverLockedFundsLockProps {
 /**
  * One Compact lock of the Settings recovery page: its balance, its forced withdrawal and the actions of its sponsor.
  * The sponsor withdraws the whole balance after the lock's reset period, cancels a withdrawal in progress, or, when a
- * history row still holds the refused intent, retries the bridge over the locked balance.
+ * history row still holds the refused intent, retries the bridge over the locked balance. When the sponsor is a deposit
+ * address of this wallet, the relay sends each transaction and pays its network fee, and the texts name no wallet.
  */
 const RecoverLockedFundsLock: FC<RecoverLockedFundsLockProps> = ({ chainId, lockId }) => {
   const { t } = useTranslation();
@@ -128,6 +133,7 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
   const [error, setError] = useState<LockedDepositErrorDisplay>();
   const [withdrawn, setWithdrawn] = useState(false);
   const [withdrawalDisabled, setWithdrawalDisabled] = useState(false);
+  const runningRef = useRef(false);
 
   const network = getChain(lock.chainId)?.name ?? String(lock.chainId);
   const sponsor = shortenAddress(lock.sponsorAddress);
@@ -174,12 +180,22 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
   const secondsLeft = withdrawableAt === undefined ? undefined : secondsUntilWithdrawable(withdrawableAt, now);
   const phase = withdrawPhaseOf(state.chain.withdrawal?.status, state.local.enabledAt !== undefined, secondsLeft);
   const withdrawalOn = phase === 'pending' || phase === 'due';
+  const balance = state.chain.balance;
+  const empty = balance === 0n && !withdrawalOn;
+  const showCancellationUi = withdrawn ? !withdrawalDisabled : !empty;
+  const relaySponsor = isRelaySponsor(lock.sponsorAddress);
+  const relaySponsored = useRelayRecoverySponsored(
+    relaySponsor && (withdrawn ? !withdrawalDisabled : state.loaded && !empty) ? lock.sponsorAddress : null,
+    lock.chainId
+  );
+  const canDepositAgain = useRelayRedeposit(lock.sponsorAddress);
   // A sponsor that is the relay address of an account of this wallet needs no connected wallet.
   const refusal = sponsorWalletRefusal(connected ? address : undefined, lock.sponsorAddress);
 
   const run = useCallback(
     async (action: LockAction, operation: () => Promise<unknown>) => {
-      if (busy !== undefined) return;
+      if (runningRef.current) return;
+      runningRef.current = true;
       hapticMedium();
       setBusy(action);
       setError(undefined);
@@ -187,13 +203,14 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
         await operation();
       } catch (cause) {
         console.error(`[RecoverLockedFundsLock] ${action} failed`, cause);
-        setError(lockedDepositErrorDisplay(cause, t, { network, address: sponsor }));
+        setError(lockedDepositErrorDisplay(cause, t, { network, address: sponsor, disabling: action === 'cancel' }));
       } finally {
+        runningRef.current = false;
         setBusy(undefined);
         requestLockRescan();
       }
     },
-    [busy, network, sponsor, t]
+    [network, sponsor, t]
   );
 
   const handleWithdraw = useCallback(
@@ -222,7 +239,6 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
     [retryTxId, run]
   );
 
-  const balance = state.chain.balance;
   const balanceContent = (() => {
     if (!state.loaded) return t('recoverFundsChecking');
     if (balance === undefined) return t('recoverFundsCouldNotCheckShort');
@@ -254,7 +270,6 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
         return t('recoverFundsCouldNotCheckShort');
     }
   })();
-  const empty = balance === 0n && !withdrawalOn;
 
   const connectHint = (() => {
     switch (refusal) {
@@ -293,26 +308,38 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
     if (withdrawn) {
       return (
         <>
+          {canDepositAgain && (
+            <Button
+              variant={ButtonVariant.Primary}
+              title={t('recoverFundsRelayNewDeposit')}
+              onClick={() => navigate(newDepositPath(), HistoryAction.Replace)}
+              data-testid="recover-funds-new-deposit"
+              className="w-full max-w-none"
+            />
+          )}
           <Button
-            variant={ButtonVariant.Primary}
+            variant={canDepositAgain ? ButtonVariant.Secondary : ButtonVariant.Primary}
             title={t('returnToLockedFunds')}
             onClick={() => navigate(RECOVER_FUNDS_PATH, HistoryAction.Replace)}
             data-testid="recover-funds-return-to-list"
             className="w-full max-w-none"
           />
-          <Button
-            variant={ButtonVariant.Secondary}
-            title={t('home')}
-            onClick={() => navigate('/', HistoryAction.Replace)}
-            data-testid="recover-funds-return-home"
-            className="w-full max-w-none"
-          />
+          {/* The new deposit takes the place of Home, so the footer stays at three buttons. */}
+          {!canDepositAgain && (
+            <Button
+              variant={ButtonVariant.Secondary}
+              title={t('home')}
+              onClick={() => navigate('/', HistoryAction.Replace)}
+              data-testid="recover-funds-return-home"
+              className="w-full max-w-none"
+            />
+          )}
           {!withdrawalDisabled && (refusal === undefined ? cancelButton : connectButton)}
         </>
       );
     }
     // An empty lock with no withdrawal on leaves the sponsor nothing to do.
-    if (refusal === undefined && empty) return undefined;
+    if (empty) return undefined;
     if (refusal !== undefined) return connectButton;
     return (
       <>
@@ -339,7 +366,22 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
     );
   })();
 
-  const showCancellationUi = !withdrawn || !withdrawalDisabled;
+  // The line under the lock: how a relay sponsor's actions run, or which wallet an external sponsor must connect.
+  const actionNote = (() => {
+    if (!relaySponsor) return connectHint;
+    if (actions === undefined || (busy === undefined && !relaySponsored)) return undefined;
+    return (
+      <span role="status" data-testid="recover-funds-lock-relay-note">
+        {t(busy === undefined ? 'epochDepositRelayPaysFee' : 'epochDepositRelaySending')}
+      </span>
+    );
+  })();
+  const withdrawnText = (() => {
+    if (!relaySponsor) return undefined;
+    return canDepositAgain
+      ? t('recoverFundsRelayWithdrawnDepositAgain', { network })
+      : t('recoverFundsRelayWithdrawn', { address: sponsor });
+  })();
 
   return (
     <SubPageLayout
@@ -349,16 +391,17 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
       footerLayout="stack"
       data-testid={withdrawn ? 'recover-funds-withdrawal-success' : 'recover-funds-lock-page'}
     >
-      <SubPageSection footnote={showCancellationUi ? connectHint : undefined}>
+      <SubPageSection footnote={showCancellationUi ? actionNote : undefined}>
         {withdrawn ? (
           <EmptyState
             icon={IconName.ShieldCheck}
             title={t('bridgeWithdrawalSuccessful')}
+            description={withdrawnText}
             data-testid="recover-funds-withdrawal-success-state"
           />
         ) : (
           <DetailCard>
-            <DetailRow label={t('recoverFundsWallet')} stacked>
+            <DetailRow label={t(relaySponsor ? 'recoverFundsRelayAddress' : 'recoverFundsWallet')} stacked>
               <span className="font-mono select-text" data-testid="recover-funds-lock-sponsor">
                 {lock.sponsorAddress}
               </span>
@@ -390,7 +433,9 @@ const LockDetails: FC<{ lock: RoutedLock; onBack: () => void }> = ({ lock, onBac
             icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}
             data-testid="recover-funds-lock-notice"
           >
-            {t('recoverFundsWithdrawBlocksBridge', { token: tokenSymbol, address: sponsor })}
+            {relaySponsor
+              ? t('recoverFundsRelayWithdrawBlocksBridge', { token: tokenSymbol })
+              : t('recoverFundsWithdrawBlocksBridge', { token: tokenSymbol, address: sponsor })}
           </Notice>
           <ErrorLine errorId={error?.id ?? EVM_WALLET_PICKER_ERROR_ID} data-testid="recover-funds-lock-error">
             {error?.text ?? pickerError}

@@ -2,6 +2,7 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] The EVM relay now pays the network fee to recover a deposit-address deposit that Epoch did not bridge: "Retry bridge", "Withdraw deposit" and "Disable withdrawal" no longer fail because the deposit address has no token for a relay fee. The failed deposit page opens the recovery, and each relay failure has its own message.
 - [FIX][all] Stop retrying fallback group Red Packet claim slots on the same attempt after a prior slot crosses submit or keeps a Guardian candidate, preventing stage rewind to creating-proposal and follow-on Guardian backpressure failures.
 - [FIX][all] Observe closed-enum `proposalCreateApi` and `proposalCreateFamily` diagnostics for rejections inside `proposeCheckedCustomRequest` (adding `pswap_cancel`, `pswap_consume`, `claim_packet_consume`, `claim_packet_reclaim`, and `empty_ignored_input_notes`) without changing error handling, message grouping, or sending raw error text, identifiers, addresses, amounts, or URLs.
 

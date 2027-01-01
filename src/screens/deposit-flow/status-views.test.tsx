@@ -114,6 +114,22 @@ describe('DepositProcessingView', () => {
     );
     expect(screen.queryByTestId('deposit-processing-relay-again')).not.toBeInTheDocument();
   });
+
+  it('pins the way forward of a failure, but not while the deposit is in progress', () => {
+    const onSelect = jest.fn();
+    const failureAction = { label: 'Recover', onSelect };
+    const { unmount } = render(<DepositProcessingView {...processing({ failureAction })} />);
+    expect(screen.queryByTestId('deposit-processing-failure-action')).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <DepositProcessingView
+        {...processing({ failureAction, failure: { message: 'no', errorId: 'raw_bridge_deposit_failed' } })}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Recover' }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('DepositSuccessView', () => {

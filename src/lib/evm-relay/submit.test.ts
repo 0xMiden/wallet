@@ -628,6 +628,104 @@ describe('deduct mode', () => {
   });
 });
 
+describe('a recovery claim', () => {
+  const recovery = { lockId: 42n };
+  const sponsoring = (overrides: Partial<RelayAccount> = {}) => deductAccount({ sponsorsRecovery: true, ...overrides });
+
+  it('relays the one call with the claim, no fee call and no quote in deduct mode', async () => {
+    const h = harness();
+    h.accounts = [sponsoring()];
+    const result = await h.submitter.submit([CALL], { recovery });
+    const submission = submitted(h);
+    expect(result).toEqual({ id: digestOf(submission), hash: hashOf('a1') });
+    expect(submission.calls).toEqual([CALL]);
+    expect(submission.recovery).toEqual(recovery);
+    expect(submission).not.toHaveProperty('quote');
+  });
+
+  it.each<[string, RelayAccount]>([
+    ['does not say it (an older service)', deductAccount()],
+    ['says no', deductAccount({ sponsorsRecovery: false })]
+  ])('refuses before any signature when the relay %s', async (_name, account) => {
+    const h = harness();
+    // The authorization is the first signature of an attempt: it is not asked for either.
+    h.accounts = [{ ...account, needsAuthorization: true }];
+    const error = await failure(h.submitter.submit([CALL], hooks(h, { recovery })));
+    expect(error).toBeInstanceOf(RelayRefusedError);
+    expect(error).toMatchObject({ reason: 'recovery-not-sponsored' });
+    expect(relayErrorAction(error)).toBe('stop');
+    expect(h.events).toEqual(['account']);
+  });
+
+  it('sends no claim in sponsor mode, where an older service refuses the field', async () => {
+    const h = harness();
+    await h.submitter.submit([CALL], { recovery });
+    expect(submitted(h).calls).toEqual([CALL]);
+    expect(submitted(h)).not.toHaveProperty('recovery');
+  });
+
+  it('judges the mode again on each attempt', async () => {
+    const h = harness();
+    h.accounts = [relayAccount(), sponsoring({ sequence: 4n }), relayAccount({ sequence: 5n })];
+    h.posts = [
+      new RelayApiError('stale_request', 409, 'stale'),
+      new RelayApiError('stale_request', 409, 'stale'),
+      'succeeded'
+    ];
+    await h.submitter.submit([CALL], { recovery });
+    expect(h.submissions.map(submission => submission.recovery)).toEqual([undefined, recovery, undefined]);
+    expect(h.submissions.map(submission => submission.calls)).toEqual([[CALL], [CALL], [CALL]]);
+  });
+
+  it('refuses a retry when the relay stops to sponsor a recovery, and signs nothing more', async () => {
+    const h = harness();
+    h.accounts = [sponsoring(), deductAccount({ sequence: 4n })];
+    h.posts = [new RelayApiError('stale_request', 409, 'stale')];
+    const error = await failure(h.submitter.submit([CALL], { recovery }));
+    expect(error).toMatchObject({ reason: 'recovery-not-sponsored' });
+    expect(h.signRequests).toHaveLength(1);
+  });
+
+  it.each<[string, BatchCall[], RelaySubmitOptions]>([
+    ['two calls', [APPROVE, CALL], { recovery }],
+    ['a fee', [CALL], { recovery, fee: USDC_FEE }],
+    ['a fee renewal', [CALL], { recovery, renewFee: async () => USDC_FEE }],
+    ['a negative lock id', [CALL], { recovery: { lockId: -1n } }],
+    ['a lock id of 2^256', [CALL], { recovery: { lockId: 1n << 256n } }]
+  ])('throws a TypeError before any read for a claim with %s', async (_name, calls, options) => {
+    const h = harness();
+    h.accounts = [sponsoring()];
+    expect(await failure(h.submitter.submit(calls, options))).toBeInstanceOf(TypeError);
+    expect(h.events).toEqual([]);
+  });
+
+  it('still refuses a batch with no claim and no reviewed fee, also when the relay sponsors recoveries', async () => {
+    const h = harness();
+    h.accounts = [sponsoring()];
+    expect(await failure(h.submitter.submit([CALL]))).toMatchObject({ reason: 'no-reviewed-fee' });
+    expect(h.signRequests).toHaveLength(0);
+  });
+
+  it('passes on recovery_not_sponsored with one POST and no job read', async () => {
+    const h = harness();
+    h.accounts = [sponsoring()];
+    const refusal = parseRelayError(400, { error: 'recovery_not_sponsored', message: 'refused' }, null);
+    h.posts = [refusal];
+    expect(await failure(h.submitter.submit([CALL], { recovery }))).toBe(refusal);
+    expect(h.submissions).toHaveLength(1);
+    expect(h.jobQueries).toHaveLength(0);
+  });
+
+  it('passes on a reached limit of an hour at once', async () => {
+    const h = harness();
+    h.accounts = [sponsoring()];
+    const refusal = parseRelayError(429, { error: 'rate_limited', message: 'limit', retryAfter: 3600 }, null);
+    h.posts = [refusal];
+    expect(await failure(h.submitter.submit([CALL], { recovery }))).toBe(refusal);
+    expect(h.sleeps).toEqual([]);
+  });
+});
+
 describe('allowed targets', () => {
   it('relays calls to allowed targets, the fee call excepted', async () => {
     const h = harness();

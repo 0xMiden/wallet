@@ -11068,6 +11068,59 @@
     "message": "Epoch 为本次存款返回了一个不同的锁定值。请改为提取该存款。",
     "englishSource": "Epoch returned a different lock for this deposit. Withdraw the deposit instead."
   },
+  "epochDepositErrorRelayNotSponsored": {
+    "message": "中继目前不会为此恢复操作支付费用。您的资金仍处于锁定状态且安全无虞。请稍后再试。",
+    "englishSource": "The relay does not pay for this recovery now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayLimited": {
+    "message": "当前恢复请求过多。您的资金仍处于锁定状态且安全无虞。请稍后再试。",
+    "englishSource": "There were too many recovery requests for now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayUnavailable": {
+    "message": "中继服务目前不可用。您的资金仍处于锁定状态且安全无虞。请稍后再试。",
+    "englishSource": "The relay is not available now. Your funds are still locked and safe. Try again in some minutes."
+  },
+  "epochDepositErrorRelayPending": {
+    "message": "该交易尚未确认，仍有可能成功。请等待几分钟，然后再次查看此处，再尝试操作。",
+    "englishSource": "The transaction is not confirmed yet, and it can still go through. Wait some minutes, then look here again before you try again."
+  },
+  "epochDepositErrorRelayFailed": {
+    "message": "该交易未成功。您的资金仍处于锁定状态且安全无虞。请重试。",
+    "englishSource": "The transaction did not go through. Your funds are still locked and safe. Try again."
+  },
+  "epochDepositErrorRelayDisable": {
+    "message": "中继目前无法关闭提现功能。您的资金是安全的。请稍后再试。",
+    "englishSource": "The relay could not turn off the withdrawal now. Your funds are safe. Try again later."
+  },
+  "epochDepositRelayPaysFee": {
+    "message": "中继会为您支付网络手续费。",
+    "englishSource": "The relay pays the network fee for you."
+  },
+  "epochDepositRelaySending": {
+    "message": "中继器会发送该交易。此过程可能需要几分钟。请保持 Bread 应用处于打开状态。",
+    "englishSource": "The relay sends the transaction. This can take some minutes. Keep Bread open."
+  },
+  "epochDepositRelayLockedBody": {
+    "message": "您的$amount$存款已存入$network$上的The Compact，但Epoch尚未启动跨链桥。请重试跨链桥，或将存款提回您的存款地址。",
+    "englishSource": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to your deposit address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "epochDepositRelayWithdrawnBody": {
+    "message": "该存款已退还至您的存款地址 $address$。向该地址进行新的存款时，可使用其中仍存留的代币。",
+    "englishSource": "The deposit went back to your deposit address $address$. A new deposit to that address can use the tokens that are still there.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
   "recoverLockedFunds": {
     "message": "恢复被锁定的桥接资金",
     "englishSource": "Recover locked bridge funds"
@@ -11172,6 +11225,41 @@
       }
     }
   },
+  "recoverFundsRelayAddress": {
+    "message": "您的充值地址",
+    "englishSource": "Your deposit address"
+  },
+  "recoverFundsRelayWithdrawBlocksBridge": {
+    "message": "强制提现将阻止从您的存款地址进行新的$token$快速桥接。在您取回资金后，请禁用提现功能以重新开启桥接。",
+    "englishSource": "Forced withdrawal blocks new Fast bridge-ins of $token$ from your deposit address. After you recover your funds, disable withdrawal to bridge again.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawn": {
+    "message": "代币已返还至您的充值地址 $address$。",
+    "englishSource": "The tokens are back at your deposit address $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawnDepositAgain": {
+    "message": "代币已返回您在$network$上的充值地址。要进行跨链桥接，请在该地址发起同一代币的新充值操作。输入您提取的金额或更少的金额。您无需再次发送这些代币。",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayNewDeposit": {
+    "message": "开始新的存款",
+    "englishSource": "Start a new deposit"
+  },
   "bridgeWithdrawalTitle": {
     "message": "查看 Fast Bridge 访问权限",
     "englishSource": "Check Fast bridge access"
@@ -11179,6 +11267,10 @@
   "bridgeWithdrawalChecking": {
     "message": "正在查询该代币和钱包的提现状态。",
     "englishSource": "Checking the withdrawal status for this token and wallet."
+  },
+  "bridgeWithdrawalRelayChecking": {
+    "message": "查询该代币的提现状态及您的充值地址。",
+    "englishSource": "Checking the withdrawal status for this token and your deposit address."
   },
   "bridgeWithdrawalCheckFailed": {
     "message": "无法检查提现状态。请在使用 Fast bridge 之前重试。",
@@ -11207,6 +11299,14 @@
   "bridgeWithdrawalEffect": {
     "message": "这将关闭该锁的强制提现功能。已恢复的资金仍保留在您的钱包中。新的恢复请求将开始新的等待期。此交易需要支付网络手续费。",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay in your wallet. A new recovery request starts a new waiting period. This transaction requires a network fee."
+  },
+  "bridgeWithdrawalRelayEffect": {
+    "message": "这将关闭该锁的强制提现功能。已恢复的资金将保留在您的存款地址中。新的恢复请求将启动新的等待期。中继器将为您支付网络手续费。",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
+  },
+  "bridgeWithdrawalRelayEffectNoFee": {
+    "message": "这将关闭该锁的强制提现功能。已恢复的资金将保留在您的存款地址中。新的恢复请求将开始新的等待期。",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "打开您已连接的 EVM 钱包，并在 $network$ 上批准该交易。请在此处等待确认。",
@@ -12681,6 +12781,19 @@
   "depositFlowRelayAgain": {
     "message": "请重试",
     "englishSource": "Try again"
+  },
+  "depositFlowRecoverDeposit": {
+    "message": "恢复存款",
+    "englishSource": "Recover deposit"
+  },
+  "depositFlowRelayLocked": {
+    "message": "Epoch 并未启动跨链桥。您的存款已被锁定在 $network$ 上的 The Compact 中，目前是安全的。请将其找回以重新尝试跨链桥操作或进行提现。",
+    "englishSource": "Epoch did not start the bridge. Your deposit is locked in The Compact on $network$ and is safe. Recover it to retry the bridge or to withdraw it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowRelayFeeUnavailable": {
     "message": "该代币目前不支持中继费。请稍后再试。",

@@ -14,6 +14,7 @@ export type ErrorCode =
   | 'invalid_fee_quote'
   | 'fee_token_not_accepted'
   | 'fee_not_needed'
+  | 'recovery_not_sponsored'
   | 'bad_signature'
   | 'stale_request'
   | 'simulation_failed'
@@ -117,6 +118,11 @@ export interface AccountResponse {
    * quote answer `relayer_unfunded`.
    */
   relayerFunded: boolean | null;
+  /**
+   * True when the chain can relay the recovery calls of The Compact with no fee (`recovery` in `POST /v1/relay`): its
+   * `allowedTargets` is null or has The Compact. The value has the same meaning in both gas modes.
+   */
+  sponsorsRecovery: boolean;
 }
 
 /** The signed fee quote from `POST /v1/quote`. */

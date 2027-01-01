@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
@@ -18,7 +18,13 @@ import {
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
+const mockUseUserVisibleError = jest.fn();
+jest.mock('lib/telemetry/use-user-visible-error', () => ({
+  useUserVisibleError: (...args: unknown[]) => mockUseUserVisibleError(...args)
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({ navigate: (...args: unknown[]) => mockNavigate(...args) }));
 const mockAssetsMetadata: Record<string, AssetMetadata> = {
   'eth-faucet': { symbol: 'ETH', name: 'Ether', decimals: 6 }
 };
@@ -151,7 +157,7 @@ describe('RelayDepositProgress', () => {
     mockClaimFailure = null;
   });
 
-  const renderProgress = () =>
+  const renderProgress = (actions: { onDepositAgain?: () => void; onRelayAgain?: () => void } = {}) =>
     render(
       <RelayDepositProgress
         txId="tx"
@@ -161,9 +167,81 @@ describe('RelayDepositProgress', () => {
         routeName="USDCx"
         slow={false}
         onDone={jest.fn()}
-        onDepositAgain={jest.fn()}
+        onDepositAgain={actions.onDepositAgain ?? jest.fn()}
+        onRelayAgain={actions.onRelayAgain}
       />
     );
+
+  describe('of a failed deposit', () => {
+    const SPONSOR = '0x00000000000000000000000000000000000000AA';
+    const lock = {
+      sponsorAddress: SPONSOR,
+      chainId: 8453,
+      lockId: '42',
+      tokenAddress: '0x0000000000000000000000000000000000000002',
+      isNative: false,
+      amount: '1000000',
+      taskTypeString: 'task',
+      intentData: { amount: '1' },
+      lockedAt: 1
+    };
+    const ROW_ERROR = 'Your funds are still at your deposit address.';
+
+    it('opens the recovery of its lock, and does not show the message of the row', () => {
+      renderProgress({ onRelayAgain: jest.fn() });
+      act(() => mockNext?.(rowWith({ phase: 'failed', error: ROW_ERROR, epochLockedDeposit: lock })));
+
+      expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent(/^depositFlowRelayLocked$/);
+      expect(screen.queryByTestId('deposit-processing-relay-again')).not.toBeInTheDocument();
+      const recover = screen.getByTestId('deposit-processing-failure-action');
+      expect(recover).toHaveTextContent('depositFlowRecoverDeposit');
+      fireEvent.click(recover);
+      expect(mockNavigate).toHaveBeenCalledWith(`/settings/recover-funds/8453/42?address=${SPONSOR}`);
+    });
+
+    it('offers a new deposit after its lock was withdrawn without showing a failure', () => {
+      const onDepositAgain = jest.fn();
+      mockUseUserVisibleError.mockClear();
+      renderProgress({ onDepositAgain });
+      act(() =>
+        mockNext?.(rowWith({ phase: 'failed', error: ROW_ERROR, epochLockedDeposit: { ...lock, withdrawnAt: 5 } }))
+      );
+
+      expect(screen.queryByTestId('deposit-processing-failed')).not.toBeInTheDocument();
+      expect(screen.queryByText('bridgeDepositFailed')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByTestId('deposit-processing-withdrawn')).toHaveTextContent('epochDepositRelayWithdrawnBody');
+      expect(screen.getByTestId('deposit-processing-withdrawn')).toHaveAttribute('role', 'status');
+      for (const [errorId] of mockUseUserVisibleError.mock.calls) {
+        expect(errorId).toBeNull();
+      }
+      const again = screen.getByTestId('deposit-processing-failure-action');
+      expect(again).toHaveTextContent('depositFlowDepositAgain');
+      fireEvent.click(again);
+      expect(onDepositAgain).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the message of the row and "Relay again" with no locked deposit', () => {
+      const onRelayAgain = jest.fn();
+      renderProgress({ onRelayAgain });
+      act(() => mockNext?.(rowWith({ phase: 'failed', error: ROW_ERROR })));
+
+      expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent(ROW_ERROR);
+      expect(screen.queryByTestId('deposit-processing-failure-action')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('deposit-processing-relay-again'));
+      expect(onRelayAgain).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers no recovery of a lock that the wallet read empty', () => {
+      renderProgress();
+      act(() =>
+        mockNext?.(rowWith({ phase: 'failed', error: 'refused', epochLockedDeposit: { ...lock, emptiedAt: 5 } }))
+      );
+
+      expect(screen.getByTestId('deposit-processing-failed')).toHaveTextContent('refused');
+      expect(screen.queryByTestId('deposit-processing-failure-action')).not.toBeInTheDocument();
+    });
+  });
 
   it('shows the failed claim of the deposit note in place of the steps', () => {
     mockClaimFailure = {
