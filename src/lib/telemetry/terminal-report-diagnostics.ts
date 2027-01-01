@@ -38,6 +38,16 @@ export const BACKPRESSURE_REASONS = [
   'unavailable'
 ] as const;
 export type BackpressureReason = (typeof BACKPRESSURE_REASONS)[number];
+export const CANDIDATE_ABANDON_OUTCOMES = [
+  'no_prior_candidate',
+  'abandon_not_marked',
+  'abandon_window_expired',
+  'abandon_failed',
+  'abandon_succeeded',
+  'other_endpoint',
+  'unavailable'
+] as const;
+export type CandidateAbandonOutcome = (typeof CANDIDATE_ABANDON_OUTCOMES)[number];
 export const DEFERRAL_COUNT_MAX_STORED = 10;
 export const DEFERRAL_COUNT_BUCKETS = ['1', '2_to_3', '4_to_9', '10_or_more', 'unavailable'] as const;
 export type DeferralCountBucket = (typeof DEFERRAL_COUNT_BUCKETS)[number];
@@ -116,6 +126,9 @@ export function bucketDeferralCount(count: unknown): DeferralCountBucket {
 export function validateBackpressureReason(value: unknown): BackpressureReason | undefined {
   return listed(value, BACKPRESSURE_REASONS);
 }
+export function validateCandidateAbandonOutcome(value: unknown): CandidateAbandonOutcome | undefined {
+  return listed(value, CANDIDATE_ABANDON_OUTCOMES);
+}
 export const QUEUE_HIDDEN_BUCKETS = [
   'not_measured',
   'unobserved',
@@ -142,6 +155,7 @@ export interface TerminalReportDiagnostics {
   preflightSync?: PreflightSyncReport;
   preflightSyncErrorClass?: PreflightSyncErrorClass;
   backpressureReason?: BackpressureReason;
+  candidateAbandonOutcome?: CandidateAbandonOutcome;
   deferralCount?: DeferralCountBucket;
   headOfLineType?: HeadOfLineType;
   headOfLineStatus?: HeadOfLineStatus;
@@ -171,6 +185,10 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
       ? listed(safeOwnDiagnosticData(value, 'preflightSyncErrorClass'), PREFLIGHT_SYNC_ERROR_CLASSES)
       : undefined;
   const backpressureReason = listed(safeOwnDiagnosticData(value, 'backpressureReason'), BACKPRESSURE_REASONS);
+  const candidateAbandonOutcome =
+    backpressureReason === 'conflict_pending_delta'
+      ? listed(safeOwnDiagnosticData(value, 'candidateAbandonOutcome'), CANDIDATE_ABANDON_OUTCOMES)
+      : undefined;
   const deferralCount = listed(safeOwnDiagnosticData(value, 'deferralCount'), DEFERRAL_COUNT_BUCKETS);
   const canCarryHeadOfLine = sighting === 'not_reached' || sighting === 'in_progress_gate';
   const rawHolType = canCarryHeadOfLine
@@ -213,6 +231,7 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
     sync ||
     syncErrorClass ||
     backpressureReason ||
+    candidateAbandonOutcome ||
     deferralCount ||
     headOfLineValid ||
     queueLoopIdleReason ||
@@ -233,6 +252,7 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
         ...(sync ? { preflightSync: sync } : {}),
         ...(syncErrorClass ? { preflightSyncErrorClass: syncErrorClass } : {}),
         ...(backpressureReason ? { backpressureReason } : {}),
+        ...(candidateAbandonOutcome ? { candidateAbandonOutcome } : {}),
         ...(deferralCount ? { deferralCount } : {}),
         ...(headOfLineValid
           ? {

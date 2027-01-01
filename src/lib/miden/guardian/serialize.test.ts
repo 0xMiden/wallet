@@ -2,6 +2,7 @@ import {
   clearGuardianAccountLocks,
   clearGuardianCandidate,
   getGuardianCandidate,
+  getGuardianCandidateGen,
   GUARDIAN_REGISTER_RETRY_BASE_DELAY_MS,
   GUARDIAN_REGISTER_RETRY_RATE_LIMITED_MAX_DELAY_MS,
   GUARDIAN_RETRY_MAX_ATTEMPTS,
@@ -589,5 +590,24 @@ describe('the abandon mark (#1317)', () => {
     clearGuardianCandidate('A', 7);
 
     expect(getGuardianCandidate('A')).toBeUndefined();
+  });
+
+  it('tracks monotonic candidate write generation without bumping on sameCandidate rewrites or clears', () => {
+    const startGen = getGuardianCandidateGen('A');
+    recordGuardianCandidate('A', { endpoint: 'https://g.test', nonce: 7, ...STAMPS, abandon: true });
+    const g1 = getGuardianCandidateGen('A');
+    expect(g1).toBeGreaterThan(startGen);
+
+    recordGuardianCandidate('A', { endpoint: 'https://g.test', nonce: 7, ...STAMPS }, { sameCandidate: true });
+    expect(getGuardianCandidateGen('A')).toBe(g1);
+
+    clearGuardianCandidate('A', 7);
+    expect(getGuardianCandidateGen('A')).toBe(g1);
+
+    recordGuardianCandidate('A', { endpoint: 'https://g.test', nonce: 8, ...STAMPS });
+    expect(getGuardianCandidateGen('A')).toBeGreaterThan(g1);
+
+    clearGuardianAccountLocks();
+    expect(getGuardianCandidateGen('A')).toBe(0);
   });
 });
