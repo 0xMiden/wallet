@@ -112,6 +112,7 @@ import {
   GUARDIAN_RETRY_MAX_ATTEMPTS,
   guardianRegisterBackoffMs,
   isGuardianPendingConflict,
+  isGuardianRequestTimeout,
   isGuardianStateNotOnChain,
   markNewGuardianAnswer,
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
@@ -1811,7 +1812,9 @@ export class MultisigService {
       return claimed;
     } catch (error) {
       try {
-        onRead?.(error instanceof GuardianProbeTimeoutError ? 'read_timeout' : 'read_error');
+        onRead?.(
+          error instanceof GuardianProbeTimeoutError || isGuardianRequestTimeout(error) ? 'read_timeout' : 'read_error'
+        );
       } catch {}
       console.warn('[Guardian] could not read the delta history for the claimed notes', error);
       return undefined;

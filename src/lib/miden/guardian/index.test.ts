@@ -2830,10 +2830,30 @@ describe('MultisigService', () => {
           }))
         }).notesClaimedByAccount(record);
 
+        const fetchTimeoutError = Object.assign(new Error('Guardian request timed out'), {
+          name: 'GuardianRequestTimeoutError'
+        });
+
         await expect(
           serviceWith({
             getDeltaHistory: jest.fn(async () => {
               throw new GuardianProbeTimeoutError('reading the guardian delta history timed out');
+            })
+          }).notesClaimedByAccount(record)
+        ).resolves.toBeUndefined();
+
+        await expect(
+          serviceWith({
+            getDeltaHistory: jest.fn(async () => {
+              throw fetchTimeoutError;
+            })
+          }).notesClaimedByAccount(record)
+        ).resolves.toBeUndefined();
+
+        await expect(
+          serviceWith({
+            getDeltaHistory: jest.fn(async () => {
+              throw new Error('fetch failed', { cause: fetchTimeoutError });
             })
           }).notesClaimedByAccount(record)
         ).resolves.toBeUndefined();
@@ -2852,6 +2872,8 @@ describe('MultisigService', () => {
           'complete',
           'page_truncated',
           'decode_warning',
+          'read_timeout',
+          'read_timeout',
           'read_timeout',
           'read_error'
         ]);
