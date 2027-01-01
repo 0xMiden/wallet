@@ -15,6 +15,7 @@
 // into either bundle and the zero-runtime-dependency rule still holds.
 
 import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
+import type { TimeoutOrigin } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import type {
   OffscreenGuardianDiagnostics,
   OffscreenGuardianSubmitGateFailureReason
@@ -260,6 +261,7 @@ export type OffscreenCallResponse =
       errorKernelProgram?: KernelProgramDiagnostics;
       errorOffscreenGuardian?: OffscreenGuardianDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
+      errorTimeoutOrigin?: TimeoutOrigin;
     };
 
 export const OFFSCREEN_RECONSTRUCTED_ERROR_NAMES = [

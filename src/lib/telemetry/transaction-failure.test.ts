@@ -32,6 +32,11 @@ import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
+import {
+  annotateOffscreenDeadline,
+  annotateOffscreenTransport,
+  annotateTimeoutOrigin
+} from './offscreen-deadline-diagnostics';
 import assertions from './protocol-assertions.json';
 import {
   annotateTerminalReport,
@@ -3850,5 +3855,123 @@ describe('reown absence diagnostics', () => {
       if (previous) nativeContext.mockImplementation(previous);
       else nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'testnet', platform: 'extension' });
     }
+  });
+
+  it('attaches closed offscreen deadline facts on deadline and deadline-no-kill without widening method/stage pair', async () => {
+    const collateral = new OperationAbortedError(OP_ID, 'deadline', {
+      started: false,
+      deadline: { owner: 'collateral', killer: 'read', timer: 'dispatch' }
+    });
+    annotateOffscreenDeadline(collateral, {
+      offscreenDeadlineMethod: 'sendTransaction',
+      offscreenDeadlineStage: 'proving'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: collateral });
+    const collateralSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(collateralSnap.offscreenDeadlineOwner).toBe('collateral');
+    expect(collateralSnap.offscreenDeadlineKiller).toBe('read');
+    expect(collateralSnap.offscreenDeadlineTimer).toBe('dispatch');
+    expect(collateralSnap.offscreenDeadlineMethod).toBeUndefined();
+    expect(collateralSnap.offscreenDeadlineStage).toBeUndefined();
+    expect(collateralSnap.timeoutOrigin).toBeUndefined();
+
+    const noKill = new OperationAbortedError(OP_ID, 'deadline-no-kill', {
+      started: false,
+      deadline: { owner: 'own', killer: 'read', timer: 'dispatch' }
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: noKill });
+    const noKillSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(noKillSnap.offscreenDeadlineOwner).toBe('own');
+    expect(noKillSnap.offscreenDeadlineKiller).toBe('read');
+    expect(noKillSnap.offscreenDeadlineTimer).toBe('dispatch');
+    expect(noKillSnap.offscreenDeadlineMethod).toBeUndefined();
+    expect(noKillSnap.offscreenDeadlineStage).toBeUndefined();
+
+    const ownStarted = new OperationAbortedError(OP_ID, 'deadline', {
+      started: true,
+      deadline: { owner: 'own', killer: 'write', timer: 'started' }
+    });
+    annotateOffscreenDeadline(ownStarted, {
+      offscreenDeadlineMethod: 'guardianPipeline',
+      offscreenDeadlineStage: 'proving'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: ownStarted });
+    const ownSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(ownSnap).toMatchObject({
+      offscreenDeadlineOwner: 'own',
+      offscreenDeadlineKiller: 'write',
+      offscreenDeadlineTimer: 'started',
+      offscreenDeadlineMethod: 'guardianPipeline',
+      offscreenDeadlineStage: 'proving'
+    });
+  });
+
+  it('attaches closed timeoutOrigin on timeout reports and ignores forged or non-timeout errors', async () => {
+    const rpcErr = new Error(`Offscreen call 'guardianPipeline' failed: timeout for ${ACCOUNT_HEX} amount ${AMOUNT}`);
+    annotateTimeoutOrigin(rpcErr, 'rpc_timeout');
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: rpcErr });
+    const rpcReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(rpcReport.message).toContain('; realm offscreen; ');
+    expect(rpcReport.message).toContain('; point pipeline; timeout. ');
+    expect(snapshotCrashDiagnostics(rpcReport).timeoutOrigin).toBe('rpc_timeout');
+
+    const grpcErr = new Error(
+      `Offscreen call 'guardianPipeline' failed: request to Miden node timed out; the node may be under heavy load`
+    );
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: grpcErr });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBe(
+      'grpc_deadline_exceeded'
+    );
+
+    const forged = Object.assign(new Error(`timeout ${ACCOUNT_HEX}`), { timeoutOrigin: 'rpc_timeout' });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: forged });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBe('unclassified');
+
+    const nonTimeout = new Error('ordinary failure');
+    annotateTimeoutOrigin(nonTimeout, 'rpc_timeout');
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: nonTimeout });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBeUndefined();
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: rpcErr
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBeUndefined();
+  });
+
+  it('transfers closed offscreen transport diagnostics from matched transport abort link including causes', async () => {
+    const abort = new OperationAbortedError(OP_ID, 'transport', { started: true, transportReason: 'unknown' });
+    annotateOffscreenTransport(abort, {
+      offscreenTransportCallSite: 'async_reject',
+      offscreenTransportErrorKind: 'error',
+      offscreenTransportMessageShape: 'unrecognized_text'
+    });
+    const wrapped = new Error(`outer ${ACCOUNT_HEX}`, { cause: abort });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'sending',
+      entryPoint: 'arcade_gc_purchase',
+      error: wrapped
+    });
+    const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(report.message).toContain(
+      '; point pipeline; offscreen_aborted_transport; op start reported yes; transport reason unknown. '
+    );
+    expect(snapshotCrashDiagnostics(report)).toMatchObject({
+      offscreenTransportCallSite: 'async_reject',
+      offscreenTransportErrorKind: 'error',
+      offscreenTransportMessageShape: 'unrecognized_text'
+    });
+    expectNoTransactionData(report.message);
   });
 });

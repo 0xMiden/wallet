@@ -9041,4 +9041,53 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect(err).toEqual(new Error('client init failed'));
     expect(hasErrorBeforeSubmit(err)).toBe(true);
   });
+
+  it('forwards validated errorTimeoutOrigin only for plain matching responses and annotates transport diagnostics on both call sites', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotOffscreenTransport, snapshotTimeoutOrigin } =
+      await import('lib/telemetry/offscreen-deadline-diagnostics');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'RPC "secret" timed out after 4000ms',
+      errorTimeoutOrigin: 'rpc_timeout'
+    }));
+    const rpcPending = midenClientProxy.call('guardianPipeline', [], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotTimeoutOrigin(await rpcPending)).toBe('rpc_timeout');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'timeout',
+      errorTimeoutOrigin: 'invalid_origin'
+    }));
+    const badPending = midenClientProxy.call('guardianPipeline', [], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await badPending)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
+      throw new Error('The message channel closed unexpectedly.');
+    });
+    const asyncPending = midenClientProxy.call('getAccount', ['a'], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    expect(snapshotOffscreenTransport(await asyncPending)).toEqual({
+      offscreenTransportCallSite: 'async_reject',
+      offscreenTransportErrorKind: 'error',
+      offscreenTransportMessageShape: 'port_or_channel'
+    });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(() => {
+      throw new TypeError('Message exceeded maximum allowed size');
+    });
+    const syncPending = midenClientProxy.call('getAccount', ['a'], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    expect(snapshotOffscreenTransport(await syncPending)).toEqual({
+      offscreenTransportCallSite: 'sync_throw',
+      offscreenTransportErrorKind: 'type_error',
+      offscreenTransportMessageShape: 'message_size'
+    });
+  });
 });

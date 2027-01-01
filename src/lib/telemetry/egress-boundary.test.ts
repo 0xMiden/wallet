@@ -5096,3 +5096,74 @@ it.each([
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+
+it('sends only closed offscreen deadline facts, timeoutOrigin, and transport diagnostics without changing message or tags', async () => {
+  consentOn();
+  const { OperationAbortedError } = await import('lib/miden/back/offscreen-codec');
+  const { annotateOffscreenTransport, annotateTimeoutOrigin } = await import('./offscreen-deadline-diagnostics');
+
+  captured.length = 0;
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawHex = '0x' + 'ab'.repeat(32);
+  const rawAmount = '987654321';
+
+  const collateral = new OperationAbortedError('op-secret-1', 'deadline', {
+    started: false,
+    deadline: { owner: 'collateral', killer: 'read', timer: 'dispatch' }
+  });
+  reportTransactionFailure({ type: 'send', stage: 'sending', error: collateral });
+
+  const rpcTimeout = new Error(
+    `Offscreen call 'guardianPipeline' failed: RPC "https://rpc.example/${rawAccount}" timed out after 4000ms amount ${rawAmount} ${rawHex}`
+  );
+  annotateTimeoutOrigin(rpcTimeout, 'rpc_timeout');
+  reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: rpcTimeout });
+
+  const transport = new OperationAbortedError('op-secret-2', 'transport', {
+    started: true,
+    transportReason: 'unknown'
+  });
+  annotateOffscreenTransport(transport, {
+    offscreenTransportCallSite: 'async_reject',
+    offscreenTransportErrorKind: 'error',
+    offscreenTransportMessageShape: 'port_or_channel'
+  });
+  transport.cause = new Error(`channel closed for ${rawAccount} ${rawHex} amount ${rawAmount}`);
+  reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'arcade_gc_purchase', error: transport });
+
+  await flushEgress();
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [deadlineEvent, timeoutEvent, transportEvent] = events;
+  if (!deadlineEvent || !timeoutEvent || !transportEvent) throw new Error('Expected three Sentry events');
+
+  const deadlineDiag = objectAt(objectAt(deadlineEvent, 'extra'), 'walletDiagnostics');
+  expect(deadlineDiag).toMatchObject({
+    offscreenDeadlineOwner: 'collateral',
+    offscreenDeadlineKiller: 'read',
+    offscreenDeadlineTimer: 'dispatch'
+  });
+  expect(deadlineDiag).not.toHaveProperty('offscreenDeadlineMethod');
+  expect(deadlineDiag).not.toHaveProperty('offscreenDeadlineStage');
+
+  expect(objectAt(objectAt(timeoutEvent, 'extra'), 'walletDiagnostics')).toMatchObject({
+    timeoutOrigin: 'rpc_timeout'
+  });
+
+  expect(objectAt(objectAt(transportEvent, 'extra'), 'walletDiagnostics')).toMatchObject({
+    offscreenTransportCallSite: 'async_reject',
+    offscreenTransportErrorKind: 'error',
+    offscreenTransportMessageShape: 'port_or_channel'
+  });
+
+  for (const event of events) {
+    const tags = objectAt(event, 'tags');
+    expect(tags).not.toHaveProperty('offscreenDeadlineOwner');
+    expect(tags).not.toHaveProperty('timeoutOrigin');
+    expect(tags).not.toHaveProperty('offscreenTransportErrorKind');
+  }
+  for (const secret of [rawAccount, rawHex, rawAmount, 'op-secret-1', 'op-secret-2', 'https://rpc.example']) {
+    for (const variant of encodingVariantsOf(secret)) expect(wireText()).not.toContain(variant);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});

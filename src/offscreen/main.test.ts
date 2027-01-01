@@ -10059,4 +10059,50 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     );
     expect(verifyUnverifiedSwapNotes).not.toHaveBeenCalled();
   });
+
+  it('emits closed errorTimeoutOrigin on timeout failures and omits it on non-timeout or reconstructed failures', async () => {
+    await loadModule();
+    const prevSync = G.__off.clientSyncState;
+    try {
+      const dispatch = (op_id: string, method: string, argsB64: string[]) =>
+        new Promise<Record<string, unknown>>(resolve => {
+          capturedListener!(
+            {
+              target: 'offscreen',
+              type: 'OFFSCREEN_CALL',
+              op_id,
+              method,
+              argsB64,
+              deadline_ms: null,
+              endpoints: SW_ENDPOINTS
+            },
+            {},
+            resp => resolve(resp as Record<string, unknown>)
+          );
+        });
+
+      const rpcTimeout = Object.assign(new Error('RPC "tip" timed out after 4000ms'), { name: 'RpcTimeoutError' });
+      G.__off.clientSyncState = jest.fn(async () => {
+        throw rpcTimeout;
+      });
+      const rpcReply = await dispatch('op-timeout-rpc', 'syncState', []);
+      expect(rpcReply).toMatchObject({ ok: false, errorTimeoutOrigin: 'rpc_timeout' });
+
+      const ordinary = new Error('ordinary sync failure');
+      G.__off.clientSyncState = jest.fn(async () => {
+        throw ordinary;
+      });
+      const ordinaryReply = await dispatch('op-timeout-none', 'syncState', []);
+      expect(ordinaryReply.errorTimeoutOrigin).toBeUndefined();
+
+      const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+      G.__off.clientSyncState = jest.fn(async () => {
+        throw new WasmClientPoisonedError('watchdog', rpcTimeout);
+      });
+      const poisonReply = await dispatch('op-timeout-poison', 'syncState', []);
+      expect(poisonReply.errorTimeoutOrigin).toBeUndefined();
+    } finally {
+      G.__off.clientSyncState = prevSync;
+    }
+  });
 });
