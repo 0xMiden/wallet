@@ -50,12 +50,14 @@ export interface TipPreparationDiagnostics {
 
 const MAX_CAUSE_LINKS = 4;
 const MAX_CLIENT_TERMINATED_LINKS = 64;
-const PROTOCOL_TEXT_LIMIT = 4096;
-const ASSERTION_CODE = /assertion failed with error code:\s{0,8}(\d{1,20})(?!\d)/;
-const U32_ASSERTION_CODE =
+export const PROTOCOL_TEXT_LIMIT = 4096;
+export const ASSERTION_CODE = /assertion failed with error code:\s{0,8}(\d{1,20})(?!\d)/;
+// VM 0.35 `U32AssertionFailed` puts its code after the check's own text, beside the stack values it refused.
+export const U32_ASSERTION_CODE =
   /u32 assertion failed: u32assert2 requires both stack values to be valid 32-bit unsigned integers; error code:\s{0,8}(\d{1,20})(?!\d)/;
-const NODE_DEADLINE_PATTERN =
-  /grpc request failed for [a-z_]{1,64}: request to Miden node timed out; the node may be under heavy load/;
+export const REQUEST_FAILED = /grpc request failed for ([a-z_]{1,64}): /;
+export const GRPC_DEADLINE_EXCEEDED_TEXT = 'request to Miden node timed out; the node may be under heavy load';
+const NODE_DEADLINE_PATTERN = new RegExp(`${REQUEST_FAILED.source}${GRPC_DEADLINE_EXCEEDED_TEXT}`);
 
 const SIGNING_TIMEOUT_PROPOSAL_STEPS: ReadonlySet<unknown> = new Set([
   'sign_lock',
