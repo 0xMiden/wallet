@@ -1513,6 +1513,25 @@ type RequeueExtraValues = {
   claimedElsewhereCheckUntil?: number;
   requeueStreak?: IRequeueStreak;
   guardianBusy?: true;
+  backpressureReason?: BackpressureReason;
+  candidateAbandonOutcome?: CandidateAbandonOutcome;
+};
+
+/**
+ * Preserve a one-shot `releaseUnabandonedCandidate` action outcome when a follow-up attempt only sees the cleared or
+ * unmarked `guardianCandidates` state left behind by that transition (`other_endpoint` -> `no_prior_candidate`,
+ * `abandon_window_expired` / `abandon_succeeded` -> `abandon_not_marked`).
+ */
+const mergeCandidateAbandonOutcome = (
+  prior: CandidateAbandonOutcome | undefined,
+  next: CandidateAbandonOutcome | undefined
+): CandidateAbandonOutcome | undefined => {
+  if (prior === undefined) return next;
+  if (next === undefined) return prior;
+  const isPostMutationFallback =
+    (prior === 'other_endpoint' && next === 'no_prior_candidate') ||
+    ((prior === 'abandon_window_expired' || prior === 'abandon_succeeded') && next === 'abandon_not_marked');
+  return isPostMutationFallback ? prior : next;
 };
 
 /**
@@ -1538,9 +1557,7 @@ async function requeueTransactionForRetry(
   stage: ITransactionStage,
   cooldownSec: number,
   cause: ConsumeDeferralCause,
-  extraValues?: RequeueExtraValues,
-  backpressureReason?: BackpressureReason,
-  candidateAbandonOutcome?: CandidateAbandonOutcome
+  extraValues?: RequeueExtraValues
 ): Promise<{ initiatedAt: number | undefined; nextEligibleAt: number }> {
   // A guardian recallable `send` freezes an ABSOLUTE reclaim height (syncHeight +
   // recallBlocks) and its asset when its bytes are first built, so a wrong callback
@@ -1632,8 +1649,18 @@ async function requeueTransactionForRetry(
         : row?.lastDeferral !== undefined
           ? undefined
           : 1;
+    const { backpressureReason, candidateAbandonOutcome, ...rowExtraValues } = extraValues ?? {};
     const storedBackpressureReason =
       cause === 'guardian_backpressure' && canBindDeferral ? (backpressureReason ?? 'unavailable') : undefined;
+    const sameDeltaIncarnation =
+      canBindDeferral &&
+      row?.lastDeferral === 'guardian_backpressure' &&
+      row.backpressureReason === 'conflict_pending_delta' &&
+      row.deferralAt === rowInitiatedAt &&
+      Object.is(row.deferralSeq, rowQueuedSeq);
+    const priorCandidateAbandonOutcome = sameDeltaIncarnation
+      ? validateCandidateAbandonOutcome(row.candidateAbandonOutcome)
+      : undefined;
     await updateTransactionStatus(txId, ITransactionStatus.Queued, {
       processingStartedAt: undefined,
       attemptId: undefined,
@@ -1643,7 +1670,10 @@ async function requeueTransactionForRetry(
       backpressureReason: storedBackpressureReason,
       candidateAbandonOutcome:
         storedBackpressureReason === 'conflict_pending_delta'
-          ? (validateCandidateAbandonOutcome(candidateAbandonOutcome) ?? 'unavailable')
+          ? mergeCandidateAbandonOutcome(
+              priorCandidateAbandonOutcome,
+              validateCandidateAbandonOutcome(candidateAbandonOutcome) ?? 'unavailable'
+            )
           : undefined,
       deferralCount,
       deferralAt: canBindDeferral ? rowInitiatedAt : undefined,
@@ -1660,7 +1690,7 @@ async function requeueTransactionForRetry(
       guardianBusy: undefined,
       ...(clearRequestBytes ? { requestBytes: undefined } : {}),
       ...carriedDeadline,
-      ...extraValues
+      ...rowExtraValues
     });
     return { initiatedAt: row?.initiatedAt, nextEligibleAt };
   });
@@ -1680,20 +1710,9 @@ async function requeueWithWake(
   guardianProvider: GuardianAccountProvider,
   cause: ConsumeDeferralCause,
   extraValues?: RequeueExtraValues,
-  stage: ITransactionStage = 'creating-proposal',
-  backpressureReason?: BackpressureReason,
-  candidateAbandonOutcome?: CandidateAbandonOutcome
+  stage: ITransactionStage = 'creating-proposal'
 ): Promise<void> {
-  const requeued = await requeueTransactionForRetry(
-    txId,
-    txType,
-    stage,
-    cooldownSec,
-    cause,
-    extraValues,
-    backpressureReason,
-    candidateAbandonOutcome
-  );
+  const requeued = await requeueTransactionForRetry(txId, txType, stage, cooldownSec, cause, extraValues);
   // The new chain's ceiling stands in for an unusable `initiatedAt`, as `hardExpiresAt` does on a re-arm.
   scheduleRequeueWake(
     txId,
@@ -2914,6 +2933,10 @@ export const generateTransaction = async (
 const preflightSyncThrewByAttempt = new WeakMap<Transaction, boolean>();
 // Tracks the closed `releaseUnabandonedCandidate` outcome observed for the current attempt.
 const candidateAbandonOutcomeByAttempt = new WeakMap<ITransaction, CandidateAbandonOutcome>();
+const recordCandidateAbandonOutcome = (transaction: ITransaction, outcome: CandidateAbandonOutcome): void => {
+  const merged = mergeCandidateAbandonOutcome(candidateAbandonOutcomeByAttempt.get(transaction), outcome);
+  if (merged !== undefined) candidateAbandonOutcomeByAttempt.set(transaction, merged);
+};
 
 const generateTransactionWithProvider = async (
   transaction: Transaction,
@@ -3113,10 +3136,7 @@ const generateTransactionWithProvider = async (
           signCallback,
           guardianProvider,
           'guardian_backpressure',
-          { requeueStreak, guardianBusy: true },
-          'creating-proposal',
-          backpressureReason,
-          backpressureReason === 'conflict_pending_delta' ? candidateAbandonOutcome : undefined
+          { requeueStreak, guardianBusy: true, backpressureReason, candidateAbandonOutcome }
         );
         return;
       }
@@ -5317,15 +5337,15 @@ const releaseUnabandonedCandidate = async (transaction: ITransaction, service: M
   const accountId = canonicalWalletAccountId(transaction.accountId);
   const prior = getGuardianCandidate(accountId);
   if (prior === undefined) {
-    candidateAbandonOutcomeByAttempt.set(transaction, 'no_prior_candidate');
+    recordCandidateAbandonOutcome(transaction, 'no_prior_candidate');
     return;
   }
   if (prior.abandon !== true) {
-    candidateAbandonOutcomeByAttempt.set(transaction, 'abandon_not_marked');
+    recordCandidateAbandonOutcome(transaction, 'abandon_not_marked');
     return;
   }
   if (!sameGuardianEndpoint(prior.endpoint, service.guardianEndpoint)) {
-    candidateAbandonOutcomeByAttempt.set(transaction, 'other_endpoint');
+    recordCandidateAbandonOutcome(transaction, 'other_endpoint');
     clearGuardianCandidate(accountId, prior.nonce);
     return;
   }
@@ -5338,7 +5358,7 @@ const releaseUnabandonedCandidate = async (transaction: ITransaction, service: M
   };
   const age = proposalAgeMs(prior);
   if (age >= ABANDON_RETRY_WINDOW_MS) {
-    candidateAbandonOutcomeByAttempt.set(transaction, 'abandon_window_expired');
+    recordCandidateAbandonOutcome(transaction, 'abandon_window_expired');
     recordGuardianCandidate(accountId, plain);
     return;
   }
@@ -5349,11 +5369,11 @@ const releaseUnabandonedCandidate = async (transaction: ITransaction, service: M
       'retrying the abandon of a failed write on its guardian'
     );
   } catch (abandonError) {
-    candidateAbandonOutcomeByAttempt.set(transaction, 'abandon_failed');
+    recordCandidateAbandonOutcome(transaction, 'abandon_failed');
     console.warn(`[Guardian] could not abandon candidate ${prior.nonce} yet; proposing anyway:`, abandonError);
     return;
   }
-  candidateAbandonOutcomeByAttempt.set(transaction, 'abandon_succeeded');
+  recordCandidateAbandonOutcome(transaction, 'abandon_succeeded');
   console.warn(`[Guardian] abandoned candidate ${prior.nonce}, which a failed write had left on its Guardian`);
   // A later write may have recorded its own candidate meanwhile, and that one stands.
   if (getGuardianCandidate(accountId) === prior) recordGuardianCandidate(accountId, plain);
@@ -5483,8 +5503,7 @@ const settleClaimMadeElsewhere = async (
           'creating-proposal',
           PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC,
           'guardian_backpressure',
-          { claimedElsewhereCheckUntil: deadline, guardianBusy: true },
-          'claim_history_pending'
+          { claimedElsewhereCheckUntil: deadline, guardianBusy: true, backpressureReason: 'claim_history_pending' }
         );
       });
       if (requeued === undefined) {
@@ -5749,7 +5768,6 @@ const generateGuardianTransaction = async (
     onServiceResolved?: (service: MultisigService) => void;
   }
 ): Promise<void> => {
-  candidateAbandonOutcomeByAttempt.delete(transaction);
   // Gate ordinary guardian-signed ops while the stored endpoint is untrustworthy.
   // 'switch-guardian' is exempt: it's the deliberate, user-initiated provider
   // change (GuardianSettings) and must stay available as a manual recovery path.

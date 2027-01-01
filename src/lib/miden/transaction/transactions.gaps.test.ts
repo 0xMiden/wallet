@@ -19,7 +19,11 @@ import {
 } from 'lib/miden/claim-links/ephemeral-secrets';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { GuardianExecutionFailedError } from 'lib/miden/guardian/execution';
-import { clearGuardianAccountLocks, GuardianBackpressureError } from 'lib/miden/guardian/serialize';
+import {
+  clearGuardianAccountLocks,
+  GuardianBackpressureError,
+  recordGuardianCandidate
+} from 'lib/miden/guardian/serialize';
 import { installLandedTrapRetirement } from 'lib/miden/sdk/landed-trap-retirement';
 import { bindFeeFaucetClientScope } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { bumpWasmClientGeneration, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
@@ -4747,6 +4751,88 @@ describe('generateTransaction execute + consume default switch arms', () => {
     expect(row.status).toBe(ITransactionStatus.Completed);
     expect(row.extraInputs?.claimPacketClaim?.noteId).toBe('0xgnote1');
     expect(peekEphemeralClaimSecret(id)).toBeUndefined();
+  });
+
+  it('preserves slot-0 abandon_succeeded across claim-packet slot retry ending in conflict_pending_delta', async () => {
+    const id = 'tx-rp-guardian-abandon-preserve';
+    const slot0Link: IConsumeClaimPacketLink = {
+      packId: 'pack-g-abandon',
+      slotIndex: 0,
+      noteId: '0xgnote0',
+      faucetId: '0xf1',
+      amount: '100',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100,
+      isReclaim: false
+    };
+    const slot1Link = { ...slot0Link, slotIndex: 1, noteId: '0xgnote1' };
+    stagePendingPacketSlot(id, slot0Link);
+    setEphemeralClaimSecret(id, new Uint8Array(32).fill(0x11), undefined, [
+      { link: slot1Link, secretWordBytes32: new Uint8Array(32).fill(0x22) }
+    ]);
+    txStore.push({
+      id,
+      type: 'consume',
+      accountId: 'guardian-acc',
+      noteId: slot0Link.noteId,
+      noteIds: [slot0Link.noteId],
+      faucetId: '0xf1',
+      amount: 100n,
+      delegateTransaction: false,
+      status: ITransactionStatus.Queued,
+      initiatedAt: Math.floor(Date.now() / 1000),
+      extraInputs: { claimPacketClaim: slot0Link }
+    });
+    recordGuardianCandidate('guardian-acc', {
+      endpoint: 'https://guardian.example',
+      nonce: 7,
+      proposedAt: Date.now(),
+      proposedAtMono: performance.now(),
+      abandon: true
+    });
+
+    const guardianManager = require('lib/miden/front/guardian-manager');
+    guardianManager.isGuardianAccount.mockResolvedValueOnce(true);
+    let calls = 0;
+    const fakeMultisigService = {
+      guardianEndpoint: 'https://guardian.example',
+      abandonCandidate: jest.fn(async () => undefined),
+      priorCandidateState: jest.fn(async () => 'unknown'),
+      createClaimPacketConsumeProposal: jest.fn(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('input note already spent');
+        throw Object.assign(new Error('conflict'), { status: 409, code: 'conflict_pending_delta' });
+      }),
+      sync: jest.fn(async () => {})
+    };
+    guardianManager.getOrCreateMultisigService.mockResolvedValueOnce(fakeMultisigService);
+
+    const sdk = require('../sdk/miden-client');
+    const origGetClient = sdk.getMidenClient;
+    sdk.getMidenClient = async () => ({
+      syncState: jest.fn(async () => {}),
+      client: { syncChain: jest.fn(async () => {}), getSyncHeight: jest.fn(() => 1) }
+    });
+    const provider = { getAccounts: async () => [{ publicKey: 'guardian-acc' }] };
+    try {
+      await generateTransaction(
+        txStore.find(t => t.id === id),
+        jest.fn(),
+        false,
+        provider as any
+      );
+    } finally {
+      sdk.getMidenClient = origGetClient;
+    }
+
+    expect(fakeMultisigService.createClaimPacketConsumeProposal).toHaveBeenCalledTimes(2);
+    const row = txStore.find(t => t.id === id)!;
+    expect(row.backpressureReason).toBe('conflict_pending_delta');
+    expect(row.candidateAbandonOutcome).toBe('abandon_succeeded');
   });
 
   it("a trap leaving a landed consume completion retires once under the row and reaches the loop as the landed tail's cause", async () => {

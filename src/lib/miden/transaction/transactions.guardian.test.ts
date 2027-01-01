@@ -13252,6 +13252,93 @@ describe('generateTransaction - Guardian routing', () => {
         }
       });
 
+      it.each([
+        [
+          'other_endpoint',
+          () => ({ endpoint: 'https://previous.guardian', nonce: 7, ...proposedNow(), abandon: true as const })
+        ],
+        ['abandon_succeeded', () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const })],
+        [
+          'abandon_window_expired',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          })
+        ]
+      ] as const)(
+        'preserves one-shot candidateAbandonOutcome %s across a follow-up conflict_pending_delta retry',
+        async (expectedOutcome, makeCandidate) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            recordGuardianCandidate('guardian-acc', makeCandidate());
+            const service = busyService();
+            service.priorCandidateState.mockResolvedValue('unknown');
+            service.abandonCandidate.mockResolvedValue(undefined);
+            service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-persist-${expectedOutcome}`, SEND);
+
+            await runPastInlineRetry(row);
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+
+            // Second retry sees only the cleared or unmarked candidate left by the first attempt.
+            await runPastInlineRetry({ ...stored(row.id) });
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it('transitions abandon_failed to abandon_window_expired and keeps it on retry, resets on new incarnation, and accepts a new abandon_failed', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          const initialStamps = proposedNow();
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...initialStamps, abandon: true });
+          const service = busyService();
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.abandonCandidate.mockRejectedValue(new TypeError('Failed to fetch'));
+          service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-transitions', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
+
+          jest.setSystemTime(Date.now() + RETRY_WINDOW_MS);
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_window_expired');
+
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_window_expired');
+
+          // A new marked candidate failing replaces the preserved one-shot outcome.
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 8, ...proposedNow(), abandon: true });
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
+
+          // A new queued incarnation starts fresh and does not inherit the prior one-shot outcome.
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 8, ...proposedNow(), abandon: true });
+          service.abandonCandidate.mockResolvedValue(undefined);
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+
+          stored(row.id).queuedSeq = 99;
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_not_marked');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
       it('an abandon refused because the write landed is cleared by the gate, and the send proposes', async () => {
         jest.spyOn(console, 'warn').mockImplementation(() => {});
         jest.spyOn(console, 'error').mockImplementation(() => {});

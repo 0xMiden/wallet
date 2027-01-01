@@ -1253,8 +1253,10 @@ export interface ITransaction {
   backpressureReason?: BackpressureReason;
   /**
    * Closed outcome of `releaseUnabandonedCandidate` when `lastDeferral === 'guardian_backpressure'` and
-   * `backpressureReason === 'conflict_pending_delta'`. Bound to `deferralAt` / `deferralSeq`, which are not
-   * reported. Not indexed.
+   * `backpressureReason === 'conflict_pending_delta'`. One-shot transitions (`other_endpoint`,
+   * `abandon_window_expired`, `abandon_succeeded`) survive follow-up retries in the same queued incarnation that
+   * only see the cleared or unmarked candidate state they produced. Bound to `deferralAt` / `deferralSeq`, which are
+   * not reported. Not indexed.
    */
   candidateAbandonOutcome?: CandidateAbandonOutcome;
   /**
