@@ -27,7 +27,7 @@ import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
-import { type EpochExecutePhase, walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { type EpochExecutePhase, markReownAbsenceReason, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
@@ -617,12 +617,20 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             lockedAt: Math.floor(Date.now() / 1000)
           };
           // Keep the SDK's flattened answer and the native boundary's allowlisted observations for the crash report.
-          let diagnosticCause: string | Error = solveError;
+          let diagnosticCause: string | Error | undefined = solveError;
           if (nativeFailure) {
             const marked = new Error(solveError);
             if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
           } else if (beforeSolveTermsChanged) {
             diagnosticCause = walletRaised(new Error(solveError));
+          } else if (intent.errorAbsenceReason === 'terms_changed' || intent.errorAbsenceReason === 'invalid_tx_hash') {
+            diagnosticCause = markReownAbsenceReason(walletRaised(new Error(solveError)), intent.errorAbsenceReason);
+          } else if (intent.errorAbsenceReason === 'wallet_raised') {
+            diagnosticCause = walletRaised(new Error(solveError));
+          } else if (intent.errorAbsenceReason === 'unmarked_object') {
+            diagnosticCause = new Error(solveError);
+          } else if (intent.errorAbsenceReason === 'non_object_rejection') {
+            diagnosticCause = undefined;
           }
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
             ...(unconfirmed ? { errorId } : { error: solveError }),

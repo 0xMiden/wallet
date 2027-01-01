@@ -385,6 +385,32 @@ it.each([
   expect(bridgeReceiveIdentity({ route: 'epoch', ...details?.failure })).toContain('evm error none');
 });
 
+it.each([
+  ['unmarked_object', 'unmarked_object'],
+  ['wallet_raised', 'wallet_raised'],
+  ['terms_changed', 'terms_changed'],
+  ['invalid_tx_hash', 'invalid_tx_hash'],
+  ['non_object_rejection', 'non_object_rejection'],
+  ['string_rejection', 'string_rejection']
+] as const)('maps intent.errorAbsenceReason %s onto failure.cause on epoch_solve', async (reason, expected) => {
+  mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
+  mockBuildIntent.mockResolvedValueOnce({
+    taskTypeString: 'bridge',
+    intentData: {},
+    error: 'Synthetic solve failure',
+    errorAbsenceReason: reason
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  const details = mockUpdatePhase.mock.calls[0]?.[2];
+  expect(details?.failure?.step).toBe('epoch_solve');
+  expect(classifyReownAbsenceReason(details?.failure?.cause)).toBe(expected);
+  expect(readReownNativeFailure(details?.failure?.cause)).toBeUndefined();
+});
+
 it('omits requestClient on epoch_execute when getEpochSdk returns null', async () => {
   mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
   mockGetEpochSdk.mockResolvedValueOnce(null);
