@@ -71,6 +71,10 @@ jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: jest.fn()
 }));
 
+// `borrow-loan-check.test.ts` covers the loans.
+const mockCheckBorrowLoans = jest.fn(async () => {});
+jest.mock('./borrow-loan-check', () => ({ checkBorrowLoans: () => mockCheckBorrowLoans() }));
+
 const actualApiClient = jest.requireActual('lib/alerts/api-client') as typeof import('lib/alerts/api-client');
 const mockDecryptRemote = jest.fn((...args: unknown[]) =>
   actualApiClient.decryptRemoteAlertPayload(...(args as Parameters<typeof actualApiClient.decryptRemoteAlertPayload>))
@@ -665,6 +669,11 @@ describe('extension MV3 alerts poller & notification action router', () => {
       fetchInbox.mockRestore();
       acknowledge.mockRestore();
     }
+  });
+
+  it('checks the loans at each alarm, also with no registration at the alerts server', async () => {
+    await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+    expect(mockCheckBorrowLoans).toHaveBeenCalledTimes(1);
   });
 
   it('prevents the registered extension poller from fetching after opt-out', async () => {

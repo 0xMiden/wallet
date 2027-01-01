@@ -1,6 +1,7 @@
 import { CollateralType, type SolveIntentParams } from '@epoch-protocol/epoch-intents-sdk';
 import { formatUnits } from 'viem';
 
+import type { IBorrowLink } from 'lib/borrow/types';
 import type { QuoteValidity } from 'lib/bridge/core/quote';
 import { assertReviewedBridge } from 'lib/bridge/core/review';
 import { configKey } from 'lib/bridge/core/routes';
@@ -153,6 +154,8 @@ export interface EpochSendArgs {
    */
   onRowCreated?: (txId: string) => void;
   spendingLimitAuthorization?: SpendingLimitAuthorization;
+  /** Borrow: the loan and the operation that this send pays for. It goes on the row. */
+  borrow?: IBorrowLink;
 }
 
 function reviewedOutputOf(args: EpochSendArgs): EpochReviewedOutput | undefined {
@@ -356,7 +359,8 @@ export async function bridgeEpochSend(args: EpochSendArgs): Promise<{ txId?: str
             expectedWalletScope: originalScope,
             checks: args.checks,
             onRowCreated: reportRow,
-            spendingLimitAuthorization: args.spendingLimitAuthorization
+            spendingLimitAuthorization: args.spendingLimitAuthorization,
+            ...(args.borrow === undefined ? {} : { borrow: args.borrow })
           });
           if (res.txId) reportRow(res.txId);
           return { success: res.success, noteId: res.noteId };

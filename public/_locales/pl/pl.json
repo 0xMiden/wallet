@@ -3980,5 +3980,13 @@
   "shieldZonePublicLabel": "Publiczny burner",
   "shieldZonePublicShort": "Publiczna",
   "shieldSweepNativeDesc": "Wykryto saldo $symbol$ niezerowe. Należy dokonać wymiany przed czyszczeniem konta lub potwierdzić nadpisanie archiwum, aby je pozostawić.",
-  "shieldSweepPendingSettlement": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia."
+  "shieldSweepPendingSettlement": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia.",
+  "borrowViewLoan": "Wyświetl pożyczkę",
+  "borrowAlertLowTitle": "Twoja pożyczka wymaga uwagi",
+  "borrowAlertLowBody": "Cena ETH jest zbliżona do ceny sprzedaży.",
+  "borrowAlertUrgentTitle": "Działaj już teraz, aby zachować swoje ETH",
+  "borrowAlertUrgentBody": "Cena ETH jest bardzo zbliżona do ceny sprzedaży.",
+  "borrowAlertSaleTitle": "Część Twoich ETH została sprzedana",
+  "borrowAlertSaleBody": "Sprzedaż pokryła część Twojej pożyczki. Otwórz ją, aby sprawdzić, ile pozostało.",
+  "borrowAlertNear": "Cena ETH może spaść tylko o $percent$ więcej"
 }

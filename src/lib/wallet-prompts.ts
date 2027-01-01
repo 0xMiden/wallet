@@ -12,6 +12,7 @@ import {
 } from 'lib/agglayer';
 import { agglayerExitTxHashFromRowBytes } from 'lib/agglayer/b2agg/exit-hash';
 import { MIDEN_CHAIN_ID_RENUMBERED_AT } from 'lib/agglayer/constant';
+import { borrowLinkOf } from 'lib/borrow/link';
 import {
   fetchGuardianNoteRecoveryProgress,
   GUARDIAN_NOTE_RECOVERY_PROGRESS_STORAGE_KEY,
@@ -135,6 +136,8 @@ function isBridgePromptActive(tx: ITransaction): boolean {
   // signs an EVM transaction.
   if (tx.restoredFromBackup) return false;
   if (tx.type !== 'bridged-send') return false;
+  // The loan shows the progress of its own trips.
+  if (borrowLinkOf(tx)) return false;
   if (tx.status !== ITransactionStatus.Completed) return true;
 
   const inputs: IBridgedSendExtraInputs = tx.extraInputs;

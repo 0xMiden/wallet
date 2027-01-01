@@ -19092,5 +19092,42 @@
   "shieldSweepPendingSettlement": {
     "message": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowViewLoan": {
+    "message": "View loan",
+    "englishSource": "View loan"
+  },
+  "borrowAlertLowTitle": {
+    "message": "Your loan needs attention",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "ETH is close to your sale price.",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "Act now to keep your ETH",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "ETH is very close to your sale price.",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "Some of your ETH was sold",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "The sale paid a part of your loan. Open it to see what is left.",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowAlertNear": {
+    "message": "ETH can fall only $percent$ more",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
   }
 }

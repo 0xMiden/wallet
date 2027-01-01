@@ -3985,5 +3985,13 @@
   "shieldZonePublicLabel": "公開バーナー",
   "shieldZonePublicShort": "公開",
   "shieldSweepNativeDesc": "$symbol$の残高がゼロ以外であることが検出されました。スイープを行う前にスワップするか、アーカイブのオーバーライドを確認して残高を残してください。",
-  "shieldSweepPendingSettlement": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。"
+  "shieldSweepPendingSettlement": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。",
+  "borrowViewLoan": "ローンを表示",
+  "borrowAlertLowTitle": "ローンには注意が必要です",
+  "borrowAlertLowBody": "ETHはあなたの売却価格に近い水準にあります。",
+  "borrowAlertUrgentTitle": "今すぐ行動して、あなたのETHを守りましょう",
+  "borrowAlertUrgentBody": "ETHは、あなたの売却価格に非常に近い水準にあります。",
+  "borrowAlertSaleTitle": "一部のETHが売却されました",
+  "borrowAlertSaleBody": "今回の売却により、ローンの一部が返済されました。残高を確認するには、アカウントを開いてください。",
+  "borrowAlertNear": "ETHはあと$percent$しか下落しない"
 }

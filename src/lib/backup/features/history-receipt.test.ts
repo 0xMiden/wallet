@@ -48,6 +48,17 @@ it('round-trips the closed unconfirmed bridge reply marker without provider erro
   });
 });
 
+it.each(['bridged-send', 'bridged-receive'] as const)(
+  'keeps the loan of a %s receipt, and drops a broken one',
+  type => {
+    const borrow = { loanId: 'account:0', operationId: 'operation', kind: 'open' };
+    const projected = readReceiptExtra(type, { borrow: { ...borrow, other: 'dropped' } });
+    expect(projected).toEqual({ borrow });
+    expect(readReceiptExtra(type, JSON.parse(JSON.stringify(projected)))).toEqual({ borrow });
+    expect(readReceiptExtra(type, { borrow: { loanId: 'account:0' } })).toBeUndefined();
+  }
+);
+
 it('round-trips executed reclaim inputs in a consume receipt without retaining request fields', () => {
   const noteId = `0x${'a'.repeat(64)}`;
   const settlement = { packId: 'partial-reclaim', noteIds: [noteId] };

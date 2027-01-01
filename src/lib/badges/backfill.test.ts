@@ -132,6 +132,12 @@ it('awards a received deposit without claim links or submission nonce evidence',
   ]);
 });
 
+it('does not treat money that comes back from a loan as a deposit', () => {
+  const borrow = { loanId: 'account-a:0', operationId: 'operation', kind: 'open' };
+  const trip = row({ type: 'bridged-receive', extraInputs: { phase: 'received', provider: 'usdcx', borrow } });
+  expect(evaluate([trip])).toEqual([]);
+});
+
 it('does not treat a NEAR Intents deposit receipt as a Stage-1 first-deposit badge', () => {
   expect(
     evaluate([row({ type: 'bridged-receive', extraInputs: { phase: 'received', provider: 'near-intents' } })])

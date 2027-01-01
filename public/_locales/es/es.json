@@ -3977,5 +3977,13 @@
   "shieldZonePublicLabel": "Burner público",
   "shieldZonePublicShort": "Pública",
   "shieldSweepNativeDesc": "Se ha detectado un saldo distinto de cero en $symbol$. Realiza el intercambio antes de la limpieza o confirma la anulación del archivo para dejarlo atrás.",
-  "shieldSweepPendingSettlement": "Recoger las operaciones enviadas y pendientes de liquidación. El «burner» permanecerá activo hasta que se complete la liquidación."
+  "shieldSweepPendingSettlement": "Recoger las operaciones enviadas y pendientes de liquidación. El «burner» permanecerá activo hasta que se complete la liquidación.",
+  "borrowViewLoan": "Ver préstamo",
+  "borrowAlertLowTitle": "Tu préstamo requiere atención",
+  "borrowAlertLowBody": "El precio del ETH se acerca a tu precio de venta.",
+  "borrowAlertUrgentTitle": "Actúa ahora para conservar tu ETH",
+  "borrowAlertUrgentBody": "El precio del ETH está muy cerca de tu precio de venta.",
+  "borrowAlertSaleTitle": "Se vendió parte de tu ETH",
+  "borrowAlertSaleBody": "La venta ha pagado una parte de tu préstamo. Ábrelo para ver cuánto queda.",
+  "borrowAlertNear": "El ETH solo puede caer un $percent$ más"
 }

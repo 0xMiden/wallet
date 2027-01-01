@@ -1,3 +1,4 @@
+import type { IBorrowLink } from 'lib/borrow/types';
 import { assertReviewedBridge } from 'lib/bridge/core/review';
 import type { SubmissionChecks } from 'lib/bridge/core/submission';
 import { captureBridgeWalletScope, type BridgeOperationInput } from 'lib/bridge/operation';
@@ -85,6 +86,8 @@ export interface CreateBridgeP2IDENoteArgs {
   reviewedOutput?: EpochReviewedOutput;
   expectedWalletScope?: Pick<AccountScope, 'network' | 'rpcUrl'>;
   checks?: Pick<SubmissionChecks, 'readCurrent' | 'now'>;
+  /** Borrow: the loan and the operation that this send pays for. It goes on the row. */
+  borrow?: IBorrowLink;
 }
 
 /**
@@ -180,7 +183,10 @@ export async function createBridgeP2IDENote(
       undefined,
       args.allocatorUrl,
       args.operation,
-      args.reviewedOutput
+      args.reviewedOutput,
+      undefined,
+      undefined,
+      args.borrow
     );
     // A regular Send insert returned its own durable row; reading it is still required before solving.
     if (!args.operation) queuedSendId = txId;

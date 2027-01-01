@@ -19099,5 +19099,42 @@
   "shieldSweepPendingSettlement": {
     "message": "Очистить отправленные и ожидающие расчета транзакции. «Бернер» останется активным до завершения расчета.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowViewLoan": {
+    "message": "Просмотреть кредит",
+    "englishSource": "View loan"
+  },
+  "borrowAlertLowTitle": {
+    "message": "Ваш кредит требует внимания",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "Цена ETH близка к вашей цене продажи.",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "Действуйте сейчас, чтобы сохранить свои ETH",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "Цена ETH очень близка к вашей цене продажи.",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "Часть ваших ETH была продана",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "Продажа пошла на погашение части вашего кредита. Откройте его, чтобы увидеть, что осталось.",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowAlertNear": {
+    "message": "ETH может упасть ещё только на $percent$",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
   }
 }

@@ -17,6 +17,7 @@ const mockRewardsReceiptsClear = jest.fn();
 const mockClaimPacketsClear = jest.fn();
 const mockShieldBurnersClear = jest.fn();
 const mockShieldRelayJobsClear = jest.fn();
+const mockBorrowLoansClear = jest.fn();
 const mockClearMobileAlertsForWalletReset = jest.fn(async () => true);
 const mockClearRecoveredPaybackPriorityQueue = jest.fn();
 const mockClearSwapNoteVerifyPriorityQueue = jest.fn();
@@ -62,6 +63,9 @@ jest.mock('lib/miden/repo', () => ({
   },
   shieldRelayJobs: {
     clear: () => mockShieldRelayJobsClear()
+  },
+  borrowLoans: {
+    clear: () => mockBorrowLoansClear()
   }
 }));
 
@@ -175,6 +179,7 @@ jest.mock(
 import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { backupStorageEpoch } from 'lib/backup/state';
 import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY } from 'lib/badges/types';
+import { BORROW_SCAN_KEY } from 'lib/borrow/scan-marks';
 import { CARRIED_MAINNET_CODE_STORAGE_KEY } from 'lib/carried-mainnet-code';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
@@ -257,6 +262,7 @@ beforeEach(() => {
     mockClaimPacketsClear,
     mockShieldBurnersClear,
     mockShieldRelayJobsClear,
+    mockBorrowLoansClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
     _g.__resetTest.prefStub.remove
@@ -373,6 +379,7 @@ describe('clearStorage', () => {
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
     expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
     expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
+    expect(mockBorrowLoansClear).toHaveBeenCalledTimes(1);
   });
   it('clears the transactions table by default and never deletes the DB', async () => {
     await clearStorage();
@@ -425,6 +432,7 @@ describe('clearStorage', () => {
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(mockShieldBurnersClear).not.toHaveBeenCalled();
     expect(mockShieldRelayJobsClear).not.toHaveBeenCalled();
+    expect(mockBorrowLoansClear).not.toHaveBeenCalled();
     expect(mockDbDelete).not.toHaveBeenCalled();
   });
 
@@ -928,6 +936,7 @@ describe('resetStorageDestructive', () => {
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
     expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
     expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
+    expect(mockBorrowLoansClear).toHaveBeenCalledTimes(1);
   });
 
   it('still drops the developer network choice, and rejects with the delete error, when the delete rejects', async () => {
@@ -1048,6 +1057,7 @@ describe('clearClientStorage', () => {
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
     expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
     expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
+    expect(mockBorrowLoansClear).toHaveBeenCalledTimes(1);
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
     expect(sessionStorage.getItem('open-link:taken')).toBe(
@@ -1094,6 +1104,15 @@ describe('clearClientStorage', () => {
     } finally {
       removeItem.mockRestore();
     }
+  });
+
+  it('removes the marks of the loan scan before the loans, and no other reset keeps them', async () => {
+    jest.mocked(isMobile).mockReturnValue(true);
+    await clearClientStorage();
+    const { remove } = _g.__resetTest.prefStub;
+    expect(remove).toHaveBeenCalledWith({ key: BORROW_SCAN_KEY });
+    expect(remove.mock.invocationCallOrder.at(-1)).toBeLessThan(mockBorrowLoansClear.mock.invocationCallOrder[0]!);
+    expect(SETUP_WIPE_KEPT_KEYS).not.toContain(BORROW_SCAN_KEY);
   });
 
   it('announces the clear only once localStorage is empty', async () => {
@@ -1208,6 +1227,8 @@ describe('clearClientStorageAfterRestore', () => {
     expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
     expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
+    // The loans came with the file.
+    expect(mockBorrowLoansClear).not.toHaveBeenCalled();
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).sort()).toEqual([
       'miden_wallet_accounts',

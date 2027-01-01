@@ -74,6 +74,17 @@ describe('selectRecentRecipients', () => {
     ]);
   });
 
+  it('never offers the address of a loan', () => {
+    const extraInputs = {
+      destinationAddress: '0x3333333333333333333333333333333333333333',
+      destinationNetwork: SEPOLIA_CHAIN_ID,
+      borrow: { loanId: `${ACCOUNT}:0`, operationId: 'operation', kind: 'open' }
+    };
+    expect(selectRecentRecipients([bridgedRow({ extraInputs, completedAt: 9_999 }), bridgedRow()], ACCOUNT)).toEqual([
+      expect.objectContaining({ address: '0x1111111111111111111111111111111111111111' })
+    ]);
+  });
+
   // A dump's rows must never become a trust signal. This is a fund-loss path:
   // the list is offered at the moment the user picks a destination, and the
   // wallet presenting an address as "recent" is the wallet vouching for it.

@@ -3978,5 +3978,13 @@
   "shieldZonePublicLabel": "Публичный burner",
   "shieldZonePublicShort": "Публичн.",
   "shieldSweepNativeDesc": "Обнаружен ненулевой баланс $symbol$. Обменяйте его перед очисткой или подтвердите переопределение архива, чтобы оставить его.",
-  "shieldSweepPendingSettlement": "Очистить отправленные и ожидающие расчета транзакции. «Бернер» останется активным до завершения расчета."
+  "shieldSweepPendingSettlement": "Очистить отправленные и ожидающие расчета транзакции. «Бернер» останется активным до завершения расчета.",
+  "borrowViewLoan": "Просмотреть кредит",
+  "borrowAlertLowTitle": "Ваш кредит требует внимания",
+  "borrowAlertLowBody": "Цена ETH близка к вашей цене продажи.",
+  "borrowAlertUrgentTitle": "Действуйте сейчас, чтобы сохранить свои ETH",
+  "borrowAlertUrgentBody": "Цена ETH очень близка к вашей цене продажи.",
+  "borrowAlertSaleTitle": "Часть ваших ETH была продана",
+  "borrowAlertSaleBody": "Продажа пошла на погашение части вашего кредита. Откройте его, чтобы увидеть, что осталось.",
+  "borrowAlertNear": "ETH может упасть ещё только на $percent$"
 }

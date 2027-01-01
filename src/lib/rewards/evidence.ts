@@ -1,3 +1,4 @@
+import { borrowLinkOf } from 'lib/borrow/link';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { GC_SALES } from 'lib/miden/arcade/gc-sale';
 import { ITransactionStatus, type ITransaction, type ITransactionType } from 'lib/miden/db/types';
@@ -215,6 +216,8 @@ export async function normalizeMidenTransactions(input: NormalizeMidenRowsInput)
       row.status === ITransactionStatus.Completed &&
       !row.restoredFromBackup &&
       !row.recovered &&
+      // A trip of a loan moves the user's own collateral and debt. It is not a deposit or a bridge send.
+      !borrowLinkOf(row) &&
       accounts.some(acc => compareAccountIds(acc, row.accountId))
   );
 
@@ -625,7 +628,7 @@ export function extractPendingActivity(
   for (const row of rows) {
     if (row.badgeNetwork !== 'mainnet' || row.restoredFromBackup || row.recovered) continue;
     if (!accounts.some(acc => compareAccountIds(acc, row.accountId))) continue;
-    if (row.status === ITransactionStatus.Failed) continue;
+    if (row.status === ITransactionStatus.Failed || borrowLinkOf(row)) continue;
 
     const startedAt = normalizeMs(row.initiatedAt);
     const inFlightStatus =

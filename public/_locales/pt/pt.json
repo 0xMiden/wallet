@@ -3975,5 +3975,13 @@
   "shieldZonePublicLabel": "Burner público",
   "shieldZonePublicShort": "Pública",
   "shieldSweepNativeDesc": "Detectado um saldo diferente de zero em $symbol$. Faça a troca antes da limpeza ou confirme a substituição do arquivo para deixá-lo para trás.",
-  "shieldSweepPendingSettlement": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída."
+  "shieldSweepPendingSettlement": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída.",
+  "borrowViewLoan": "Visualizar empréstimo",
+  "borrowAlertLowTitle": "Seu empréstimo precisa de atenção",
+  "borrowAlertLowBody": "O preço do ETH está próximo do seu preço de venda.",
+  "borrowAlertUrgentTitle": "Aja agora para manter seu ETH",
+  "borrowAlertUrgentBody": "O preço do ETH está muito próximo do seu preço de venda.",
+  "borrowAlertSaleTitle": "Parte do seu ETH foi vendida",
+  "borrowAlertSaleBody": "A venda pagou uma parte do seu empréstimo. Abra a conta para ver o que restou.",
+  "borrowAlertNear": "O ETH pode cair apenas mais $percent$"
 }

@@ -10,6 +10,7 @@ import Dexie, {
   type Table as TransactionTable
 } from 'dexie';
 
+import { type BorrowLoanRecord, importedBorrowLoans } from 'lib/borrow/record';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import {
   annotateCrash,
@@ -61,7 +62,8 @@ export enum Table {
   RewardsPredictionTransferRevision = 'rewardsPredictionTransferRevision',
   Recovery = 'recovery',
   ShieldBurners = 'shieldBurners',
-  ShieldRelayJobs = 'shieldRelayJobs'
+  ShieldRelayJobs = 'shieldRelayJobs',
+  BorrowLoans = 'borrowLoans'
 }
 
 type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
@@ -139,6 +141,7 @@ export const SHIELD_BURNERS_V5_3_STORE =
   '[accountPublicKey+origin],origin,accountPublicKey,[accountPublicKey+siteIndex],address,retiredAt,lastActiveAt';
 export const SHIELD_RELAY_JOBS_V5_3_STORE =
   'jobId,chainId,burnerAddress,*sentHashes,finalTxHash,batchId,status,updatedAt';
+export const BORROW_LOANS_V5_4_STORE = 'id,accountId';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -589,6 +592,8 @@ function defineSchema(target: Dexie): void {
     [Table.ShieldBurners]: SHIELD_BURNERS_V5_3_STORE,
     [Table.ShieldRelayJobs]: SHIELD_RELAY_JOBS_V5_3_STORE
   });
+  // v5.4 - the Borrow loans. A record is the only map from a loan to its EVM address, so a wallet file carries it.
+  target.version(5.4).stores({ [Table.BorrowLoans]: BORROW_LOANS_V5_4_STORE });
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
@@ -1140,6 +1145,7 @@ export const claimPackets = db.table<IClaimPacketRecord, string>(Table.ClaimPack
 export const rewardsReceipts = db.table<IRewardsReceipt, string>(Table.RewardsReceipts);
 export const shieldBurners = db.table<IShieldBurner, [string, string]>(Table.ShieldBurners);
 export const shieldRelayJobs = db.table<IShieldRelayJob, string>(Table.ShieldRelayJobs);
+export const borrowLoans = db.table<BorrowLoanRecord, string>(Table.BorrowLoans);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1613,7 +1619,7 @@ export async function restoreRecoveryTransfers(
 
 export async function exportDb(): Promise<string> {
   const dump: { [tableName: string]: unknown[] } = {};
-  await db.transaction('r', [transactions, perpsTransfers, claimPackets], async () => {
+  await db.transaction('r', [transactions, perpsTransfers, claimPackets, borrowLoans], async () => {
     const rawTransactions = await transactions.toArray();
     // dApp origins stay out because a backup must not record which dApps the user used (#1416).
     const serializableTransactions = rawTransactions.map(
@@ -1645,6 +1651,8 @@ export async function exportDb(): Promise<string> {
         .map(row => sanitizeImportedClaimPacketRecord(row, { normalizePending: false }))
         .filter((row): row is IClaimPacketRecord => row !== null);
     }
+    const rawBorrowLoans = await borrowLoans.toArray();
+    if (rawBorrowLoans.length > 0) dump[Table.BorrowLoans] = rawBorrowLoans;
   });
   return JSON.stringify(dump);
 }
@@ -1846,6 +1854,7 @@ export async function importDbInRecoveryLifetimeTurn(dump: string): Promise<void
         .map((row: unknown) => sanitizeImportedClaimPacketRecord(row, { normalizePending: true }))
         .filter((row): row is IClaimPacketRecord => row !== null)
     : null;
+  const borrowLoansToImport = importedBorrowLoans(data[Table.BorrowLoans]);
 
   if (transactionsToImport) {
     const { clearGuardianHistoryCheckpointsInTurn } = await import('./guardian/history-storage');
@@ -1862,7 +1871,8 @@ export async function importDbInRecoveryLifetimeTurn(dump: string): Promise<void
       claimPackets,
       rewardsReceipts,
       shieldBurners,
-      shieldRelayJobs
+      shieldRelayJobs,
+      borrowLoans
     ],
     async () => {
       if (transactionsToImport) {
@@ -1883,6 +1893,12 @@ export async function importDbInRecoveryLifetimeTurn(dump: string): Promise<void
         if (claimPacketsToImport && claimPacketsToImport.length > 0) {
           await claimPackets.bulkPut(claimPacketsToImport);
         }
+      }
+      // A file with the table replaces the loans. A file from an older build has no such table: with a history in it, it
+      // is another wallet state, and the address scan (`lib/borrow/recovery.ts`) finds the loans again.
+      if (transactionsToImport || borrowLoansToImport) {
+        await borrowLoans.clear();
+        if (borrowLoansToImport) await borrowLoans.bulkPut(borrowLoansToImport);
       }
       // Always wipe local-only seasonal rewards receipts and Burner Shield state on any backup import.
       await rewardsReceipts.clear();

@@ -3985,5 +3985,13 @@
   "shieldZonePublicLabel": "Public burner",
   "shieldZonePublicShort": "Public",
   "shieldSweepNativeDesc": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
-  "shieldSweepPendingSettlement": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  "shieldSweepPendingSettlement": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
+  "borrowViewLoan": "View loan",
+  "borrowAlertLowTitle": "Your loan needs attention",
+  "borrowAlertLowBody": "ETH is close to your sale price.",
+  "borrowAlertUrgentTitle": "Act now to keep your ETH",
+  "borrowAlertUrgentBody": "ETH is very close to your sale price.",
+  "borrowAlertSaleTitle": "Some of your ETH was sold",
+  "borrowAlertSaleBody": "The sale paid a part of your loan. Open it to see what is left.",
+  "borrowAlertNear": "ETH can fall only $percent$ more"
 }

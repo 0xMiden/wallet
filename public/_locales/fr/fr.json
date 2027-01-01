@@ -3978,5 +3978,13 @@
   "shieldZonePublicLabel": "Burner public",
   "shieldZonePublicShort": "Publique",
   "shieldSweepNativeDesc": "Solde $symbol$ non nul détecté. Effectuez un swap avant le balayage ou confirmez la dérogation d’archivage pour le laisser tel quel.",
-  "shieldSweepPendingSettlement": "Regroupez les opérations soumises et en attente de règlement. Le « burner » restera actif jusqu’à ce que le règlement soit effectué."
+  "shieldSweepPendingSettlement": "Regroupez les opérations soumises et en attente de règlement. Le « burner » restera actif jusqu’à ce que le règlement soit effectué.",
+  "borrowViewLoan": "Consulter le prêt",
+  "borrowAlertLowTitle": "Votre prêt nécessite une attention particulière",
+  "borrowAlertLowBody": "Le cours de l’ETH est proche de votre prix de vente.",
+  "borrowAlertUrgentTitle": "Agissez dès maintenant pour conserver vos ETH",
+  "borrowAlertUrgentBody": "Le cours de l’ETH est très proche de votre prix de vente.",
+  "borrowAlertSaleTitle": "Une partie de vos ETH a été vendue",
+  "borrowAlertSaleBody": "La vente a permis de rembourser une partie de votre prêt. Ouvrez-le pour voir ce qu’il reste.",
+  "borrowAlertNear": "L’ETH ne peut baisser que de $percent$ de plus"
 }

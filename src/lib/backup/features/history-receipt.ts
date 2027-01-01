@@ -127,6 +127,9 @@ const claimPacketReclaimMeta = fields(
   ['network', 'senderAccountId', 'createdAtBlock']
 );
 
+/** The loan that a bridge trip belongs to (`IBorrowLink`). */
+const borrow = fields({ loanId: 'string', operationId: 'string', kind: 'string' }, ['loanId', 'operationId', 'kind']);
+
 const receiptFields: Record<ITransactionType, Shape> = {
   send: {
     recallBlocks: 'number',
@@ -174,6 +177,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
     autoConsume: 'boolean'
   },
   'bridged-send': {
+    borrow,
     agglayerRoute,
     intentNonce: 'string',
     outputAmount: 'string',
@@ -199,6 +203,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
   },
   'bridged-receive': {
     errorId: { literal: 'bridgeWalletReplyUnconfirmed' },
+    borrow,
     oneClick,
     agglayerRoute,
     agglayerDelivery: fields({ originToken: 'string', faucetId: 'string', scale: 'number' }, ['originToken']),

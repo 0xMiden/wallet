@@ -19097,5 +19097,42 @@
   "shieldSweepPendingSettlement": {
     "message": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowViewLoan": {
+    "message": "Wyświetl pożyczkę",
+    "englishSource": "View loan"
+  },
+  "borrowAlertLowTitle": {
+    "message": "Twoja pożyczka wymaga uwagi",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "Cena ETH jest zbliżona do ceny sprzedaży.",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "Działaj już teraz, aby zachować swoje ETH",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "Cena ETH jest bardzo zbliżona do ceny sprzedaży.",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "Część Twoich ETH została sprzedana",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "Sprzedaż pokryła część Twojej pożyczki. Otwórz ją, aby sprawdzić, ile pozostało.",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowAlertNear": {
+    "message": "Cena ETH może spaść tylko o $percent$ więcej",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
   }
 }

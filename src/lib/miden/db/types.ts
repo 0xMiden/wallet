@@ -1,6 +1,7 @@
 import type { PreparedExecution } from '@epoch-protocol/epoch-intents-sdk';
 import { v4 as uuid } from 'uuid';
 
+import type { IBorrowLink } from 'lib/borrow/types';
 import type { BridgeOperationSnapshot } from 'lib/bridge/operation';
 import type { EpochReviewedOutput } from 'lib/epoch/types';
 import type { RelayJobRef } from 'lib/evm-relay/types';
@@ -513,6 +514,8 @@ export interface IBridgedReceiveExtraInputs {
   readyAt?: number;
   /** epoch: the deposit that is in The Compact without an allocation. See `IEpochLockedDeposit`. */
   epochLockedDeposit?: IEpochLockedDeposit;
+  /** Borrow: the loan and the operation that bring this money back to Miden. */
+  borrow?: IBorrowLink;
 }
 
 /** Audit metadata for a Guardian operator switch. `previousGuardianEndpoint`
@@ -754,6 +757,8 @@ export interface IBridgedSendExtraInputs {
   fillTxHash?: string;
   /** Burner Shield: Miden-side funding provenance without storing visited dApp origins (#1416). */
   shieldFunding?: true;
+  /** Borrow: the loan and the operation that this money goes to. */
+  borrow?: IBorrowLink;
   /** epoch: chain id the fill tx landed on (drives the destination explorer link). */
   fillChainId?: number;
   /** epoch: settlement status derived from polling `getIntentStatus`. */
