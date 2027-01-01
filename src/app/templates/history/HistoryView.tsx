@@ -31,6 +31,7 @@ import { navigate } from 'lib/woozie';
 
 import { type ActivityCounterpartyName, activityDappCounterpartyName } from './activityGroups';
 import { historyEntryUnreadKey, isHistoryEntryUnread } from './activityUnread';
+import { borrowEntryTitleKey, borrowRowAmount } from './borrowRow';
 import { historyEntryActionTitle } from './guardianHistoryLabels';
 import HistoryItem from './HistoryItem';
 import { HistoryEntryType, IHistoryEntry, midenNameRowTitle } from './IHistoryEntry';
@@ -39,6 +40,7 @@ import { useReceiptRows } from './receipt-flight';
 import { isAppTransaction, isGuardianOp } from './TransactionIcon';
 import {
   bridgeInRowDisplay,
+  type BridgeRowDisplay,
   bridgeRowDisplay,
   bridgeBadgeStatusOf,
   hasOwnBridgeBadge,
@@ -138,6 +140,33 @@ const DateSeparator: React.FC<{ dateMs: number }> = ({ dateMs }) => {
   );
 };
 
+/**
+ * The row of a Borrow trip: what the trip is for, and what it moved on Miden. The route of the bridge under it is not
+ * shown. `closedBg` is set when the trip brought nothing.
+ */
+function buildBorrowRowProps(
+  entry: IHistoryEntry,
+  title: string,
+  display: BridgeRowDisplay,
+  closedBg: string | undefined,
+  now: number
+) {
+  const moved = borrowRowAmount(entry, display);
+  const amount: ActivityRowProps['amount'] = moved && { ...moved, preformatted: true };
+  return {
+    icon: closedBg ? (
+      <Icon name={IconName.Close} size="sm" fill="currentColor" />
+    ) : (
+      <Icon name={IconName.Earn} size="sm" className="[&_path]:fill-pure-white [&_path]:stroke-pure-white" />
+    ),
+    iconBg: closedBg ?? 'bg-tx-borrow',
+    title,
+    subtitle: undefined,
+    amount,
+    status: hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry, now) : display.status
+  };
+}
+
 // Map an IHistoryEntry to the visual props ActivityRow expects: icon glyph,
 // colored square background, amount string with sign, and status pill (dot +
 // label). Faucet requests get their own dark-blue glyph regardless of icon.
@@ -166,6 +195,8 @@ function buildRowProps(
     const closed = d.status === 'failed' || d.status === 'expired';
     // An expired deposit got no funds, so nothing failed: the grey of a cancelled row, not the red of a failure.
     const closedBg = d.status === 'expired' ? 'bg-tx-other' : 'bg-status-negative';
+    const borrowTitleKey = borrowEntryTitleKey(entry);
+    if (borrowTitleKey) return buildBorrowRowProps(entry, t(borrowTitleKey), d, closed ? closedBg : undefined, now);
     return {
       icon: closed ? <Icon name={IconName.Close} size="sm" fill="currentColor" /> : <SwapIcon className="w-5 h-5" />,
       iconBg: closed ? closedBg : 'bg-tx-bridge',
@@ -321,8 +352,11 @@ function buildRowProps(
     ? t('swapPlacedAt', { time: Number.isFinite(placedAt.getTime()) ? format(placedAt, 'HH:mm') : t('unknown') })
     : undefined;
   const counterparty = activityDappCounterpartyName(entry, counterpartyNameOf);
-  const subtitle =
-    entry.txType === 'switch-guardian'
+  // Only a cancelled or unconfirmed Borrow trip gets here, and its title is that state.
+  const loanTitleKey = borrowEntryTitleKey(entry);
+  const subtitle = loanTitleKey
+    ? t(loanTitleKey)
+    : entry.txType === 'switch-guardian'
       ? `${guardianEndpointDisplayName(
           entry.previousGuardianEndpoint,
           t('unknown')

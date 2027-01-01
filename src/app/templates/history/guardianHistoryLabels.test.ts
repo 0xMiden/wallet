@@ -20,6 +20,13 @@ const entry = (overrides: Partial<IHistoryEntry>): IHistoryEntry => ({
   ...overrides
 });
 
+it('titles a trip of a loan for its purpose', () => {
+  const borrow = { loanId: 'account:0', operationId: 'operation', kind: 'repay' } as const;
+  expect(historyEntryActionTitle(entry({ txType: 'bridged-send', message: 'Bridged to EVM', borrow }), t)).toBe(
+    '[borrowTripRepayment]'
+  );
+});
+
 describe('guardianHistoryIcon', () => {
   const cases: ReadonlyArray<[ITransactionType, ITransactionIcon]> = [
     ['send', 'SEND'],

@@ -1,3 +1,4 @@
+import type { IBorrowLink } from 'lib/borrow/types';
 import {
   IBridgeClaimStatus,
   IBridgeProvider,
@@ -196,6 +197,9 @@ export interface IHistoryEntry {
   /** `replace-hot-key`: the rotation added this device's key next to the other devices instead of replacing them. */
   hotKeyAdded?: boolean;
   revokedSignerCommitment?: string;
+
+  /** The loan that a `bridged-send` or `bridged-receive` row belongs to (`borrowLinkOf`). */
+  borrow?: IBorrowLink;
 
   // `bridged-send` metadata (from `extraInputs`) for the activity detail view.
   bridgeProvider?: IBridgeProvider;

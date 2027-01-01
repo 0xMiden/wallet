@@ -62,3 +62,20 @@ describe('ACCENT_CLASSES.packet', () => {
     });
   });
 });
+
+describe('ACCENT_CLASSES.borrow', () => {
+  it('exposes the borrow flow utility classes', () => {
+    expect(ACCENT_CLASSES.borrow).toEqual({
+      text: 'text-accent-borrow',
+      ink: 'text-accent-borrow-ink',
+      bg: 'bg-accent-borrow',
+      on: 'text-accent-borrow-on',
+      onFill: 'fill-accent-borrow-on',
+      border: 'border-accent-borrow',
+      tint: 'bg-accent-borrow-tint',
+      stroke: 'stroke-accent-borrow',
+      rule: 'before:bg-accent-borrow/25',
+      cta: 'text-accent-borrow-on bg-accent-borrow hover:bg-accent-borrow/90 disabled:bg-accent-borrow/40'
+    });
+  });
+});

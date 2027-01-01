@@ -781,7 +781,9 @@ export const TRANSACTION_COLORS = {
   faucet: '#BA839F',
   // The slate every bridge row wears — and, since it moves no money on Miden, a
   // Guardian op too: the `--tx-bridge` token, which `HistoryView` paints as `bg-tx-bridge`.
-  bridge: 'var(--tx-bridge)'
+  bridge: 'var(--tx-bridge)',
+  // A bridge row of a loan (`bg-tx-borrow`).
+  borrow: 'var(--tx-borrow)'
 } as const;
 
 /**

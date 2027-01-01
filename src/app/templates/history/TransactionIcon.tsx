@@ -76,7 +76,7 @@ export const getTransactionIconBackgroundColor = (entry: IHistoryEntry): string 
       case 'expired':
         return 'var(--tx-other)';
       default:
-        return SLATE_ICON_BG;
+        return entry.borrow ? TRANSACTION_COLORS.borrow : SLATE_ICON_BG;
     }
   }
 
@@ -142,6 +142,18 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
             size={size === 'lg' ? 'lg' : 'sm'}
             className="text-pure-white"
             fill="currentColor"
+          />
+        </div>
+      );
+    }
+
+    if (entry.borrow) {
+      return (
+        <div className={`${config.container} rounded-full flex items-center justify-center bg-tx-borrow`}>
+          <Icon
+            name={IconName.Earn}
+            size={size === 'lg' ? 'lg' : 'sm'}
+            className="[&_path]:fill-pure-white [&_path]:stroke-pure-white"
           />
         </div>
       );

@@ -44,6 +44,11 @@ import { useWalletStore } from 'lib/store';
 import * as Woozie from 'lib/woozie';
 import { AlertsHub } from 'screens/alerts/AlertsHub';
 import { AlertsRuntimeBridge } from 'screens/alerts/AlertsRuntimeBridge';
+import { LoanAction } from 'screens/borrow-flow/LoanAction';
+import { LoanPage } from 'screens/borrow-flow/LoanPage';
+import { OpenAmount } from 'screens/borrow-flow/OpenAmount';
+import { OpenReview } from 'screens/borrow-flow/OpenReview';
+import { borrowLoanPath, EARN_PATH, loanActionKindOf } from 'screens/borrow-flow/paths';
 import { CommandBridge } from 'screens/command/bridge/CommandBridge';
 import { resolveCommandRoute } from 'screens/command/command-routes';
 import { CommandShell } from 'screens/command/CommandShell';
@@ -545,6 +550,50 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
         <Woozie.Redirect to="/" />
       )
     )
+  ],
+  [
+    '/earn/borrow/new',
+    onlyReady(() => (
+      <FullScreenPage>
+        <OpenAmount />
+      </FullScreenPage>
+    ))
+  ],
+  [
+    '/earn/borrow/review',
+    onlyReady(() => (
+      <FullScreenPage>
+        <OpenReview />
+      </FullScreenPage>
+    ))
+  ],
+  // A loan id is `<account>:<index>`, encoded in the path. These two come after the fixed names above.
+  [
+    '/earn/borrow/:loanId/:kind',
+    onlyReady(({ loanId, kind }) => {
+      const id = decodeParam(loanId);
+      const action = loanActionKindOf(kind);
+      return id && action ? (
+        <FullScreenPage>
+          <LoanAction loanId={id} kind={action} />
+        </FullScreenPage>
+      ) : (
+        <Woozie.Redirect to={id ? borrowLoanPath(id) : EARN_PATH} />
+      );
+    })
+  ],
+  [
+    '/earn/borrow/:loanId',
+    onlyReady(({ loanId }) => {
+      const id = decodeParam(loanId);
+      return id ? (
+        <FullScreenPage>
+          <LoanPage loanId={id} />
+        </FullScreenPage>
+      ) : (
+        <Woozie.Redirect to={EARN_PATH} />
+      );
+    })
   ],
   [
     '/earn/vaults/:vaultId/deposit/review',
