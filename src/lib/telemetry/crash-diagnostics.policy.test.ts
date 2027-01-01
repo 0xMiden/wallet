@@ -236,6 +236,25 @@ const listedAfter = (text: string, phrase: string): string[] => {
   return [...text.slice(open, close).matchAll(/`([^`]+)`/g)].map(match => match[1] ?? '');
 };
 
+const allListedAfter = (text: string, phrase: string): string[][] => {
+  const lists: string[][] = [];
+  let from = 0;
+  while (from < text.length) {
+    const at = text.indexOf(phrase, from);
+    if (at === -1) break;
+    const after = at + phrase.length;
+    const open = text.indexOf('(', after);
+    if (open !== -1 && /^`?\s*$/.test(text.slice(after, open))) {
+      const close = text.indexOf(')', open);
+      if (close !== -1) {
+        lists.push([...text.slice(open, close).matchAll(/`([^`]+)`/g)].map(match => match[1] ?? ''));
+      }
+    }
+    from = after;
+  }
+  return lists;
+};
+
 const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the execution route', EXECUTION_ROUTES],
   ['Proof-wait availability', PROOF_WAIT_AVAILABILITIES],
@@ -473,7 +492,19 @@ it.each<[string, readonly string[]]>([
   ['storageRecoveryHasJournal', ['true', 'false']],
   ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES]
 ])('documents the exact closed submit report values for %s', (field, values) => {
-  expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
+  const lists = allListedAfter(crashReportPolicy(), field);
+  expect(lists.length).toBeGreaterThan(0);
+  for (const list of lists) {
+    expect(new Set(list)).toEqual(new Set(values));
+  }
+});
+
+it('rejects a second mismatched parenthetical list for proofWindow', () => {
+  const policyWithDrift = `${crashReportPolicy()}\n- Extra proofWindow (\`stale_value\`) note.`;
+  const lists = allListedAfter(policyWithDrift, 'proofWindow');
+  expect(lists).toHaveLength(2);
+  expect(new Set(lists[0])).toEqual(new Set(PROOF_WINDOW_BUCKETS));
+  expect(new Set(lists[1])).not.toEqual(new Set(PROOF_WINDOW_BUCKETS));
 });
 
 // Sentry's default password rule reads property names and string values alike, and a client allowlist cannot undo it.
