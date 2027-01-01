@@ -1120,7 +1120,11 @@ describe('MultisigService', () => {
       {
         label: 'send',
         sdk: 'createP2idProposal',
-        expected: { proposalStep: 'proposal_create' },
+        expected: {
+          proposalStep: 'proposal_create',
+          proposalCreateApi: 'send_p2id',
+          proposalCreateFamily: 'unmatched'
+        },
         create: (service: MultisigService) => service.createSendProposal('rec', 'fauc', 1000n, 'Private' as never)
       },
       {
@@ -3906,40 +3910,22 @@ describe('MultisigService', () => {
     it('never stacks node wrappers or mutates an abandoned phase when adopt calls overlap after lock eviction', async () => {
       const phase1: ProposalSyncPhase = { syncing: false, abandoned: false };
       const phase2: ProposalSyncPhase = { syncing: false, abandoned: false };
-      const rawError = new Error('second node failure');
       let resolveFirst = () => {};
       let firstEntered = () => {};
+      let releaseFirstPostResume = () => {};
       const firstStarted = new Promise<void>(resolve => {
         firstEntered = resolve;
       });
       const firstBlocked = new Promise<void>(resolve => {
         resolveFirst = resolve;
       });
-      let calls = 0;
-      const originalGetOnChainCommitment = jest.fn(async () => {
-        calls += 1;
-        if (calls === 1) {
-          firstEntered();
-          await firstBlocked;
-          return '0x11';
-        }
-        throw rawError;
+      const firstPostResumeBlocked = new Promise<void>(resolve => {
+        releaseFirstPostResume = resolve;
       });
-      const multisig = makeMultisig({
-        getOnChainCommitment: originalGetOnChainCommitment,
-        syncState: jest.fn(async function (this: { getOnChainCommitment: () => Promise<unknown> }) {
-          return this.getOnChainCommitment();
-        })
+      let firstSecondReadEntered = () => {};
+      const firstSecondReadStarted = new Promise<void>(resolve => {
+        firstSecondReadEntered = resolve;
       });
-      const service = new MultisigService(multisig as never, {} as never, 'https://old');
-
-      // Start first guarded adopt and hold until it is inside getOnChainCommitment.
-      const first = service.adoptGuardianStateOnce(undefined, phase1);
-      await firstStarted;
-      phase1.abandoned = true;
-
-      // Simulate watchdog eviction releasing the mutex while first is still awaiting getOnChainCommitment.
-      wasmLockTail = Promise.resolve();
       let releaseSecond = () => {};
       let secondEntered = () => {};
       const secondStarted = new Promise<void>(resolve => {
@@ -3949,29 +3935,90 @@ describe('MultisigService', () => {
         releaseSecond = resolve;
       });
       const secondError = new Error('second node failure');
-      originalGetOnChainCommitment.mockImplementationOnce(async () => {
-        secondEntered();
-        await secondBlocked;
-        throw secondError;
+      let commitmentCalls = 0;
+      const originalGetOnChainCommitment = jest.fn(async () => {
+        commitmentCalls += 1;
+        if (commitmentCalls === 1) {
+          firstEntered();
+          await firstBlocked;
+          return '0x11';
+        }
+        if (commitmentCalls === 2) {
+          secondEntered();
+          await secondBlocked;
+          throw secondError;
+        }
+        firstSecondReadEntered();
+        await firstPostResumeBlocked;
+        return '0x22';
       });
+      let syncChainCalls = 0;
+      const originalSyncChain = jest.fn(async () => {
+        syncChainCalls += 1;
+      });
+      let syncStateCalls = 0;
+      const multisig = makeMultisig({
+        getOnChainCommitment: originalGetOnChainCommitment,
+        syncChain: originalSyncChain,
+        syncState: jest.fn(async function (this: {
+          getOnChainCommitment: () => Promise<unknown>;
+          syncChain: () => Promise<unknown>;
+        }) {
+          syncStateCalls += 1;
+          const isFirst = syncStateCalls === 1;
+          await this.getOnChainCommitment();
+          if (isFirst) {
+            await this.getOnChainCommitment();
+            await this.syncChain();
+          }
+          return { source: 'local' as const };
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+
+      // Start first guarded adopt and hold until it is inside getOnChainCommitment.
+      const first = service.adoptGuardianStateOnce(undefined, phase1);
+      await firstStarted;
+      expect(phase1.syncing).toBe(true);
+      expect(phase1.chainSyncTimeoutOwner).toBe('adopt_commitment_read');
+      expect((multisig as { getOnChainCommitment?: unknown }).getOnChainCommitment).toBe(originalGetOnChainCommitment);
+      expect((multisig as { syncChain?: unknown }).syncChain).toBe(originalSyncChain);
+      phase1.abandoned = true;
+
+      // Simulate watchdog eviction releasing the mutex while first is still awaiting getOnChainCommitment.
+      wasmLockTail = Promise.resolve();
       const second = service.adoptGuardianStateOnce(undefined, phase2);
       await secondStarted;
       expect(phase2.syncing).toBe(true);
-      expect(phase1.syncing).toBe(false);
+      expect(phase2.chainSyncTimeoutOwner).toBe('adopt_commitment_read');
+      expect(phase1.syncing).toBe(true);
+      expect(phase1.chainSyncTimeoutOwner).toBe('adopt_commitment_read');
 
-      // First settles mid-flight while second is still running: must not strip second's wrapper.
+      // First resumes while second still holds the lock and runs a second node read + syncChain:
+      // must not hijack or clear second's phase/owner.
       resolveFirst();
-      await first;
+      await firstSecondReadStarted;
       expect(phase2.syncing).toBe(true);
+      expect(phase2.chainSyncTimeoutOwner).toBe('adopt_commitment_read');
+      releaseFirstPostResume();
+      await first;
+      expect(syncChainCalls).toBe(1);
+      expect(phase2.syncing).toBe(true);
+      expect(phase2.chainSyncTimeoutOwner).toBe('adopt_commitment_read');
+      expect(phase1.syncing).toBe(true);
+      expect(phase1.chainSyncTimeoutOwner).toBe('adopt_commitment_read');
 
-      // Second fails once: must wrap rawError once (never double-wrap) and restore the original method.
+      // Second fails once: must wrap secondError once (never double-wrap) and leave original methods untouched.
       releaseSecond();
       const thrown2 = await second.catch(error => error);
       expect(thrown2).toBeInstanceOf(ProposalChainSyncError);
       expect((thrown2 as ProposalChainSyncError).cause).toBe(secondError);
-      expect(phase1.syncing).toBe(false);
+      expect(phase1.syncing).toBe(true);
+      expect(phase1.chainSyncTimeoutOwner).toBe('adopt_commitment_read');
       expect(phase2.syncing).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(phase2, 'chainSyncTimeoutOwner')).toBe(false);
       expect((multisig as { getOnChainCommitment?: unknown }).getOnChainCommitment).toBe(originalGetOnChainCommitment);
+      expect((multisig as { syncChain?: unknown }).syncChain).toBe(originalSyncChain);
     });
 
     it('does not mask a new guardian key-fetch rejection with an outgoing guardian sync failure', async () => {
@@ -7060,9 +7107,11 @@ describe('MultisigService', () => {
         proposalCreateFamily: 'vault_shortfall'
       });
 
-      // createSendProposal non-shortfall does not invoke observeProposalCreateRejection
+      // createSendProposal non-shortfall also observes send_p2id and proposalCreateFamily
       mockObserveProposalCreateRejection.mockClear();
-      const sendOther = new Error('proposal refused');
+      const sendOther = new Error(
+        'invalid recipient private-account 0xabcdef1234 amount 987654321 https://private-boundary.example/path'
+      );
       const sendOtherService = new MultisigService(
         makeMultisig({ createP2idProposal: jest.fn(async () => Promise.reject(sendOther)) }) as never,
         {} as never,
@@ -7071,8 +7120,12 @@ describe('MultisigService', () => {
       await expect(sendOtherService.createSendProposal('rec', 'fauc', 1000n, 'Private' as never)).rejects.toBe(
         sendOther
       );
-      expect(mockObserveProposalCreateRejection).not.toHaveBeenCalled();
-      expect(snapshotCrashDiagnostics(sendOther)).toEqual({ proposalStep: 'proposal_create' });
+      expect(mockObserveProposalCreateRejection).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(sendOther)).toEqual({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: 'send_p2id',
+        proposalCreateFamily: 'unmatched'
+      });
     });
   });
 });

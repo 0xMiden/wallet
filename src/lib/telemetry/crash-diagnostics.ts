@@ -218,6 +218,8 @@ export const PROPOSAL_STEPS = [
   'purchase_persist',
   'swap_request_build',
   'swap_request_persist',
+  'send_request_build',
+  'send_request_persist',
   'rebase_build',
   'proposal_create',
   'rebased_request_persist',

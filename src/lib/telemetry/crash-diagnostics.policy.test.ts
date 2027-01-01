@@ -729,6 +729,13 @@ it('scopes the proposal-creation trio to the Creating a proposal bullet rather t
   for (const api of PROPOSAL_CREATE_APIS.filter(name => name !== 'consume_notes')) {
     expect(creating).toContain(`\`${api}\``);
   }
+  const proposalCreateLine =
+    closedTerminalPolicy()
+      .split('\n')
+      .find(line => line.startsWith('- `proposalCreateApi`')) ?? '';
+  expect(creating).not.toMatch(/insufficient[- ]vault[- ]asset|vault[- ]shortfall/i);
+  expect(proposalCreateLine).not.toBe('');
+  expect(proposalCreateLine).not.toMatch(/insufficient[- ]vault[- ]asset|vault[- ]shortfall/i);
 });
 
 const closedTerminalPolicy = (): string => {

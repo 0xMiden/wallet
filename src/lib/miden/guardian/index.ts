@@ -177,17 +177,6 @@ interface LocalAccountSnapshot {
 }
 
 type AdoptNodeHookName = 'getOnChainCommitment' | 'syncChain';
-interface SavedAdoptNodeHook {
-  hadOwn: boolean;
-  descriptor?: PropertyDescriptor;
-  original: (...args: unknown[]) => unknown;
-}
-interface ActiveAdoptSync {
-  phase: ProposalSyncPhase;
-  hold: object;
-  saved: Partial<Record<AdoptNodeHookName, SavedAdoptNodeHook>>;
-}
-const activeAdoptSyncs = new WeakMap<object, ActiveAdoptSync>();
 
 export interface AccountCommitmentSnapshot {
   localCommitment?: string;
@@ -514,7 +503,27 @@ export function assertProposalIdIsCommitment(proposal: Proposal, expectedCommitm
  * awaiting the attempt sets `abandoned` in whatever phase it is, and from then on the hold starts no sync and makes no
  * proposal.
  */
-export type ProposalSyncPhase = { syncing: boolean; abandoned: boolean };
+export type ProposalSyncPhase = {
+  syncing: boolean;
+  abandoned: boolean;
+  chainSyncTimeoutOwner?: ChainSyncTimeoutOwner;
+};
+
+function setPhaseSyncing(
+  phase: ProposalSyncPhase,
+  syncing: boolean,
+  chainSyncTimeoutOwner: ChainSyncTimeoutOwner | undefined
+): void {
+  phase.syncing = syncing;
+  if (chainSyncTimeoutOwner === undefined) delete phase.chainSyncTimeoutOwner;
+  else phase.chainSyncTimeoutOwner = chainSyncTimeoutOwner;
+}
+
+function chainSyncTimeoutOwnerOfPhase(syncPhase: FeeFaucetSyncPhase | undefined): ChainSyncTimeoutOwner | undefined {
+  if (syncPhase === 'sync_chain') return 'proposal_sync_chain';
+  if (syncPhase === 'fee_faucet_read') return 'proposal_fee_faucet_read';
+  return undefined;
+}
 
 /**
  * `reRegisterCurrentStateOnGuardian` refused to push (#1233): this device's copy of the account is
@@ -1044,9 +1053,7 @@ export class MultisigService {
           'proposal_create',
           () => this.withProposalExecutionMode(modeAtCreate, create),
           undefined,
-          error => {
-            if (isVaultShortfallErrorValue(error)) observeProposalCreateRejection(error, 'send_p2id');
-          }
+          error => observeProposalCreateRejection(error, 'send_p2id')
         );
         if (modeAtCreate === 'guardian_executable' && this.executionMode === 'guardian_executable') {
           this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
@@ -2569,46 +2576,33 @@ export class MultisigService {
           throw new Error(`${abandonLabel}: abandoned by its caller before guardian adopt`);
         }
         const heldFrom = monotonicNowMs();
-        const target = this.multisig as unknown as Record<string, unknown>;
-        let activeEntry: ActiveAdoptSync | undefined;
+        const overrides: Partial<Record<AdoptNodeHookName, (...args: unknown[]) => unknown>> = {};
         if (phase) {
-          const existing = activeAdoptSyncs.get(target);
-          if (existing && existing.phase !== phase) {
-            existing.phase.syncing = false;
-          }
-          const saved = existing?.saved ?? {};
-          activeEntry = { phase, hold, saved };
-          activeAdoptSyncs.set(target, activeEntry);
           const installNodeHook = (methodName: AdoptNodeHookName) => {
-            if (methodName in saved) return;
-            const original = target[methodName];
+            const original = Reflect.get(this.multisig, methodName);
             if (typeof original !== 'function') return;
-            const hadOwn = Object.prototype.hasOwnProperty.call(target, methodName);
-            const descriptor = hadOwn ? Object.getOwnPropertyDescriptor(target, methodName) : undefined;
-            saved[methodName] = { hadOwn, descriptor, original: original as (...callArgs: unknown[]) => unknown };
-            target[methodName] = async (...args: unknown[]) => {
-              const activeAtCall = activeAdoptSyncs.get(target);
-              if (!activeAtCall || getCurrentWasmLockHold() !== activeAtCall.hold) {
-                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+            const owner: ChainSyncTimeoutOwner =
+              methodName === 'getOnChainCommitment' ? 'adopt_commitment_read' : 'adopt_sync_chain';
+            overrides[methodName] = async (...args: unknown[]) => {
+              if (phase.abandoned || getCurrentWasmLockHold() !== hold) {
+                return await Reflect.apply(original as (...callArgs: unknown[]) => unknown, this.multisig, args);
               }
-              const wasSyncing = activeAtCall.phase.syncing;
-              activeAtCall.phase.syncing = true;
+              const wasSyncing = phase.syncing;
+              const previousOwner = phase.chainSyncTimeoutOwner;
+              setPhaseSyncing(phase, true, owner);
               try {
-                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+                return await Reflect.apply(original as (...callArgs: unknown[]) => unknown, this.multisig, args);
               } catch (error) {
                 if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
                 const failed = new ProposalChainSyncError(error);
                 annotateCrash(failed, { proposalStep: 'chain_sync' });
                 if (isChainSyncTimeoutError(error)) {
-                  annotateChainSyncTimeout(failed, {
-                    chainSyncTimeoutOwner:
-                      methodName === 'getOnChainCommitment' ? 'adopt_commitment_read' : 'adopt_sync_chain'
-                  });
+                  annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner: owner });
                 }
                 throw failed;
               } finally {
-                if (activeAdoptSyncs.get(target) === activeAtCall) {
-                  activeAtCall.phase.syncing = wasSyncing;
+                if (!phase.abandoned && getCurrentWasmLockHold() === hold) {
+                  setPhaseSyncing(phase, wasSyncing, previousOwner);
                 }
               }
             };
@@ -2616,26 +2610,15 @@ export class MultisigService {
           installNodeHook('getOnChainCommitment');
           installNodeHook('syncChain');
         }
+        const scoped = phase ? scopedReceiver(this.multisig, overrides) : this.multisig;
         try {
           // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
           const before = localAccountCommitment(this.multisig);
-          const result: SyncStateResult | undefined = await this.multisig.syncState();
+          const result: SyncStateResult | undefined = await Reflect.apply(this.multisig.syncState, scoped, []);
           if (phase?.abandoned || result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
           const after = localAccountCommitment(this.multisig);
           return after !== null && after !== before;
         } finally {
-          if (activeEntry && activeAdoptSyncs.get(target) === activeEntry) {
-            activeAdoptSyncs.delete(target);
-            for (const methodName of Object.keys(activeEntry.saved) as AdoptNodeHookName[]) {
-              const hook = activeEntry.saved[methodName];
-              if (!hook) continue;
-              if (hook.hadOwn && hook.descriptor) {
-                Object.defineProperty(target, methodName, hook.descriptor);
-              } else {
-                delete target[methodName];
-              }
-            }
-          }
           onHeld?.(monotonicNowMs() - heldFrom);
         }
       },
@@ -3228,15 +3211,18 @@ export class MultisigService {
       const { client } = await getMidenClient();
       assertWasmHoldCurrent(hold, `${label}: before the chain sync`);
       assertNotAbandoned('during the client build');
-      if (phase) phase.syncing = true;
+      const wasSyncing = phase?.syncing ?? false;
+      const previousOwner = phase?.chainSyncTimeoutOwner;
+      if (phase) setPhaseSyncing(phase, true, undefined);
       let syncPhase: FeeFaucetSyncPhase | undefined;
       try {
         await syncAndRecordFeeFaucet(
           client,
           () => client.syncChain(),
           () => assertWasmHoldCurrent(hold, `${label}: chain sync`),
-          phase => {
-            syncPhase = phase;
+          innerPhase => {
+            syncPhase = innerPhase;
+            if (phase) setPhaseSyncing(phase, true, chainSyncTimeoutOwnerOfPhase(innerPhase));
           }
         );
       } catch (error) {
@@ -3249,18 +3235,13 @@ export class MultisigService {
         if (isPipelineKillLink(error)) throw error;
         const failed = new ProposalChainSyncError(error);
         annotateCrash(failed, { proposalStep: 'chain_sync' });
-        const chainSyncTimeoutOwner: ChainSyncTimeoutOwner | undefined =
-          syncPhase === 'sync_chain'
-            ? 'proposal_sync_chain'
-            : syncPhase === 'fee_faucet_read'
-              ? 'proposal_fee_faucet_read'
-              : undefined;
+        const chainSyncTimeoutOwner = chainSyncTimeoutOwnerOfPhase(syncPhase);
         if (chainSyncTimeoutOwner !== undefined && isChainSyncTimeoutError(error)) {
           annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner });
         }
         throw failed;
       } finally {
-        if (phase) phase.syncing = false;
+        if (phase) setPhaseSyncing(phase, wasSyncing, previousOwner);
       }
       assertNotAbandoned('during the chain sync');
       return body(hold, client);
@@ -3295,7 +3276,9 @@ export class MultisigService {
           if (phase.abandoned) {
             throw new Error(`${abandonLabel}: abandoned by its caller while waiting for chain sync`);
           }
-          phase.syncing = true;
+          const wasSyncing = phase.syncing;
+          const previousOwner = phase.chainSyncTimeoutOwner;
+          setPhaseSyncing(phase, true, 'switch_guardian_sync_state');
           try {
             await midenClientProxy.syncState();
           } catch (error) {
@@ -3307,7 +3290,7 @@ export class MultisigService {
             }
             throw failed;
           } finally {
-            phase.syncing = false;
+            setPhaseSyncing(phase, wasSyncing, previousOwner);
           }
         },
         { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label }

@@ -66,6 +66,7 @@ import { WalletAccount } from 'lib/shared/types';
 import { captureDiagnosticLog } from 'lib/telemetry/crash';
 import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { _resetDiagnosticLogLimitsForTest } from 'lib/telemetry/diagnostic-log';
+import type { ChainSyncTimeoutOwner } from 'lib/telemetry/signing-timeout-diagnostics';
 import { snapshotStateConflictReport } from 'lib/telemetry/state-conflict-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -194,8 +195,10 @@ const INDEFINITE = `submission of transaction 0x${'ab'.repeat(32)} came back wit
 
 const txStore: Array<Record<string, unknown>> = [];
 
+const mockCaptureCrash = jest.fn();
 jest.mock('lib/telemetry/crash', () => ({
   ...jest.requireActual('lib/telemetry/crash'),
+  captureCrash: (...args: unknown[]) => mockCaptureCrash(...args),
   captureDiagnosticLog: jest.fn()
 }));
 const putToStorage = jest.fn(async (..._args: unknown[]) => {});
@@ -2372,6 +2375,24 @@ describe('generateTransaction - Guardian routing', () => {
     mockCommitmentFromPublicKeyHex.mockImplementation(async (_publicKeyHex: string) => '0xnewcommit');
     txStore.length = 0;
   });
+
+  const rejectRequestWrite = (when: (row: Record<string, unknown>) => boolean, error: Error) => {
+    const repo: { transactions: { where: jest.Mock } } = jest.requireMock('lib/miden/repo');
+    const where = repo.transactions.where.getMockImplementation();
+    repo.transactions.where.mockImplementation((query: { id: string }) => ({
+      ...where?.(query),
+      modify: jest.fn(async (fn: (tx: Record<string, unknown>) => void) => {
+        const row = txStore.find(r => r.id === query.id);
+        if (!row) return 0;
+        const draft = { ...row };
+        fn(draft);
+        if (draft.requestBytes !== row.requestBytes && when(row)) throw error;
+        fn(row);
+        return 1;
+      })
+    }));
+    return () => repo.transactions.where.mockImplementation(where);
+  };
 
   // A rotation that can run to completion: the cold service's proposal creator is
   // scripted per test, completion runs for real with its re-register stubbed, and
@@ -5592,23 +5613,6 @@ describe('generateTransaction - Guardian routing', () => {
     const privateSwapFailure = () =>
       new Error(`swap of 987654321 for ${PRIVATE_ADDRESS} at 0x${'cd'.repeat(32)} via https://private.example/path`);
 
-    const rejectRequestWrite = (when: (row: Record<string, unknown>) => boolean, error: Error) => {
-      const repo: { transactions: { where: jest.Mock } } = jest.requireMock('lib/miden/repo');
-      const where = repo.transactions.where.getMockImplementation();
-      repo.transactions.where.mockImplementation((query: { id: string }) => ({
-        ...where?.(query),
-        modify: jest.fn(async (fn: (tx: Record<string, unknown>) => void) => {
-          const row = txStore.find(r => r.id === query.id);
-          if (!row) return;
-          const draft = { ...row };
-          fn(draft);
-          if (draft.requestBytes !== row.requestBytes && when(row)) throw error;
-          fn(row);
-        })
-      }));
-      return () => repo.transactions.where.mockImplementation(where);
-    };
-
     it('names a failed swap request build on the error the swap fails with', async () => {
       const { run, newPswapCreateTransactionRequest, multisigService } = arrangeSwap();
       const error = privateSwapFailure();
@@ -5729,6 +5733,83 @@ describe('generateTransaction - Guardian routing', () => {
       txStore.push({ ...transaction, status: ITransactionStatus.Queued });
       await run();
       expect(captureDiagnosticLog).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Guardian recallable send request diagnostics (BREAD-WALLET-1N7)', () => {
+    const arrangeRecallableSend = () => {
+      const txId = 'recallable-send-diag';
+      const transaction = Object.assign(new Transaction('guardian-acc', new Uint8Array()), {
+        id: txId,
+        type: 'send',
+        amount: 1000n,
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        noteType: 'private',
+        requestBytes: undefined,
+        extraInputs: { recallBlocks: 25 },
+        delegateTransaction: false
+      });
+      txStore.push({ ...transaction, status: ITransactionStatus.Queued });
+      const multisigService = {
+        createCustomProposal: jest.fn(),
+        createRebasedCustomProposal: jest.fn(),
+        createSendProposal: jest.fn(),
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        client: Object.assign(makeClientApi(makeResult()), { getSyncHeight: jest.fn(async () => 100) })
+      });
+      const run = () =>
+        generateTransaction(
+          transaction,
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+      return { txId, multisigService, run };
+    };
+
+    it('tags send_request_build on a validation failure inside buildSendTransactionRequest', async () => {
+      const { multisigService, run } = arrangeRecallableSend();
+      const error = new Error('invalid account ref 0xabcdef amount 987654321 https://private.invalid/path');
+      mockBuildSendTransactionRequest.mockImplementationOnce(() => {
+        throw error;
+      });
+      await run();
+      expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
+      expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'send_request_build' });
+      expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
+    });
+
+    it('tags send_request_build when randomFeeSalt fails synchronously', async () => {
+      const { multisigService, run } = arrangeRecallableSend();
+      const error = new Error('invalid salt state');
+      mockRandomFeeSalt.mockImplementationOnce(() => {
+        throw error;
+      });
+      await run();
+      expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
+      expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'send_request_build' });
+      expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
+    });
+
+    it('tags send_request_persist when storing built recallable send request bytes fails', async () => {
+      const { txId, multisigService, run } = arrangeRecallableSend();
+      const error = new Error('storage write failed');
+      mockBuildSendTransactionRequest.mockReturnValueOnce({ serialize: () => new Uint8Array([7, 8, 9]) });
+      const restore = rejectRequestWrite(row => row.id === txId && row.requestBytes === undefined, error);
+      try {
+        await run();
+      } finally {
+        restore();
+      }
+      expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
+      expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'send_request_persist' });
+      expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
     });
   });
 
@@ -15644,7 +15725,8 @@ describe('generateTransaction - Guardian routing', () => {
       txId: string,
       markSyncing: boolean,
       rejectWith?: Error,
-      waitOut: () => Promise<unknown> = () => jest.advanceTimersByTimeAsync(OUTGOING_GUARDIAN_DEADLINE_MS)
+      waitOut: () => Promise<unknown> = () => jest.advanceTimersByTimeAsync(OUTGOING_GUARDIAN_DEADLINE_MS),
+      timeoutOwner?: ChainSyncTimeoutOwner
     ) => {
       jest.useFakeTimers();
       txStore.push({
@@ -15658,7 +15740,10 @@ describe('generateTransaction - Guardian routing', () => {
       const createSwitchGuardianProposal = jest.fn((_endpoint: string, phase?: ProposalSyncPhase) => {
         if (phase) {
           phases.push(phase);
-          if (markSyncing) phase.syncing = true;
+          if (markSyncing) {
+            phase.syncing = true;
+            if (timeoutOwner !== undefined) phase.chainSyncTimeoutOwner = timeoutOwner;
+          }
         }
         return rejectWith === undefined ? new Promise<never>(() => {}) : Promise.reject(rejectWith);
       });
@@ -15682,6 +15767,7 @@ describe('generateTransaction - Guardian routing', () => {
         signWord: jest.fn(async () => 'sig'),
         setGuardianEndpoint: jest.fn(async () => {})
       };
+      mockCaptureCrash.mockClear();
       jest.spyOn(console, 'warn').mockImplementation(() => {});
       try {
         const run = generateTransaction(
@@ -15701,8 +15787,9 @@ describe('generateTransaction - Guardian routing', () => {
       } finally {
         jest.useRealTimers();
       }
+      const reportedError: unknown = mockCaptureCrash.mock.calls[0]?.[0];
       const row = txStore.find(r => r.id === txId);
-      return { createSwitchGuardianProposal, phases, row };
+      return { createSwitchGuardianProposal, phases, row, reportedError };
     };
 
     it('spends none of the deadline in a freeze, so a frozen row takes no unilateral switch on resume (#2060)', async () => {
@@ -15765,6 +15852,112 @@ describe('generateTransaction - Guardian routing', () => {
       expect(phases[0]?.abandoned).toBe(true);
       expect(mockCreateDirectSwitchRequest).not.toHaveBeenCalled();
       expect(row?.status).toBe(ITransactionStatus.Failed);
+    });
+
+    it('carries proposalStep chain_sync and chainSyncTimeoutOwner when the deadline expires while syncing', async () => {
+      const { reportedError, phases, row } = await runSilentSwitch(
+        'switch-guardian-sync-timeout-owner',
+        true,
+        undefined,
+        undefined,
+        'switch_guardian_sync_state'
+      );
+
+      expect(row?.status).toBe(ITransactionStatus.Failed);
+      expect(row?.rawError).toContain('chain sync before the proposal failed');
+      expect(phases[0]).toMatchObject({ abandoned: true });
+      expect(reportedError).toBeInstanceOf(Error);
+      expect(snapshotCrashDiagnostics(reportedError)).toMatchObject({
+        proposalStep: 'chain_sync',
+        chainSyncTimeoutOwner: 'switch_guardian_sync_state'
+      });
+    });
+
+    it('omits chainSyncTimeoutOwner when phase owner is unset or the rejection is not a timeout', async () => {
+      const withoutOwner = await runSilentSwitch('switch-guardian-sync-no-owner', true);
+      expect(withoutOwner.row?.rawError).toContain('chain sync before the proposal failed');
+      expect(snapshotCrashDiagnostics(withoutOwner.reportedError)).toMatchObject({ proposalStep: 'chain_sync' });
+      expect(snapshotCrashDiagnostics(withoutOwner.reportedError)).not.toHaveProperty('chainSyncTimeoutOwner');
+
+      const nonTimeout = await runSilentSwitch(
+        'switch-guardian-sync-non-timeout',
+        true,
+        new Error('connection reset'),
+        undefined,
+        'switch_guardian_sync_state'
+      );
+      expect(nonTimeout.row?.rawError).toContain('chain sync before the proposal failed');
+      expect(snapshotCrashDiagnostics(nonTimeout.reportedError)).toMatchObject({ proposalStep: 'chain_sync' });
+      expect(snapshotCrashDiagnostics(nonTimeout.reportedError)).not.toHaveProperty('chainSyncTimeoutOwner');
+    });
+
+    it('does not attach chainSyncTimeoutOwner when cold co-sign importProposal times out while syncing', async () => {
+      jest.useFakeTimers();
+      const txId = 'switch-guardian-cold-import-deadline';
+      txStore.push({
+        id: txId,
+        type: 'switch-guardian',
+        accountId: 'guardian-acc',
+        status: ITransactionStatus.Queued,
+        extraInputs: { newGuardianEndpoint: 'https://new.guardian' }
+      });
+      mockGetOrCreateMultisigService.mockResolvedValue({
+        createSwitchGuardianProposal: jest.fn(async () => ({
+          proposal: { id: 'switch-prop', nonce: 1 },
+          exportedProposal: '{}'
+        })),
+        abandonCandidate: jest.fn(async () => {}),
+        sync: jest.fn(async () => {})
+      });
+      const coldPhases: ProposalSyncPhase[] = [];
+      mockBuildColdMultisigService.mockResolvedValue({
+        signProposal: jest.fn((_id: string, _lockOpts: unknown, _exp: unknown, phase?: ProposalSyncPhase) => {
+          if (phase) {
+            coldPhases.push(phase);
+            phase.syncing = true;
+            phase.chainSyncTimeoutOwner = 'adopt_sync_chain';
+          }
+          return new Promise<never>(() => {});
+        })
+      });
+      mockIsGuardianAccount.mockResolvedValue(true);
+      mockGetMidenClient.mockResolvedValue({
+        syncState: jest.fn(async () => {}),
+        getAccount: jest.fn(async () => ({ id: () => ({ toString: () => 'guardian-acc' }) })),
+        client: makeClientApi(makeResult())
+      });
+      const provider = {
+        getAccounts: async () => [{ publicKey: 'guardian-acc', coldPublicKey: 'cold-pub', hotPublicKey: 'hot-pub' }],
+        getPublicKeyForCommitment: async () => 'pk',
+        signWord: jest.fn(async () => 'sig'),
+        setGuardianEndpoint: jest.fn(async () => {})
+      };
+      mockCaptureCrash.mockClear();
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const run = generateTransaction(
+          {
+            id: txId,
+            type: 'switch-guardian',
+            accountId: 'guardian-acc',
+            extraInputs: { newGuardianEndpoint: 'https://new.guardian' },
+            delegateTransaction: false
+          } as never,
+          jest.fn(async () => new Uint8Array([1])),
+          false,
+          provider as never
+        );
+        await jest.advanceTimersByTimeAsync(OUTGOING_GUARDIAN_DEADLINE_MS);
+        await run;
+      } finally {
+        jest.useRealTimers();
+      }
+      const reportedError: unknown = mockCaptureCrash.mock.calls[0]?.[0];
+      const row = txStore.find(r => r.id === txId);
+      expect(row?.rawError).toContain('chain sync before the proposal failed');
+      expect(coldPhases[0]).toMatchObject({ abandoned: true, chainSyncTimeoutOwner: 'adopt_sync_chain' });
+      expect(snapshotCrashDiagnostics(reportedError)).not.toHaveProperty('chainSyncTimeoutOwner');
+      expect(snapshotCrashDiagnostics(reportedError)).not.toHaveProperty('proposalStep');
     });
   });
 
