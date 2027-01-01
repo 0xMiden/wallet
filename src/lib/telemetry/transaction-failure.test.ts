@@ -3274,6 +3274,46 @@ describe('kernel-program subcause diagnostics', () => {
     const hostileErr = new Error('hostile');
     annotateTerminalReport(hostileErr, hostile);
     expect(snapshotTerminalReport(hostileErr)).toBeUndefined();
+
+    const validDelta = new Error('valid-delta');
+    annotateTerminalReport(validDelta, {
+      backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_succeeded'
+    });
+    expect(snapshotTerminalReport(validDelta)).toEqual({
+      backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_succeeded'
+    });
+
+    const wrongReason = new Error('wrong-reason');
+    annotateTerminalReport(wrongReason, {
+      backpressureReason: 'conflict_pending_proposal',
+      candidateAbandonOutcome: 'abandon_failed'
+    });
+    expect(snapshotTerminalReport(wrongReason)).toEqual({
+      backpressureReason: 'conflict_pending_proposal'
+    });
+
+    const poisonedOutcome = new Error('poisoned-outcome');
+    const fakeSecret = 'tx-99999 0x' + 'ab'.repeat(32) + ' mtst1qfakeaddr00000000000000 12345';
+    annotateTerminalReport(poisonedOutcome, {
+      backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: fakeSecret
+    });
+    expect(snapshotTerminalReport(poisonedOutcome)).toEqual({
+      backpressureReason: 'conflict_pending_delta'
+    });
+
+    const hostileOutcome = { backpressureReason: 'conflict_pending_delta' };
+    Object.defineProperty(hostileOutcome, 'candidateAbandonOutcome', {
+      enumerable: true,
+      get: () => 'abandon_failed'
+    });
+    const hostileOutcomeErr = new Error('hostile-outcome');
+    annotateTerminalReport(hostileOutcomeErr, hostileOutcome);
+    expect(snapshotTerminalReport(hostileOutcomeErr)).toEqual({
+      backpressureReason: 'conflict_pending_delta'
+    });
   });
 
   it('attaches queued-expired backpressure, head-of-line, and loop-idle diagnostics without mutating the message', () => {
@@ -3306,6 +3346,7 @@ describe('kernel-program subcause diagnostics', () => {
       reason: 'stuck_reaped',
       lastDeferral: 'guardian_backpressure',
       backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_failed',
       deferralCount: '1',
       queueSighting: 'not_reached',
       headOfLine: {
@@ -3318,9 +3359,60 @@ describe('kernel-program subcause diagnostics', () => {
     });
     const nonExpired = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
     expect(nonExpired).not.toHaveProperty('backpressureReason');
+    expect(nonExpired).not.toHaveProperty('candidateAbandonOutcome');
     expect(nonExpired).not.toHaveProperty('deferralCount');
     expect(nonExpired).not.toHaveProperty('headOfLineType');
     expect(nonExpired).not.toHaveProperty('queueLoopIdleReason');
+
+    const fakeHex = '0x' + 'cd'.repeat(32);
+    const fakeAddr = 'mtst1qfakeacct00000000000000';
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      reason: 'queued_expired',
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_window_expired',
+      deferralCount: '4_to_9',
+      queueAge: '1h_to_6h',
+      queueSighting: 'selected',
+      preflightSync: 'returned',
+      error: new Error(`tx-fake-123 ${fakeHex} ${fakeAddr} amount=42000`)
+    });
+    const deltaReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(deltaReport.message).toContain(
+      '; last deferral guardian_backpressure; claim fee admission unrecorded; queue age 1h_to_6h; queue sighting selected; sync attempt returned; queue hidden unavailable; point pipeline; queued_expired.'
+    );
+    expect(deltaReport.message).not.toContain('abandon_window_expired');
+    expect(deltaReport.message).not.toContain(fakeHex);
+    expect(deltaReport.message).not.toContain(fakeAddr);
+    expect(deltaReport.message).not.toContain('tx-fake-123');
+    expect(deltaReport.message).not.toContain('42000');
+    expect(snapshotCrashDiagnostics(deltaReport)).toEqual({
+      backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_window_expired',
+      deferralCount: '4_to_9',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      reason: 'queued_expired',
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_proposal',
+      candidateAbandonOutcome: 'abandon_window_expired',
+      deferralCount: '2_to_3',
+      queueAge: '1h_to_6h',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'candidateAbandonOutcome'
+    );
   });
 
   it('forwards closed hot-key hardware diagnostics on direct and wrapped HARDWARE_UNAVAILABLE rejections only', async () => {
