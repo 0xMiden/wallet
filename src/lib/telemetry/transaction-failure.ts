@@ -1418,7 +1418,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     const earnAction: EarnAction | undefined =
       type === 'earn-deposit' ? 'deposit' : type === 'earn-withdraw' ? 'withdraw' : undefined;
     if (earnAction !== undefined) annotateEarnAction(report, earnAction);
-    if (point === 'earn_settlement' && type === 'earn-withdraw') {
+    if (point === 'earn_settlement' && type === 'earn-withdraw' && outcome === 'failed') {
       annotateEarnSettlement(report, safeOwnDiagnosticData(failure, 'earnSettlement'));
     }
     const stateConflictNode = parsedRefusal?.node === 'state_conflict';

@@ -3170,7 +3170,9 @@ describe('kernel-program subcause diagnostics', () => {
     for (const bad of [
       { point: 'pipeline' as const, type: 'earn-withdraw' as const },
       { point: 'earn_settlement' as const, type: 'earn-deposit' as const },
-      { point: 'earn_settlement' as const, type: 'send' as const }
+      { point: 'earn_settlement' as const, type: 'send' as const },
+      { point: 'earn_settlement' as const, type: 'earn-withdraw' as const, outcome: 'unconfirmed' as const },
+      { point: 'earn_settlement' as const, type: 'earn-withdraw' as const, outcome: 'landed' as const }
     ]) {
       jest.mocked(captureCrash).mockClear();
       reportTransactionFailure({
@@ -3179,6 +3181,8 @@ describe('kernel-program subcause diagnostics', () => {
         earnSettlement
       });
       const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementFromPhase');
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementSubmissionState');
       expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementStep');
       expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementErrorClass');
     }
