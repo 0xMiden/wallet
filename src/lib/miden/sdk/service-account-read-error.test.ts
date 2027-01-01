@@ -1,11 +1,6 @@
 import { OperationAbortedError } from '../back/offscreen-codec';
 import { StorageStalledError, WalletStorageUnavailableError } from '../storage-health';
-import {
-  annotateServiceAccountReadOutcome,
-  classifyServiceAccountReadError,
-  snapshotServiceAccountReadOutcome,
-  validateServiceAccountReadErrorOutcome
-} from './service-account-read-error';
+import { annotateServiceAccountReadOutcome, classifyServiceAccountReadError } from './service-account-read-error';
 import { WasmClientPoisonedError } from './wasm-client-poison';
 
 describe('classifyServiceAccountReadError', () => {
@@ -84,35 +79,30 @@ describe('classifyServiceAccountReadError', () => {
       'storage_unavailable',
       'storage_stalled',
       'client_terminated',
-      'wasm_trap',
-      'read_rejected'
+      'wasm_trap'
     ] as const;
     for (const outcome of allowed) {
-      expect(validateServiceAccountReadErrorOutcome(outcome)).toBe(outcome);
       const err = new Error(`Offscreen call 'getAccount' failed: details`);
       annotateServiceAccountReadOutcome(err, outcome);
-      expect(snapshotServiceAccountReadOutcome(err)).toBe(outcome);
       expect(classifyServiceAccountReadError(err)).toBe(outcome);
     }
 
-    expect(validateServiceAccountReadErrorOutcome('missing_local')).toBeUndefined();
-    expect(validateServiceAccountReadErrorOutcome('unknown')).toBeUndefined();
-    expect(validateServiceAccountReadErrorOutcome(null)).toBeUndefined();
-    expect(validateServiceAccountReadErrorOutcome({ toString: () => 'wasm_trap' })).toBeUndefined();
+    for (const rejected of ['missing_local', 'read_rejected', 'unknown', null, { toString: () => 'wasm_trap' }]) {
+      const err = new Error('offscreen');
+      annotateServiceAccountReadOutcome(err, rejected);
+      expect(classifyServiceAccountReadError(err)).toBe('read_rejected');
 
-    const overwritten = new Error('offscreen');
-    annotateServiceAccountReadOutcome(overwritten, 'wasm_trap');
-    annotateServiceAccountReadOutcome(overwritten, 'missing_local');
-    expect(snapshotServiceAccountReadOutcome(overwritten)).toBeUndefined();
-    expect(classifyServiceAccountReadError(overwritten)).toBe('read_rejected');
+      const overwritten = new Error('offscreen');
+      annotateServiceAccountReadOutcome(overwritten, 'wasm_trap');
+      annotateServiceAccountReadOutcome(overwritten, rejected);
+      expect(classifyServiceAccountReadError(overwritten)).toBe('read_rejected');
+    }
 
     const root = new Error('offscreen trap');
     annotateServiceAccountReadOutcome(root, 'wasm_trap');
     const inherited = Object.create(root) as Error;
-    expect(snapshotServiceAccountReadOutcome(inherited)).toBeUndefined();
     expect(classifyServiceAccountReadError(inherited)).toBe('read_rejected');
     const wrapped = new Error('outer wrapper', { cause: root });
-    expect(snapshotServiceAccountReadOutcome(wrapped)).toBeUndefined();
     expect(classifyServiceAccountReadError(wrapped)).toBe('read_rejected');
 
     // Local kill wrappers take precedence over an attached offscreen outcome.
@@ -128,7 +118,7 @@ describe('classifyServiceAccountReadError', () => {
     annotateServiceAccountReadOutcome(poisonedCause, 'wasm_trap');
     expect(classifyServiceAccountReadError(poisonedCause)).toBe('lock_evicted');
 
-    // A generic offscreen read_rejected does not mask a structural fault link.
+    // A rejected wire read_rejected does not mask a structural fault link.
     const storageError = new WalletStorageUnavailableError();
     annotateServiceAccountReadOutcome(storageError, 'read_rejected');
     expect(classifyServiceAccountReadError(storageError)).toBe('storage_unavailable');
@@ -139,6 +129,6 @@ describe('classifyServiceAccountReadError', () => {
 
     // Primitives are safely ignored.
     annotateServiceAccountReadOutcome('primitive', 'wasm_trap');
-    expect(snapshotServiceAccountReadOutcome('primitive')).toBeUndefined();
+    expect(classifyServiceAccountReadError('primitive')).toBe('read_rejected');
   });
 });

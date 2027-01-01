@@ -1500,12 +1500,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
 
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("call 'getAccount' failed"), expect.any(Error));
     const resp = sendResponse.mock.calls[0][0];
-    expect(resp).toEqual({
-      ok: false,
-      op_id: 'op-abc',
-      error: 'store read boom',
-      errorServiceAccountReadOutcome: 'read_rejected'
-    });
+    expect(resp).toEqual({ ok: false, op_id: 'op-abc', error: 'store read boom' });
   });
 
   it('imports a recovered P2IDE output under the offscreen WASM lock', async () => {
@@ -9195,11 +9190,11 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       );
       expect(missingEndpointsGetAccount).toMatchObject({
         ok: false,
-        errorBeforeSubmit: true,
-        errorServiceAccountReadOutcome: 'read_rejected'
+        errorBeforeSubmit: true
       });
+      expect(missingEndpointsGetAccount.errorServiceAccountReadOutcome).toBeUndefined();
 
-      const cases: Array<{ label: string; error: () => unknown; expected: string }> = [
+      const cases: Array<{ label: string; error: () => unknown; expected: string | undefined }> = [
         { label: 'client-terminated', error: () => new Error('Client terminated'), expected: 'client_terminated' },
         {
           label: 'webclient-terminated',
@@ -9207,7 +9202,7 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
           expected: 'client_terminated'
         },
         { label: 'storage-stalled', error: () => new StorageStalledError(), expected: 'storage_stalled' },
-        { label: 'plain-error', error: () => new Error('account read failed'), expected: 'read_rejected' },
+        { label: 'plain-error', error: () => new Error('account read failed'), expected: undefined },
         {
           label: 'wasm-trap',
           error: () => new WebAssembly.RuntimeError('unreachable'),
@@ -9222,10 +9217,8 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         expect(tryReply.errorServiceAccountReadOutcome).toBeUndefined();
 
         const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], `op-read-${label}`, SW_ENDPOINTS);
-        expect(readReply).toMatchObject({
-          ok: false,
-          errorServiceAccountReadOutcome: expected
-        });
+        expect(readReply.ok).toBe(false);
+        expect(readReply.errorServiceAccountReadOutcome).toBe(expected);
       }
     } finally {
       G.__off.clientSyncState = previousSync;

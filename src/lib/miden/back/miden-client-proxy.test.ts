@@ -8187,8 +8187,7 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
 
   it('propagates closed errorServiceAccountReadOutcome only for matching getAccount rejections without reconstructing traps or kills', async () => {
     const { midenClientProxy } = await loadProxy(true);
-    const { classifyServiceAccountReadError, snapshotServiceAccountReadOutcome } =
-      await import('lib/miden/sdk/service-account-read-error');
+    const { classifyServiceAccountReadError } = await import('lib/miden/sdk/service-account-read-error');
     const { isClientTerminatedError, isWasmTrap } = await import('lib/miden/sdk/sdk-error-code');
 
     const forwardedOutcomes = [
@@ -8198,8 +8197,7 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       { errorName: 'StorageStalledError', error: 'storage stalled', outcome: 'storage_stalled' },
       { errorName: undefined, error: 'storage failed', outcome: 'storage_unavailable' },
       { errorName: undefined, error: 'evicted', outcome: 'lock_evicted' },
-      { errorName: undefined, error: 'aborted', outcome: 'offscreen_aborted' },
-      { errorName: undefined, error: 'generic read failure', outcome: 'read_rejected' }
+      { errorName: undefined, error: 'aborted', outcome: 'offscreen_aborted' }
     ] as const;
 
     for (const { errorName, error, outcome } of forwardedOutcomes) {
@@ -8220,7 +8218,6 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       expect(thrown).not.toBeInstanceOf(WebAssembly.RuntimeError);
       expect(isWasmTrap(thrown)).toBe(false);
       expect(isClientTerminatedError(thrown)).toBe(false);
-      expect(snapshotServiceAccountReadOutcome(thrown)).toBe(outcome);
       expect(classifyServiceAccountReadError(thrown)).toBe(outcome);
     }
 
@@ -8287,6 +8284,10 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       },
       {
         method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'plain', errorServiceAccountReadOutcome: 'read_rejected' })
+      },
+      {
+        method: 'getAccount',
         build: op_id => ({ ok: false, op_id, error: 'raw', errorServiceAccountReadOutcome: 'unlisted-outcome' })
       },
       {
@@ -8346,7 +8347,6 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       await flush();
       fireReady();
       const thrown = await p;
-      expect(snapshotServiceAccountReadOutcome(thrown)).toBeUndefined();
       expect(classifyServiceAccountReadError(thrown)).toBe('read_rejected');
     }
   });

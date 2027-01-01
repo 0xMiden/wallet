@@ -259,7 +259,7 @@ export type OffscreenCallResponse =
       errorStaleProof?: StaleProofDiagnostics;
       errorVaultShortfall?: VaultShortfallDiagnostics;
       errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
-      errorServiceAccountReadOutcome?: Exclude<ServiceAccountReadOutcome, 'missing_local'>;
+      errorServiceAccountReadOutcome?: Exclude<ServiceAccountReadOutcome, 'missing_local' | 'read_rejected'>;
       errorKernelProgram?: KernelProgramDiagnostics;
       errorOffscreenGuardian?: OffscreenGuardianDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;

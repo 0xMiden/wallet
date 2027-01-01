@@ -9,20 +9,21 @@ import { boundedCauseChain, classifySdkFaultLink } from './sdk-error-code';
 import { isWasmClientPoisonedError } from './wasm-client-poison';
 import { isOperationAbortedError } from '../back/offscreen-codec';
 
-export type ServiceAccountReadErrorOutcome = Exclude<ServiceAccountReadOutcome, 'missing_local'>;
+type ServiceAccountReadErrorOutcome = Exclude<ServiceAccountReadOutcome, 'missing_local'>;
+type WireServiceAccountReadOutcome = Exclude<ServiceAccountReadErrorOutcome, 'read_rejected'>;
 
-export function validateServiceAccountReadErrorOutcome(value: unknown): ServiceAccountReadErrorOutcome | undefined {
-  if (value === 'missing_local') return undefined;
+function validateServiceAccountReadErrorOutcome(value: unknown): WireServiceAccountReadOutcome | undefined {
   return SERVICE_ACCOUNT_READ_OUTCOMES.find(
-    (outcome): outcome is ServiceAccountReadErrorOutcome => outcome !== 'missing_local' && outcome === value
+    (outcome): outcome is WireServiceAccountReadOutcome =>
+      outcome !== 'missing_local' && outcome !== 'read_rejected' && outcome === value
   );
 }
 
-const serviceAccountReadOutcomeStore = rootDiagnosticStore<ServiceAccountReadErrorOutcome>(
+const serviceAccountReadOutcomeStore = rootDiagnosticStore<WireServiceAccountReadOutcome>(
   validateServiceAccountReadErrorOutcome
 );
 export const annotateServiceAccountReadOutcome = serviceAccountReadOutcomeStore.annotate;
-export const snapshotServiceAccountReadOutcome = serviceAccountReadOutcomeStore.snapshot;
+const snapshotServiceAccountReadOutcome = serviceAccountReadOutcomeStore.snapshot;
 
 /**
  * Classify a rejected `service_account_read` operation strictly into a closed outcome without
@@ -43,7 +44,7 @@ export function classifyServiceAccountReadError(error: unknown): ServiceAccountR
     }
 
     const fromOffscreen = snapshotServiceAccountReadOutcome(error);
-    if (fromOffscreen !== undefined && fromOffscreen !== 'read_rejected') return fromOffscreen;
+    if (fromOffscreen !== undefined) return fromOffscreen;
 
     for (const link of chain) {
       const fault = classifySdkFaultLink(link);
