@@ -5,10 +5,14 @@ import { summaryToView } from 'app/confirm/decode';
 import { isSepoliaBurn } from 'lib/bridge/operation';
 import { getMessage } from 'lib/i18n/core';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
-import { sponsorshipApprovalOf } from 'lib/usdcx/sponsorship';
 
 import { ProposalFeeUnknownError } from './constants';
-import { assertCachedViewEffectApproved, effectRefusal, isEffectChecked } from './proposal-effect-guard';
+import {
+  assertCachedViewEffectApproved,
+  effectRefusal,
+  isEffectChecked,
+  readSponsorshipApproval
+} from './proposal-effect-guard';
 import type { ITransaction } from '../db/types';
 import { canonicalWalletAccountId, getBech32AddressFromAccountId } from '../sdk/helpers';
 import {
@@ -44,18 +48,25 @@ async function assertSignable(transaction: ITransaction, signingInputsHex: strin
       }
     } catch (error) {
       rethrowTrap(error);
-      throw effectRefusal(transaction, 'the transaction summary could not be read', error);
+      throw effectRefusal(transaction, 'the transaction summary could not be read', error, 'summary_unreadable');
     }
     // A checked write signs only its own summary.
-    if (summary === undefined) throw effectRefusal(transaction, 'the signature asked for is not a transaction summary');
+    if (summary === undefined) {
+      throw effectRefusal(
+        transaction,
+        'the signature asked for is not a transaction summary',
+        undefined,
+        'not_transaction_summary'
+      );
+    }
     if (account !== canonicalWalletAccountId(transaction.accountId)) {
-      throw effectRefusal(transaction, 'the summary is for another account');
+      throw effectRefusal(transaction, 'the summary is for another account', undefined, 'wrong_account');
     }
     const signed = summary;
     try {
       await assertCachedViewEffectApproved(
         transaction,
-        () => summaryToView(signed, sponsorshipApprovalOf(transaction)),
+        () => summaryToView(signed, readSponsorshipApproval(transaction, 'the transaction summary could not be read')),
         feeScope
       );
     } catch (error) {

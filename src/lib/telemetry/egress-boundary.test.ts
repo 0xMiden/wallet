@@ -46,7 +46,12 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
-import { annotateCrash, annotateSpentElsewhereActor, SERVICE_ACCOUNT_READ_OUTCOMES } from './crash-diagnostics';
+import {
+  annotateCrash,
+  annotateProposalEffectRefusal,
+  annotateSpentElsewhereActor,
+  SERVICE_ACCOUNT_READ_OUTCOMES
+} from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { containsSeedMaterial } from './redact';
@@ -5406,6 +5411,63 @@ it.each([
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+it('sends only closed proposalEffectRefusalReason in walletDiagnostics without changing tags, message, or grouping', async () => {
+  consentOn();
+  const baseFailure: TransactionFailure = {
+    type: 'send',
+    stage: 'creating-proposal',
+    point: 'pipeline',
+    reason: 'proposal_effect_refused',
+    error: new Error(`Refused ${POISON.noteId} ${POISON.addressMainnet} ${POISON.amount}`)
+  };
+  captured.length = 0;
+  reportTransactionFailure(baseFailure);
+  await flushEgress();
+  const baseline = sentryEvents()[0];
+  if (baseline === undefined) throw new Error('Expected baseline Sentry event');
+  const baselineDiagnostics = objectAt(objectAt(baseline, 'extra'), 'walletDiagnostics');
+  expect(baselineDiagnostics).toMatchObject({ proposalEffectRefusalReason: 'unavailable' });
+  const baselineException = objectAt(baseline, 'exception');
+  if (!Array.isArray(baselineException.values)) throw new Error('Expected baseline exception values');
+  const baselineMessage = stringAt(baselineException.values[0] as Record<string, unknown>, 'value');
+  const baselineTags = objectAt(baseline, 'tags');
+
+  captured.length = 0;
+  const taggedError = new Error(`Refused ${POISON.noteId} ${POISON.addressMainnet} ${POISON.amount}`);
+  annotateProposalEffectRefusal(taggedError, 'missing_summary');
+  reportTransactionFailure({ ...baseFailure, error: taggedError });
+  await flushEgress();
+  const event = sentryEvents()[0];
+  if (event === undefined) throw new Error('Expected tagged Sentry event');
+  const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(diagnostics).toMatchObject({ proposalEffectRefusalReason: 'missing_summary' });
+  const tags = objectAt(event, 'tags');
+  expect(tags).toEqual(baselineTags);
+  expect(tags).not.toHaveProperty('proposalEffectRefusalReason');
+  expect(tags).not.toHaveProperty('proposal_effect_refusal_reason');
+  expect(event.fingerprint).toEqual(baseline.fingerprint);
+  const exception = objectAt(event, 'exception');
+  if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+  expect(stringAt(exception.values[0] as Record<string, unknown>, 'value')).toBe(baselineMessage);
+  expect(wireText()).not.toContain(POISON.noteId);
+  expect(wireText()).not.toContain(POISON.addressMainnet);
+  expect(wireText()).not.toContain(POISON.amount);
+  expect(leaksIn(wireText())).toEqual([]);
+
+  captured.length = 0;
+  const forged = new Error(`Refused ${POISON.noteId}`);
+  annotateProposalEffectRefusal(forged, POISON.noteId);
+  Object.defineProperty(forged, 'proposalEffectRefusalReason', { value: 'missing_summary', enumerable: true });
+  reportTransactionFailure({ ...baseFailure, error: forged });
+  await flushEgress();
+  const forgedEvent = sentryEvents()[0];
+  if (forgedEvent === undefined) throw new Error('Expected forged Sentry event');
+  expect(objectAt(objectAt(forgedEvent, 'extra'), 'walletDiagnostics')).toMatchObject({
+    proposalEffectRefusalReason: 'unavailable'
+  });
+  expect(wireText()).not.toContain(POISON.noteId);
+  expect(leaksIn(wireText())).toEqual([]);
+});
 
 it('sends only closed serviceAccountReadOutcome in walletDiagnostics without changing tags, message, or grouping', async () => {
   consentOn();
@@ -5759,3 +5821,86 @@ it.each([
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+
+it('sends closed pre-submit approval-expired diagnostics inside extra.walletDiagnostics without tags, grouping changes, or leaks', async () => {
+  consentOn();
+  captured.length = 0;
+  const { markFailedReexecution } = await import('lib/miden/guardian/proof-freshness');
+  const rawAccount = 'mtst1qfakeaccount1234567890';
+  const rawHex = '0xdeadbeefcafebabe1234567890abcdef';
+  const rawAmount = '987654321';
+  const rawUrl = 'https://guardian.example/proposal/42';
+  const rawTimestamp = '1800000123456';
+  const approvalErr = () =>
+    new Error(
+      `assertion failed with error code: 14711467048979633531 acct=${rawAccount} hex=${rawHex} amount=${rawAmount} url=${rawUrl} ts=${rawTimestamp}`
+    );
+  const approvalExpiredContext = {
+    preSubmitElapsed: '9m_to_15m',
+    preSubmitHidden: 'half_or_more',
+    preSubmitDominantPhase: 'executing_to_end',
+    proofWindow: 'unavailable'
+  } as const;
+  const baseFailure = {
+    type: 'swap' as const,
+    stage: 'proving' as const,
+    delegateTransaction: true,
+    submitCrossing: 'unavailable' as const
+  };
+
+  reportTransactionFailure({ ...baseFailure, error: approvalErr() });
+  reportTransactionFailure({
+    ...baseFailure,
+    error: markFailedReexecution(approvalErr()),
+    approvalExpiredContext
+  });
+  reportTransactionFailure({
+    ...baseFailure,
+    error: new Error(`opaque failure ${rawAccount} ${rawHex}`),
+    approvalExpiredContext
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [baseline, instrumented, unrelated] = events;
+  if (!baseline || !instrumented || !unrelated) throw new Error('Expected three Sentry events');
+
+  const messageOf = (event: Record<string, unknown>): string => {
+    const values = objectAt(event, 'exception').values;
+    if (!Array.isArray(values) || !values[0] || typeof values[0] !== 'object') {
+      throw new Error('Missing exception value');
+    }
+    return stringAt(values[0] as Record<string, unknown>, 'value');
+  };
+  expect(messageOf(instrumented)).toBe(messageOf(baseline));
+  expect(instrumented.fingerprint).toEqual(baseline.fingerprint);
+
+  const diagKeys = [
+    'preSubmitElapsed',
+    'preSubmitHidden',
+    'preSubmitDominantPhase',
+    'approvalExpiredReexecution',
+    'proofWindow'
+  ] as const;
+  const instrumentedDiag = objectAt(objectAt(instrumented, 'extra'), 'walletDiagnostics');
+  expect(instrumentedDiag).toMatchObject({
+    ...approvalExpiredContext,
+    approvalExpiredReexecution: 'yes'
+  });
+  const unrelatedDiag = objectAt(objectAt(unrelated, 'extra'), 'walletDiagnostics');
+  for (const key of diagKeys) {
+    expect(unrelatedDiag).not.toHaveProperty(key);
+  }
+  for (const event of events) {
+    const tags = objectAt(event, 'tags');
+    for (const key of diagKeys) {
+      expect(tags).not.toHaveProperty(key);
+      expect(tags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+    }
+  }
+  for (const secret of [rawAccount, rawHex, rawAmount, rawUrl, rawTimestamp, '14711467048979633531']) {
+    for (const variant of encodingVariantsOf(secret)) expect(wireText()).not.toContain(variant);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});

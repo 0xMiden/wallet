@@ -67,6 +67,7 @@ import {
   resolveRecoveryScanRange
 } from 'lib/miden/sdk/recovery-public-notes';
 import { hasErrorBeforeSubmit, markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
+import { annotateServiceAccountReadOutcome } from 'lib/miden/sdk/service-account-read-error';
 import {
   fetchPublicAccountStateB64,
   readRecoveryNoteFilesPage,
@@ -746,6 +747,9 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
               safeOwnDiagnosticData(resp, 'errorPreflightSyncErrorClass')
             );
             if (preflightSyncErrorClass) annotatePreflightSyncError(error, preflightSyncErrorClass);
+          }
+          if (op.method === 'getAccount') {
+            annotateServiceAccountReadOutcome(error, safeOwnDiagnosticData(resp, 'errorServiceAccountReadOutcome'));
           }
           if (
             isKernelProgramOffscreenMethod(op.method) &&

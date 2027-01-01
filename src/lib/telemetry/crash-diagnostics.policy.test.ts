@@ -52,6 +52,7 @@ import {
   PAGE_NAVIGATIONS,
   PAGE_VISIBILITY,
   PROPOSAL_GUARDS,
+  PROPOSAL_EFFECT_REFUSAL_REASONS,
   PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
@@ -164,6 +165,7 @@ import {
   WALLET_STORAGE_RECOVERY_STAGES
 } from './storage-recovery-contract';
 import {
+  APPROVAL_EXPIRED_REEXECUTIONS,
   BACKPRESSURE_REASONS,
   CANDIDATE_ABANDON_OUTCOMES,
   DEFERRAL_COUNT_BUCKETS,
@@ -171,6 +173,8 @@ import {
   HEAD_OF_LINE_STAGES,
   HEAD_OF_LINE_STATUSES,
   HEAD_OF_LINE_TYPES,
+  PRE_SUBMIT_DOMINANT_PHASES,
+  PRE_SUBMIT_ELAPSED_BUCKETS,
   PROOF_WINDOW_BUCKETS,
   QUEUE_HIDDEN_BUCKETS,
   QUEUE_LOOP_IDLE_REASONS,
@@ -238,6 +242,25 @@ const listedAfter = (text: string, phrase: string): string[] => {
   const close = text.indexOf(')', open);
   if (open === -1 || close === -1) return [];
   return [...text.slice(open, close).matchAll(/`([^`]+)`/g)].map(match => match[1] ?? '');
+};
+
+const allListedAfter = (text: string, phrase: string): string[][] => {
+  const lists: string[][] = [];
+  let from = 0;
+  while (from < text.length) {
+    const at = text.indexOf(phrase, from);
+    if (at === -1) break;
+    const after = at + phrase.length;
+    const open = text.indexOf('(', after);
+    if (open !== -1 && /^`?\s*$/.test(text.slice(after, open))) {
+      const close = text.indexOf(')', open);
+      if (close !== -1) {
+        lists.push([...text.slice(open, close).matchAll(/`([^`]+)`/g)].map(match => match[1] ?? ''));
+      }
+    }
+    from = after;
+  }
+  return lists;
 };
 
 const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
@@ -437,6 +460,10 @@ it.each([
 it.each<[string, readonly string[]]>([
   ['submitApproachHidden', QUEUE_HIDDEN_BUCKETS],
   ['proofWindow', PROOF_WINDOW_BUCKETS],
+  ['preSubmitElapsed', PRE_SUBMIT_ELAPSED_BUCKETS],
+  ['preSubmitHidden', QUEUE_HIDDEN_BUCKETS],
+  ['preSubmitDominantPhase', PRE_SUBMIT_DOMINANT_PHASES],
+  ['approvalExpiredReexecution', APPROVAL_EXPIRED_REEXECUTIONS],
   ['submitHidden', SUBMIT_HIDDEN_ANSWERS],
   ['submitLeg', SUBMIT_LEG_BUCKETS],
   ['stateConflictKind', STATE_CONFLICT_KINDS],
@@ -461,6 +488,7 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
   ['earnAction', EARN_ACTIONS],
   ['spentElsewhereActor', SPENT_ELSEWHERE_ACTORS],
+  ['proposalEffectRefusalReason', PROPOSAL_EFFECT_REFUSAL_REASONS],
   ['earnSettlementFromPhase', EARN_SETTLEMENT_FROM_PHASES],
   ['earnSettlementSubmissionState', EARN_SETTLEMENT_SUBMISSION_STATES],
   ['earnSettlementStep', EARN_SETTLEMENT_STEPS],
@@ -474,7 +502,19 @@ it.each<[string, readonly string[]]>([
   ['storageRecoveryHasJournal', ['true', 'false']],
   ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES]
 ])('documents the exact closed submit report values for %s', (field, values) => {
-  expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
+  const lists = allListedAfter(crashReportPolicy(), field);
+  expect(lists.length).toBeGreaterThan(0);
+  for (const list of lists) {
+    expect(new Set(list)).toEqual(new Set(values));
+  }
+});
+
+it('rejects a second mismatched parenthetical list for proofWindow', () => {
+  const policyWithDrift = `${crashReportPolicy()}\n- Extra proofWindow (\`stale_value\`) note.`;
+  const lists = allListedAfter(policyWithDrift, 'proofWindow');
+  expect(lists).toHaveLength(2);
+  expect(new Set(lists[0])).toEqual(new Set(PROOF_WINDOW_BUCKETS));
+  expect(new Set(lists[1])).not.toEqual(new Set(PROOF_WINDOW_BUCKETS));
 });
 
 // Sentry's default password rule reads property names and string values alike, and a client allowlist cannot undo it.
@@ -483,6 +523,10 @@ it('sends the closed submit report under names and values the default scrub leav
   const sent = [
     'submitApproachHidden',
     'proofWindow',
+    'preSubmitElapsed',
+    'preSubmitHidden',
+    'preSubmitDominantPhase',
+    'approvalExpiredReexecution',
     'submitHidden',
     'submitLeg',
     'stateConflictKind',
@@ -508,6 +552,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramTextShape',
     'earnAction',
     'spentElsewhereActor',
+    'proposalEffectRefusalReason',
     'earnSettlementFromPhase',
     'earnSettlementSubmissionState',
     'earnSettlementStep',
@@ -549,6 +594,9 @@ it('sends the closed submit report under names and values the default scrub leav
     'epochSolveRevertFamily',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
+    ...PRE_SUBMIT_ELAPSED_BUCKETS,
+    ...PRE_SUBMIT_DOMINANT_PHASES,
+    ...APPROVAL_EXPIRED_REEXECUTIONS,
     ...SUBMIT_HIDDEN_ANSWERS,
     ...SUBMIT_LEG_BUCKETS,
     ...STATE_CONFLICT_KINDS,
@@ -574,6 +622,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_TEXT_SHAPES,
     ...EARN_ACTIONS,
     ...SPENT_ELSEWHERE_ACTORS,
+    ...PROPOSAL_EFFECT_REFUSAL_REASONS,
     ...EARN_SETTLEMENT_FROM_PHASES,
     ...EARN_SETTLEMENT_SUBMISSION_STATES,
     ...EARN_SETTLEMENT_STEPS,

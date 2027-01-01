@@ -42,6 +42,7 @@ import type { GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { snapshotProposalEffectRefusal } from 'lib/telemetry/crash-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 
 import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
@@ -1274,6 +1275,7 @@ describe.each([
     const { failure, row } = await settle(`bs-over-${provider}`, fields);
 
     expect(failure).toBeInstanceOf(ProposalEffectRefusedError);
+    expect(snapshotProposalEffectRefusal(failure)).toBe(provider === 'usdcx' ? 'sponsorship_note_mismatch' : 'mixed');
     // A note carrying another amount is another note, so it is not the one the row was built with either.
     const expected =
       provider === 'usdcx'
@@ -1308,6 +1310,9 @@ describe.each([
       });
 
       expect(failure).toBeInstanceOf(ProposalEffectRefusedError);
+      expect(snapshotProposalEffectRefusal(failure)).toBe(
+        provider === 'usdcx' ? 'sponsorship_note_mismatch' : 'unapproved_created_note'
+      );
       const expected =
         provider === 'usdcx'
           ? {
@@ -1347,6 +1352,7 @@ describe.each([
       ...builtNote
     });
     expect(failure).toBeInstanceOf(ProposalEffectRefusedError);
+    expect(snapshotProposalEffectRefusal(failure)).toBe('sponsored_fee_unreadable');
     expect(failure).toMatchObject({
       cause: { message: 'The USDCx burn has no current reviewed native fee budget' }
     });

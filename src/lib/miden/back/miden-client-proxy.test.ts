@@ -8185,6 +8185,202 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     }
   });
 
+  it('propagates closed errorServiceAccountReadOutcome only for matching getAccount rejections without reconstructing traps or kills', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { classifyServiceAccountReadError } = await import('lib/miden/sdk/service-account-read-error');
+    const { isClientTerminatedError, isWasmTrap } = await import('lib/miden/sdk/sdk-error-code');
+    const { snapshotTimeoutOrigin } = await import('lib/telemetry/offscreen-deadline-diagnostics');
+
+    const forwardedOutcomes = [
+      { errorName: 'RuntimeError', error: 'memory access out of bounds', outcome: 'wasm_trap' },
+      { errorName: undefined, error: 'Client terminated', outcome: 'client_terminated' },
+      { errorName: undefined, error: 'WebClient terminated', outcome: 'client_terminated' },
+      { errorName: 'StorageStalledError', error: 'storage stalled', outcome: 'storage_stalled' },
+      { errorName: undefined, error: 'storage failed', outcome: 'storage_unavailable' },
+      { errorName: undefined, error: 'evicted', outcome: 'lock_evicted' },
+      { errorName: undefined, error: 'aborted', outcome: 'offscreen_aborted' }
+    ] as const;
+
+    for (const { errorName, error, outcome } of forwardedOutcomes) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error,
+        ...(errorName === undefined ? {} : { errorName }),
+        errorServiceAccountReadOutcome: outcome
+      }));
+      const rejected = midenClientProxy.getAccount('acc').catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      const thrown = await rejected;
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).name).toBe('Error');
+      expect((thrown as Error).message).toBe(`Offscreen call 'getAccount' failed: ${error}`);
+      expect(thrown).not.toBeInstanceOf(WebAssembly.RuntimeError);
+      expect(isWasmTrap(thrown)).toBe(false);
+      expect(isClientTerminatedError(thrown)).toBe(false);
+      expect(classifyServiceAccountReadError(thrown)).toBe(outcome);
+    }
+
+    // Reconstructed errors keep their kill/storage semantics.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'evicted',
+      errorName: 'WasmClientPoisonedError',
+      errorReason: 'watchdog',
+      errorServiceAccountReadOutcome: 'wasm_trap'
+    }));
+    const poisonedPromise = midenClientProxy.getAccount('acc').catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const poisoned = await poisonedPromise;
+    expect((poisoned as Error).name).toBe('WasmClientPoisonedError');
+    expect(classifyServiceAccountReadError(poisoned)).toBe('lock_evicted');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'Wallet storage unavailable',
+      errorName: 'WalletStorageUnavailableError',
+      errorServiceAccountReadOutcome: 'read_rejected'
+    }));
+    const unavailablePromise = midenClientProxy.getAccount('acc').catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const unavailable = await unavailablePromise;
+    expect((unavailable as Error).name).toBe('WalletStorageUnavailableError');
+    expect(classifyServiceAccountReadError(unavailable)).toBe('storage_unavailable');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'Wallet storage unavailable',
+      errorName: 'WalletStorageUnavailableError',
+      errorServiceAccountReadOutcome: 'offscreen_aborted'
+    }));
+    const wrappedAbortPromise = midenClientProxy.getAccount('acc').catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const wrappedAbort = await wrappedAbortPromise;
+    expect((wrappedAbort as Error).name).toBe('WalletStorageUnavailableError');
+    expect(classifyServiceAccountReadError(wrappedAbort)).toBe('offscreen_aborted');
+
+    let outcomeGetterCalls = 0;
+    let opIdGetterCalls = 0;
+    const rejectedCases: Array<{
+      method: string;
+      build: (op_id: string) => Record<string, unknown>;
+      expectedMessage: string;
+      assert?: (thrown: unknown) => void;
+    }> = [
+      {
+        method: 'syncState',
+        build: op_id => ({ ok: false, op_id, error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' }),
+        expectedMessage: "Offscreen call 'syncState' failed: trap"
+      },
+      {
+        method: 'tryGetAccount',
+        build: op_id => ({ ok: false, op_id, error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' }),
+        expectedMessage: "Offscreen call 'tryGetAccount' failed: trap"
+      },
+      {
+        method: 'getAccount',
+        build: () => ({ ok: false, op_id: 'other-op', error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: trap"
+      },
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'missing', errorServiceAccountReadOutcome: 'missing_local' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: missing"
+      },
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'plain', errorServiceAccountReadOutcome: 'read_rejected' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: plain"
+      },
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorServiceAccountReadOutcome: 'unlisted-outcome' }),
+        expectedMessage: "Offscreen call 'getAccount' failed: raw"
+      },
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorServiceAccountReadOutcome: 123 }),
+        expectedMessage: "Offscreen call 'getAccount' failed: raw"
+      },
+      {
+        method: 'getAccount',
+        build: op_id =>
+          Object.assign(Object.create({ errorServiceAccountReadOutcome: 'wasm_trap' }), {
+            ok: false,
+            op_id,
+            error: 'trap'
+          }),
+        expectedMessage: "Offscreen call 'getAccount' failed: trap"
+      },
+      {
+        method: 'getAccount',
+        build: op_id =>
+          Object.assign(Object.create({ op_id }), {
+            ok: false,
+            error: 'trap',
+            errorServiceAccountReadOutcome: 'wasm_trap'
+          }),
+        expectedMessage: "Offscreen call 'getAccount' failed: trap"
+      },
+      {
+        method: 'getAccount',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'trap', errorTimeoutOrigin: 'rpc_timeout' };
+          Object.defineProperty(response, 'errorServiceAccountReadOutcome', {
+            enumerable: true,
+            get: () => {
+              outcomeGetterCalls += 1;
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        },
+        expectedMessage: "Offscreen call 'getAccount' failed: trap",
+        assert: thrown => {
+          expect(outcomeGetterCalls).toBe(0);
+          expect(snapshotTimeoutOrigin(thrown)).toBe('rpc_timeout');
+        }
+      },
+      {
+        method: 'getAccount',
+        build: () => {
+          const response = { ok: false, error: 'trap', errorServiceAccountReadOutcome: 'wasm_trap' };
+          Object.defineProperty(response, 'op_id', {
+            enumerable: true,
+            get: () => {
+              opIdGetterCalls += 1;
+              throw new Error('op_id getter boom');
+            }
+          });
+          return response;
+        },
+        expectedMessage: "Offscreen call 'getAccount' failed: trap",
+        assert: () => {
+          expect(opIdGetterCalls).toBe(0);
+        }
+      }
+    ];
+    for (const { method, build, expectedMessage, assert } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = midenClientProxy
+        .call(method, method === 'syncState' ? [] : ['acc'], { deadlineMs: 1000 })
+        .catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      const thrown = await p;
+      expect(classifyServiceAccountReadError(thrown)).toBe('read_rejected');
+      expect((thrown as Error).message).toBe(expectedMessage);
+      assert?.(thrown);
+    }
+  });
+
   it('propagates closed errorKernelProgram only for matching write methods, op_id, generic Error, and valid tuples', async () => {
     const { midenClientProxy } = await loadProxy(true);
     const { snapshotKernelProgram } = await import('lib/telemetry/kernel-program-diagnostics');

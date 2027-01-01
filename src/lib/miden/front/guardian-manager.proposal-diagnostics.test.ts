@@ -3,6 +3,7 @@ import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 
 import { clearGuardianCache, getOrCreateMultisigService, type GuardianAccountProvider } from './guardian-manager';
+import { annotateServiceAccountReadOutcome } from '../sdk/service-account-read-error';
 import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 
 const mockAccountRead = jest.fn(async () => ({ id: () => ({ toString: () => 'sdk-account' }) }));
@@ -164,6 +165,22 @@ it('names storage_unavailable when service_account_read rejects with WalletStora
   });
   expect(mockServiceLoad).not.toHaveBeenCalled();
 });
+
+it.each(['wasm_trap', 'client_terminated', 'storage_stalled'] as const)(
+  'preserves closed offscreen outcome %s at service_account_read without replacing the plain Error',
+  async outcome => {
+    const error = new Error(`Offscreen call 'getAccount' failed: ${outcome}`);
+    annotateServiceAccountReadOutcome(error, outcome);
+    mockAccountRead.mockRejectedValueOnce(error);
+    await expect(getOrCreateMultisigService(account.publicKey, providerFor([account]))).rejects.toBe(error);
+    expect(error.name).toBe('Error');
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      proposalStep: 'service_account_read',
+      serviceAccountReadOutcome: outcome
+    });
+    expect(mockServiceLoad).not.toHaveBeenCalled();
+  }
+);
 
 it('records lock_evicted on inline lock eviction while service_account_read is pending', async () => {
   const eviction = new WasmClientPoisonedError('watchdog');

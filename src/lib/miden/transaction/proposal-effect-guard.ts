@@ -10,7 +10,8 @@ import { getMessage } from 'lib/i18n/core';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { isSummaryFeeUnknownAtDecode } from 'lib/miden-chain/fee-at-decode';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
-import { sponsorshipApprovalOf } from 'lib/usdcx/sponsorship';
+import type { ProposalEffectRefusalReason } from 'lib/telemetry/crash-diagnostics';
+import { sponsorshipApprovalOf, SponsorshipRefusalError, type SponsorshipRefusalKind } from 'lib/usdcx/sponsorship';
 
 import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
 import type { IConsumeGcPurchaseExtraInputs, IExecuteApproval, ITransaction, ITransactionType } from '../db/types';
@@ -32,12 +33,17 @@ interface Allowance {
 }
 
 /** The refusal the effect check throws for `transaction`, with the localized sentence the row shows. */
-export const effectRefusal = (transaction: ITransaction, detail: string, cause?: unknown): ProposalEffectRefusedError =>
+export const effectRefusal = (
+  transaction: ITransaction,
+  detail: string,
+  cause: unknown,
+  reason: ProposalEffectRefusalReason
+): ProposalEffectRefusedError =>
   new ProposalEffectRefusedError(
     transaction.type,
     detail,
     getMessage('proposalEffectRefused'),
-    cause === undefined ? undefined : { cause }
+    cause === undefined ? { reason } : { cause, reason }
   );
 
 const approvedTransfer = ({ faucetId, amount }: ITransaction): Allowance => {
@@ -52,7 +58,12 @@ const approvedTransfer = ({ faucetId, amount }: ITransaction): Allowance => {
 const approvedPrebuiltTransfer = (transaction: ITransaction): Allowance => {
   const builtNoteIds = transaction.approvedOutputNoteIds;
   if (builtNoteIds?.length !== 1) {
-    throw effectRefusal(transaction, 'the transaction has no recorded note of its own');
+    throw effectRefusal(
+      transaction,
+      'the transaction has no recorded note of its own',
+      undefined,
+      'missing_recorded_note'
+    );
   }
   return { ...approvedTransfer(transaction), outputNoteIds: builtNoteIds };
 };
@@ -69,7 +80,12 @@ const approvedClaimPacketTransfer = (transaction: ITransaction): Allowance => {
     builtNoteIds.length > MAX_RED_PACKET_SLOTS ||
     builtNoteIds.length !== claimPacket.slotCount
   ) {
-    throw effectRefusal(transaction, 'the Red Packet transaction output notes do not match slotCount');
+    throw effectRefusal(
+      transaction,
+      'the Red Packet transaction output notes do not match slotCount',
+      undefined,
+      'claim_packet_notes_invalid'
+    );
   }
   const base = approvedTransfer(transaction);
   const outflow = [...base.outflow];
@@ -130,7 +146,10 @@ const carriesNothing = (note: ViewNote): boolean =>
  * approval recorded it, so a note the account already held is value it spends. Each note it creates must be one its
  * approval recorded, by id, which commits to the note's assets and recipient.
  */
-export function proposalEffectRefusal(transaction: ITransaction, view: TxAssetView): string | undefined {
+function evaluateProposalEffectRefusal(
+  transaction: ITransaction,
+  view: TxAssetView
+): { detail: string; reason: ProposalEffectRefusalReason } | undefined {
   const allowedOutflow = ALLOWED_OUTFLOW[transaction.type];
   if (allowedOutflow === undefined) return undefined;
   const allowance = allowedOutflow(transaction);
@@ -143,28 +162,45 @@ export function proposalEffectRefusal(transaction: ITransaction, view: TxAssetVi
       view.fee.amount < 0n ||
       view.fee.amount > BigInt(maxFee)
     ) {
-      return 'the network fee exceeds its reviewed maximum or could not be measured';
+      return {
+        detail: 'the network fee exceeds its reviewed maximum or could not be measured',
+        reason: 'switch_fee_refused'
+      };
     }
-    if (view.inputNotesConsumed !== 0) return 'the signature change consumes an unapproved note';
+    if (view.inputNotesConsumed !== 0) {
+      return {
+        detail: 'the signature change consumes an unapproved note',
+        reason: 'switch_input_note_unapproved'
+      };
+    }
   }
   try {
     const approval = sponsorshipApprovalOf(transaction);
     if (approval && view.fee) {
       const exceedsCap = approval.capKernelFee && view.fee.amount > approval.maxAmount;
       if (view.fee.faucetId !== approval.feeFaucetId || view.fee.amount < 0n || exceedsCap) {
-        return 'the network fee exceeds its reviewed native budget';
+        return {
+          detail: 'the network fee exceeds its reviewed native budget',
+          reason: 'sponsored_fee_exceeded'
+        };
       }
     }
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError || isKilledPipeline(error)) throw error;
-    return 'the reviewed native fee budget could not be read';
+    return {
+      detail: 'the reviewed native fee budget could not be read',
+      reason: 'sponsored_fee_unreadable'
+    };
   }
   let measured = view;
   if (allowance.introducedNoteIds !== undefined) {
     try {
       measured = toHoldingsView(view, allowance.introducedNoteIds);
     } catch (error) {
-      return `the notes it consumes could not be measured (${error instanceof Error ? error.message : String(error)})`;
+      return {
+        detail: `the notes it consumes could not be measured (${error instanceof Error ? error.message : String(error)})`,
+        reason: 'consumed_notes_unreadable'
+      };
     }
   }
   const allowed = new Map<string, bigint>();
@@ -172,25 +208,48 @@ export function proposalEffectRefusal(transaction: ITransaction, view: TxAssetVi
     const faucetId = canonicalWalletAccountId(asset.faucetId);
     allowed.set(faucetId, (allowed.get(faucetId) ?? 0n) + asset.amount);
   }
+  const refusalReasons = new Set<ProposalEffectRefusalReason>();
   const reasons = netOutflowByFaucet(measured)
     .filter(asset => asset.amount > (allowed.get(asset.faucetId) ?? 0n))
-    .map(asset => `${asset.amount} of ${asset.faucetId} leaves (approved ${allowed.get(asset.faucetId) ?? 0n})`);
+    .map(asset => {
+      refusalReasons.add('asset_outflow_exceeded');
+      return `${asset.amount} of ${asset.faucetId} leaves (approved ${allowed.get(asset.faucetId) ?? 0n})`;
+    });
   const allowedNfts = new Set(allowance.nfts);
   for (const nft of measured.outgoingNfts) {
-    if (nft.key === undefined || !allowedNfts.has(nft.key)) reasons.push(`an unapproved NFT of ${nft.faucetId} leaves`);
+    if (nft.key === undefined || !allowedNfts.has(nft.key)) {
+      refusalReasons.add('unapproved_nft_outflow');
+      reasons.push(`an unapproved NFT of ${nft.faucetId} leaves`);
+    }
   }
   // A vault change the summary cannot list may be an asset leaving, so it is never taken as nothing moving.
-  if (view.unlistedAssets > 0) reasons.push(`${view.unlistedAssets} vault change(s) the summary does not list`);
+  if (view.unlistedAssets > 0) {
+    refusalReasons.add('unlisted_vault_change');
+    reasons.push(`${view.unlistedAssets} vault change(s) the summary does not list`);
+  }
   const bound = allowance.outputNoteIds;
   if (bound !== undefined) {
     const approvedIds = bound === 'assetless' ? undefined : new Set(bound.map(id => id.toLowerCase()));
-    if (view.createdNotes === undefined) reasons.push('the notes it creates could not be read');
+    if (view.createdNotes === undefined) {
+      refusalReasons.add('created_notes_unreadable');
+      reasons.push('the notes it creates could not be read');
+    }
     for (const note of view.createdNotes ?? []) {
       const approved = approvedIds === undefined ? carriesNothing(note) : approvedIds.has(note.id.toLowerCase());
-      if (!approved) reasons.push(`creates a note that was not approved (${note.id})`);
+      if (!approved) {
+        refusalReasons.add('unapproved_created_note');
+        reasons.push(`creates a note that was not approved (${note.id})`);
+      }
     }
   }
-  return reasons.length > 0 ? reasons.join('; ') : undefined;
+  if (reasons.length === 0) return undefined;
+  const reason: ProposalEffectRefusalReason =
+    refusalReasons.size === 1 ? ([...refusalReasons][0] ?? 'unavailable') : 'mixed';
+  return { detail: reasons.join('; '), reason };
+}
+
+export function proposalEffectRefusal(transaction: ITransaction, view: TxAssetView): string | undefined {
+  return evaluateProposalEffectRefusal(transaction, view)?.detail;
 }
 
 /**
@@ -235,6 +294,16 @@ function assertSummaryFeeKnownAtDecode(feeScope: string): void {
   if (isSummaryFeeUnknownAtDecode(feeScope)) throw new ProposalFeeUnknownError(getMessage('chainFeeUnknown'));
 }
 
+const SPONSORSHIP_REFUSAL_REASONS: Record<SponsorshipRefusalKind, ProposalEffectRefusalReason> = {
+  fee_budget: 'sponsored_fee_exceeded',
+  note_mismatch: 'sponsorship_note_mismatch',
+  ambiguous: 'sponsorship_ambiguous'
+};
+
+function decodeRefusalReason(error: unknown): ProposalEffectRefusalReason {
+  return error instanceof SponsorshipRefusalError ? SPONSORSHIP_REFUSAL_REASONS[error.kind] : 'summary_unreadable';
+}
+
 /** Decode `transaction`'s view and refuse it when it moves more than the row was approved to move. */
 async function assertDecodedViewApproved(
   transaction: ITransaction,
@@ -248,18 +317,18 @@ async function assertDecodedViewApproved(
     if (error instanceof WebAssembly.RuntimeError) throw error;
     if (isKilledPipeline(error) || error instanceof ProposalEffectRefusedError) throw error;
     if (error instanceof ProposalFeeUnknownError) throw error;
-    throw effectRefusal(transaction, 'the transaction summary could not be read', error);
+    throw effectRefusal(transaction, 'the transaction summary could not be read', error, decodeRefusalReason(error));
   }
-  let detail: string | undefined;
+  let refusal: { detail: string; reason: ProposalEffectRefusalReason } | undefined;
   try {
-    detail = proposalEffectRefusal(transaction, view);
+    refusal = evaluateProposalEffectRefusal(transaction, view);
   } catch (error) {
     // The allowance's own refusal (a pre-built row with no recorded note) is already that error. Any other throw,
     // such as an amount that does not parse, stays the unreadable-amounts refusal.
     if (error instanceof ProposalEffectRefusedError) throw error;
-    throw effectRefusal(transaction, 'its approved amounts could not be read', error);
+    throw effectRefusal(transaction, 'its approved amounts could not be read', error, 'approved_amounts_unreadable');
   }
-  if (detail !== undefined) throw effectRefusal(transaction, detail);
+  if (refusal !== undefined) throw effectRefusal(transaction, refusal.detail, undefined, refusal.reason);
 }
 
 /**
@@ -302,6 +371,19 @@ export async function assertCachedViewEffectApproved(
   await assertDecodedViewApproved(transaction, decode);
 }
 
+/** Read sponsorship approval for `transaction`, keeping traps and kills unwrapped and tagging failures as `sponsored_fee_unreadable`. */
+export function readSponsorshipApproval(
+  transaction: ITransaction,
+  detail: string
+): ReturnType<typeof sponsorshipApprovalOf> {
+  try {
+    return sponsorshipApprovalOf(transaction);
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError || isKilledPipeline(error)) throw error;
+    throw effectRefusal(transaction, detail, error, 'sponsored_fee_unreadable');
+  }
+}
+
 /**
  * Refuse a proposal of a checked type whose summary moves more than its row was approved to move (#2147). Runs before
  * the hot key signs: it signs this summary's commitment, so the summary is what lands. A summary that is missing or
@@ -313,7 +395,7 @@ export async function assertProposalEffectApproved(
 ): Promise<void> {
   if (!isEffectChecked(transaction.type)) return;
   if (typeof txSummary !== 'string' || txSummary.length === 0) {
-    throw effectRefusal(transaction, 'the proposal carries no transaction summary');
+    throw effectRefusal(transaction, 'the proposal carries no transaction summary', undefined, 'missing_summary');
   }
   await assertViewEffectApproved(transaction, async assertFeeKnownAtDecode => {
     try {
@@ -322,13 +404,19 @@ export async function assertProposalEffectApproved(
       return await withWasmClientLock(
         async () => {
           assertFeeKnownAtDecode();
-          return summaryBytesToView(txSummary, sponsorshipApprovalOf(transaction));
+          const approval = readSponsorshipApproval(transaction, 'the proposal summary could not be read');
+          return summaryBytesToView(txSummary, approval);
         },
         { label: 'proposal effect check' }
       );
     } catch (error) {
-      if (isKilledPipeline(error) || error instanceof ProposalFeeUnknownError) throw error;
-      throw effectRefusal(transaction, 'the proposal summary could not be read', error);
+      if (
+        isKilledPipeline(error) ||
+        error instanceof ProposalEffectRefusedError ||
+        error instanceof ProposalFeeUnknownError
+      )
+        throw error;
+      throw effectRefusal(transaction, 'the proposal summary could not be read', error, decodeRefusalReason(error));
     }
   });
 }

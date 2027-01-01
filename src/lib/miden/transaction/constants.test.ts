@@ -7,6 +7,7 @@ import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-executi
 import { ApplyAfterSubmitError, SubmitCrossingUnrecordedError } from 'lib/miden/sdk/sdk-error-code';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } from 'lib/one-click/deadline';
+import { snapshotProposalEffectRefusal } from 'lib/telemetry/crash-diagnostics';
 import { annotateOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
 
 import {
@@ -802,6 +803,43 @@ describe('ProposalEffectRefusedError', () => {
     expect(isGuardianOutage(new ProposalEffectRefusedError('execute', 'connection reset by peer', 'Localized'))).toBe(
       false
     );
+  });
+
+  it('records explicit reasons, maps exact index.ts refusal details, and ignores invalid explicit reasons', () => {
+    const cause = new Error('inner');
+    const explicit = new ProposalEffectRefusedError('send', 'custom detail', 'Localized', {
+      cause,
+      reason: 'missing_summary'
+    });
+    expect(explicit.cause).toBe(cause);
+    expect(snapshotProposalEffectRefusal(explicit)).toBe('missing_summary');
+    expect(
+      snapshotProposalEffectRefusal(
+        new ProposalEffectRefusedError('send', 'the transaction has no request bytes of its own', 'Localized')
+      )
+    ).toBe('missing_request_bytes');
+    expect(
+      snapshotProposalEffectRefusal(
+        new ProposalEffectRefusedError('earn-deposit', 'the transaction has no recorded note of its own', 'Localized')
+      )
+    ).toBe('missing_recorded_note');
+    expect(
+      snapshotProposalEffectRefusal(
+        new ProposalEffectRefusedError(
+          'send',
+          'the Red Packet transaction has no valid recorded output notes',
+          'Localized'
+        )
+      )
+    ).toBe('claim_packet_notes_invalid');
+    expect(
+      snapshotProposalEffectRefusal(
+        new ProposalEffectRefusedError('send', 'the transaction has no request bytes of its own', 'Localized', {
+          reason: 'forged_reason' as never
+        })
+      )
+    ).toBeUndefined();
+    expect(snapshotProposalEffectRefusal(refusal)).toBeUndefined();
   });
 });
 

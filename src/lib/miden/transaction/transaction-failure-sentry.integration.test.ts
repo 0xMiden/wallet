@@ -5,6 +5,7 @@ import Dexie from 'dexie';
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import * as Repo from 'lib/miden/repo';
 import { captureCrash } from 'lib/telemetry/crash';
+import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { reportTransactionFailure } from 'lib/telemetry/transaction-failure';
 import { NativeReown, type ReownPlugin } from 'lib/walletconnect/native';
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
@@ -152,6 +153,12 @@ describe('committed terminal transaction failure reports', () => {
     expect((await Repo.transactions.get('tx'))?.status).toBe(ITransactionStatus.Failed);
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith({
+      approvalExpiredContext: {
+        preSubmitDominantPhase: 'unavailable',
+        preSubmitElapsed: 'unavailable',
+        preSubmitHidden: 'not_measured',
+        proofWindow: 'unavailable'
+      },
       point: 'pipeline',
       type: 'execute',
       stage: 'proving',
@@ -167,6 +174,12 @@ describe('committed terminal transaction failure reports', () => {
     await Repo.transactions.put(row({ failureDiagnostics: diagnostics }));
     await cancelTransaction(row(), 'failed');
     expect(report).toHaveBeenCalledWith({
+      approvalExpiredContext: {
+        preSubmitDominantPhase: 'unavailable',
+        preSubmitElapsed: 'unavailable',
+        preSubmitHidden: 'not_measured',
+        proofWindow: 'unavailable'
+      },
       point: 'pipeline',
       type: 'execute',
       stage: 'proving',
@@ -254,6 +267,26 @@ describe('committed terminal transaction failure reports', () => {
       'manual',
       expect.anything()
     );
+  });
+
+  it('forwards proposalEffectRefusalReason through cancelTransaction and reportTransactionFailure', async () => {
+    const actual = jest.requireActual<typeof import('lib/telemetry/transaction-failure')>(
+      'lib/telemetry/transaction-failure'
+    );
+    report.mockImplementationOnce(actual.reportTransactionFailure);
+    const send = row({ type: 'send', stage: 'creating-proposal' });
+    await Repo.transactions.put(send);
+
+    await cancelTransaction(
+      send,
+      new ProposalEffectRefusedError('send', 'the proposal carries no transaction summary', 'refused', {
+        reason: 'missing_summary'
+      })
+    );
+
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    const reported = jest.mocked(captureCrash).mock.calls[0]?.[0];
+    expect(snapshotCrashDiagnostics(reported)).toEqual({ proposalEffectRefusalReason: 'missing_summary' });
   });
 
   describe('the startup sweep', () => {
