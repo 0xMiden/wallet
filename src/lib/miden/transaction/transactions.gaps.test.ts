@@ -4801,7 +4801,7 @@ describe('generateTransaction execute + consume default switch arms', () => {
     const fakeMultisigService = {
       guardianEndpoint: 'https://guardian.example',
       abandonCandidate: jest.fn(async () => undefined),
-      priorCandidateState: jest.fn(async () => 'unknown'),
+      priorCandidateState: jest.fn(async () => 'settled'),
       createClaimPacketConsumeProposal: jest.fn(async () => {
         calls += 1;
         if (calls === 1) throw new Error('input note already spent');

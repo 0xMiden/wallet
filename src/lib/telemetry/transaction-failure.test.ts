@@ -3283,6 +3283,7 @@ describe('kernel-program subcause diagnostics', () => {
       reason: 'stuck_reaped',
       lastDeferral: 'guardian_backpressure',
       backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_failed',
       deferralCount: '1',
       queueSighting: 'not_reached',
       headOfLine: {

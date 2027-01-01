@@ -1517,10 +1517,14 @@ type RequeueExtraValues = {
   candidateAbandonOutcome?: CandidateAbandonOutcome;
 };
 
+const isOneShotCandidateAbandonOutcome = (value: CandidateAbandonOutcome | undefined): boolean =>
+  value === 'other_endpoint' || value === 'abandon_window_expired' || value === 'abandon_succeeded';
+
 /**
  * Preserve a one-shot `releaseUnabandonedCandidate` action outcome when a follow-up attempt only sees the cleared or
  * unmarked `guardianCandidates` state left behind by that transition (`other_endpoint` -> `no_prior_candidate`,
- * `abandon_window_expired` / `abandon_succeeded` -> `abandon_not_marked`).
+ * `abandon_window_expired` / `abandon_succeeded` -> `abandon_not_marked` or `no_prior_candidate` after
+ * `assertPriorCandidateSettled` clears the plain record).
  */
 const mergeCandidateAbandonOutcome = (
   prior: CandidateAbandonOutcome | undefined,
@@ -1529,8 +1533,8 @@ const mergeCandidateAbandonOutcome = (
   if (prior === undefined) return next;
   if (next === undefined) return prior;
   const isPostMutationFallback =
-    (prior === 'other_endpoint' && next === 'no_prior_candidate') ||
-    ((prior === 'abandon_window_expired' || prior === 'abandon_succeeded') && next === 'abandon_not_marked');
+    isOneShotCandidateAbandonOutcome(prior) &&
+    (next === 'no_prior_candidate' || (prior !== 'other_endpoint' && next === 'abandon_not_marked'));
   return isPostMutationFallback ? prior : next;
 };
 
@@ -1652,15 +1656,21 @@ async function requeueTransactionForRetry(
     const { backpressureReason, candidateAbandonOutcome, ...rowExtraValues } = extraValues ?? {};
     const storedBackpressureReason =
       cause === 'guardian_backpressure' && canBindDeferral ? (backpressureReason ?? 'unavailable') : undefined;
-    const sameDeltaIncarnation =
-      canBindDeferral &&
-      row?.lastDeferral === 'guardian_backpressure' &&
-      row.backpressureReason === 'conflict_pending_delta' &&
-      row.deferralAt === rowInitiatedAt &&
-      Object.is(row.deferralSeq, rowQueuedSeq);
-    const priorCandidateAbandonOutcome = sameDeltaIncarnation
+    const sameIncarnation =
+      canBindDeferral && row?.deferralAt === rowInitiatedAt && Object.is(row.deferralSeq, rowQueuedSeq);
+    const priorCandidateAbandonOutcome = sameIncarnation
       ? validateCandidateAbandonOutcome(row.candidateAbandonOutcome)
       : undefined;
+    const mergedCandidateAbandonOutcome = mergeCandidateAbandonOutcome(
+      priorCandidateAbandonOutcome,
+      validateCandidateAbandonOutcome(candidateAbandonOutcome)
+    );
+    const storedCandidateAbandonOutcome =
+      storedBackpressureReason === 'conflict_pending_delta'
+        ? (mergedCandidateAbandonOutcome ?? 'unavailable')
+        : isOneShotCandidateAbandonOutcome(mergedCandidateAbandonOutcome)
+          ? mergedCandidateAbandonOutcome
+          : undefined;
     await updateTransactionStatus(txId, ITransactionStatus.Queued, {
       processingStartedAt: undefined,
       attemptId: undefined,
@@ -1668,13 +1678,7 @@ async function requeueTransactionForRetry(
       stage,
       lastDeferral: cause,
       backpressureReason: storedBackpressureReason,
-      candidateAbandonOutcome:
-        storedBackpressureReason === 'conflict_pending_delta'
-          ? mergeCandidateAbandonOutcome(
-              priorCandidateAbandonOutcome,
-              validateCandidateAbandonOutcome(candidateAbandonOutcome) ?? 'unavailable'
-            )
-          : undefined,
+      candidateAbandonOutcome: storedCandidateAbandonOutcome,
       deferralCount,
       deferralAt: canBindDeferral ? rowInitiatedAt : undefined,
       deferralSeq: canBindDeferral ? rowQueuedSeq : undefined,
