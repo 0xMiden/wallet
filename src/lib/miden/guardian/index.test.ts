@@ -24,7 +24,7 @@ import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import { snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import { directSwitchTriggerFor } from './direct-switch';
-import { OUTGOING_GUARDIAN_DEADLINE_MS } from './discover';
+import { GuardianProbeTimeoutError, OUTGOING_GUARDIAN_DEADLINE_MS } from './discover';
 import {
   classifyAccountCommitmentRelation,
   GuardianReRegisterRefusedError,
@@ -2761,6 +2761,124 @@ describe('MultisigService', () => {
 
       await expect(serviceWith({ getDeltaHistory }).notesClaimedByAccount()).resolves.toBeUndefined();
       warn.mockRestore();
+    });
+
+    it('notesClaimedByAccount reports closed read outcomes with decode_warning precedence and ignores callback throws', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const outcomes: string[] = [];
+        const record = (outcome: string) => {
+          outcomes.push(outcome);
+        };
+
+        await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [
+              {
+                nonce: 1,
+                status: 'canonical',
+                timestamp: 't',
+                inputNotes: [{ noteId: '0x01' }],
+                outputNotes: [],
+                decodeWarnings: []
+              }
+            ]
+          }))
+        }).notesClaimedByAccount(record);
+
+        await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [
+              {
+                nonce: 2,
+                status: 'canonical',
+                timestamp: 't',
+                inputNotes: [],
+                outputNotes: [],
+                decodeWarnings: [{ section: 'output_notes', reason: 'schema' }]
+              }
+            ]
+          }))
+        }).notesClaimedByAccount(record);
+
+        await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [{ nonce: 3, status: 'canonical', timestamp: 't', inputNotes: [], outputNotes: [] }]
+          }))
+        }).notesClaimedByAccount(record);
+
+        await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [],
+            nextCursor: 'opaque-cursor'
+          }))
+        }).notesClaimedByAccount(record);
+
+        await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [
+              {
+                nonce: 4,
+                status: 'canonical',
+                timestamp: 't',
+                inputNotes: [],
+                outputNotes: [],
+                decodeWarnings: [{ section: 'input_notes', reason: 'schema' }]
+              }
+            ],
+            nextCursor: 'opaque-cursor'
+          }))
+        }).notesClaimedByAccount(record);
+
+        await expect(
+          serviceWith({
+            getDeltaHistory: jest.fn(async () => {
+              throw new GuardianProbeTimeoutError('reading the guardian delta history timed out');
+            })
+          }).notesClaimedByAccount(record)
+        ).resolves.toBeUndefined();
+
+        await expect(
+          serviceWith({
+            getDeltaHistory: jest.fn(async () => {
+              throw new Error('guardian down');
+            })
+          }).notesClaimedByAccount(record)
+        ).resolves.toBeUndefined();
+
+        expect(outcomes).toEqual([
+          'complete',
+          'complete',
+          'complete',
+          'page_truncated',
+          'decode_warning',
+          'read_timeout',
+          'read_error'
+        ]);
+
+        const throwingClaimed = await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [
+              { nonce: 5, status: 'canonical', timestamp: 't', inputNotes: [{ noteId: '0xAB' }], outputNotes: [] }
+            ]
+          }))
+        }).notesClaimedByAccount(() => {
+          throw new Error('callback blew up');
+        });
+        expect([...(throwingClaimed ?? [])]).toEqual(['ab']);
+
+        await expect(
+          serviceWith({
+            getDeltaHistory: jest.fn(async () => {
+              throw new Error('guardian down');
+            })
+          }).notesClaimedByAccount(() => {
+            throw new Error('callback blew up');
+          })
+        ).resolves.toBeUndefined();
+      } finally {
+        warn.mockRestore();
+      }
     });
   });
 

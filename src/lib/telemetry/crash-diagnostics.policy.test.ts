@@ -36,7 +36,12 @@ import {
   BRIDGE_TIMEOUT_PRESENCE,
   BRIDGE_TIMEOUT_YES_NO
 } from './bridge-receive-failure';
-import { CLAIM_ELSEWHERE_EXITS, CLAIM_ELSEWHERE_NOTE_STATES, SWAP_SETTLE_KINDS } from './claim-elsewhere-diagnostics';
+import {
+  CLAIM_ELSEWHERE_EXITS,
+  CLAIM_ELSEWHERE_HISTORY_STATES,
+  CLAIM_ELSEWHERE_NOTE_STATES,
+  SWAP_SETTLE_KINDS
+} from './claim-elsewhere-diagnostics';
 import {
   BACKGROUND_AGES,
   COMPLETION_GUARDS,
@@ -748,6 +753,7 @@ it.each<[string, readonly string[]]>([
   ['swapSettleKind', SWAP_SETTLE_KINDS],
   ['claimElsewhereExit', CLAIM_ELSEWHERE_EXITS],
   ['claimElsewhereNoteState', CLAIM_ELSEWHERE_NOTE_STATES],
+  ['claimElsewhereHistoryState', CLAIM_ELSEWHERE_HISTORY_STATES],
   ['reapStartRelation', REAP_START_RELATIONS],
   ['reapTrigger', REAP_TRIGGERS],
   ['reapAgeBucket', REAP_AGE_BUCKETS],
@@ -782,6 +788,7 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'swapSettleKind',
     'claimElsewhereExit',
     'claimElsewhereNoteState',
+    'claimElsewhereHistoryState',
     'reapStartRelation',
     'reapTrigger',
     'reapAgeBucket',
@@ -812,6 +819,7 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...SWAP_SETTLE_KINDS,
     ...CLAIM_ELSEWHERE_EXITS,
     ...CLAIM_ELSEWHERE_NOTE_STATES,
+    ...CLAIM_ELSEWHERE_HISTORY_STATES,
     ...REAP_START_RELATIONS,
     ...REAP_TRIGGERS,
     ...REAP_AGE_BUCKETS,

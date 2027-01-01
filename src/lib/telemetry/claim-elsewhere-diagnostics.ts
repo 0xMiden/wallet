@@ -33,15 +33,27 @@ export const CLAIM_ELSEWHERE_NOTE_STATES = [
 ] as const;
 export type ClaimElsewhereNoteState = (typeof CLAIM_ELSEWHERE_NOTE_STATES)[number];
 
+export const CLAIM_ELSEWHERE_HISTORY_STATES = [
+  'read_timeout',
+  'read_error',
+  'decode_warning_unlisted',
+  'page_truncated_unlisted',
+  'complete_unlisted',
+  'unavailable'
+] as const;
+export type ClaimElsewhereHistoryState = (typeof CLAIM_ELSEWHERE_HISTORY_STATES)[number];
+
 export interface ClaimElsewhereDiagnostics {
   claimElsewhereExit: ClaimElsewhereExit;
   claimElsewhereNoteState?: ClaimElsewhereNoteState;
+  claimElsewhereHistoryState?: ClaimElsewhereHistoryState;
 }
 
 export const CLAIM_ELSEWHERE_DIAGNOSTIC_KEYS = [
   'swapSettleKind',
   'claimElsewhereExit',
-  'claimElsewhereNoteState'
+  'claimElsewhereNoteState',
+  'claimElsewhereHistoryState'
 ] as const;
 
 export const validateSwapSettleKind = (value: unknown): SwapSettleKind | undefined =>
@@ -62,20 +74,29 @@ export function classifySwapSettleKind(row: unknown): SwapSettleKind {
 }
 
 const BASE_DIAGNOSTIC_FIELDS = {
-  claimElsewhereExit: CLAIM_ELSEWHERE_EXITS.filter(exit => exit !== 'not_consumed_external')
+  claimElsewhereExit: CLAIM_ELSEWHERE_EXITS.filter(
+    exit => exit !== 'not_consumed_external' && exit !== 'deadline_exhausted'
+  )
 };
 const NOT_CONSUMED_EXTERNAL_FIELDS = {
   claimElsewhereExit: ['not_consumed_external'] as const,
   claimElsewhereNoteState: CLAIM_ELSEWHERE_NOTE_STATES
 };
+const DEADLINE_EXHAUSTED_FIELDS = {
+  claimElsewhereExit: ['deadline_exhausted'] as const,
+  claimElsewhereHistoryState: CLAIM_ELSEWHERE_HISTORY_STATES
+};
 
-export const validateClaimElsewhereDiagnostics = (value: unknown): ClaimElsewhereDiagnostics | undefined =>
-  closedDiagnosticPair(
-    value,
-    safeOwnDiagnosticData(value, 'claimElsewhereExit') === 'not_consumed_external'
+export const validateClaimElsewhereDiagnostics = (value: unknown): ClaimElsewhereDiagnostics | undefined => {
+  const exit = safeOwnDiagnosticData(value, 'claimElsewhereExit');
+  const fields =
+    exit === 'not_consumed_external'
       ? NOT_CONSUMED_EXTERNAL_FIELDS
-      : BASE_DIAGNOSTIC_FIELDS
-  );
+      : exit === 'deadline_exhausted'
+        ? DEADLINE_EXHAUSTED_FIELDS
+        : BASE_DIAGNOSTIC_FIELDS;
+  return closedDiagnosticPair(value, fields);
+};
 
 const swapSettleStore = rootDiagnosticStore(validateSwapSettleKind);
 export const annotateSwapSettleKind = swapSettleStore.annotate;
