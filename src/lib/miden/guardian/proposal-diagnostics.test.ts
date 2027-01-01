@@ -673,10 +673,34 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
 
     mockConsumeProposal.mockRejectedValueOnce(adviceError);
     await expect(loaded.createConsumeNotesProposal(['private-note'])).rejects.toBe(adviceError);
+    expect(snapshotSigningTimeout(adviceError)).toBeUndefined();
     expect(snapshotCrashDiagnostics(adviceError)).toEqual({
       proposalStep: 'proposal_create',
       proposalCreateApi: 'consume_notes',
       proposalCreateFamily: 'unmatched'
+    });
+
+    const reusedInBuild = new GuardianRequestTimeoutError(fakeUrl, 60_000);
+    mockSignProposal.mockResolvedValueOnce({ metadata: { proposalType: 'custom' } });
+    mockPrepareCustom.mockRejectedValueOnce(reusedInBuild);
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal', new Uint8Array([1]))).rejects.toBe(
+      reusedInBuild
+    );
+    expect(snapshotCrashDiagnostics(reusedInBuild)).toMatchObject({
+      proposalStep: 'custom_advice',
+      signingTimeoutSource: 'guardian_request_timeout'
+    });
+    mockSignProposal.mockResolvedValueOnce({ metadata: { proposalType: 'custom' } });
+    mockPrepareCustom.mockResolvedValueOnce({});
+    mockRequestDeserialize.mockImplementationOnce(() => {
+      throw reusedInBuild;
+    });
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal', new Uint8Array([1]))).rejects.toBe(
+      reusedInBuild
+    );
+    expect(snapshotSigningTimeout(reusedInBuild)).toBeUndefined();
+    expect(snapshotCrashDiagnostics(reusedInBuild)).toEqual({
+      proposalStep: 'custom_request_build'
     });
   });
 

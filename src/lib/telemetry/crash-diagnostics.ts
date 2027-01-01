@@ -713,7 +713,7 @@ async function annotatingRejection<T>(
             snapshotProposalCreateDiagnostics(error) !== undefined ||
             (previousInvocation !== undefined &&
               previousInvocation < invocation &&
-              snapshotPurchaseBuild(error) !== undefined);
+              (snapshotPurchaseBuild(error) !== undefined || snapshotSigningTimeout(error) !== undefined));
         }
       }
     } catch {}
