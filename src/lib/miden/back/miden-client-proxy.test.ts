@@ -9102,4 +9102,146 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     expect(err).toEqual(new Error('client init failed'));
     expect(hasErrorBeforeSubmit(err)).toBe(true);
   });
+
+  it('forwards validated errorTimeoutOrigin only for plain matching responses and annotates transport diagnostics on both call sites', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotOffscreenTransport, snapshotTimeoutOrigin } =
+      await import('lib/telemetry/offscreen-deadline-diagnostics');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'RPC "secret" timed out after 4000ms',
+      errorTimeoutOrigin: 'rpc_timeout'
+    }));
+    const rpcPending = midenClientProxy.call('guardianPipeline', [], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotTimeoutOrigin(await rpcPending)).toBe('rpc_timeout');
+
+    for (const [errorName, error, origin] of [
+      ['RpcTimeoutError', 'RPC "secret" timed out after 4000ms', 'rpc_timeout'],
+      ['ProveWorkerError', 'Local prove failed in the prove worker (init-timeout)', 'prove_worker_init_timeout'],
+      ['GuardianRequestTimeoutError', 'Guardian request failed', 'guardian_request_timeout'],
+      ['GuardianProbeTimeoutError', 'probe timed out after 5000ms', 'guardian_request_timeout'],
+      ['CustomTimeoutError', 'custom timeout wrapper', 'rpc_timeout']
+    ] as const) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error,
+        errorName,
+        errorTimeoutOrigin: origin
+      }));
+      const namedPending = midenClientProxy.call('guardianPipeline', [], { deadlineMs: null }).catch((e: unknown) => e);
+      await flush();
+      expect(snapshotTimeoutOrigin(await namedPending)).toBe(origin);
+    }
+
+    for (const reconstructed of ['WasmClientPoisonedError', 'StaleProofError'] as const) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error: 'reconstructed failure',
+        errorName: reconstructed,
+        errorTimeoutOrigin: 'rpc_timeout'
+      }));
+      const recPending = midenClientProxy.call('guardianPipeline', [], { deadlineMs: null }).catch((e: unknown) => e);
+      await flush();
+      expect(snapshotTimeoutOrigin(await recPending)).toBeUndefined();
+    }
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const resp = { ok: false, op_id: env.op_id, error: 'timeout', errorTimeoutOrigin: 'rpc_timeout' };
+      Object.defineProperty(resp, 'errorName', { get: () => 'RpcTimeoutError', enumerable: true });
+      return resp;
+    });
+    const getterPending = midenClientProxy.call('guardianPipeline', [], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await getterPending)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) =>
+      Object.assign(Object.create({ errorName: 'RpcTimeoutError' }), {
+        ok: false,
+        op_id: env.op_id,
+        error: 'timeout',
+        errorTimeoutOrigin: 'rpc_timeout'
+      })
+    );
+    const inheritedPending = midenClientProxy
+      .call('guardianPipeline', [], { deadlineMs: null })
+      .catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await inheritedPending)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'timeout',
+      errorName: 123,
+      errorTimeoutOrigin: 'rpc_timeout'
+    }));
+    const nonStringPending = midenClientProxy
+      .call('guardianPipeline', [], { deadlineMs: null })
+      .catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await nonStringPending)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => ({
+      ok: false,
+      op_id: 'mismatched-op-id',
+      error: 'timeout',
+      errorName: 'RpcTimeoutError',
+      errorTimeoutOrigin: 'rpc_timeout'
+    }));
+    const mismatchPending = midenClientProxy
+      .call('guardianPipeline', [], { deadlineMs: null })
+      .catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await mismatchPending)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'timeout',
+      errorTimeoutOrigin: 'invalid_origin'
+    }));
+    const badPending = midenClientProxy.call('guardianPipeline', [], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await badPending)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'timeout',
+      errorTimeoutOrigin: 'unclassified'
+    }));
+    const unclassifiedPending = midenClientProxy
+      .call('guardianPipeline', [], { deadlineMs: null })
+      .catch((e: unknown) => e);
+    await flush();
+    expect(snapshotTimeoutOrigin(await unclassifiedPending)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
+      throw new Error('The message channel closed unexpectedly.');
+    });
+    const asyncPending = midenClientProxy.call('getAccount', ['a'], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    expect(snapshotOffscreenTransport(await asyncPending)).toEqual({
+      offscreenTransportCallSite: 'async_reject',
+      offscreenTransportErrorKind: 'error',
+      offscreenTransportMessageShape: 'port_or_channel'
+    });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(() => {
+      throw new TypeError('Message exceeded maximum allowed size');
+    });
+    const syncPending = midenClientProxy.call('getAccount', ['a'], { deadlineMs: null }).catch((e: unknown) => e);
+    await flush();
+    expect(snapshotOffscreenTransport(await syncPending)).toEqual({
+      offscreenTransportCallSite: 'sync_throw',
+      offscreenTransportErrorKind: 'type_error',
+      offscreenTransportMessageShape: 'message_size'
+    });
+  });
 });

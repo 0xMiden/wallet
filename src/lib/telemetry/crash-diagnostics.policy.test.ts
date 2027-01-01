@@ -86,6 +86,15 @@ import {
   KERNEL_PROGRAM_UNKNOWN_REASONS
 } from './kernel-program-diagnostics';
 import {
+  OFFSCREEN_DEADLINE_KILLERS,
+  OFFSCREEN_DEADLINE_OWNERS,
+  OFFSCREEN_DEADLINE_TIMERS,
+  OFFSCREEN_TRANSPORT_CALL_SITES,
+  OFFSCREEN_TRANSPORT_ERROR_KINDS,
+  OFFSCREEN_TRANSPORT_MESSAGE_SHAPES,
+  TIMEOUT_ORIGINS
+} from './offscreen-deadline-diagnostics';
+import {
   OFFSCREEN_GUARDIAN_ERROR_CLASSES,
   OFFSCREEN_GUARDIAN_PASSES,
   OFFSCREEN_GUARDIAN_SIGN_REASONS,
@@ -686,6 +695,13 @@ it.each<[string, readonly string[]]>([
   ['offscreenGuardianErrorClass', OFFSCREEN_GUARDIAN_ERROR_CLASSES],
   ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS],
   ['offscreenGuardianSubmitGateReason', OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS],
+  ['offscreenDeadlineOwner', OFFSCREEN_DEADLINE_OWNERS],
+  ['offscreenDeadlineKiller', OFFSCREEN_DEADLINE_KILLERS],
+  ['offscreenDeadlineTimer', OFFSCREEN_DEADLINE_TIMERS],
+  ['timeoutOrigin', TIMEOUT_ORIGINS],
+  ['offscreenTransportCallSite', OFFSCREEN_TRANSPORT_CALL_SITES],
+  ['offscreenTransportErrorKind', OFFSCREEN_TRANSPORT_ERROR_KINDS],
+  ['offscreenTransportMessageShape', OFFSCREEN_TRANSPORT_MESSAGE_SHAPES],
   ['signingTimeoutSource', SIGNING_TIMEOUT_SOURCES],
   ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
@@ -710,6 +726,13 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
     'offscreenGuardianSubmitGateReason',
+    'offscreenDeadlineOwner',
+    'offscreenDeadlineKiller',
+    'offscreenDeadlineTimer',
+    'timeoutOrigin',
+    'offscreenTransportCallSite',
+    'offscreenTransportErrorKind',
+    'offscreenTransportMessageShape',
     'signingTimeoutSource',
     'signingStepWaitBucket',
     'proposalCreateApi',
@@ -730,6 +753,13 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...OFFSCREEN_GUARDIAN_ERROR_CLASSES,
     ...OFFSCREEN_GUARDIAN_SIGN_REASONS,
     ...OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS,
+    ...OFFSCREEN_DEADLINE_OWNERS,
+    ...OFFSCREEN_DEADLINE_KILLERS,
+    ...OFFSCREEN_DEADLINE_TIMERS,
+    ...TIMEOUT_ORIGINS,
+    ...OFFSCREEN_TRANSPORT_CALL_SITES,
+    ...OFFSCREEN_TRANSPORT_ERROR_KINDS,
+    ...OFFSCREEN_TRANSPORT_MESSAGE_SHAPES,
     ...SIGNING_TIMEOUT_SOURCES,
     ...SIGNING_STEP_WAIT_BUCKETS
   ];
