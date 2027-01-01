@@ -581,9 +581,14 @@ describe('prepareGuardianTipExecution diagnostics', () => {
     expect(snapshotTipPreparation(syntheticLiveTimeout)).toBeUndefined();
   });
 
-  it('does not annotate a sync_height_read timeout if assertLive throws after a passing check', async () => {
+  it('clears reused tip-preparation annotations on non-timeout and post-getSyncHeight assertLive rejections', async () => {
+    const { annotateTipPreparation } = await import('lib/telemetry/signing-timeout-diagnostics');
     mockSyncAndRecord.mockResolvedValueOnce(undefined);
     const nonTimeout = new Error('store read failed');
+    annotateTipPreparation(nonTimeout, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'other_timeout'
+    });
     const client = makeClient({
       getSyncHeight: jest.fn(async () => {
         throw nonTimeout;
@@ -592,7 +597,32 @@ describe('prepareGuardianTipExecution diagnostics', () => {
     await expect(prepareGuardianTipExecution(client, makeRequest(), () => {})).rejects.toBe(nonTimeout);
     expect(snapshotTipPreparation(nonTimeout)).toBeUndefined();
 
+    mockSyncAndRecord.mockImplementationOnce(
+      async (_client: unknown, _sync: () => Promise<unknown>, assertLive: () => void) => {
+        assertLive();
+      }
+    );
+    const postHeightTimeout = new Error('post-height assertLive timed out');
+    annotateTipPreparation(postHeightTimeout, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'other_timeout'
+    });
+    let liveCalls = 0;
+    const assertLivePostHeight = () => {
+      liveCalls += 1;
+      if (liveCalls === 3) throw postHeightTimeout;
+    };
+    const heightOkClient = makeClient({ getSyncHeight: jest.fn(async () => 42) });
+    await expect(prepareGuardianTipExecution(heightOkClient, makeRequest(), assertLivePostHeight)).rejects.toBe(
+      postHeightTimeout
+    );
+    expect(liveCalls).toBe(3);
+    expect(snapshotTipPreparation(postHeightTimeout)).toBeUndefined();
+
     const undeclared = makeRequest([1]);
-    await expect(prepareGuardianTipExecution(makeClient(), undeclared, () => {})).rejects.toThrow(/42/);
+    const undeclaredErr: unknown = await prepareGuardianTipExecution(makeClient(), undeclared, () => {}).catch(e => e);
+    expect(undeclaredErr).toBeInstanceOf(Error);
+    expect((undeclaredErr as Error).message).toMatch(/42/);
+    expect(snapshotTipPreparation(undeclaredErr)).toBeUndefined();
   });
 });

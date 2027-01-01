@@ -266,15 +266,13 @@ export const prepareGuardianTipExecution = async (
       }
     }
   } catch (error) {
-    if (substep !== undefined) {
-      const tipPreparationTimeoutSource = classifyTipPreparationTimeoutSource(error);
-      if (tipPreparationTimeoutSource !== undefined) {
-        annotateTipPreparation(error, {
-          tipPreparationSubstep: substep,
-          tipPreparationTimeoutSource
-        });
-      }
-    }
+    const tipPreparationTimeoutSource = substep !== undefined ? classifyTipPreparationTimeoutSource(error) : undefined;
+    annotateTipPreparation(
+      error,
+      substep !== undefined && tipPreparationTimeoutSource !== undefined
+        ? { tipPreparationSubstep: substep, tipPreparationTimeoutSource }
+        : undefined
+    );
     throw error;
   }
 };
