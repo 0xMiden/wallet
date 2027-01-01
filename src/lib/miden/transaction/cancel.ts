@@ -513,6 +513,7 @@ export const cancelTransaction = async (
         ? classifySwapSettleKind(committed)
         : undefined;
     if (submitNodeError === 'state_conflict') recordRecentStateConflict(committed, conflictNowMono);
+    const approach = submitApproach(committed);
     reportTransactionFailure({
       point: 'pipeline',
       type: committed.type,
@@ -571,9 +572,9 @@ export const cancelTransaction = async (
       submitLegMs: submitLegMs(committed, returnedAtMs),
       ...expiryWait(committed),
       ...(failureReason === undefined
-        ? { approvalExpiredContext: preSubmitApprovalContext(committed, returnedAtMs) }
+        ? { approvalExpiredContext: preSubmitApprovalContext(committed, returnedAtMs, approach.proofWindow) }
         : {}),
-      ...submitApproach(committed)
+      ...approach
     });
   }
 

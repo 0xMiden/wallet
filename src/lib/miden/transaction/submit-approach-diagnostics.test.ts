@@ -4,9 +4,6 @@ import { isMobile } from 'lib/platform';
 
 import {
   preSubmitApprovalContext,
-  preSubmitDominantPhaseBucket,
-  preSubmitElapsedBucket,
-  preSubmitHiddenBucket,
   proofWindowBucket,
   submitApproach,
   submitApproachHiddenBucket
@@ -268,110 +265,145 @@ describe('preSubmitApprovalContext', () => {
     [900_000, 'over_15m']
   ])('buckets elapsed %s ms as %s', (elapsedMs, bucket) => {
     const tx = row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT }, submitEvidence: undefined });
-    expect(preSubmitElapsedBucket(tx, PROPOSAL_AT + elapsedMs)).toBe(bucket);
+    expect(preSubmitApprovalContext(tx, PROPOSAL_AT + elapsedMs).preSubmitElapsed).toBe(bucket);
   });
 
   it('prefers creating-proposal, then signing-locally, then current-attempt guardianCandidate.proposedAt', () => {
-    const candidate = { endpoint: 'https://guardian.invalid', nonce: 1, proposedAt: PROPOSAL_AT, attemptId: 'a1' };
+    const returnedAt = PROPOSAL_AT + 600_000;
+    const candidate = {
+      endpoint: 'https://guardian.invalid',
+      nonce: 1,
+      proposedAt: PROPOSAL_AT + 570_000,
+      attemptId: 'a1'
+    };
     expect(
-      preSubmitElapsedBucket(
-        row({ stageTimestamps: { 'signing-locally': PROPOSAL_AT + 50_000 }, guardianCandidate: candidate }),
-        PROPOSAL_AT + 120_000
-      )
-    ).toBe('1m_to_5m');
-    expect(
-      preSubmitElapsedBucket(row({ stageTimestamps: {}, guardianCandidate: candidate }), PROPOSAL_AT + 120_000)
-    ).toBe('1m_to_5m');
-    expect(
-      preSubmitElapsedBucket(
+      preSubmitApprovalContext(
         row({
-          stageTimestamps: {},
-          guardianCandidate: { ...candidate, attemptId: 'a0' }
+          stageTimestamps: { 'creating-proposal': PROPOSAL_AT, 'signing-locally': PROPOSAL_AT + 240_000 },
+          guardianCandidate: candidate
         }),
-        PROPOSAL_AT + 120_000
-      )
+        returnedAt
+      ).preSubmitElapsed
+    ).toBe('9m_to_15m');
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: { 'signing-locally': PROPOSAL_AT + 240_000 }, guardianCandidate: candidate }),
+        returnedAt
+      ).preSubmitElapsed
+    ).toBe('5m_to_9m');
+    expect(
+      preSubmitApprovalContext(row({ stageTimestamps: {}, guardianCandidate: candidate }), returnedAt).preSubmitElapsed
+    ).toBe('under_1m');
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: {}, guardianCandidate: { ...candidate, attemptId: 'a0' } }),
+        returnedAt
+      ).preSubmitElapsed
     ).toBe('unavailable');
     expect(
-      preSubmitElapsedBucket(
-        row({ stageTimestamps: { 'creating-proposal': Number.NaN }, guardianCandidate: candidate }),
-        PROPOSAL_AT + 120_000
-      )
+      preSubmitApprovalContext(
+        row({
+          stageTimestamps: { 'creating-proposal': Number.NaN, 'signing-locally': PROPOSAL_AT + 240_000 },
+          guardianCandidate: candidate
+        }),
+        returnedAt
+      ).preSubmitElapsed
     ).toBe('unavailable');
   });
 
   it('uses submitting stamp when present and refuses corrupt end stamps', () => {
     expect(
-      preSubmitElapsedBucket(
+      preSubmitApprovalContext(
         row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, submitting: PROPOSAL_AT + 30_000 } }),
         PROPOSAL_AT + 999_000
-      )
+      ).preSubmitElapsed
     ).toBe('under_1m');
     expect(
-      preSubmitElapsedBucket(
+      preSubmitApprovalContext(
         row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, submitting: Number.NaN } }),
         PROPOSAL_AT + 999_000
-      )
+      ).preSubmitElapsed
     ).toBe('unavailable');
-    expect(preSubmitElapsedBucket(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT)).toBe(
-      'unavailable'
-    );
     expect(
-      preSubmitElapsedBucket(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT - 1)
+      preSubmitApprovalContext(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT)
+        .preSubmitElapsed
+    ).toBe('unavailable');
+    expect(
+      preSubmitApprovalContext(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT - 1)
+        .preSubmitElapsed
     ).toBe('unavailable');
   });
 
   it('buckets pre-submit hidden share between start and failure return or submit stamp', () => {
     hide(PROPOSAL_AT + 10_000, PROPOSAL_AT + 45_000);
     const tx = row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT }, submitEvidence: undefined });
-    expect(preSubmitHiddenBucket(tx, RETURNED_AT)).toBe('half_or_more');
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('half_or_more');
 
     jest.mocked(isMobile).mockReturnValue(false);
-    expect(preSubmitHiddenBucket(tx, RETURNED_AT)).toBe('not_measured');
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('not_measured');
 
     jest.mocked(isMobile).mockReturnValue(true);
     __resetBackgroundTimeForTest();
-    expect(preSubmitHiddenBucket(tx, RETURNED_AT)).toBe('unobserved');
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('unobserved');
 
     clock.mockReturnValue(RETURNED_AT + 60_000);
     initBackgroundTimeTracking();
-    expect(preSubmitHiddenBucket(tx, RETURNED_AT)).toBe('unobserved');
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('unobserved');
   });
 
   it('classifies dominant phase relative to executing and rejects invalid order', () => {
     expect(
-      preSubmitDominantPhaseBucket(
+      preSubmitApprovalContext(
         row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, executing: PROPOSAL_AT + 30_000 } }),
         PROPOSAL_AT + 60_000
-      )
+      ).preSubmitDominantPhase
     ).toBe('before_executing');
     expect(
-      preSubmitDominantPhaseBucket(
+      preSubmitApprovalContext(
         row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, executing: PROPOSAL_AT + 10_000 } }),
         PROPOSAL_AT + 60_000
-      )
+      ).preSubmitDominantPhase
     ).toBe('executing_to_end');
     expect(
-      preSubmitDominantPhaseBucket(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT + 60_000)
+      preSubmitApprovalContext(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT + 60_000)
+        .preSubmitDominantPhase
     ).toBe('unavailable');
     expect(
-      preSubmitDominantPhaseBucket(
+      preSubmitApprovalContext(
         row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, executing: PROPOSAL_AT + 70_000 } }),
         PROPOSAL_AT + 60_000
-      )
+      ).preSubmitDominantPhase
     ).toBe('unavailable');
+  });
+
+  it('reuses knownProofWindow without reading submitEvidence', () => {
+    const evidenceGetter = jest.fn(() => [entry()]);
+    const tx = row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } });
+    Object.defineProperty(tx, 'submitEvidence', { get: evidenceGetter, enumerable: true });
+    expect(preSubmitApprovalContext(tx, RETURNED_AT, '30_to_180_blocks').proofWindow).toBe('30_to_180_blocks');
+    expect(evidenceGetter).not.toHaveBeenCalled();
   });
 
   it('returns closed fields without invoking getters on hostile rows', () => {
     const getter = jest.fn(() => PROPOSAL_AT);
+    const hostileEntry = entry();
+    Object.defineProperty(hostileEntry, 'attemptId', { get: getter, enumerable: true });
+    Object.defineProperty(hostileEntry, 'refBlock', { get: getter, enumerable: true });
+    Object.defineProperty(hostileEntry, 'expirationBlock', { get: getter, enumerable: true });
     const hostile = row({ submitEvidence: undefined });
     Object.defineProperty(hostile, 'stageTimestamps', { get: getter, enumerable: true });
     Object.defineProperty(hostile, 'guardianCandidate', { get: getter, enumerable: true });
+    Object.defineProperty(hostile, 'attemptId', { get: getter, enumerable: true });
+    Object.defineProperty(hostile, 'submitEvidence', { get: getter, enumerable: true });
     expect(preSubmitApprovalContext(hostile, RETURNED_AT)).toEqual({
       preSubmitElapsed: 'unavailable',
       preSubmitHidden: 'unavailable',
       preSubmitDominantPhase: 'unavailable',
       proofWindow: 'unavailable'
     });
+    expect(preSubmitApprovalContext(row({ submitEvidence: [hostileEntry] }), RETURNED_AT).proofWindow).toBe(
+      'unavailable'
+    );
     expect(getter).not.toHaveBeenCalled();
   });
 });
