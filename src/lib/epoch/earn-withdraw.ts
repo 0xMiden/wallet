@@ -1018,6 +1018,7 @@ export async function retryEarnWithdrawal(txId: string, deps: EarnWithdrawalRetr
     if (!execution || !isEvmAddress(expected.owner) || !expected.nonce) return;
     const request = execution.allocationRequests[execution.preparedExecution.delivery.allocationIndex];
     if (!request) return;
+    let callingRetrySolve = false;
     try {
       const sdk = await (deps.getSdk ?? getEpochReadOnlySdk)(expected.owner, row.extraInputs.epochAllocatorUrl);
       if (!context.isCurrent()) return;
@@ -1032,7 +1033,9 @@ export async function retryEarnWithdrawal(txId: string, deps: EarnWithdrawalRetr
           !matchesPreparedExecution(current, execution.preparedExecution)
         )
           return;
+        callingRetrySolve = true;
         await sdk.retryIntentSolve(request);
+        callingRetrySolve = false;
       });
     } catch (error) {
       if (context.isCurrent())
@@ -1041,7 +1044,7 @@ export async function retryEarnWithdrawal(txId: string, deps: EarnWithdrawalRetr
           'failed',
           {
             error: error instanceof Error ? error.message : String(error),
-            failure: { step: 'retry_allocation_solve', cause: error }
+            failure: callingRetrySolve ? { step: 'retry_allocation_solve', cause: error } : { cause: error }
           },
           undefined,
           expected

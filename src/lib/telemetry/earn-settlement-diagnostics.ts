@@ -40,7 +40,7 @@ export const EARN_SETTLEMENT_ERROR_CLASSES = [
 export type EarnSettlementErrorClass = (typeof EARN_SETTLEMENT_ERROR_CLASSES)[number];
 
 export type EarnSettlementFailureSource = {
-  step: Exclude<EarnSettlementStep, 'unrecorded'>;
+  step?: Exclude<EarnSettlementStep, 'unrecorded'>;
   cause?: unknown;
 };
 
