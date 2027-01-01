@@ -73,6 +73,7 @@ import {
 } from './purchase-build-diagnostics';
 import {
   annotateSigningTimeout,
+  isSigningTimeoutProposalStep,
   snapshotSigningTimeout,
   type SigningTimeoutDiagnostics
 } from './signing-timeout-diagnostics';
@@ -965,7 +966,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenGuardian(error));
-  Object.assign(snapshot, snapshotSigningTimeout(error));
+  if (snapshot.completionStep === undefined && isSigningTimeoutProposalStep(snapshot.proposalStep))
+    Object.assign(snapshot, snapshotSigningTimeout(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));

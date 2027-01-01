@@ -1404,7 +1404,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
-    if (isSigningTimeoutProposalStep(inherited.proposalStep)) {
+    if (inherited.completionStep === undefined && isSigningTimeoutProposalStep(inherited.proposalStep)) {
       annotateSigningTimeout(report, snapshotSigningTimeout(failure.error));
     }
     if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
