@@ -195,6 +195,40 @@ export const WALLET_STORAGE_RECOVERY_CAUSES = Object.freeze<
 
 export type WalletStorageRecoveryCause = (typeof WALLET_STORAGE_RECOVERY_CAUSES)[number];
 
+export const WALLET_STORAGE_RECOVERY_JOURNAL_STEPS = Object.freeze<
+  readonly [
+    'journal_lock',
+    'journal_read',
+    'network_changed',
+    'generation_mismatch',
+    'dexie_read',
+    'serialize',
+    'note_parse',
+    'journal_capacity',
+    'journal_validate',
+    'journal_encrypt',
+    'storage_write',
+    'readback_mismatch',
+    'unknown'
+  ]
+>([
+  'journal_lock',
+  'journal_read',
+  'network_changed',
+  'generation_mismatch',
+  'dexie_read',
+  'serialize',
+  'note_parse',
+  'journal_capacity',
+  'journal_validate',
+  'journal_encrypt',
+  'storage_write',
+  'readback_mismatch',
+  'unknown'
+]);
+
+export type WalletStorageRecoveryJournalStep = (typeof WALLET_STORAGE_RECOVERY_JOURNAL_STEPS)[number];
+
 export function isWalletStorageFailureReason(value: unknown): value is WalletStorageFailureReason {
   return WALLET_STORAGE_FAILURE_REASONS.some(reason => reason === value);
 }
@@ -221,4 +255,8 @@ export function isWalletStorageRecoveryStage(value: unknown): value is WalletSto
 
 export function isWalletStorageRecoveryCause(value: unknown): value is WalletStorageRecoveryCause {
   return WALLET_STORAGE_RECOVERY_CAUSES.some(cause => cause === value);
+}
+
+export function isWalletStorageRecoveryJournalStep(value: unknown): value is WalletStorageRecoveryJournalStep {
+  return WALLET_STORAGE_RECOVERY_JOURNAL_STEPS.some(step => step === value);
 }

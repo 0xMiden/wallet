@@ -4371,6 +4371,72 @@ it('exports closed storageRecoveryCause tag without changing recovery grouping o
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('exports closed storageRecoveryJournalStep only inside walletDiagnostics on journal_write', async () => {
+  consentOn();
+  _resetStorageRecoveryTelemetryForTest();
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawDigest = '0x' + 'cd'.repeat(32);
+
+  reportWalletStorageRecoveryFailed('journal_write', false, 'storage_error', 'serialize');
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageRecoveryFailed('journal_write', true, 'unknown', `${rawAccount}:${rawDigest}:4096` as never);
+  reportWalletStorageRecoveryFailed('account_verify', false, 'storage_error', 'serialize');
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageRecoveryFailed('journal_write', true);
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [validEvent, hostileEvent, nonJournalEvent, legacyEvent] = events;
+  if (!validEvent || !hostileEvent || !nonJournalEvent || !legacyEvent) {
+    throw new Error('Expected four Sentry events');
+  }
+
+  expect(objectAt(validEvent, 'tags')).not.toHaveProperty('storage_recovery_journal_step');
+  expect(objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryHasJournal: false,
+      storageRecoveryCause: 'storage_error',
+      storageRecoveryJournalStep: 'serialize'
+    })
+  );
+  expect(validEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'journal_write', 'false']);
+
+  expect(objectAt(hostileEvent, 'tags')).not.toHaveProperty('storage_recovery_journal_step');
+  expect(objectAt(objectAt(hostileEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryHasJournal: true,
+      storageRecoveryCause: 'unknown',
+      storageRecoveryJournalStep: 'unknown'
+    })
+  );
+  expect(hostileEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'journal_write', 'true']);
+
+  expect(objectAt(nonJournalEvent, 'tags')).not.toHaveProperty('storage_recovery_journal_step');
+  expect(objectAt(objectAt(nonJournalEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty(
+    'storageRecoveryJournalStep'
+  );
+  expect(nonJournalEvent.fingerprint).toEqual([
+    'WalletStorageDiagnostic',
+    'recovery_failed',
+    'account_verify',
+    'false'
+  ]);
+
+  expect(objectAt(legacyEvent, 'tags')).not.toHaveProperty('storage_recovery_journal_step');
+  expect(objectAt(objectAt(legacyEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty(
+    'storageRecoveryJournalStep'
+  );
+  expect(legacyEvent.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'journal_write', 'true']);
+
+  expect(wireText()).not.toContain(rawAccount);
+  expect(wireText()).not.toContain(rawDigest);
+  expect(wireText()).not.toContain('4096');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('exports closed generation_mismatch site and kind tags without changing grouping or leaking raw input', async () => {
   consentOn();
   _resetStorageRecoveryTelemetryForTest();

@@ -1591,7 +1591,7 @@ it('reports the failing stage with hasRetainedJournal true when a retained rebui
   mockJournal.retain.mockRejectedValueOnce(new Error('disk full'));
 
   await expect(rebuildWalletStorage()).rejects.toThrow('disk full');
-  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', true, 'unknown');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', true, 'unknown', 'unknown');
 });
 
 it('calls getWasmOrThrow before Account.deserialize on retained rebuild', async () => {
@@ -1861,7 +1861,148 @@ it('reports journal_changed_during_retain when rebuildWalletStorage without a jo
     site: 'retain_generation_check',
     generationMismatchKind: 'journal_changed_during_retain'
   });
-  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'storage_error');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith(
+    'journal_write',
+    false,
+    'storage_error',
+    'generation_mismatch'
+  );
+});
+
+it('reports journal_write sub-steps across no-journal and retained rebuild failures', async () => {
+  type JournalSnapshot = Omit<typeof retained, 'walletStoreGeneration'> & { walletStoreGeneration?: string };
+  const liveId = testAccount.publicKey;
+  const setupNoJournal = (
+    retainImpl: (
+      update: (data: JournalSnapshot) => Promise<JournalSnapshot>,
+      assertCurrent: () => void,
+      onFailureStep?: (next: string) => void
+    ) => Promise<unknown> = async (update, assertCurrent) => {
+      assertCurrent();
+      return update({ ...retained, notes: [], transfers: {}, limits: [], walletStoreGeneration: undefined });
+    }
+  ) => {
+    mockReportWalletStorageRecoveryFailed.mockClear();
+    mockReportWalletStorageUnavailable.mockClear();
+    mockJournal.read.mockResolvedValueOnce(undefined);
+    jest
+      .mocked(readAccountChainStates)
+      .mockResolvedValueOnce(new Map([[liveId, { kind: 'deployed', commitment: '0xlive' }]]));
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(undefined);
+    mockProxyGetAccount.mockResolvedValueOnce({
+      id: () => ({ toString: () => liveId }),
+      to_commitment: () => ({ toHex: () => '0xlive' }),
+      isNew: () => false,
+      serialize: () => accountBytes,
+      free: jest.fn()
+    });
+    mockListSpendingLimits.mockResolvedValue([]);
+    mockSpendingHistory.toArray.mockResolvedValue([]);
+    mockProxyListRecoveryNoteFilesPage.mockImplementationOnce(async () => ({
+      files: [],
+      consumed: [],
+      nextCursor: null
+    }));
+    mockJournal.retain.mockImplementationOnce(retainImpl);
+  };
+
+  // dexie_read
+  setupNoJournal();
+  mockListSpendingLimits.mockRejectedValueOnce(new Error('dexie limits read failed'));
+  await expect(rebuildWalletStorage()).rejects.toThrow('dexie limits read failed');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'unknown', 'dexie_read');
+
+  // serialize (JSON.parse on malformed previous transfer entry)
+  setupNoJournal(async (update, assertCurrent) => {
+    assertCurrent();
+    return update({
+      ...retained,
+      notes: [],
+      transfers: { 'bad-tx': '{not-json' },
+      limits: [],
+      walletStoreGeneration: undefined
+    });
+  });
+  await expect(rebuildWalletStorage()).rejects.toThrow(SyntaxError);
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'unknown', 'serialize');
+
+  // note_parse
+  setupNoJournal(async (update, assertCurrent) => {
+    assertCurrent();
+    return update({
+      ...retained,
+      notes: [u8ToB64(noteBytes)],
+      transfers: {},
+      limits: [],
+      walletStoreGeneration: undefined
+    });
+  });
+  jest
+    .mocked(NoteFile.deserialize)
+    .mockReset()
+    .mockImplementationOnce(() => {
+      throw new Error('bad note bytes');
+    });
+  await expect(rebuildWalletStorage()).rejects.toThrow('bad note bytes');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'unknown', 'note_parse');
+
+  // reset to unknown after mergeRecoveredNotes succeeds and before retain throws
+  setupNoJournal(async (update, assertCurrent) => {
+    assertCurrent();
+    await update({ ...retained, notes: [], transfers: {}, limits: [], walletStoreGeneration: undefined });
+    throw new Error('unmapped post-change failure');
+  });
+  await expect(rebuildWalletStorage()).rejects.toThrow('unmapped post-change failure');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'unknown', 'unknown');
+
+  // retain-reported steps forwarded via onFailureStep
+  for (const step of ['journal_capacity', 'journal_encrypt', 'storage_write', 'readback_mismatch'] as const) {
+    setupNoJournal(async (_update, assertCurrent, onFailureStep) => {
+      assertCurrent();
+      onFailureStep?.(step);
+      throw new Error(`retain ${step}`);
+    });
+    await expect(rebuildWalletStorage()).rejects.toThrow(`retain ${step}`);
+    expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'unknown', step);
+  }
+
+  // non-journal_write stage omits 4th argument
+  mockReportWalletStorageRecoveryFailed.mockClear();
+  mockJournal.read.mockRejectedValueOnce(new Error('journal read exploded'));
+  await expect(rebuildWalletStorage()).rejects.toThrow('journal read exploded');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_read', false, 'unknown');
+  expect(mockReportWalletStorageRecoveryFailed.mock.calls[0]).toHaveLength(3);
+});
+
+it('reports serialize and post-change unknown on retained rebuild journal_write failures', async () => {
+  mockReportWalletStorageRecoveryFailed.mockClear();
+  jest.mocked(Repo.restoreRecoveryTransfers).mockResolvedValueOnce({
+    limits: retained.limits,
+    transfers: [{ id: 'tx-ser-retained' } as ITransaction]
+  });
+  jest.mocked(Repo.serializeRecoveryTransfer).mockImplementationOnce(() => {
+    throw new Error('retained serialize failed');
+  });
+  await expect(rebuildWalletStorage()).rejects.toThrow('retained serialize failed');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', true, 'unknown', 'serialize');
+});
+
+it('resets journalStep to unknown after retained change callback returns before retain throws', async () => {
+  mockReportWalletStorageRecoveryFailed.mockClear();
+  jest.mocked(Repo.restoreRecoveryTransfers).mockResolvedValueOnce({
+    limits: retained.limits,
+    transfers: [{ id: 'tx-ser-ok' } as ITransaction]
+  });
+  jest.mocked(Repo.serializeRecoveryTransfer).mockReturnValueOnce('{"id":"tx-ser-ok"}');
+  mockJournal.retain.mockImplementationOnce(
+    async (update: (data: typeof retained) => typeof retained, assertCurrent: () => void) => {
+      assertCurrent();
+      update(retained);
+      throw new Error('retained post-change failure');
+    }
+  );
+  await expect(rebuildWalletStorage()).rejects.toThrow('retained post-change failure');
+  expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', true, 'unknown', 'unknown');
 });
 
 it('reports generation_mismatch and account_missing_in_store during capture', async () => {

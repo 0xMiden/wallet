@@ -7,6 +7,7 @@ import {
   WALLET_STORAGE_FAILURE_SITES,
   WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
   WALLET_STORAGE_RECOVERY_CAUSES,
+  WALLET_STORAGE_RECOVERY_JOURNAL_STEPS,
   WALLET_STORAGE_RECOVERY_STAGES,
   isWalletStorageFailureKind,
   isWalletStorageFailurePhase,
@@ -14,6 +15,7 @@ import {
   isWalletStorageFailureSite,
   isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
+  isWalletStorageRecoveryJournalStep,
   isWalletStorageRecoveryStage
 } from './storage-recovery-contract';
 import {
@@ -80,6 +82,9 @@ describe('storage-recovery diagnostics', () => {
     for (const cause of WALLET_STORAGE_RECOVERY_CAUSES) {
       expect(isWalletStorageRecoveryCause(cause)).toBe(true);
     }
+    for (const step of WALLET_STORAGE_RECOVERY_JOURNAL_STEPS) {
+      expect(isWalletStorageRecoveryJournalStep(step)).toBe(true);
+    }
     expect(isWalletStorageFailureReason('raw QuotaExceededError 0xdeadbeef')).toBe(false);
     expect(isWalletStorageFailureKind('QuotaExceededError')).toBe(false);
     expect(isWalletStorageFailurePhase('tx_write mtst1abc')).toBe(false);
@@ -87,12 +92,14 @@ describe('storage-recovery diagnostics', () => {
     expect(isWalletStorageGenerationMismatchKind('gen-uuid-0xdeadbeef')).toBe(false);
     expect(isWalletStorageRecoveryStage('https://node.invalid/rpc')).toBe(false);
     expect(isWalletStorageRecoveryCause('guardian_http_500 mtst1abc')).toBe(false);
+    expect(isWalletStorageRecoveryJournalStep('retain_storage_write')).toBe(false);
     expect(isWalletStorageFailureReason({ toString: () => 'unknown' })).toBe(false);
     expect(isWalletStorageFailureKind({ toString: () => 'quota' })).toBe(false);
     expect(isWalletStorageFailurePhase({ toString: () => 'read' })).toBe(false);
     expect(isWalletStorageFailureSite({ toString: () => 'dexie_open' })).toBe(false);
     expect(isWalletStorageGenerationMismatchKind({ toString: () => 'stored_missing' })).toBe(false);
     expect(isWalletStorageRecoveryCause({ toString: () => 'guardian_denied' })).toBe(false);
+    expect(isWalletStorageRecoveryJournalStep({ toString: () => 'serialize' })).toBe(false);
   });
 
   it('reports storage-unavailable events with closed details and preserves grouping message', () => {
@@ -441,6 +448,163 @@ describe('storage-recovery diagnostics', () => {
       storageRecoveryCause: 'unknown'
     });
     expect(JSON.stringify(snapshotCrashDiagnostics(hostileError))).not.toContain(rawAccount);
+  });
+
+  it('attaches closed storageRecoveryJournalStep only on journal_write and clears stale values', () => {
+    reportWalletStorageRecoveryFailed('journal_write', false, 'storage_error', 'serialize');
+    reportWalletStorageRecoveryFailed('journal_write', false, 'storage_error', 'journal_encrypt');
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    const [error, , options] = jest.mocked(captureCrash).mock.calls[0]!;
+    if (!(error instanceof Error)) throw new Error('Expected diagnostic Error');
+    expect(error.message).toBe('Wallet storage recovery failed: journal_write; retained no');
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryHasJournal: false,
+      storageRecoveryCause: 'storage_error',
+      storageRecoveryJournalStep: 'serialize'
+    });
+    const closedNames = options?.closedNames as ReadonlySet<string>;
+    expect(closedNames.has('journal_write')).toBe(true);
+    for (const step of [
+      'journal_lock',
+      'network_changed',
+      'dexie_read',
+      'serialize',
+      'note_parse',
+      'journal_capacity',
+      'journal_validate',
+      'journal_encrypt',
+      'storage_write',
+      'readback_mismatch'
+    ]) {
+      expect(closedNames.has(step)).toBe(false);
+    }
+
+    jest.advanceTimersByTime(60_000);
+    const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    reportWalletStorageRecoveryFailed('journal_write', true, 'unknown', `${rawAccount} 2048bytes` as never);
+    expect(captureCrash).toHaveBeenCalledTimes(2);
+    const [hostileError] = jest.mocked(captureCrash).mock.calls[1]!;
+    expect(snapshotCrashDiagnostics(hostileError)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryHasJournal: true,
+      storageRecoveryCause: 'unknown',
+      storageRecoveryJournalStep: 'unknown'
+    });
+    expect(JSON.stringify(snapshotCrashDiagnostics(hostileError))).not.toContain(rawAccount);
+    expect(JSON.stringify(snapshotCrashDiagnostics(hostileError))).not.toContain('2048bytes');
+
+    capturedAnnotations.length = 0;
+    reportWalletStorageRecoveryFailed('account_verify', false, 'storage_error', 'serialize');
+    expect(captureCrash).toHaveBeenCalledTimes(3);
+    expect(capturedAnnotations[0]).not.toHaveProperty('storageRecoveryJournalStep');
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[2]![0])).toEqual({
+      storageRecoveryStage: 'account_verify',
+      storageRecoveryHasJournal: false,
+      storageRecoveryCause: 'storage_error'
+    });
+
+    // Unrelated annotation keeps step; stage toggle, same-stage, invalid, and accessor overwrites clear it.
+    const err = new Error('diagnostic');
+    annotateCrash(err, {
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryJournalStep: 'storage_write'
+    });
+    annotateCrash(err, { storageRecoveryCause: 'storage_error' });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryJournalStep: 'storage_write',
+      storageRecoveryCause: 'storage_error'
+    });
+    annotateCrash(err, { storageRecoveryStage: 'account_verify' });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageRecoveryStage: 'account_verify',
+      storageRecoveryCause: 'storage_error'
+    });
+    annotateCrash(err, { storageRecoveryStage: 'journal_write' });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryCause: 'storage_error'
+    });
+
+    annotateCrash(err, {
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryJournalStep: 'note_parse'
+    });
+    annotateCrash(err, { storageRecoveryStage: 'journal_write' });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryCause: 'storage_error'
+    });
+
+    annotateCrash(err, {
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryJournalStep: 'journal_capacity'
+    });
+    annotateCrash(err, { storageRecoveryStage: 'invalid_stage' as never });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryCause: 'storage_error'
+    });
+
+    annotateCrash(err, {
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryJournalStep: 'journal_validate'
+    });
+    annotateCrash(err, { storageRecoveryJournalStep: 'invalid_step' as never });
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryCause: 'storage_error'
+    });
+
+    annotateCrash(err, {
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryJournalStep: 'dexie_read'
+    });
+    const getter = jest.fn(() => 'serialize');
+    annotateCrash(
+      err,
+      Object.defineProperty({}, 'storageRecoveryJournalStep', {
+        enumerable: true,
+        get: getter
+      })
+    );
+    expect(getter).not.toHaveBeenCalled();
+    expect(snapshotCrashDiagnostics(err)).toEqual({
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryCause: 'storage_error'
+    });
+
+    const accessorErr = new Error('accessor');
+    const stepGetter = jest.fn(() => 'serialize');
+    annotateCrash(
+      accessorErr,
+      Object.defineProperty({ storageRecoveryStage: 'journal_write' }, 'storageRecoveryJournalStep', {
+        enumerable: true,
+        get: stepGetter
+      })
+    );
+    expect(stepGetter).not.toHaveBeenCalled();
+    expect(snapshotCrashDiagnostics(accessorErr)).toEqual({
+      storageRecoveryStage: 'journal_write'
+    });
+
+    // Cause-chain wrappers that supply storageRecoveryStage clear inherited step.
+    const cause = new Error('inner');
+    annotateCrash(cause, {
+      storageRecoveryStage: 'journal_write',
+      storageRecoveryJournalStep: 'readback_mismatch'
+    });
+    const diffStageWrapper = new Error('outer-diff', { cause });
+    annotateCrash(diffStageWrapper, { storageRecoveryStage: 'clear_failure' });
+    expect(snapshotCrashDiagnostics(diffStageWrapper)).toEqual({
+      storageRecoveryStage: 'clear_failure'
+    });
+    const sameStageWrapper = new Error('outer-same', { cause });
+    annotateCrash(sameStageWrapper, { storageRecoveryStage: 'journal_write' });
+    expect(snapshotCrashDiagnostics(sameStageWrapper)).toEqual({
+      storageRecoveryStage: 'journal_write'
+    });
   });
 
   it('rate-limits duplicate events per key to once per minute', () => {

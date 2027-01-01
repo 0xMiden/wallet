@@ -115,6 +115,7 @@ import {
   isWalletStorageFailureSite,
   isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
+  isWalletStorageRecoveryJournalStep,
   isWalletStorageRecoveryStage,
   type StorageOperation,
   type StorageOwner,
@@ -124,6 +125,7 @@ import {
   type WalletStorageFailureSite,
   type WalletStorageGenerationMismatchKind,
   type WalletStorageRecoveryCause,
+  type WalletStorageRecoveryJournalStep,
   type WalletStorageRecoveryStage
 } from './storage-recovery-contract';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
@@ -392,6 +394,7 @@ export type CrashDiagnostics = Partial<
     storageRecoveryStage?: WalletStorageRecoveryStage;
     storageRecoveryHasJournal?: boolean;
     storageRecoveryCause?: WalletStorageRecoveryCause;
+    storageRecoveryJournalStep?: WalletStorageRecoveryJournalStep;
     userErrorId?: UserErrorId;
     userErrorSurface?: UserErrorSurface;
     proposalStep?: ProposalStep;
@@ -656,6 +659,20 @@ function annotateCrashAtBoundary(
       const suppliedMismatchKind = safeOwnDiagnosticData(diagnostics, 'storageGenerationMismatchKind');
       if (isWalletStorageGenerationMismatchKind(suppliedMismatchKind)) {
         safe.storageGenerationMismatchKind = suppliedMismatchKind;
+      }
+    }
+    const effectiveRecoveryStage = safe.storageRecoveryStage ?? previous.storageRecoveryStage;
+    if (
+      effectiveRecoveryStage !== 'journal_write' ||
+      'storageRecoveryStage' in diagnostics ||
+      Object.prototype.hasOwnProperty.call(diagnostics, 'storageRecoveryJournalStep')
+    ) {
+      delete previous.storageRecoveryJournalStep;
+    }
+    if (effectiveRecoveryStage === 'journal_write') {
+      const suppliedJournalStep = safeOwnDiagnosticData(diagnostics, 'storageRecoveryJournalStep');
+      if (isWalletStorageRecoveryJournalStep(suppliedJournalStep)) {
+        safe.storageRecoveryJournalStep = suppliedJournalStep;
       }
     }
     if (
@@ -955,6 +972,9 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     if ('storageFailureReason' in other || 'storageFailureSite' in other) {
       delete snapshot.storageGenerationMismatchKind;
     }
+    if ('storageRecoveryStage' in other) {
+      delete snapshot.storageRecoveryJournalStep;
+    }
     Object.assign(snapshot, other);
     const native: CrashDiagnostics = stored === undefined ? {} : nativeDiagnostics(stored);
     if (native.reownNativeOrigin !== undefined) {
@@ -1120,6 +1140,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   }
   Object.assign(snapshot, uiProducer);
   if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
+  if (snapshot.storageRecoveryStage !== 'journal_write') delete snapshot.storageRecoveryJournalStep;
   for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotBridgeTimeout(error));
   for (const key of BRIDGE_RELAY_DIAGNOSTIC_KEYS) delete snapshot[key];
