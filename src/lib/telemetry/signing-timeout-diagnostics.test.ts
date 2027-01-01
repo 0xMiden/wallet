@@ -140,6 +140,23 @@ describe('signing-timeout-diagnostics', () => {
     expect(classifySigningTimeoutSource(new Error(`failed to execute transaction: timed out ${secretTail}`))).toBe(
       undefined
     );
+    expect(
+      classifySigningTimeoutSource(
+        new Error(`failed to execute transaction: ${secretTail}`, {
+          cause: new GuardianRequestTimeoutError(FAKE_SECRETS.url, 60_000)
+        })
+      )
+    ).toBe(undefined);
+    expect(
+      classifySigningTimeoutSource(new Error(`advice stack read failed: ${secretTail}`, { cause: opaqueTimeoutError }))
+    ).toBe(undefined);
+    expect(
+      classifySigningTimeoutSource(
+        new Error(`assertion failed with error code: 123 ${secretTail}`, {
+          cause: new GuardianRequestTimeoutError(FAKE_SECRETS.url, 60_000)
+        })
+      )
+    ).toBe(undefined);
 
     const guardianHttp = Object.assign(new Error(`timed out ${secretTail}`), {
       name: 'GuardianHttpError',

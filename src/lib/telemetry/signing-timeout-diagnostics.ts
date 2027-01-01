@@ -102,17 +102,17 @@ export function classifySigningTimeoutSource(error: unknown): SigningTimeoutSour
   if (links.some(link => safeIs(isClientTerminatedError, link)) || /WebClient terminated/.test(rootMessage)) {
     return undefined;
   }
-  for (const link of shallowLinks) {
-    const name = errorNameOf(link);
-    const source = name === undefined ? undefined : TIMEOUT_SOURCE_BY_ERROR_NAME.get(name);
-    if (source !== undefined) return source;
-  }
   if (
     hasProtocolAssertion(error) ||
     /advice stack read failed/i.test(rootMessage) ||
     /failed to execute transaction/i.test(rootMessage)
   ) {
     return undefined;
+  }
+  for (const link of shallowLinks) {
+    const name = errorNameOf(link);
+    const source = name === undefined ? undefined : TIMEOUT_SOURCE_BY_ERROR_NAME.get(name);
+    if (source !== undefined) return source;
   }
   try {
     return classifyError(error) === 'timeout' ? 'other_timeout' : undefined;
