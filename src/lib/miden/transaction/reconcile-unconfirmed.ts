@@ -578,6 +578,7 @@ export async function flushSpentElsewhereReports(
       if (isWasmTrap(error)) retireWasmClientForUnheldTrap(error);
       return Promise.resolve('skip');
     }
+    if (!key) return Promise.resolve('skip');
     const existing = readsByAccount.get(key);
     if (existing !== undefined) return existing;
     const pending = (async () => {

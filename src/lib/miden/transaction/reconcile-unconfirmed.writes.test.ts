@@ -1474,5 +1474,23 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
     expect(report).toHaveBeenCalledTimes(2);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('self_canonical_history');
     expect(snapshotSpentElsewhereActor(report.mock.calls[1][0])).toBe('external_or_unlisted');
+
+    report.mockClear();
+    const blankIdReader = jest.fn(async () => new Set([noteA]));
+    await flushSpentElsewhereReports(
+      [
+        { accountId: '', noteKeys: [noteA], failure: { type: 'consume', reason: 'never_committed' } },
+        { accountId: '   ', noteKeys: [noteA], failure: { type: 'consume', reason: 'never_committed' } },
+        { accountId: ' _tag1', noteKeys: [noteA], failure: { type: 'consume', reason: 'never_committed' } }
+      ],
+      blankIdReader
+    );
+    expect(blankIdReader).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledTimes(3);
+    expect(report.mock.calls.map(call => snapshotSpentElsewhereActor(call[0]))).toEqual([
+      undefined,
+      undefined,
+      undefined
+    ]);
   });
 });

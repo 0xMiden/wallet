@@ -29,11 +29,13 @@ import { isWasmTrap } from '../sdk/wasm-handle';
 // this module free of an import-time dependency on the SDK.
 // Both maps key on canonicalWalletAccountId, so a bare dApp id and the stored
 // composite for one account share one init and one cached service.
-type CacheEntry = { service: MultisigService; hotPublicKey: string; generation: number };
+type CacheEntry = {
+  service: MultisigService;
+  hotPublicKey: string;
+  generation: number;
+  inflightClaimedNotes?: Promise<ReadonlySet<string> | undefined>;
+};
 const guardianServiceCache = new Map<string, CacheEntry>();
-// Coalesces concurrent diagnostic history reads per exact cached service object so cache clears,
-// rotations, and client generation changes isolate naturally without mutating MultisigService.
-const inflightClaimedNotesByEntry = new WeakMap<CacheEntry, Promise<ReadonlySet<string> | undefined>>();
 
 // In-flight MultisigService.init promises, keyed like the cache. The
 // guardian sync runs every 3s and does not await previous ticks; without this,
@@ -375,6 +377,7 @@ export type ClaimedNotesReadResult = ReadonlySet<string> | 'skip' | undefined;
 export const guardianClaimedNotesReader =
   (provider: GuardianAccountProvider) =>
   async (accountId: string): Promise<ClaimedNotesReadResult> => {
+    if (guardianServiceCache.size === 0) return 'skip';
     let cached: CacheEntry | undefined;
     try {
       const accounts = await provider.getAccounts();
@@ -394,8 +397,7 @@ export const guardianClaimedNotesReader =
       if (isWasmTrap(error)) retireWasmClientForUnheldTrap(error);
       return 'skip';
     }
-    const existing = inflightClaimedNotesByEntry.get(cached);
-    if (existing !== undefined) return await existing;
+    if (cached.inflightClaimedNotes !== undefined) return await cached.inflightClaimedNotes;
     const entry = cached;
     const pending = (async () => {
       try {
@@ -404,9 +406,9 @@ export const guardianClaimedNotesReader =
         return undefined;
       }
     })();
-    inflightClaimedNotesByEntry.set(entry, pending);
+    entry.inflightClaimedNotes = pending;
     void pending.finally(() => {
-      if (inflightClaimedNotesByEntry.get(entry) === pending) inflightClaimedNotesByEntry.delete(entry);
+      if (entry.inflightClaimedNotes === pending) entry.inflightClaimedNotes = undefined;
     });
     return await pending;
   };
