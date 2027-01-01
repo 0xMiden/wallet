@@ -6,9 +6,10 @@ import { runningNow } from 'lib/mobile/background-time';
 import {
   annotateProofFreshnessUnknown,
   annotateStaleProof,
+  type ProofFreshnessAttempt1TimeoutPath,
   type ProofFreshnessElapsedBucket,
-  type ProofFreshnessErrorClass,
-  type ProofFreshnessTimeoutPath,
+  type ProofFreshnessFirstErrorClass,
+  type ProofFreshnessSilentTimeoutPath,
   type ProofFreshnessUnsettledTipReads,
   type StaleProofPace,
   type StaleProofReexecutions
@@ -149,7 +150,7 @@ const proofReexecutionsOf = (reexecutions: number): StaleProofReexecutions =>
 const classifyTipReadError = (
   error: unknown,
   isUnsettledTipRead?: (error: unknown) => boolean
-): ProofFreshnessErrorClass => {
+): ProofFreshnessFirstErrorClass => {
   if (someInCauseChain(error, isWasmTrap)) return 'wasm_trap';
   if (isUnsettledTipRead !== undefined && someInCauseChain(error, isUnsettledTipRead)) {
     return 'unsettled_read_cap';
@@ -212,22 +213,38 @@ type TipReadSilentTimeout = {
   ok: false;
   timedOut: true;
   attempts: 1;
-  timeoutPath: ProofFreshnessTimeoutPath;
+  timeoutPath: ProofFreshnessSilentTimeoutPath;
   elapsedMs: number;
   unsettledTipReads?: ProofFreshnessUnsettledTipReads;
 };
 
-type TipReadRejection = {
+type TipReadTimeoutAfterError = {
   ok: false;
-  timedOut: boolean;
-  attempts: 1 | 2;
+  timedOut: true;
+  rejection: { error: unknown };
+  elapsedMs: number;
+  unsettledTipReads?: ProofFreshnessUnsettledTipReads;
+} & (
+  | { attempts: 1; timeoutPath: ProofFreshnessAttempt1TimeoutPath }
+  | { attempts: 2; timeoutPath: ProofFreshnessSilentTimeoutPath }
+  | { attempts: 2; timeoutPath: 'retry_rejected_past_bound'; firstRejection: { error: unknown } }
+);
+
+type TipReadFastRejection = {
+  ok: false;
+  timedOut: false;
+  attempts: 2;
   rejection: { error: unknown };
 };
 
-type TipReadOutcome = { ok: true; tip: number } | TipReadSilentTimeout | TipReadRejection;
+type TipReadOutcome =
+  | { ok: true; tip: number }
+  | TipReadSilentTimeout
+  | TipReadTimeoutAfterError
+  | TipReadFastRejection;
 
 const buildProofFreshnessUnknownError = (
-  outcome: TipReadSilentTimeout | TipReadRejection,
+  outcome: TipReadSilentTimeout | TipReadTimeoutAfterError | TipReadFastRejection,
   afterGate: boolean,
   reexecutions: number,
   isUnsettledTipRead?: (error: unknown) => boolean
@@ -239,11 +256,30 @@ const buildProofFreshnessUnknownError = (
         : `Could not establish proof freshness: ${summarizeTipReadError(outcome.rejection.error)}`,
       { cause: outcome.rejection.error }
     );
+    const errorClass = classifyTipReadError(outcome.rejection.error, isUnsettledTipRead);
+    if (!outcome.timedOut) {
+      annotateProofFreshnessUnknown(error, {
+        proofFreshnessReason: 'rejected',
+        proofFreshnessPhase: afterGate ? 'after_gate' : 'before_gate',
+        proofFreshnessAttempts: '2',
+        proofFreshnessErrorClass: errorClass
+      });
+      return error;
+    }
     annotateProofFreshnessUnknown(error, {
-      proofFreshnessReason: outcome.timedOut ? 'timeout_after_error' : 'rejected',
+      proofFreshnessReason: 'timeout_after_error',
       proofFreshnessPhase: afterGate ? 'after_gate' : 'before_gate',
       proofFreshnessAttempts: outcome.attempts === 1 ? '1' : '2',
-      proofFreshnessErrorClass: classifyTipReadError(outcome.rejection.error, isUnsettledTipRead)
+      proofFreshnessErrorClass: errorClass,
+      ...(outcome.timeoutPath === 'retry_rejected_past_bound'
+        ? {
+            proofFreshnessFirstErrorClass: classifyTipReadError(outcome.firstRejection.error, isUnsettledTipRead)
+          }
+        : {}),
+      proofFreshnessTimeoutPath: outcome.timeoutPath,
+      proofFreshnessElapsedBucket: elapsedBucketOf(outcome.elapsedMs),
+      proofFreshnessReexecution: proofReexecutionsOf(reexecutions),
+      ...(outcome.unsettledTipReads !== undefined ? { proofFreshnessUnsettledTipReads: outcome.unsettledTipReads } : {})
     });
     return error;
   }
@@ -285,17 +321,31 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
       priorRejection = undefined;
       resolve(outcome);
     };
+    const finishPriorTimeout = (rejection: { error: unknown }, elapsedMs: number): void => {
+      finish(
+        attempts === 2
+          ? { ok: false, timedOut: true, attempts: 2, rejection, timeoutPath: 'timer_fired', elapsedMs }
+          : { ok: false, timedOut: true, attempts: 1, rejection, timeoutPath: 'timer_fired', elapsedMs }
+      );
+    };
     const accept = (tip: number): void => {
       if (settled) return;
       const now = performance.now();
       const elapsedMs = now - startedAt;
       if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS || now - attemptStartedAt >= CHAIN_TIP_RPC_TIMEOUT_MS) {
         console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
-        finish(
-          priorRejection !== undefined
-            ? { ok: false, timedOut: true, attempts, rejection: priorRejection }
-            : { ok: false, timedOut: true, attempts: 1, timeoutPath: 'late_resolve', elapsedMs }
-        );
+        if (priorRejection !== undefined) {
+          finish({
+            ok: false,
+            timedOut: true,
+            attempts: 2,
+            rejection: priorRejection,
+            timeoutPath: 'late_resolve',
+            elapsedMs
+          });
+        } else {
+          finish({ ok: false, timedOut: true, attempts: 1, timeoutPath: 'late_resolve', elapsedMs });
+        }
       } else {
         finish({ ok: true, tip });
       }
@@ -303,11 +353,11 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
     const boundTimer = setTimeout(() => {
       const elapsedMs = performance.now() - startedAt;
       console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
-      finish(
-        priorRejection !== undefined
-          ? { ok: false, timedOut: true, attempts, rejection: priorRejection }
-          : { ok: false, timedOut: true, attempts: 1, timeoutPath: 'timer_fired', elapsedMs }
-      );
+      if (priorRejection !== undefined) {
+        finishPriorTimeout(priorRejection, elapsedMs);
+      } else {
+        finish({ ok: false, timedOut: true, attempts: 1, timeoutPath: 'timer_fired', elapsedMs });
+      }
     }, CHAIN_TIP_READ_TIMEOUT_MS);
     cancelBound = () => clearTimeout(boundTimer);
     void (async () => {
@@ -318,14 +368,28 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
         const elapsedMs = performance.now() - startedAt;
         if (elapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS) {
           console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
-          finish({ ok: false, timedOut: true, attempts, rejection: { error } });
+          finish({
+            ok: false,
+            timedOut: true,
+            attempts: 1,
+            rejection: { error },
+            timeoutPath: 'rejected_past_bound',
+            elapsedMs
+          });
           return;
         }
         priorRejection = { error };
         const remainingMs = CHAIN_TIP_READ_TIMEOUT_MS - elapsedMs;
         if (remainingMs <= CHAIN_TIP_RETRY_DELAY_MS) {
           console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
-          finish({ ok: false, timedOut: true, attempts: 1, rejection: priorRejection });
+          finish({
+            ok: false,
+            timedOut: true,
+            attempts: 1,
+            rejection: priorRejection,
+            timeoutPath: 'remaining_below_retry_delay',
+            elapsedMs
+          });
           return;
         }
         console.warn('[Guardian] chain tip read failed; reading it once more', error);
@@ -341,9 +405,17 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
           };
         });
         if (settled) return;
-        if (performance.now() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
+        const afterDelayElapsedMs = performance.now() - startedAt;
+        if (afterDelayElapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS) {
           console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
-          finish({ ok: false, timedOut: true, attempts: 1, rejection: priorRejection });
+          finish({
+            ok: false,
+            timedOut: true,
+            attempts: 1,
+            rejection: priorRejection,
+            timeoutPath: 'retry_delay_expired',
+            elapsedMs: afterDelayElapsedMs
+          });
           return;
         }
         attempts = 2;
@@ -352,14 +424,27 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
           accept(await readTip());
         } catch (retryError) {
           if (settled) return;
-          const timedOut = performance.now() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS;
+          const retryElapsedMs = performance.now() - startedAt;
+          const timedOut = retryElapsedMs >= CHAIN_TIP_READ_TIMEOUT_MS;
           console.warn(
             timedOut
               ? '[Guardian] chain tip read outlasted its bound; freshness is unknown'
               : '[Guardian] chain tip read failed; freshness is unknown',
             retryError
           );
-          finish({ ok: false, timedOut, attempts, rejection: { error: retryError } });
+          finish(
+            timedOut
+              ? {
+                  ok: false,
+                  timedOut: true,
+                  attempts: 2,
+                  rejection: { error: retryError },
+                  firstRejection: priorRejection,
+                  timeoutPath: 'retry_rejected_past_bound',
+                  elapsedMs: retryElapsedMs
+                }
+              : { ok: false, timedOut: false, attempts: 2, rejection: { error: retryError } }
+          );
         }
       }
     })();
@@ -382,7 +467,7 @@ interface FreshProofSteps<T> {
   readTip: () => Promise<number>;
   /** Identifies the caller's unsettled-read concurrency-cap refusal without coupling this module to the SDK reader. */
   isUnsettledTipRead?: (error: unknown) => boolean;
-  /** Snapshots active unsettled chain-tip reads prior to this call for closed `timeout_silent` diagnostics. */
+  /** Snapshots active unsettled chain-tip reads prior to this call for closed timeout diagnostics. */
   getUnsettledTipReads?: () => number;
   /** Throws once the caller's WASM hold is gone. */
   assertLive: () => void;
@@ -432,7 +517,7 @@ export async function withFreshProof<T>({
     const unsettledTipReads = unsettledTipReadsOf(getUnsettledTipReads);
     const tipRead = await readTipInTime(readTip);
     assertLive();
-    return tipRead.ok || 'rejection' in tipRead || unsettledTipReads === undefined
+    return tipRead.ok || !tipRead.timedOut || unsettledTipReads === undefined
       ? tipRead
       : { ...tipRead, unsettledTipReads };
   };

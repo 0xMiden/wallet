@@ -54,6 +54,7 @@ import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diag
 import { beginFlow, classifyError } from './report-flow';
 import { __resetRunForTest } from './run';
 import { WIRE_KEYS } from './serialize';
+import { annotateSigningTimeout } from './signing-timeout-diagnostics';
 import { sendEvent } from './sink';
 import {
   _resetStorageRecoveryTelemetryForTest,
@@ -4031,6 +4032,58 @@ it('sends only closed timeout_silent proof-freshness diagnostics through the Sen
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed timeout_after_error proof-freshness diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateId = 'req-123456789';
+  const privateHex = '0x' + 'ef'.repeat(32);
+  const privateAddress = 'mtst1qprivateafter0000000000000';
+  const privateAmount = '42000.55';
+  const { annotateProofFreshnessUnknown } = await import('./proof-freshness-diagnostics');
+  const error = new Error(
+    `Could not establish proof freshness within 9000 ms: ${privateId} ${privateHex} ${privateAddress} ${privateAmount}`
+  );
+  annotateProofFreshnessUnknown(error, {
+    proofFreshnessReason: 'timeout_after_error',
+    proofFreshnessPhase: 'before_gate',
+    proofFreshnessAttempts: '2',
+    proofFreshnessErrorClass: 'timeout',
+    proofFreshnessFirstErrorClass: 'network',
+    proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '0',
+    proofFreshnessUnsettledTipReads: '1'
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'sending',
+    reason: 'proof_freshness_unknown',
+    error
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'timeout',
+      proofFreshnessFirstErrorClass: 'network',
+      proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '1'
+    })
+  );
+  for (const needle of [privateId, privateHex, privateAddress, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed queued-expired backpressure, head-of-line, and loop-idle diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'bc'.repeat(32);
@@ -4979,6 +5032,97 @@ it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics with
   }
 });
 
+it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics without changing grouping or leaking text', async () => {
+  consentOn();
+  const baseError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+  const plainError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+  const createError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+  const completedCause = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+  annotateCrash(completedCause, { proposalStep: 'proposal_sign' });
+  const completedError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`,
+    { cause: completedCause }
+  );
+
+  annotateCrash(baseError, { proposalStep: 'proposal_sign' });
+  annotateSigningTimeout(baseError, {
+    signingTimeoutSource: 'guardian_request_timeout',
+    signingStepWaitBucket: '60_to_120s'
+  });
+  annotateCrash(plainError, { proposalStep: 'proposal_sign' });
+  annotateCrash(createError, { proposalStep: 'proposal_create' });
+  annotateSigningTimeout(createError, {
+    signingTimeoutSource: 'guardian_request_timeout',
+    signingStepWaitBucket: '60_to_120s'
+  });
+  annotateCrash(completedError, { completionStep: 'result_read' });
+  annotateSigningTimeout(completedError, {
+    signingTimeoutSource: 'guardian_request_timeout',
+    signingStepWaitBucket: '60_to_120s'
+  });
+
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'signing-proposal',
+    delegateTransaction: true,
+    error: baseError
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'signing-proposal',
+    delegateTransaction: true,
+    error: plainError
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    delegateTransaction: true,
+    error: createError
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'confirming',
+    outcome: 'landed',
+    delegateTransaction: true,
+    error: completedError
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [withTimeout, withoutTimeout, wrongStep, completedStep] = events;
+  if (!withTimeout || !withoutTimeout || !wrongStep || !completedStep) throw new Error('Expected four Sentry events');
+
+  expect(withTimeout.fingerprint).toEqual(withoutTimeout.fingerprint);
+  expect(objectAt(withTimeout, 'exception')).toEqual(objectAt(withoutTimeout, 'exception'));
+  expect(objectAt(withTimeout, 'tags')).toEqual(objectAt(withoutTimeout, 'tags'));
+  expect(objectAt(objectAt(withTimeout, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proposalStep: 'proposal_sign',
+      signingTimeoutSource: 'guardian_request_timeout',
+      signingStepWaitBucket: '60_to_120s'
+    })
+  );
+  expect(objectAt(objectAt(withoutTimeout, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
+  expect(objectAt(objectAt(withoutTimeout, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
+  expect(objectAt(objectAt(wrongStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
+  expect(objectAt(objectAt(wrongStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
+  expect(objectAt(objectAt(completedStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
+  expect(objectAt(objectAt(completedStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
+
+  for (const needle of [POISON.noteId, POISON.addressMainnet, POISON.amount, POISON.rpcUrlWithCredentials]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
 it('sends only closed spentElsewhereActor in walletDiagnostics without changing tags, message, or grouping', async () => {
   consentOn();
   const baseFailure: TransactionFailure = {

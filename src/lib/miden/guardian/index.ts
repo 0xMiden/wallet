@@ -35,6 +35,7 @@ import type { SubmitEvidenceFields } from 'lib/miden/db/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { RpcTimeoutError, withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
+import { runningNow } from 'lib/mobile/background-time';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -52,6 +53,11 @@ import {
   proposalCreateApiOfType,
   type ProposalCreateApi
 } from 'lib/telemetry/proposal-create-diagnostics';
+import {
+  annotateSigningTimeout,
+  classifySigningTimeoutSource,
+  signingStepWaitBucketOf
+} from 'lib/telemetry/signing-timeout-diagnostics';
 import type { AccountCommitmentRelation } from 'lib/telemetry/state-conflict-diagnostics';
 import { isVaultShortfallErrorValue, type VaultShortfallNoteCount } from 'lib/telemetry/vault-shortfall-diagnostics';
 
@@ -2470,43 +2476,70 @@ export class MultisigService {
     beforeSign?: () => void
   ): Promise<TransactionRequest> {
     this.preSubmitAccountSnapshot = undefined;
-    return withProposalStep('sign_lock', () =>
-      withWasmClientLock(async hold => {
-        let requestMultisig = this.multisig;
-        const proposal = await this.proposalStep('proposal_sign', () => {
-          if (!beforeSign) return requestMultisig.signProposal(id);
-          const check = () => {
-            assertWasmHoldCurrent(hold, 'before signing the reviewed Guardian proposal');
-            beforeSign();
-          };
-          check();
-          if (!this.requestSigner) throw new Error('Missing reviewed Guardian signer');
-          requestMultisig = reviewedMultisig(requestMultisig, id, check);
-          return this.requestSigner.withApprovalGuard(id, check, () => requestMultisig.signProposal(id));
-        });
-        assertWasmHoldCurrent(hold, 'guardian request: after proposal signing');
-        if (proposal.metadata.proposalType === 'custom') {
-          if (!requestBytes) {
-            throw new Error('Request Bytes are required for custom execution');
-          }
-          const advice = await withProposalStep('custom_advice', () =>
-            requestMultisig.prepareCustomExecution(id, requestBytes)
+    const lockStartedAt = runningNow();
+    const observeTimeout = (startedAt: number) => (error: unknown) => {
+      const signingTimeoutSource = classifySigningTimeoutSource(error);
+      if (signingTimeoutSource === undefined) return;
+      annotateSigningTimeout(error, {
+        signingTimeoutSource,
+        signingStepWaitBucket: signingStepWaitBucketOf(runningNow() - startedAt)
+      });
+    };
+    return withProposalStep(
+      'sign_lock',
+      () =>
+        withWasmClientLock(async hold => {
+          let requestMultisig = this.multisig;
+          const signStartedAt = runningNow();
+          const proposal = await this.proposalStep(
+            'proposal_sign',
+            () => {
+              if (!beforeSign) return requestMultisig.signProposal(id);
+              const check = () => {
+                assertWasmHoldCurrent(hold, 'before signing the reviewed Guardian proposal');
+                beforeSign();
+              };
+              check();
+              if (!this.requestSigner) throw new Error('Missing reviewed Guardian signer');
+              requestMultisig = reviewedMultisig(requestMultisig, id, check);
+              return this.requestSigner.withApprovalGuard(id, check, () => requestMultisig.signProposal(id));
+            },
+            undefined,
+            observeTimeout(signStartedAt)
           );
-          assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
+          assertWasmHoldCurrent(hold, 'guardian request: after proposal signing');
+          if (proposal.metadata.proposalType === 'custom') {
+            if (!requestBytes) {
+              throw new Error('Request Bytes are required for custom execution');
+            }
+            const adviceStartedAt = runningNow();
+            const advice = await withProposalStep(
+              'custom_advice',
+              () => requestMultisig.prepareCustomExecution(id, requestBytes),
+              undefined,
+              observeTimeout(adviceStartedAt)
+            );
+            assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
+            this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
+            return withProposalStep('custom_request_build', async () => {
+              const request = TransactionRequest.deserialize(requestBytes);
+              return request.extendAdviceMap(advice);
+            });
+          }
+          const requestStartedAt = runningNow();
+          const request = await withProposalStep(
+            'proposal_request',
+            () => requestMultisig.createTransactionProposalRequest(id),
+            undefined,
+            observeTimeout(requestStartedAt)
+          );
+          assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
           this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
-          return withProposalStep('custom_request_build', async () => {
-            const request = TransactionRequest.deserialize(requestBytes);
-            return request.extendAdviceMap(advice);
-          });
-        }
-        const request = await withProposalStep('proposal_request', () =>
-          requestMultisig.createTransactionProposalRequest(id)
-        );
-        assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
-        this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
-        if (proposal.metadata.proposalType === 'switch_guardian') this.switchProposalId = id;
-        return request;
-      }, lockOptions)
+          if (proposal.metadata.proposalType === 'switch_guardian') this.switchProposalId = id;
+          return request;
+        }, lockOptions),
+      undefined,
+      observeTimeout(lockStartedAt)
     );
   }
 

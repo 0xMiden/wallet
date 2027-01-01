@@ -104,6 +104,7 @@ import {
   PROOF_FRESHNESS_ATTEMPTS,
   PROOF_FRESHNESS_ELAPSED_BUCKETS,
   PROOF_FRESHNESS_ERROR_CLASSES,
+  PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
   PROOF_FRESHNESS_PHASES,
   PROOF_FRESHNESS_REASONS,
   PROOF_FRESHNESS_REEXECUTIONS,
@@ -137,6 +138,7 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
+import { SIGNING_STEP_WAIT_BUCKETS, SIGNING_TIMEOUT_SOURCES } from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -255,6 +257,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the proof-freshness gate phase', PROOF_FRESHNESS_PHASES],
   ['the proof-freshness read attempts', PROOF_FRESHNESS_ATTEMPTS],
   ['the tip-read error class', PROOF_FRESHNESS_ERROR_CLASSES],
+  ['the proof-freshness first-attempt error class', PROOF_FRESHNESS_FIRST_ERROR_CLASSES],
   ['the proof-freshness timeout path', PROOF_FRESHNESS_TIMEOUT_PATHS],
   ['the proof-freshness elapsed bucket', PROOF_FRESHNESS_ELAPSED_BUCKETS],
   ['the proof-freshness re-execution', PROOF_FRESHNESS_REEXECUTIONS],
@@ -480,6 +483,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'earnSettlementSubmissionState',
     'earnSettlementStep',
     'earnSettlementErrorClass',
+    'proofFreshnessFirstErrorClass',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -535,6 +539,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...EARN_SETTLEMENT_SUBMISSION_STATES,
     ...EARN_SETTLEMENT_STEPS,
     ...EARN_SETTLEMENT_ERROR_CLASSES,
+    ...PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
     ...PROOF_FRESHNESS_TIMEOUT_PATHS,
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,
@@ -656,7 +661,9 @@ it.each<[string, readonly string[]]>([
   ['timeoutOrigin', TIMEOUT_ORIGINS],
   ['offscreenTransportCallSite', OFFSCREEN_TRANSPORT_CALL_SITES],
   ['offscreenTransportErrorKind', OFFSCREEN_TRANSPORT_ERROR_KINDS],
-  ['offscreenTransportMessageShape', OFFSCREEN_TRANSPORT_MESSAGE_SHAPES]
+  ['offscreenTransportMessageShape', OFFSCREEN_TRANSPORT_MESSAGE_SHAPES],
+  ['signingTimeoutSource', SIGNING_TIMEOUT_SOURCES],
+  ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
   expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
 });
@@ -686,6 +693,8 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenTransportCallSite',
     'offscreenTransportErrorKind',
     'offscreenTransportMessageShape',
+    'signingTimeoutSource',
+    'signingStepWaitBucket',
     'proposalCreateApi',
     ...PROPOSAL_CREATE_APIS,
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
@@ -710,7 +719,9 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...TIMEOUT_ORIGINS,
     ...OFFSCREEN_TRANSPORT_CALL_SITES,
     ...OFFSCREEN_TRANSPORT_ERROR_KINDS,
-    ...OFFSCREEN_TRANSPORT_MESSAGE_SHAPES
+    ...OFFSCREEN_TRANSPORT_MESSAGE_SHAPES,
+    ...SIGNING_TIMEOUT_SOURCES,
+    ...SIGNING_STEP_WAIT_BUCKETS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

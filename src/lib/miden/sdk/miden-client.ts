@@ -17,6 +17,7 @@ import {
   WASM_LOCK_WATCHDOG_MS,
   WasmClientPoisonedError,
   bumpWasmClientGeneration,
+  markLockWatchdogEviction,
   wasmClientGeneration
 } from './wasm-client-poison';
 import { WalletStorageUnavailableError } from '../storage-health';
@@ -1021,6 +1022,7 @@ function recoverFromWedgedHolder(holder: LockHolder, reason: 'watchdog' | 'realm
   holder.cancelWatchdog = null;
   currentHolder = null;
   const error = new WasmClientPoisonedError(reason, cause);
+  if (reason === 'watchdog') markLockWatchdogEviction(error);
   // The forensic record for a mechanism that fires rarely, in the field, on a
   // device whose console nobody can read live (mobile especially). The error's
   // own message deliberately names no ceiling, because the ceiling that applied
@@ -1550,6 +1552,7 @@ export async function yieldWasmClientLock<T>(operation: () => Promise<T>, hold?:
       holder.killed = true;
       lastRecoveryAt = monotonicNow();
       const error = new WasmClientPoisonedError('watchdog', new Error('yielded WASM lock wait never settled'));
+      markLockWatchdogEviction(error);
       // Marking, not freeing: this holder is suspended mid-yield and keeps using
       // the reference it already has. It is freed once every flow holding that
       // instance has settled - this one included, so it needs no special case
