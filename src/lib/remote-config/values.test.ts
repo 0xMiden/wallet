@@ -7,6 +7,7 @@ import {
   DEFAULT_DEPOSIT_MODE_CONFIG,
   type DepositModeConfig,
   RELAY_L1_CHAIN_IDS,
+  type BorrowMarketConfig,
   type BridgeConfig,
   type RelayChainConfig,
   type RelayConfig
@@ -44,6 +45,11 @@ import {
   selectDepositModeConfig,
   selectRelayChain,
   selectRelayConfig,
+  selectBorrowMarket,
+  selectBorrowMarkets,
+  selectBorrowRelayChain,
+  selectBorrowRelayConfig,
+  selectOpenBorrowMarkets,
   selectEarnMarket,
   selectEarnVault,
   selectEarnVaultCatalog,
@@ -939,6 +945,134 @@ describe('getters', () => {
     };
     expect(selectPredictionsRelayConfig(withTopLevelRelay)).toEqual(fallbackRelay);
     expect(selectPredictionsRelayConfig(EMPTY)).toBeNull();
+  });
+});
+
+describe('the Borrow markets', () => {
+  const MARKET: BorrowMarketConfig = {
+    id: 'aave-sepolia-eth',
+    name: 'Aave V3',
+    protocol: 'aave-v3',
+    chainId: 11155111,
+    pool: '0x1111111111111111111111111111111111111111',
+    collateral: { symbol: 'ETH', contractAddress: '0x2222222222222222222222222222222222222222' },
+    loan: { symbol: 'USDC', contractAddress: '0x3333333333333333333333333333333333333333' },
+    swapRouter: '0x4444444444444444444444444444444444444444',
+    borrowEnabled: true
+  };
+  const CLOSED: BorrowMarketConfig = { ...MARKET, id: 'closed', borrowEnabled: false };
+  // The document lists the chain, but it has no Epoch route.
+  const NO_ROUTE: BorrowMarketConfig = { ...MARKET, id: 'no-route', chainId: 84532 };
+  const MARKETS = [MARKET, CLOSED, NO_ROUTE];
+  const borrowConfig = (features: Partial<BridgeConfig['features']> = {}): BridgeConfig => ({
+    ...CONFIG,
+    supportedEvmChains: { ...CONFIG.supportedEvmChains, 'base-sepolia': { chainId: 84532, bridges: {} } },
+    features: { ...CONFIG.features, borrow: true, relayDeposit: true, ...features },
+    borrow: { markets: MARKETS },
+    relay: {
+      baseUrl: 'https://relay.test',
+      executor: '0x5555555555555555555555555555555555555555',
+      calibur: {
+        address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+        runtimeHash: `0x${'ab'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1.0.0'
+      },
+      maxFee: { l1: 500_000, l2: 50_000 }
+    }
+  });
+  const openIds = (s: BridgeConfigSnapshot) => selectOpenBorrowMarkets(s).map(market => market.id);
+
+  it('lists each market for an open loan, also while the switch is off', () => {
+    expect(selectBorrowMarkets(snapshot(borrowConfig()))).toEqual(MARKETS);
+    expect(selectBorrowMarkets(snapshot(borrowConfig({ borrow: false, relayDeposit: false })))).toEqual(MARKETS);
+    expect(selectBorrowMarkets(snapshot())).toEqual([]);
+    expect(selectBorrowMarkets(EMPTY)).toEqual([]);
+  });
+
+  it('finds a market by its id, also one that takes no new loan', () => {
+    const off = snapshot(borrowConfig({ borrow: false }));
+    expect(selectBorrowMarket(off, 'closed')).toEqual(CLOSED);
+    expect(selectBorrowMarket(off, 'unknown')).toBeNull();
+    expect(selectBorrowMarket(EMPTY, 'closed')).toBeNull();
+  });
+
+  it('opens a market only with its own switch and a Fast route out of Miden on its chain', () => {
+    expect(openIds(snapshot(borrowConfig()))).toEqual(['aave-sepolia-eth']);
+  });
+
+  it('opens no market while a part that a new loan needs is off', () => {
+    expect(openIds(snapshot(borrowConfig({ borrow: false })))).toEqual([]);
+    expect(openIds(snapshot(borrowConfig({ borrow: undefined })))).toEqual([]);
+    expect(openIds(snapshot(borrowConfig({ relayDeposit: false })))).toEqual([]);
+    expect(openIds(snapshot(borrowConfig({ fastBridge: false })))).toEqual([]);
+    expect(openIds(snapshot(borrowConfig(), { ...DERIVED, epoch: { ...DERIVED.epoch, allocator: ERROR } }))).toEqual(
+      []
+    );
+    expect(openIds(EMPTY)).toEqual([]);
+  });
+
+  describe('the relay of the loans', () => {
+    const EXECUTOR = '0x6666666666666666666666666666666666666666';
+    // As the parser gives it: with the deposit switch off, the document has no deposit relay.
+    const ownRelay = (features: Partial<BridgeConfig['features']> = {}): BridgeConfigSnapshot => {
+      const { relay, ...config } = borrowConfig({ relayDeposit: false, ...features });
+      if (relay === undefined) throw new Error('the test config has no relay');
+      return snapshot({ ...config, borrow: { markets: MARKETS, relay: { ...relay, executor: EXECUTOR } } });
+    };
+
+    it('is its own relay, also with both switches off', () => {
+      const off = ownRelay({ borrow: false });
+      expect(selectRelayChain(off, 11155111)).toBeNull();
+      expect(selectBorrowRelayConfig(off)).toMatchObject({ executor: EXECUTOR, baseUrl: 'https://relay.test' });
+      // Sepolia has the L1 fee limit, and the other chains have the L2 one.
+      expect(selectBorrowRelayChain(off, 11155111)).toMatchObject({
+        key: 'sepolia',
+        executor: EXECUTOR,
+        maxFeeMicroUsd: 500_000
+      });
+      expect(selectBorrowRelayChain(off, 84532)).toMatchObject({ key: 'base-sepolia', maxFeeMicroUsd: 50_000 });
+      expect(selectBorrowRelayChain(off, 1)).toBeNull();
+    });
+
+    it('goes before the deposit relay', () => {
+      const config = borrowConfig();
+      if (config.relay === undefined) throw new Error('the test config has no relay');
+      const both = snapshot({
+        ...config,
+        borrow: { markets: MARKETS, relay: { ...config.relay, executor: EXECUTOR } }
+      });
+      expect(selectBorrowRelayChain(both, 11155111)?.executor).toBe(EXECUTOR);
+      expect(selectRelayChain(both, 11155111)?.executor).toBe(config.relay.executor);
+    });
+
+    it('is the deposit relay when the section names none', () => {
+      const on = snapshot(borrowConfig());
+      const off = snapshot(borrowConfig({ relayDeposit: false }));
+      expect(selectBorrowRelayConfig(on)).toEqual(selectRelayConfig(on));
+      expect(selectBorrowRelayChain(on, 11155111)).toEqual(selectRelayChain(on, 11155111));
+      expect(selectBorrowRelayChain(off, 11155111)).toBeNull();
+      expect(selectBorrowRelayConfig(EMPTY)).toBeNull();
+    });
+
+    it('opens a new loan with the deposit switch off only while Borrow is on', () => {
+      expect(openIds(ownRelay())).toEqual(['aave-sepolia-eth']);
+      expect(openIds(ownRelay({ borrow: false }))).toEqual([]);
+    });
+  });
+
+  it('opens no market where a place rule blocks Earn, or before the rule is known', () => {
+    const on = snapshot(borrowConfig());
+    const allowed = { wallet: true, earn: true, swap: true, perps: true, predictions: true };
+    const decided = (earn: boolean): BridgeConfigSnapshot => ({
+      ...on,
+      geo: { state: 'ready', network: 'testnet', version: 1, allowed: { ...allowed, earn } }
+    });
+    expect(openIds(decided(true))).toEqual(['aave-sepolia-eth']);
+    expect(openIds(decided(false))).toEqual([]);
+    expect(openIds({ ...on, geo: { state: 'loading' } })).toEqual([]);
+    expect(openIds({ ...on, geo: { state: 'failed' } })).toEqual([]);
+    expect(selectBorrowMarkets(decided(false))).toEqual(MARKETS);
   });
 });
 

@@ -2077,6 +2077,151 @@ describe('predictions config section', () => {
   });
 });
 
+describe('the Borrow markets', () => {
+  const MARKET = {
+    id: 'aave-sepolia-eth',
+    name: 'Aave V3',
+    protocol: 'aave-v3',
+    chainId: 11155111,
+    pool: '0xA238Dd80C259a72e81d7e4664a9801593F98d1c5',
+    collateral: { symbol: 'ETH', contractAddress: '0x4200000000000000000000000000000000000006' },
+    loan: { symbol: 'USDC', contractAddress: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238' },
+    swapRouter: '0x2626664c2603336E57B271c5C0b26F421741e481'
+  };
+  const ZERO = '0x0000000000000000000000000000000000000000';
+  const withMarkets = (markets: ConfigValue, borrow: ConfigValue = true) =>
+    doc({ features: { earn: true, borrow }, borrow: { markets } });
+  const withMarket = (fields: Record<string, ConfigValue>) => withMarkets([{ ...MARKET, ...fields }]);
+  const without = (field: string) =>
+    withMarkets([Object.fromEntries(Object.entries(MARKET).filter(([key]) => key !== field))]);
+  const marketsOf = (body: ConfigValue) => parseBridgeConfig(body, 'testnet')?.borrow?.markets;
+
+  it('reads a market with lowercase addresses, and takes new loans by default', () => {
+    expect(marketsOf(withMarkets([MARKET]))).toStrictEqual([
+      {
+        ...MARKET,
+        pool: MARKET.pool.toLowerCase(),
+        loan: { symbol: 'USDC', contractAddress: MARKET.loan.contractAddress.toLowerCase() },
+        swapRouter: MARKET.swapRouter.toLowerCase(),
+        borrowEnabled: true
+      }
+    ]);
+  });
+
+  it('keeps the document order, the stop of new loans and the logo', () => {
+    const second = { ...MARKET, id: 'second', borrowEnabled: false, logo: 'icons/aave.svg' };
+    const markets = marketsOf(withMarkets([second, MARKET]));
+    expect(markets?.map(({ id, borrowEnabled, logo }) => [id, borrowEnabled, logo])).toEqual([
+      ['second', false, 'icons/aave.svg'],
+      ['aave-sepolia-eth', true, undefined]
+    ]);
+    expect(markets?.[1]).not.toHaveProperty('logo');
+  });
+
+  // An open loan needs its market after the document stops new loans.
+  it('keeps the section while the switch is off or absent', () => {
+    expect(marketsOf(withMarkets([MARKET], false))).toHaveLength(1);
+    expect(marketsOf(doc({ borrow: { markets: [MARKET] } }))).toHaveLength(1);
+  });
+
+  describe('the relay of the loans', () => {
+    const RELAY = {
+      baseUrl: 'https://relay.test',
+      executor: '0x79290A956E764884E887030F38191FBE2D4FA9BC',
+      calibur: {
+        address: '0x000000009B1D0AF20D8C6D0A44E162D11F9B8F00',
+        runtimeHash: `0x${'ab'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1.0.0'
+      },
+      maxFee: { l1: '1.00' }
+    };
+    const withRelay = (relay: ConfigValue, features: Record<string, ConfigValue> = {}) =>
+      parseBridgeConfig(
+        doc({ features: { earn: true, ...features }, borrow: { markets: [MARKET], relay } }),
+        'testnet'
+      );
+
+    it.each([
+      ['both switches off', { borrow: false, relayDeposit: false }],
+      ['both switches absent', {}],
+      ['only Borrow on', { borrow: true, relayDeposit: false }]
+    ])('reads it with %s, as the deposit relay is read', (_name, features) => {
+      const config = withRelay(RELAY, features);
+      expect(config?.relay).toBeUndefined();
+      expect(config?.borrow?.relay).toStrictEqual({
+        baseUrl: 'https://relay.test',
+        executor: RELAY.executor.toLowerCase(),
+        calibur: { ...RELAY.calibur, address: RELAY.calibur.address.toLowerCase() },
+        maxFee: { l1: 1_000_000, l2: 50_000 }
+      });
+    });
+
+    it('is optional', () => {
+      expect(parseBridgeConfig(withMarkets([MARKET]), 'testnet')?.borrow).not.toHaveProperty('relay');
+    });
+
+    it.each<[string, ConfigValue]>([
+      ['a relay that is not a record', 'https://relay.test'],
+      ['null', null],
+      ['an http address', { ...RELAY, baseUrl: 'http://relay.test' }],
+      ['a zero executor', { ...RELAY, executor: ZERO }],
+      ['a short runtime hash', { ...RELAY, calibur: { ...RELAY.calibur, runtimeHash: '0xab' } }],
+      ['a fee limit that is not text', { ...RELAY, maxFee: { l1: 1 } }]
+    ])('rejects the document for %s', (_name, relay) => {
+      expect(withRelay(relay)).toBeNull();
+    });
+  });
+
+  it('needs the section only while the switch is on', () => {
+    const off = parseBridgeConfig(doc(), 'testnet');
+    expect(off).not.toBeNull();
+    expect(off).not.toHaveProperty('borrow');
+    expect(off?.features).not.toHaveProperty('borrow');
+    expect(parseBridgeConfig(doc({ features: { earn: true, borrow: false } }), 'testnet')?.features.borrow).toBe(false);
+    expect(parseBridgeConfig(doc({ features: { earn: true, borrow: true } }), 'testnet')).toBeNull();
+  });
+
+  it('leaves out only a market of a protocol that this build does not know', () => {
+    const future = { id: 'future', protocol: 'morpho-blue' };
+    expect(marketsOf(withMarkets([future, MARKET]))?.map(market => market.id)).toEqual(['aave-sepolia-eth']);
+    expect(marketsOf(withMarkets([future]))).toEqual([]);
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a switch that is not a boolean', withMarkets([MARKET], 'true')],
+    ['a section that is not a record', doc({ borrow: [MARKET] })],
+    ['a section with no markets', doc({ borrow: {} })],
+    ['an empty list', withMarkets([])],
+    ['a market that is not a record', withMarkets(['aave'])],
+    ['two markets with one id', withMarkets([MARKET, MARKET])],
+    ['a protocol that is not text', withMarket({ protocol: 3 })],
+    ['no protocol', without('protocol')],
+    ['an id with capitals', withMarket({ id: 'Aave' })],
+    ['no id', without('id')],
+    ['an empty name', withMarket({ name: '' })],
+    ['a name of 65 characters', withMarket({ name: 'n'.repeat(65) })],
+    ['a chain that the document does not list', withMarket({ chainId: 8453 })],
+    ['a chain as text', withMarket({ chainId: '11155111' })],
+    ['no pool', without('pool')],
+    ['a short pool', withMarket({ pool: '0x1234' })],
+    ['a zero pool', withMarket({ pool: ZERO })],
+    ['a zero router', withMarket({ swapRouter: ZERO })],
+    ['no router', without('swapRouter')],
+    [
+      'the native coin as the collateral contract',
+      withMarket({ collateral: { symbol: 'ETH', contractAddress: ZERO } })
+    ],
+    ['a zero loan token', withMarket({ loan: { symbol: 'USDC', contractAddress: ZERO } })],
+    ['a symbol in lowercase', withMarket({ loan: { ...MARKET.loan, symbol: 'usdc' } })],
+    ['no collateral', without('collateral')],
+    ['a borrowEnabled that is not a boolean', withMarket({ borrowEnabled: 1 })],
+    ['a logo outside icons/', withMarket({ logo: 'https://evil.test/aave.svg' })]
+  ])('refuses the document for %s', (_label, body) => {
+    expect(parseBridgeConfig(body, 'testnet')).toBeNull();
+  });
+});
+
 describe('features.burnerShield', () => {
   it('omits burnerShield when absent, preserves booleans, and rejects non-booleans', () => {
     const omitted = parseBridgeConfig(doc({ features: { earn: true } }), 'testnet');
