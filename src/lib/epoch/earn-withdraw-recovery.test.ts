@@ -1,4 +1,5 @@
 import {
+  APIError,
   EpochIntentSDK,
   type ExecuteActionOptions,
   type IntentTransactionStatus,
@@ -596,4 +597,51 @@ it('a second realm recovers the parked prepared execution after its owner closes
   secondPoll.dispose();
   secondSubmission.dispose();
   relayResponse.resolve();
+});
+
+it('passes retry_allocation_solve and the raw thrown cause to updatePhase', async () => {
+  const h = preparedHarness();
+  h.row.extraInputs.phase = 'failed';
+  h.row.extraInputs.submissionState = 'accepted';
+  const thrown = new APIError('upstream unavailable for 0xdeadbeef', 503);
+  h.retryIntentSolve.mockRejectedValueOnce(thrown);
+  const updatePhase = jest.fn(h.deps.updatePhase);
+
+  await expect(retryEarnWithdrawal(h.row.id, { ...h.deps, getSdk: async () => h.sdk, updatePhase })).rejects.toBe(
+    thrown
+  );
+
+  expect(updatePhase).toHaveBeenCalledWith(
+    h.row.id,
+    'failed',
+    { error: thrown.message, failure: { step: 'retry_allocation_solve', cause: thrown } },
+    undefined,
+    expect.objectContaining({ owner: PREPARED_OWNER, attemptId: 'attempt-1' })
+  );
+});
+
+it('omits retry_allocation_solve step when getSdk fails before retryIntentSolve', async () => {
+  const h = preparedHarness();
+  h.row.extraInputs.phase = 'failed';
+  h.row.extraInputs.submissionState = 'accepted';
+  const thrown = new Error('config unavailable');
+  const updatePhase = jest.fn(h.deps.updatePhase);
+
+  await expect(
+    retryEarnWithdrawal(h.row.id, {
+      ...h.deps,
+      getSdk: async () => {
+        throw thrown;
+      },
+      updatePhase
+    })
+  ).rejects.toBe(thrown);
+
+  expect(updatePhase).toHaveBeenCalledWith(
+    h.row.id,
+    'failed',
+    { error: thrown.message, failure: { cause: thrown } },
+    undefined,
+    expect.objectContaining({ owner: PREPARED_OWNER, attemptId: 'attempt-1' })
+  );
 });

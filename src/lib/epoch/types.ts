@@ -2,6 +2,7 @@ import type { CompactResponse } from '@epoch-protocol/epoch-intents-sdk';
 
 import type { QuoteValidity } from 'lib/bridge/core/quote';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import type { ReownAbsenceReason } from 'lib/telemetry/bridge-receive-failure';
 import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 export interface EpochReviewedQuote {
@@ -117,6 +118,7 @@ export interface IntentResult {
     };
   };
   error?: string;
+  errorAbsenceReason?: ReownAbsenceReason;
   nativeFailure?: ReownNativeFailure;
   /** The intent nonce used for status tracking (userAddress:intentNonce in SIO) */
   intentNonce?: string;

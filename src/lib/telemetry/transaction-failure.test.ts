@@ -22,7 +22,10 @@ import {
 import {
   annotateBridgeEpochDiagnostics,
   annotateBridgeRelayDiagnostics,
-  annotateBridgeTimeout
+  annotateBridgeTimeout,
+  annotateReownAbsenceReason,
+  markReownAbsenceReason,
+  walletRaised
 } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
@@ -3137,6 +3140,66 @@ describe('kernel-program subcause diagnostics', () => {
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty('earnAction');
   });
 
+  it('emits earnSettlement only on earn_settlement earn-withdraw reports without changing message or grouping', () => {
+    const earnSettlement = {
+      earnSettlementFromPhase: 'delivering' as const,
+      earnSettlementSubmissionState: 'accepted' as const,
+      earnSettlementStep: 'delivery_poll_destination_failed' as const,
+      earnSettlementErrorClass: 'epoch_intent_failed' as const
+    };
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'earn_settlement',
+      type: 'earn-withdraw',
+      error: 'The withdrawal intent failed on Epoch.'
+    });
+    const baseline = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(baseline)).toEqual({ earnAction: 'withdraw' });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'earn_settlement',
+      type: 'earn-withdraw',
+      error: 'The withdrawal intent failed on Epoch.',
+      earnSettlement
+    });
+    const instrumented = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(instrumented.message).toBe(baseline.message);
+    expect(snapshotCrashDiagnostics(instrumented)).toEqual({
+      earnAction: 'withdraw',
+      ...earnSettlement
+    });
+
+    for (const bad of [
+      { point: 'pipeline' as const, type: 'earn-withdraw' as const },
+      { point: 'earn_settlement' as const, type: 'earn-deposit' as const },
+      { point: 'earn_settlement' as const, type: 'send' as const },
+      { point: 'earn_settlement' as const, type: 'earn-withdraw' as const, outcome: 'unconfirmed' as const },
+      { point: 'earn_settlement' as const, type: 'earn-withdraw' as const, outcome: 'landed' as const }
+    ]) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        ...bad,
+        error: 'The withdrawal intent failed on Epoch.',
+        earnSettlement
+      });
+      const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementFromPhase');
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementSubmissionState');
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementStep');
+      expect(snapshotCrashDiagnostics(report)).not.toHaveProperty('earnSettlementErrorClass');
+    }
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'earn_settlement',
+      type: 'earn-withdraw',
+      error: 'The withdrawal intent failed on Epoch.',
+      earnSettlement: { ...earnSettlement, extra: '0xdeadbeef' } as never
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({ earnAction: 'withdraw' });
+  });
+
   it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {
     expect(bucketDeferralCount(undefined)).toBe('unavailable');
     expect(bucketDeferralCount(0)).toBe('unavailable');
@@ -3583,5 +3646,209 @@ describe('bridge Epoch diagnostics', () => {
       epochExecutePhase: 'sdk_init',
       epochExecuteTransportError: 'network_fetch'
     });
+  });
+});
+
+describe('reown absence diagnostics', () => {
+  it('attaches reownAbsenceReason only on native mobile bridged-receive steps lacking a native snapshot', () => {
+    const nativeContext = jest.mocked(resolveTelemetryContext);
+    const previous = nativeContext.getMockImplementation();
+    nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'mainnet', platform: 'android' });
+    try {
+      const termsError = markReownAbsenceReason(
+        walletRaised(new Error('Bridge operation terms changed')),
+        'terms_changed'
+      );
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: 'localized deposit error',
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_deposit',
+          sourceRoute: 'cctp_executor',
+          requestClient: 'native_reown',
+          cause: termsError
+        }
+      });
+      const termsReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      expect(snapshotCrashDiagnostics(termsReport)).toMatchObject({
+        bridgeSourceRoute: 'cctp_executor',
+        reownAbsenceReason: 'terms_changed'
+      });
+
+      const forged = new Error('plain error');
+      annotateReownAbsenceReason(forged, 'invalid_tx_hash');
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: forged,
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_deposit',
+          requestClient: 'native_reown',
+          cause: new Error('unmarked')
+        }
+      });
+      const unmarkedReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      expect(snapshotCrashDiagnostics(unmarkedReport)).toEqual({ reownAbsenceReason: 'unmarked_object' });
+
+      const markedNative = new Error('native wallet error');
+      markReownNativeFailure(markedNative, {
+        nativeOrigin: 'wallet_error',
+        walletResponseCode: 'rpc_server_error',
+        requestAge: 'under_30s',
+        published: 'confirmed',
+        backgrounded: 'yes'
+      });
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: 'localized wallet error',
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_approve',
+          sourceRoute: 'xreserve',
+          requestClient: 'native_reown',
+          cause: markedNative
+        }
+      });
+      const nativeReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      const nativeSnap = snapshotCrashDiagnostics(nativeReport);
+      expect(nativeSnap.reownWalletResponseCode).toBe('rpc_server_error');
+      expect(nativeSnap.reownAbsenceReason).toBeUndefined();
+
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: forged,
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_deposit',
+          requestClient: 'wagmi',
+          cause: termsError
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBeUndefined();
+
+      for (const step of ['epoch_solve', 'epoch_execute'] as const) {
+        jest.mocked(captureCrash).mockClear();
+        reportTransactionFailure({
+          type: 'bridged-receive',
+          point: 'bridge_receive_settlement',
+          error: 'epoch native error',
+          bridgeReceive: {
+            route: 'epoch',
+            step,
+            requestClient: 'native_reown',
+            cause: termsError
+          }
+        });
+        expect(captureCrash).toHaveBeenCalledTimes(1);
+        expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBe(
+          'terms_changed'
+        );
+      }
+
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: forged,
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'deposit_receipt',
+          requestClient: 'native_reown',
+          cause: termsError
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBeUndefined();
+
+      let causeReads = 0;
+      const singleWalkBridge: Parameters<typeof reportTransactionFailure>[0]['bridgeReceive'] = {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'native_reown'
+      };
+      Object.defineProperty(singleWalkBridge, 'cause', {
+        enumerable: true,
+        get() {
+          causeReads += 1;
+          return new Error('unmarked');
+        }
+      });
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: 'single walk',
+        bridgeReceive: singleWalkBridge
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(causeReads).toBe(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBe(
+        'unmarked_object'
+      );
+
+      nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'mainnet', platform: 'ios' });
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: 'ios unmarked error',
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_deposit',
+          requestClient: 'native_reown',
+          cause: new Error('unmarked ios error')
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBe(
+        'unmarked_object'
+      );
+
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: forged,
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_approve',
+          requestClient: 'native_reown',
+          cause: markedNative
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      const rejectedIosSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+      expect(rejectedIosSnap.reownNativeOrigin).toBeUndefined();
+      expect(rejectedIosSnap.reownAbsenceReason).toBeUndefined();
+
+      nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'mainnet', platform: 'extension' });
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'bridged-receive',
+        point: 'bridge_receive_settlement',
+        error: forged,
+        bridgeReceive: {
+          route: 'usdcx',
+          step: 'wallet_deposit',
+          requestClient: 'native_reown',
+          cause: termsError
+        }
+      });
+      expect(captureCrash).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).reownAbsenceReason).toBeUndefined();
+    } finally {
+      if (previous) nativeContext.mockImplementation(previous);
+      else nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'testnet', platform: 'extension' });
+    }
   });
 });
