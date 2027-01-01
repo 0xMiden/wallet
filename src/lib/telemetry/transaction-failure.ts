@@ -82,9 +82,13 @@ import type {
   ReapTrigger
 } from './reap-start-diagnostics';
 import {
+  annotateChainSyncTimeout,
   annotateSigningTimeout,
+  annotateTipPreparation,
   isSigningTimeoutProposalStep,
-  snapshotSigningTimeout
+  snapshotChainSyncTimeout,
+  snapshotSigningTimeout,
+  snapshotTipPreparation
 } from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
@@ -1421,6 +1425,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
     if (inherited.completionStep === undefined && isSigningTimeoutProposalStep(inherited.proposalStep)) {
       annotateSigningTimeout(report, snapshotSigningTimeout(failure.error));
+    }
+    if (inherited.completionStep === undefined && inherited.proposalStep === 'chain_sync') {
+      annotateChainSyncTimeout(report, snapshotChainSyncTimeout(failure.error));
+    }
+    if (inherited.completionStep === undefined && inherited.proposalStep === undefined && realm === 'unknown') {
+      annotateTipPreparation(report, snapshotTipPreparation(failure.error));
     }
     if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
     if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);

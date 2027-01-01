@@ -14,6 +14,11 @@ import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet
 import { isWasmTrap, readWasmHandle } from 'lib/miden/sdk/wasm-handle';
 import { isSummaryFeeUnknownAtDecode } from 'lib/miden-chain/fee-at-decode';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
+import {
+  annotateTipPreparation,
+  classifyTipPreparationTimeoutSource,
+  type TipPreparationSubstep
+} from 'lib/telemetry/signing-timeout-diagnostics';
 
 /**
  * Multisig replay-protection slot written on every Guardian transaction, including empty reclaims.
@@ -234,14 +239,42 @@ export const prepareGuardianTipExecution = async (
     throw new BoundBlockNotDeclaredError(boundBlockNum);
   }
 
-  // Foreign accounts load at the store's tip, which may itself have been pruned.
-  await syncAndRecordFeeFaucet(client, () => client.syncChain(), assertLive);
-  assertLive();
-  if (boundBlockNum !== undefined) {
-    const syncHeight = await client.getSyncHeight();
+  let substep: TipPreparationSubstep | undefined;
+  const checkLive = () => {
+    const previous = substep;
+    substep = undefined;
     assertLive();
-    if (syncHeight < boundBlockNum) {
-      throw new ChainBehindBoundBlockError({ syncHeight, boundBlockNum });
+    substep = previous;
+  };
+  try {
+    // Foreign accounts load at the store's tip, which may itself have been pruned.
+    await syncAndRecordFeeFaucet(
+      client,
+      () => client.syncChain(),
+      checkLive,
+      phase => {
+        substep = phase;
+      }
+    );
+    checkLive();
+    if (boundBlockNum !== undefined) {
+      substep = 'sync_height_read';
+      const syncHeight = await client.getSyncHeight();
+      checkLive();
+      if (syncHeight < boundBlockNum) {
+        throw new ChainBehindBoundBlockError({ syncHeight, boundBlockNum });
+      }
     }
+  } catch (error) {
+    if (substep !== undefined) {
+      const tipPreparationTimeoutSource = classifyTipPreparationTimeoutSource(error);
+      if (tipPreparationTimeoutSource !== undefined) {
+        annotateTipPreparation(error, {
+          tipPreparationSubstep: substep,
+          tipPreparationTimeoutSource
+        });
+      }
+    }
+    throw error;
   }
 };

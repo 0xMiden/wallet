@@ -7,12 +7,21 @@ import { markHotKeyFailure } from 'lib/secure-hot-key/failure';
 
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import {
+  CHAIN_SYNC_TIMEOUT_OWNERS,
   SIGNING_STEP_WAIT_BUCKETS,
   SIGNING_TIMEOUT_SOURCES,
+  TIP_PREPARATION_SUBSTEPS,
+  TIP_PREPARATION_TIMEOUT_SOURCES,
+  annotateChainSyncTimeout,
   annotateSigningTimeout,
+  annotateTipPreparation,
   classifySigningTimeoutSource,
+  classifyTipPreparationTimeoutSource,
+  isChainSyncTimeoutError,
   signingStepWaitBucketOf,
-  snapshotSigningTimeout
+  snapshotChainSyncTimeout,
+  snapshotSigningTimeout,
+  snapshotTipPreparation
 } from './signing-timeout-diagnostics';
 
 const FAKE_SECRETS = {
@@ -260,5 +269,113 @@ describe('signing-timeout-diagnostics', () => {
     annotateCrash(cause, { proposalStep: 'proposal_create' });
     expect(snapshotSigningTimeout(cause)).toBeUndefined();
     expect(snapshotCrashDiagnostics(cause)).toEqual({ proposalStep: 'proposal_create' });
+  });
+
+  it('classifies chain-sync and tip-preparation timeouts with matching precedence exclusions', () => {
+    expect(CHAIN_SYNC_TIMEOUT_OWNERS).toEqual([
+      'proposal_sync_chain',
+      'proposal_fee_faucet_read',
+      'proposal_fee_faucet_record',
+      'rotation_sync_state',
+      'adopt_commitment_read',
+      'adopt_sync_chain'
+    ]);
+    expect(TIP_PREPARATION_SUBSTEPS).toEqual([
+      'sync_chain',
+      'fee_faucet_read',
+      'fee_faucet_record',
+      'sync_height_read'
+    ]);
+    expect(TIP_PREPARATION_TIMEOUT_SOURCES).toEqual(['timeout_error', 'node_deadline', 'other_timeout']);
+
+    const nodeDeadline = new Error(
+      `grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load ${secretTail}`
+    );
+    const wrappedNodeDeadline = new Error(`wrapper ${secretTail}`, { cause: nodeDeadline });
+    const timeoutNamed = Object.assign(new Error(`deadline ${secretTail}`), { name: 'TimeoutError' });
+    const rpcTimeout = new RpcTimeoutError(`sync ${secretTail}`, 15_000);
+    const plainTimeout = new Error(`request timed out ${secretTail}`);
+    const plainFailure = new Error(`network unreachable ${secretTail}`);
+    const watchdog = new WasmClientPoisonedError('watchdog');
+    markLockWatchdogEviction(watchdog);
+    const aborted = new OperationAbortedError(`op-${FAKE_SECRETS.hex}`, 'deadline');
+    const terminated = new Error(`WebClient terminated: timed out ${secretTail}`);
+    const guardianHttp = Object.assign(new Error(`timed out ${secretTail}`), {
+      name: 'GuardianHttpError',
+      status: 504,
+      code: 'network_error'
+    });
+    const hotKey = new Error(`timed out ${secretTail}`);
+    markHotKeyFailure(hotKey);
+    const assertion = new Error(`assertion failed with error code: 123 timed out ${secretTail}`);
+    const truncatedNodeDeadline = new Error(
+      `${'x'.repeat(4096)}grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load`
+    );
+
+    expect(isChainSyncTimeoutError(nodeDeadline)).toBe(true);
+    expect(isChainSyncTimeoutError(wrappedNodeDeadline)).toBe(true);
+    expect(isChainSyncTimeoutError(timeoutNamed)).toBe(true);
+    expect(isChainSyncTimeoutError(rpcTimeout)).toBe(true);
+    expect(isChainSyncTimeoutError(plainTimeout)).toBe(true);
+    expect(isChainSyncTimeoutError(plainFailure)).toBe(false);
+    expect(isChainSyncTimeoutError(watchdog)).toBe(false);
+    expect(isChainSyncTimeoutError(aborted)).toBe(false);
+    expect(isChainSyncTimeoutError(terminated)).toBe(false);
+    expect(isChainSyncTimeoutError(guardianHttp)).toBe(false);
+    expect(isChainSyncTimeoutError(hotKey)).toBe(false);
+    expect(isChainSyncTimeoutError(assertion)).toBe(false);
+
+    expect(classifyTipPreparationTimeoutSource(nodeDeadline)).toBe('node_deadline');
+    expect(classifyTipPreparationTimeoutSource(wrappedNodeDeadline)).toBe('node_deadline');
+    expect(classifyTipPreparationTimeoutSource(truncatedNodeDeadline)).toBe('other_timeout');
+    expect(classifyTipPreparationTimeoutSource(timeoutNamed)).toBe('timeout_error');
+    expect(classifyTipPreparationTimeoutSource(plainTimeout)).toBe('other_timeout');
+    expect(classifyTipPreparationTimeoutSource(plainFailure)).toBe(undefined);
+    expect(classifyTipPreparationTimeoutSource(watchdog)).toBe(undefined);
+    expect(classifyTipPreparationTimeoutSource(aborted)).toBe(undefined);
+    expect(classifyTipPreparationTimeoutSource(terminated)).toBe(undefined);
+    expect(classifyTipPreparationTimeoutSource(guardianHttp)).toBe(undefined);
+    expect(classifyTipPreparationTimeoutSource(hotKey)).toBe(undefined);
+    expect(classifyTipPreparationTimeoutSource(assertion)).toBe(undefined);
+  });
+
+  it('validates and gates chainSyncTimeoutOwner and tipPreparation diagnostics in snapshotCrashDiagnostics', () => {
+    const syncError = new Error(`timed out ${secretTail}`);
+    annotateChainSyncTimeout(syncError, {
+      chainSyncTimeoutOwner: 'proposal_sync_chain',
+      extra: FAKE_SECRETS.url
+    } as never);
+    expect(snapshotChainSyncTimeout(syncError)).toBeUndefined();
+    annotateChainSyncTimeout(syncError, { chainSyncTimeoutOwner: FAKE_SECRETS.account as never });
+    expect(snapshotChainSyncTimeout(syncError)).toBeUndefined();
+    annotateChainSyncTimeout(syncError, { chainSyncTimeoutOwner: 'proposal_sync_chain' });
+    expect(snapshotCrashDiagnostics(syncError)).toEqual({});
+    annotateCrash(syncError, { proposalStep: 'chain_sync' });
+    annotateChainSyncTimeout(syncError, { chainSyncTimeoutOwner: 'proposal_sync_chain' });
+    expect(snapshotCrashDiagnostics(syncError)).toEqual({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'proposal_sync_chain'
+    });
+    annotateCrash(syncError, { completionStep: 'result_read' });
+    expect(snapshotChainSyncTimeout(syncError)).toBeUndefined();
+
+    const tipError = new Error(`timed out ${secretTail}`);
+    annotateTipPreparation(tipError, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'node_deadline',
+      extra: FAKE_SECRETS.url
+    } as never);
+    expect(snapshotTipPreparation(tipError)).toBeUndefined();
+    annotateTipPreparation(tipError, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'node_deadline'
+    });
+    expect(snapshotCrashDiagnostics(tipError)).toEqual({
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'node_deadline'
+    });
+    annotateCrash(tipError, { proposalStep: 'proposal_sign' });
+    expect(snapshotTipPreparation(tipError)).toBeUndefined();
+    expect(snapshotCrashDiagnostics(tipError)).toEqual({ proposalStep: 'proposal_sign' });
   });
 });

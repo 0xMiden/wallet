@@ -4,7 +4,7 @@ import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { WasmClientPoisonedError, markLockWatchdogEviction } from 'lib/miden/sdk/wasm-client-poison';
 import { u8ToB64 } from 'lib/shared/helpers';
 import { annotateCrash, snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
-import { snapshotSigningTimeout } from 'lib/telemetry/signing-timeout-diagnostics';
+import { snapshotChainSyncTimeout, snapshotSigningTimeout } from 'lib/telemetry/signing-timeout-diagnostics';
 
 import { MultisigService, ProposalChainSyncError } from './index';
 import { GuardianRequestTimeoutError } from './native-http';
@@ -28,6 +28,9 @@ const mockReclaimProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'priva
 const mockSignProposal = jest.fn(async (..._args: unknown[]) => ({ metadata: { proposalType: 'consume_notes' } }));
 const mockPrepareCustom = jest.fn(async (..._args: unknown[]) => ({}));
 const mockCreateRequest = jest.fn(async (..._args: unknown[]) => 'private-request');
+const mockSyncState = jest.fn(async () => ({ source: 'local' as const }));
+const mockGetOnChainCommitment = jest.fn(async () => '0x0');
+const mockMultisigSyncChain = jest.fn(async () => {});
 const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   accountId: 'private-account',
   signProposal: (...args: unknown[]) => mockSignProposal(...args),
@@ -35,6 +38,9 @@ const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   createTransactionProposalRequest: (...args: unknown[]) => mockCreateRequest(...args),
   createConsumeNotesProposal: (...args: unknown[]) => mockConsumeProposal(...args),
   createProposal: (...args: unknown[]) => mockReclaimProposal(...args),
+  syncState: () => mockSyncState(),
+  getOnChainCommitment: () => mockGetOnChainCommitment(),
+  syncChain: () => mockMultisigSyncChain(),
   getEffectiveThreshold: () => 1
 }));
 
@@ -96,11 +102,25 @@ jest.mock('../sdk/miden-client', () => ({
   assertWasmHoldCurrent: (...args: [object, string]) => mockAssertHold(...args),
   retireWasmClientForCaughtTrap: (...args: unknown[]) => mockRetireTrap(...args)
 }));
+const mockProxySyncState = jest.fn(async () => {});
 jest.mock('../back/miden-client-proxy', () => ({
-  midenClientProxy: { buildPswapCancelRequest: (...args: unknown[]) => mockBuildReclaim(...args) }
+  midenClientProxy: {
+    buildPswapCancelRequest: (...args: unknown[]) => mockBuildReclaim(...args),
+    syncState: () => mockProxySyncState()
+  }
 }));
+const mockSyncPhaseOverride: { current?: 'sync_chain' | 'fee_faucet_read' | 'fee_faucet_record' } = {};
 jest.mock('../sdk/sync-and-record-fee-faucet', () => ({
-  syncAndRecordFeeFaucet: async (_client: unknown, sync: () => Promise<void>) => sync()
+  syncAndRecordFeeFaucet: async (
+    _client: unknown,
+    sync: () => Promise<void>,
+    _assertLive?: () => void,
+    onPhase?: (phase: 'sync_chain' | 'fee_faucet_read' | 'fee_faucet_record') => void
+  ) => {
+    const phase = mockSyncPhaseOverride.current ?? 'sync_chain';
+    onPhase?.(phase);
+    return sync();
+  }
 }));
 
 const privateFailure = () =>
@@ -118,6 +138,7 @@ const service = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSyncPhaseOverride.current = undefined;
 });
 
 it('keeps a plain chain-sync rejection as the existing wrapper and original cause', async () => {
@@ -710,5 +731,111 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
     mockSignProposal.mockRejectedValueOnce(error);
     await expect(loaded.signAndCreateTransactionRequest('private-proposal')).rejects.toBe(error);
     expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'proposal_sign' });
+  });
+});
+
+describe('chain_sync timeout owner diagnostics', () => {
+  it.each([
+    ['sync_chain', 'proposal_sync_chain'],
+    ['fee_faucet_read', 'proposal_fee_faucet_read'],
+    ['fee_faucet_record', 'proposal_fee_faucet_record']
+  ] as const)('tags %s timeout inside withChainSyncedHold as %s', async (phase, owner) => {
+    mockSyncPhaseOverride.current = phase;
+    mockChainSync.mockRejectedValueOnce(new Error('request timed out'));
+    const loaded = await service();
+    const rejected: unknown = await loaded.createConsumeNotesProposal(['private-note']).catch(value => value);
+    expect(rejected).toBeInstanceOf(ProposalChainSyncError);
+    expect(snapshotCrashDiagnostics(rejected)).toEqual({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: owner
+    });
+  });
+
+  it('omits chainSyncTimeoutOwner on non-timeout chain_sync failures and clears on reused errors', async () => {
+    mockChainSync.mockRejectedValueOnce(privateFailure());
+    const loaded = await service();
+    const plain: unknown = await loaded.createConsumeNotesProposal(['private-note']).catch(value => value);
+    expect(plain).toBeInstanceOf(ProposalChainSyncError);
+    expect(snapshotChainSyncTimeout(plain)).toBeUndefined();
+    expect(snapshotCrashDiagnostics(plain)).toEqual({ proposalStep: 'chain_sync' });
+
+    mockChainSync.mockRejectedValueOnce(new Error('request timed out'));
+    const timeoutError: unknown = await loaded.createConsumeNotesProposal(['private-note']).catch(value => value);
+    expect(snapshotCrashDiagnostics(timeoutError)).toEqual({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'proposal_sync_chain'
+    });
+    mockSignProposal.mockRejectedValueOnce(timeoutError);
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal')).rejects.toBe(timeoutError);
+    expect(snapshotChainSyncTimeout(timeoutError)).toBeUndefined();
+    expect(snapshotCrashDiagnostics(timeoutError)).toEqual({
+      proposalStep: 'proposal_sign',
+      signingTimeoutSource: 'other_timeout',
+      signingStepWaitBucket: 'under_10s'
+    });
+  });
+
+  it('tags adoptGuardianStateOnce hook timeouts and rotation syncState timeouts', async () => {
+    const loaded = await service();
+    const phase = { syncing: false, abandoned: false };
+    const multisigInternals = loaded.multisig as unknown as {
+      getOnChainCommitment: (accountId: string) => Promise<string>;
+      syncChain: () => Promise<void>;
+    };
+    mockSyncState.mockImplementationOnce(async () => {
+      await multisigInternals.getOnChainCommitment('private-account');
+      return { source: 'local' as const };
+    });
+    mockGetOnChainCommitment.mockRejectedValueOnce(new Error('commitment read timed out'));
+    const commitmentErr: unknown = await loaded.adoptGuardianStateOnce(undefined, phase).catch(value => value);
+    expect(commitmentErr).toBeInstanceOf(ProposalChainSyncError);
+    expect(snapshotCrashDiagnostics(commitmentErr)).toEqual({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'adopt_commitment_read'
+    });
+
+    mockSyncState.mockImplementationOnce(async () => {
+      await multisigInternals.syncChain();
+      return { source: 'local' as const };
+    });
+    mockMultisigSyncChain.mockRejectedValueOnce(new Error('syncChain timed out'));
+    const adoptSyncErr: unknown = await loaded.adoptGuardianStateOnce(undefined, phase).catch(value => value);
+    expect(adoptSyncErr).toBeInstanceOf(ProposalChainSyncError);
+    expect(snapshotCrashDiagnostics(adoptSyncErr)).toEqual({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'adopt_sync_chain'
+    });
+
+    mockProxySyncState.mockRejectedValueOnce(new Error('syncState timed out'));
+    const rotationErr: unknown = await (
+      loaded as unknown as {
+        syncBeforeRotationBuild: (label: string, syncPhase: { syncing: boolean; abandoned: boolean }) => Promise<void>;
+      }
+    )
+      .syncBeforeRotationBuild('switch-guardian-sync', { syncing: false, abandoned: false })
+      .catch(value => value);
+    expect(rotationErr).toBeInstanceOf(ProposalChainSyncError);
+    expect(snapshotCrashDiagnostics(rotationErr)).toEqual({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'rotation_sync_state'
+    });
+  });
+
+  it('keeps kills and traps raw without chainSyncTimeoutOwner', async () => {
+    const loaded = await service();
+    const poison = new WasmClientPoisonedError('watchdog');
+    markLockWatchdogEviction(poison);
+    mockProxySyncState.mockRejectedValueOnce(poison);
+    await expect(
+      (
+        loaded as unknown as {
+          syncBeforeRotationBuild: (
+            label: string,
+            syncPhase: { syncing: boolean; abandoned: boolean }
+          ) => Promise<void>;
+        }
+      ).syncBeforeRotationBuild('switch-guardian-sync', { syncing: false, abandoned: false })
+    ).rejects.toBe(poison);
+    expect(snapshotChainSyncTimeout(poison)).toBeUndefined();
   });
 });
