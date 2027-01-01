@@ -54,6 +54,7 @@ import {
   snapshotCrashDiagnostics,
   type EarnAction
 } from './crash-diagnostics';
+import { annotateEarnSettlement, type EarnSettlementDiagnostics } from './earn-settlement-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
 import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
@@ -515,6 +516,8 @@ export interface TransactionFailure {
   diagnostics?: TransactionFailureDiagnostics;
   /** A failed inbound bridge's route and what failed it, each read against its closed list. */
   bridgeReceive?: BridgeReceiveFailure;
+  /** Closed settlement context for a failed `earn-withdraw` row reported at `earn_settlement`. */
+  earnSettlement?: EarnSettlementDiagnostics;
 }
 
 function diagnostic<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -1415,6 +1418,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     const earnAction: EarnAction | undefined =
       type === 'earn-deposit' ? 'deposit' : type === 'earn-withdraw' ? 'withdraw' : undefined;
     if (earnAction !== undefined) annotateEarnAction(report, earnAction);
+    if (point === 'earn_settlement' && type === 'earn-withdraw' && outcome === 'failed') {
+      annotateEarnSettlement(report, safeOwnDiagnosticData(failure, 'earnSettlement'));
+    }
     const stateConflictNode = parsedRefusal?.node === 'state_conflict';
     const authFailedNode = parsedRefusal?.node === 'authentication_failed';
     const concurrentActiveTx =
