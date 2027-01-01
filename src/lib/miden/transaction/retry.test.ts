@@ -121,6 +121,8 @@ function failedRow(overrides: Partial<ITransaction> = {}): ITransaction {
     unauthorizedRetryUntil: 99_999,
     requeueStreak: { arm: 'guardian-unreachable', count: 3 },
     lastDeferral: 'guardian_unreachable',
+    backpressureReason: 'conflict_pending_delta',
+    candidateAbandonOutcome: 'abandon_failed',
     guardianBusy: true,
     error: 'Something broke',
     rawError: 'Error: something broke',
@@ -1027,6 +1029,8 @@ describe('requeueFailedTransaction', () => {
     // Or the guardian backoff the failed attempts built (#1223).
     expect(row.requeueStreak).toBeUndefined();
     expect(row.lastDeferral).toBeUndefined();
+    expect(row.backpressureReason).toBeUndefined();
+    expect(row.candidateAbandonOutcome).toBeUndefined();
     // Or the Guardian-busy mark, so the retried row does not open on a wait it is not in (#312).
     expect(row.guardianBusy).toBeUndefined();
     expect(row.error).toBeUndefined();

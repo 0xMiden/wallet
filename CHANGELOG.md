@@ -2,6 +2,7 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] Record a closed-enum `candidateAbandonOutcome` diagnostic (`no_prior_candidate`, `abandon_not_marked`, `abandon_window_expired`, `abandon_failed`, `abandon_succeeded`, `other_endpoint`, or `unavailable`) inside `extra.walletDiagnostics` on `queued_expired` transaction failure reports with `backpressureReason: conflict_pending_delta`, without changing retry behavior, message grouping, or sending raw error text, identifiers, addresses, amounts, or URLs.
 - [FIX][all] Stop retrying fallback group Red Packet claim slots on the same attempt after a prior slot crosses submit or keeps a Guardian candidate, preventing stage rewind to creating-proposal and follow-on Guardian backpressure failures.
 - [FIX][all] Observe closed-enum `proposalCreateApi` and `proposalCreateFamily` diagnostics for rejections inside `proposeCheckedCustomRequest` (adding `pswap_cancel`, `pswap_consume`, `claim_packet_consume`, `claim_packet_reclaim`, and `empty_ignored_input_notes`) without changing error handling, message grouping, or sending raw error text, identifiers, addresses, amounts, or URLs.
 

@@ -786,6 +786,7 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       dbTx.requeueStreak = undefined;
       dbTx.lastDeferral = undefined;
       dbTx.backpressureReason = undefined;
+      dbTx.candidateAbandonOutcome = undefined;
       dbTx.deferralCount = undefined;
       dbTx.deferralAt = undefined;
       dbTx.deferralSeq = undefined;

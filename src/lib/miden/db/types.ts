@@ -23,6 +23,7 @@ import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import type { PreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type {
   BackpressureReason,
+  CandidateAbandonOutcome,
   HeadOfLineStage,
   HeadOfLineStatus,
   HeadOfLineType
@@ -1250,6 +1251,12 @@ export interface ITransaction {
    * which are not reported. Not indexed.
    */
   backpressureReason?: BackpressureReason;
+  /**
+   * Closed outcome of `releaseUnabandonedCandidate` when `lastDeferral === 'guardian_backpressure'` and
+   * `backpressureReason === 'conflict_pending_delta'`. Bound to `deferralAt` / `deferralSeq`, which are not
+   * reported. Not indexed.
+   */
+  candidateAbandonOutcome?: CandidateAbandonOutcome;
   /**
    * Automatic requeue count for this queued incarnation, capped at `DEFERRAL_COUNT_MAX_STORED` and reported only as a
    * bucket. Bound to `deferralAt` / `deferralSeq`, which are not reported. Not indexed.

@@ -3956,13 +3956,26 @@ it('sends only closed queued-expired backpressure, head-of-line, and loop-idle d
     queueLoopIdleReason: 'storage_unavailable',
     error: new Error(`unsighted ${privateHex} ${privateAddress}`)
   });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    reason: 'queued_expired',
+    lastDeferral: 'guardian_backpressure',
+    backpressureReason: 'conflict_pending_delta',
+    candidateAbandonOutcome: 'abandon_succeeded',
+    deferralCount: '4_to_9',
+    queueAge: '1h_to_6h',
+    queueSighting: 'selected',
+    preflightSync: 'returned',
+    error: new Error(`tx-fake-987 ${privateHex} ${privateAddress} amount=99000`)
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(3);
-  const [first, second, third] = events;
-  if (first === undefined || second === undefined || third === undefined) {
-    throw new Error('Expected three Sentry events');
+  expect(events).toHaveLength(4);
+  const [first, second, third, fourth] = events;
+  if (first === undefined || second === undefined || third === undefined || fourth === undefined) {
+    throw new Error('Expected four Sentry events');
   }
   expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
     expect.objectContaining({
@@ -3987,9 +4000,20 @@ it('sends only closed queued-expired backpressure, head-of-line, and loop-idle d
       queueLoopIdleReason: 'storage_unavailable'
     })
   );
+  expect(objectAt(objectAt(fourth, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_succeeded',
+      deferralCount: '4_to_9',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    })
+  );
   expect(wireText()).not.toContain(privateHex);
   expect(wireText()).not.toContain(privateAddress);
   expect(wireText()).not.toContain('count 7');
+  expect(wireText()).not.toContain('tx-fake-987');
+  expect(wireText()).not.toContain('99000');
   expect(leaksIn(wireText())).toEqual([]);
 });
 

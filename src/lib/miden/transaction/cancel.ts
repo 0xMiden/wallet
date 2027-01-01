@@ -53,6 +53,7 @@ import {
   headOfLineAgeBucketOf,
   headOfLineStageOf,
   validateBackpressureReason,
+  validateCandidateAbandonOutcome,
   type BackpressureReason,
   type DeferralCountBucket,
   type HeadOfLineSnapshot,
@@ -475,6 +476,11 @@ export const cancelTransaction = async (
     const preflightSyncErrorClass =
       failureReason === 'queued_expired' ? reportedPreflightSyncErrorClass(committed, preflightSync) : undefined;
     const backpressureReason = failureReason === 'queued_expired' ? reportedBackpressureReason(committed) : undefined;
+    const candidateAbandonOutcome =
+      backpressureReason === 'conflict_pending_delta'
+        ? (validateCandidateAbandonOutcome(safeOwnDiagnosticData(committed, 'candidateAbandonOutcome')) ??
+          'unavailable')
+        : undefined;
     const deferralCount = failureReason === 'queued_expired' ? reportedDeferralCount(committed) : undefined;
     const headOfLine =
       failureReason === 'queued_expired' && (queueSighting === 'not_reached' || queueSighting === 'in_progress_gate')
@@ -522,6 +528,7 @@ export const cancelTransaction = async (
             preflightSync,
             ...(preflightSyncErrorClass !== undefined ? { preflightSyncErrorClass } : {}),
             ...(backpressureReason !== undefined ? { backpressureReason } : {}),
+            ...(candidateAbandonOutcome !== undefined ? { candidateAbandonOutcome } : {}),
             ...(deferralCount !== undefined ? { deferralCount } : {}),
             ...(headOfLine !== undefined ? { headOfLine } : {}),
             ...(queueLoopIdleReason !== undefined ? { queueLoopIdleReason } : {}),

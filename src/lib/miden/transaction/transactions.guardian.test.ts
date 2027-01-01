@@ -11165,6 +11165,7 @@ describe('generateTransaction - Guardian routing', () => {
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 30, streak: 2 });
       expect(row.backpressureReason).toBe('conflict_pending_delta');
+      expect(row.candidateAbandonOutcome).toBe('no_prior_candidate');
       // The log states the wait the row got, as the 429 and unreachable arms' do.
       expect(warnSpy).toHaveBeenCalledWith(
         '[Guardian] Guardian still settling the previous delta, requeueing in 30s',
@@ -11225,6 +11226,7 @@ describe('generateTransaction - Guardian routing', () => {
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
       expect(row.backpressureReason).toBe('conflict_pending_proposal');
+      expect(row.candidateAbandonOutcome).toBeUndefined();
       expect(row.deferralCount).toBe(1);
     } finally {
       jest.useRealTimers();
@@ -13142,7 +13144,109 @@ describe('generateTransaction - Guardian routing', () => {
           expect(service.abandonCandidate).toHaveBeenCalledWith(7, undefined);
           expect(service.createSendProposal).toHaveBeenCalledTimes(1);
           expect(stored(row.id).guardianBusy).toBe(true);
+          expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
           expect(getGuardianCandidate('guardian-acc')).toEqual(mark);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it.each([
+        ['no_prior_candidate', undefined, 'resolve'],
+        ['abandon_not_marked', () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow() }), 'resolve'],
+        [
+          'other_endpoint',
+          () => ({ endpoint: 'https://previous.guardian', nonce: 7, ...proposedNow(), abandon: true as const }),
+          'resolve'
+        ],
+        [
+          'abandon_window_expired',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          }),
+          'resolve'
+        ],
+        [
+          'abandon_failed',
+          () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const }),
+          'reject'
+        ],
+        [
+          'abandon_succeeded',
+          () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const }),
+          'resolve'
+        ]
+      ] as const)(
+        'records closed candidateAbandonOutcome %s on conflict_pending_delta without leaking error text',
+        async (expectedOutcome, makeCandidate, abandonBehavior) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            const fakeHex = '0x' + 'ef'.repeat(32);
+            const fakeAddress = 'mtst1qfakeacct00000000000000';
+            if (makeCandidate !== undefined) {
+              recordGuardianCandidate('guardian-acc', makeCandidate());
+            }
+            const service = busyService();
+            service.priorCandidateState.mockResolvedValue('unknown');
+            if (abandonBehavior === 'reject') {
+              service.abandonCandidate.mockRejectedValue(
+                new Error(`abandon failed tx-fake-111 ${fakeHex} ${fakeAddress} 98765`)
+              );
+            } else {
+              service.abandonCandidate.mockResolvedValue(undefined);
+            }
+            service.createSendProposal.mockRejectedValue({
+              status: 409,
+              code: 'conflict_pending_delta',
+              body: `pending tx-fake-222 ${fakeHex} ${fakeAddress} amount=54321`
+            });
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-${expectedOutcome}`, SEND);
+
+            await runPastInlineRetry(row);
+
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+            const serialized = String(stored(row.id).candidateAbandonOutcome);
+            expect(serialized).not.toContain('tx-fake-111');
+            expect(serialized).not.toContain('tx-fake-222');
+            expect(serialized).not.toContain(fakeHex);
+            expect(serialized).not.toContain(fakeAddress);
+            expect(serialized).not.toContain('98765');
+            expect(serialized).not.toContain('54321');
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it('clears candidateAbandonOutcome when a later requeue is conflict_pending_proposal', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true });
+          const service = busyService();
+          service.abandonCandidate.mockRejectedValue(new TypeError('Failed to fetch'));
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.createSendProposal.mockRejectedValueOnce(PENDING_DELTA_409);
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-cleared', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
+
+          service.createSendProposal.mockRejectedValueOnce({ status: 409, code: 'conflict_pending_proposal' });
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).backpressureReason).toBe('conflict_pending_proposal');
+          expect(stored(row.id).candidateAbandonOutcome).toBeUndefined();
         } finally {
           jest.useRealTimers();
         }

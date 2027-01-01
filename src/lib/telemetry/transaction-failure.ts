@@ -96,6 +96,7 @@ import {
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS,
   type BackpressureReason,
+  type CandidateAbandonOutcome,
   type DeferralCountBucket,
   type HeadOfLineSnapshot,
   type PreflightSyncReport,
@@ -483,6 +484,8 @@ export interface TransactionFailure {
   preflightSyncErrorClass?: PreflightSyncErrorClass;
   /** Closed subcause when `lastDeferral === 'guardian_backpressure'` on `queued_expired`. */
   backpressureReason?: BackpressureReason;
+  /** Closed local candidate/abandon outcome when `backpressureReason === 'conflict_pending_delta'` on `queued_expired`. */
+  candidateAbandonOutcome?: CandidateAbandonOutcome;
   /** Bucketed requeue count for this queued incarnation on `queued_expired`. */
   deferralCount?: DeferralCountBucket;
   /** Closed head-of-line blocker snapshot when `queueSighting` was `not_reached` or `in_progress_gate`. */
@@ -1451,6 +1454,10 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     const rawQueueSighting = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined;
     const effectiveQueueSighting = diagnostic(rawQueueSighting, QUEUE_SIGHTINGS, 'never');
     const lastDeferral = reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'lastDeferral') : undefined;
+    const backpressureReason =
+      reason === 'queued_expired' && lastDeferral === 'guardian_backpressure'
+        ? safeOwnDiagnosticData(failure, 'backpressureReason')
+        : undefined;
     const headOfLine =
       reason === 'queued_expired' &&
       (effectiveQueueSighting === 'not_reached' || effectiveQueueSighting === 'in_progress_gate')
@@ -1463,9 +1470,10 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       preflightSync: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSync') : undefined,
       preflightSyncErrorClass:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSyncErrorClass') : undefined,
-      backpressureReason:
-        reason === 'queued_expired' && lastDeferral === 'guardian_backpressure'
-          ? safeOwnDiagnosticData(failure, 'backpressureReason')
+      backpressureReason,
+      candidateAbandonOutcome:
+        backpressureReason === 'conflict_pending_delta'
+          ? safeOwnDiagnosticData(failure, 'candidateAbandonOutcome')
           : undefined,
       deferralCount:
         reason === 'queued_expired' && lastDeferral !== undefined
