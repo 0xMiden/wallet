@@ -1,17 +1,31 @@
 import { TX_FEE_NOTE_TAG } from 'lib/miden/activity/fee-notes';
 import { hasErrorBeforeSubmit } from 'lib/miden/sdk/sdk-error-code';
+import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import {
   cacheScope,
   getNativeAssetIdSync,
   getVerificationBaseFeeSync,
   isVerificationBaseFeeKnownAbsent
 } from 'lib/miden-chain/native-asset';
+import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
+import { snapshotTipPreparation } from 'lib/telemetry/signing-timeout-diagnostics';
 
 import {
   assertIgnoredInputNotesConsumed,
   EmptyIgnoredInputNotesError,
-  IgnoredInputNotesFeeUnknownError
+  IgnoredInputNotesFeeUnknownError,
+  prepareGuardianTipExecution
 } from './tip-execution';
+
+const mockSyncAndRecord = jest.fn();
+jest.mock('lib/miden/sdk/sync-and-record-fee-faucet', () => ({
+  syncAndRecordFeeFaucet: (...args: unknown[]) => mockSyncAndRecord(...args)
+}));
+const mockRequestBoundBlockNum = jest.fn<number | undefined, [unknown]>(() => 42);
+jest.mock('@openzeppelin/miden-multisig-client', () => ({
+  ...jest.requireActual('@openzeppelin/miden-multisig-client'),
+  requestBoundBlockNum: (request: unknown) => mockRequestBoundBlockNum(request)
+}));
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   cacheScope: jest.fn(() => 'testnet-scope'),
@@ -450,5 +464,164 @@ describe('assertIgnoredInputNotesConsumed', () => {
     ).toThrow(trap);
     expect(freeNotes).not.toHaveBeenCalled();
     expect(freeExecuted).not.toHaveBeenCalled();
+  });
+});
+
+describe('prepareGuardianTipExecution diagnostics', () => {
+  beforeEach(() => {
+    mockSyncAndRecord.mockReset();
+    mockRequestBoundBlockNum.mockReset().mockReturnValue(42);
+  });
+
+  const makeRequest = (blocks: number[] = [42]) =>
+    ({ blockNumbers: () => blocks }) as unknown as Parameters<typeof prepareGuardianTipExecution>[1];
+
+  const makeClient = (overrides?: Partial<Parameters<typeof prepareGuardianTipExecution>[0]>) => ({
+    syncChain: jest.fn(async () => ({}) as never),
+    getSyncHeight: jest.fn(async () => 42),
+    feeFaucetId: jest.fn(async () => ({ toString: () => '0xfee' }) as never),
+    ...overrides
+  });
+
+  it.each([
+    [
+      'sync_chain',
+      new Error(
+        'grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load'
+      ),
+      'node_deadline'
+    ],
+    ['fee_faucet_read', Object.assign(new Error('deadline exceeded'), { name: 'TimeoutError' }), 'timeout_error']
+  ] as const)('annotates %s timeouts (%#)', async (phase, error, source) => {
+    mockSyncAndRecord.mockImplementationOnce(
+      async (
+        _client: unknown,
+        _sync: () => Promise<unknown>,
+        _assertLive: () => void,
+        onPhase?: (next: string) => void
+      ) => {
+        onPhase?.(phase);
+        throw error;
+      }
+    );
+    await expect(prepareGuardianTipExecution(makeClient(), makeRequest(), () => {})).rejects.toBe(error);
+    expect(snapshotTipPreparation(error)).toEqual({
+      tipPreparationSubstep: phase,
+      tipPreparationTimeoutSource: source
+    });
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      tipPreparationSubstep: phase,
+      tipPreparationTimeoutSource: source
+    });
+    expect(mockSyncAndRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it('annotates sync_height_read timeouts and omits non-timeout or assertLive rejections', async () => {
+    mockSyncAndRecord.mockImplementationOnce(
+      async (
+        _client: unknown,
+        _sync: () => Promise<unknown>,
+        assertLive: () => void,
+        onPhase?: (next: string | undefined) => void
+      ) => {
+        onPhase?.('sync_chain');
+        assertLive();
+        onPhase?.(undefined);
+      }
+    );
+    const heightError = new Error('getSyncHeight timed out');
+    const client = makeClient({
+      getSyncHeight: jest.fn(async () => {
+        throw heightError;
+      })
+    });
+    await expect(prepareGuardianTipExecution(client, makeRequest(), () => {})).rejects.toBe(heightError);
+    expect(snapshotTipPreparation(heightError)).toEqual({
+      tipPreparationSubstep: 'sync_height_read',
+      tipPreparationTimeoutSource: 'other_timeout'
+    });
+
+    const poison = new WasmClientPoisonedError('watchdog', new Error('timed out'));
+    mockSyncAndRecord.mockImplementationOnce(
+      async (
+        _client: unknown,
+        _sync: () => Promise<unknown>,
+        assertLive: () => void,
+        onPhase?: (next: string) => void
+      ) => {
+        onPhase?.('sync_chain');
+        assertLive();
+      }
+    );
+    await expect(
+      prepareGuardianTipExecution(makeClient(), makeRequest(), () => {
+        throw poison;
+      })
+    ).rejects.toBe(poison);
+    expect(snapshotTipPreparation(poison)).toBeUndefined();
+
+    const syntheticLiveTimeout = new Error('timed out inside assertLive');
+    mockSyncAndRecord.mockImplementationOnce(
+      async (
+        _client: unknown,
+        _sync: () => Promise<unknown>,
+        assertLive: () => void,
+        onPhase?: (next: string) => void
+      ) => {
+        onPhase?.('sync_chain');
+        assertLive();
+      }
+    );
+    await expect(
+      prepareGuardianTipExecution(makeClient(), makeRequest(), () => {
+        throw syntheticLiveTimeout;
+      })
+    ).rejects.toBe(syntheticLiveTimeout);
+    expect(snapshotTipPreparation(syntheticLiveTimeout)).toBeUndefined();
+  });
+
+  it('clears reused tip-preparation annotations on non-timeout and post-getSyncHeight assertLive rejections', async () => {
+    const { annotateTipPreparation } = await import('lib/telemetry/signing-timeout-diagnostics');
+    mockSyncAndRecord.mockResolvedValueOnce(undefined);
+    const nonTimeout = new Error('store read failed');
+    annotateTipPreparation(nonTimeout, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'other_timeout'
+    });
+    const client = makeClient({
+      getSyncHeight: jest.fn(async () => {
+        throw nonTimeout;
+      })
+    });
+    await expect(prepareGuardianTipExecution(client, makeRequest(), () => {})).rejects.toBe(nonTimeout);
+    expect(snapshotTipPreparation(nonTimeout)).toBeUndefined();
+
+    mockSyncAndRecord.mockImplementationOnce(
+      async (_client: unknown, _sync: () => Promise<unknown>, assertLive: () => void) => {
+        assertLive();
+      }
+    );
+    const postHeightTimeout = new Error('post-height assertLive timed out');
+    annotateTipPreparation(postHeightTimeout, {
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'other_timeout'
+    });
+    let liveCalls = 0;
+    const assertLivePostHeight = () => {
+      liveCalls += 1;
+      if (liveCalls === 3) throw postHeightTimeout;
+    };
+    const heightOkClient = makeClient({ getSyncHeight: jest.fn(async () => 42) });
+    await expect(prepareGuardianTipExecution(heightOkClient, makeRequest(), assertLivePostHeight)).rejects.toBe(
+      postHeightTimeout
+    );
+    expect(liveCalls).toBe(3);
+    expect(snapshotTipPreparation(postHeightTimeout)).toBeUndefined();
+
+    const undeclared = makeRequest([1]);
+    const undeclaredErr: unknown = await prepareGuardianTipExecution(makeClient(), undeclared, () => {}).catch(e => e);
+    expect(undeclaredErr).toBeInstanceOf(Error);
+    expect((undeclaredErr as Error).message).toMatch(/42/);
+    expect(snapshotTipPreparation(undeclaredErr)).toBeUndefined();
   });
 });

@@ -10,10 +10,13 @@ export function bindFeeFaucetClientScope(client: object, scope = cacheScope()): 
   if (!clientScopes.has(client)) clientScopes.set(client, scope);
 }
 
+export type FeeFaucetSyncPhase = 'sync_chain' | 'fee_faucet_read';
+
 export async function syncAndRecordFeeFaucet<T>(
   client: FeeIdentityClient,
   sync: () => Promise<T>,
-  assertLive: () => void = () => {}
+  assertLive: () => void = () => {},
+  onPhase?: (phase: FeeFaucetSyncPhase | undefined) => void
 ): Promise<T> {
   const scope = clientScopes.get(client);
   if (scope === undefined) throw new Error('sync client has no construction scope');
@@ -24,11 +27,14 @@ export async function syncAndRecordFeeFaucet<T>(
     assertLive();
   };
   check();
+  onPhase?.('sync_chain');
   const summary = await sync();
   check();
+  onPhase?.('fee_faucet_read');
   const faucet = await client.feeFaucetId();
   check();
   const id = faucet.toString();
+  onPhase?.(undefined);
   await recordSyncedFeeFaucetId(id, snapshot, check);
   check();
   return summary;

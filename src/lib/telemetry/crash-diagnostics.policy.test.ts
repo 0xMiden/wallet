@@ -141,7 +141,13 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
-import { SIGNING_STEP_WAIT_BUCKETS, SIGNING_TIMEOUT_SOURCES } from './signing-timeout-diagnostics';
+import {
+  CHAIN_SYNC_TIMEOUT_OWNERS,
+  SIGNING_STEP_WAIT_BUCKETS,
+  SIGNING_TIMEOUT_SOURCES,
+  TIP_PREPARATION_SUBSTEPS,
+  TIP_PREPARATION_TIMEOUT_SOURCES
+} from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -709,7 +715,10 @@ it.each<[string, readonly string[]]>([
   ['offscreenTransportErrorKind', OFFSCREEN_TRANSPORT_ERROR_KINDS],
   ['offscreenTransportMessageShape', OFFSCREEN_TRANSPORT_MESSAGE_SHAPES],
   ['signingTimeoutSource', SIGNING_TIMEOUT_SOURCES],
-  ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS]
+  ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS],
+  ['chainSyncTimeoutOwner', CHAIN_SYNC_TIMEOUT_OWNERS],
+  ['tipPreparationSubstep', TIP_PREPARATION_SUBSTEPS],
+  ['tipPreparationTimeoutSource', TIP_PREPARATION_TIMEOUT_SOURCES]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
   expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
 });
@@ -741,6 +750,9 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenTransportMessageShape',
     'signingTimeoutSource',
     'signingStepWaitBucket',
+    'chainSyncTimeoutOwner',
+    'tipPreparationSubstep',
+    'tipPreparationTimeoutSource',
     'proposalCreateApi',
     ...PROPOSAL_CREATE_APIS,
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
@@ -767,7 +779,10 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...OFFSCREEN_TRANSPORT_ERROR_KINDS,
     ...OFFSCREEN_TRANSPORT_MESSAGE_SHAPES,
     ...SIGNING_TIMEOUT_SOURCES,
-    ...SIGNING_STEP_WAIT_BUCKETS
+    ...SIGNING_STEP_WAIT_BUCKETS,
+    ...CHAIN_SYNC_TIMEOUT_OWNERS,
+    ...TIP_PREPARATION_SUBSTEPS,
+    ...TIP_PREPARATION_TIMEOUT_SOURCES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

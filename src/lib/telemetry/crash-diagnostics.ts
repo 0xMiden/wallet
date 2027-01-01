@@ -89,10 +89,16 @@ import {
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
 import {
+  annotateChainSyncTimeout,
   annotateSigningTimeout,
+  annotateTipPreparation,
   isSigningTimeoutProposalStep,
+  snapshotChainSyncTimeout,
   snapshotSigningTimeout,
-  type SigningTimeoutDiagnostics
+  snapshotTipPreparation,
+  type ChainSyncTimeoutDiagnostics,
+  type SigningTimeoutDiagnostics,
+  type TipPreparationDiagnostics
 } from './signing-timeout-diagnostics';
 import {
   snapshotStateConflictReport,
@@ -341,6 +347,8 @@ export type CrashDiagnostics = Partial<
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
     SigningTimeoutDiagnostics &
+    ChainSyncTimeoutDiagnostics &
+    TipPreparationDiagnostics &
     VaultShortfallDiagnostics &
     StateConflictReportDiagnostics &
     TerminalReportDiagnostics & {
@@ -556,6 +564,8 @@ function annotateCrashAtBoundary(
       annotateGuardianProving(error, undefined);
       annotateOffscreenGuardian(error, undefined);
       annotateSigningTimeout(error, undefined);
+      annotateChainSyncTimeout(error, undefined);
+      annotateTipPreparation(error, undefined);
     }
     if (
       !preserveInner &&
@@ -811,7 +821,10 @@ async function annotatingRejection<T>(
             snapshotProposalCreateDiagnostics(error) !== undefined ||
             (previousInvocation !== undefined &&
               previousInvocation < invocation &&
-              (snapshotPurchaseBuild(error) !== undefined || snapshotSigningTimeout(error) !== undefined));
+              (snapshotPurchaseBuild(error) !== undefined ||
+                snapshotSigningTimeout(error) !== undefined ||
+                snapshotChainSyncTimeout(error) !== undefined ||
+                snapshotTipPreparation(error) !== undefined));
         }
       }
     } catch {}
@@ -1016,6 +1029,9 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'purchaseBuildReason',
     'signingTimeoutSource',
     'signingStepWaitBucket',
+    'chainSyncTimeoutOwner',
+    'tipPreparationSubstep',
+    'tipPreparationTimeoutSource',
     'vaultShortfallKind',
     'vaultBalanceState',
     'hasPendingSend',
@@ -1078,6 +1094,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotOffscreenGuardian(error));
   if (snapshot.completionStep === undefined && isSigningTimeoutProposalStep(snapshot.proposalStep))
     Object.assign(snapshot, snapshotSigningTimeout(error));
+  if (snapshot.completionStep === undefined && snapshot.proposalStep === 'chain_sync')
+    Object.assign(snapshot, snapshotChainSyncTimeout(error));
+  if (snapshot.completionStep === undefined && snapshot.proposalStep === undefined)
+    Object.assign(snapshot, snapshotTipPreparation(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
