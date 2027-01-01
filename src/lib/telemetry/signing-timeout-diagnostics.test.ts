@@ -275,17 +275,11 @@ describe('signing-timeout-diagnostics', () => {
     expect(CHAIN_SYNC_TIMEOUT_OWNERS).toEqual([
       'proposal_sync_chain',
       'proposal_fee_faucet_read',
-      'proposal_fee_faucet_record',
       'rotation_sync_state',
       'adopt_commitment_read',
       'adopt_sync_chain'
     ]);
-    expect(TIP_PREPARATION_SUBSTEPS).toEqual([
-      'sync_chain',
-      'fee_faucet_read',
-      'fee_faucet_record',
-      'sync_height_read'
-    ]);
+    expect(TIP_PREPARATION_SUBSTEPS).toEqual(['sync_chain', 'fee_faucet_read', 'sync_height_read']);
     expect(TIP_PREPARATION_TIMEOUT_SOURCES).toEqual(['timeout_error', 'node_deadline', 'other_timeout']);
 
     const nodeDeadline = new Error(

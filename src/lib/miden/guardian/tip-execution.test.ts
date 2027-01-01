@@ -491,8 +491,7 @@ describe('prepareGuardianTipExecution diagnostics', () => {
       ),
       'node_deadline'
     ],
-    ['fee_faucet_read', Object.assign(new Error('deadline exceeded'), { name: 'TimeoutError' }), 'timeout_error'],
-    ['fee_faucet_record', new Error('request timed out'), 'other_timeout']
+    ['fee_faucet_read', Object.assign(new Error('deadline exceeded'), { name: 'TimeoutError' }), 'timeout_error']
   ] as const)('annotates %s timeouts (%#)', async (phase, error, source) => {
     mockSyncAndRecord.mockImplementationOnce(
       async (
@@ -527,7 +526,7 @@ describe('prepareGuardianTipExecution diagnostics', () => {
       ) => {
         onPhase?.('sync_chain');
         assertLive();
-        onPhase?.('fee_faucet_record');
+        onPhase?.(undefined);
       }
     );
     const heightError = new Error('getSyncHeight timed out');

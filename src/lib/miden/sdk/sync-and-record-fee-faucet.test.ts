@@ -88,12 +88,12 @@ it('propagates facade traps without publishing an identity', async () => {
 it('reports sync phases in order when onPhase is supplied', async () => {
   const client = { feeFaucetId: jest.fn(async () => ({ toString: () => '0xfee' })) };
   bindFeeFaucetClientScope(client);
-  const phases: string[] = [];
+  const phases: Array<string | undefined> = [];
   await syncAndRecordFeeFaucet(
     client,
     async () => 12,
     () => {},
     phase => phases.push(phase)
   );
-  expect(phases).toEqual(['sync_chain', 'fee_faucet_read', 'fee_faucet_record']);
+  expect(phases).toEqual(['sync_chain', 'fee_faucet_read', undefined]);
 });

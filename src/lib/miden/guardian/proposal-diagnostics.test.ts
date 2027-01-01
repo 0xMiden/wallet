@@ -109,15 +109,16 @@ jest.mock('../back/miden-client-proxy', () => ({
     syncState: () => mockProxySyncState()
   }
 }));
-const mockSyncPhaseOverride: { current?: 'sync_chain' | 'fee_faucet_read' | 'fee_faucet_record' } = {};
+const mockSyncPhaseOverride: { current?: 'sync_chain' | 'fee_faucet_read' | 'undefined' } = {};
 jest.mock('../sdk/sync-and-record-fee-faucet', () => ({
   syncAndRecordFeeFaucet: async (
     _client: unknown,
     sync: () => Promise<void>,
     _assertLive?: () => void,
-    onPhase?: (phase: 'sync_chain' | 'fee_faucet_read' | 'fee_faucet_record') => void
+    onPhase?: (phase: 'sync_chain' | 'fee_faucet_read' | undefined) => void
   ) => {
-    const phase = mockSyncPhaseOverride.current ?? 'sync_chain';
+    const phase =
+      mockSyncPhaseOverride.current === 'undefined' ? undefined : (mockSyncPhaseOverride.current ?? 'sync_chain');
     onPhase?.(phase);
     return sync();
   }
@@ -737,8 +738,7 @@ describe('signing timeout diagnostics in signAndCreateTransactionRequest', () =>
 describe('chain_sync timeout owner diagnostics', () => {
   it.each([
     ['sync_chain', 'proposal_sync_chain'],
-    ['fee_faucet_read', 'proposal_fee_faucet_read'],
-    ['fee_faucet_record', 'proposal_fee_faucet_record']
+    ['fee_faucet_read', 'proposal_fee_faucet_read']
   ] as const)('tags %s timeout inside withChainSyncedHold as %s', async (phase, owner) => {
     mockSyncPhaseOverride.current = phase;
     mockChainSync.mockRejectedValueOnce(new Error('request timed out'));
@@ -749,6 +749,16 @@ describe('chain_sync timeout owner diagnostics', () => {
       proposalStep: 'chain_sync',
       chainSyncTimeoutOwner: owner
     });
+  });
+
+  it('omits chainSyncTimeoutOwner when withChainSyncedHold phase is cleared before failure', async () => {
+    mockSyncPhaseOverride.current = 'undefined';
+    mockChainSync.mockRejectedValueOnce(new Error('request timed out'));
+    const loaded = await service();
+    const rejected: unknown = await loaded.createConsumeNotesProposal(['private-note']).catch(value => value);
+    expect(rejected).toBeInstanceOf(ProposalChainSyncError);
+    expect(snapshotChainSyncTimeout(rejected)).toBeUndefined();
+    expect(snapshotCrashDiagnostics(rejected)).toEqual({ proposalStep: 'chain_sync' });
   });
 
   it('omits chainSyncTimeoutOwner on non-timeout chain_sync failures and clears on reused errors', async () => {

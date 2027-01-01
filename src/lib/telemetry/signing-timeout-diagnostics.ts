@@ -27,7 +27,6 @@ export interface SigningTimeoutDiagnostics {
 export const CHAIN_SYNC_TIMEOUT_OWNERS = [
   'proposal_sync_chain',
   'proposal_fee_faucet_read',
-  'proposal_fee_faucet_record',
   'rotation_sync_state',
   'adopt_commitment_read',
   'adopt_sync_chain'
@@ -38,12 +37,7 @@ export interface ChainSyncTimeoutDiagnostics {
   chainSyncTimeoutOwner: ChainSyncTimeoutOwner;
 }
 
-export const TIP_PREPARATION_SUBSTEPS = [
-  'sync_chain',
-  'fee_faucet_read',
-  'fee_faucet_record',
-  'sync_height_read'
-] as const;
+export const TIP_PREPARATION_SUBSTEPS = ['sync_chain', 'fee_faucet_read', 'sync_height_read'] as const;
 export type TipPreparationSubstep = (typeof TIP_PREPARATION_SUBSTEPS)[number];
 
 export const TIP_PREPARATION_TIMEOUT_SOURCES = ['timeout_error', 'node_deadline', 'other_timeout'] as const;

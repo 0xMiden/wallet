@@ -3259,9 +3259,7 @@ export class MultisigService {
             ? 'proposal_sync_chain'
             : syncPhase === 'fee_faucet_read'
               ? 'proposal_fee_faucet_read'
-              : syncPhase === 'fee_faucet_record'
-                ? 'proposal_fee_faucet_record'
-                : undefined;
+              : undefined;
         if (chainSyncTimeoutOwner !== undefined && isChainSyncTimeoutError(error)) {
           annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner });
         }
