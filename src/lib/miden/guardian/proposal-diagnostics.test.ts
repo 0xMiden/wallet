@@ -827,7 +827,7 @@ describe('chain_sync timeout owner diagnostics', () => {
     expect(rotationErr).toBeInstanceOf(ProposalChainSyncError);
     expect(snapshotCrashDiagnostics(rotationErr)).toEqual({
       proposalStep: 'chain_sync',
-      chainSyncTimeoutOwner: 'rotation_sync_state'
+      chainSyncTimeoutOwner: 'switch_guardian_sync_state'
     });
   });
 

@@ -275,7 +275,7 @@ describe('signing-timeout-diagnostics', () => {
     expect(CHAIN_SYNC_TIMEOUT_OWNERS).toEqual([
       'proposal_sync_chain',
       'proposal_fee_faucet_read',
-      'rotation_sync_state',
+      'switch_guardian_sync_state',
       'adopt_commitment_read',
       'adopt_sync_chain'
     ]);

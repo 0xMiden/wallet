@@ -27,7 +27,7 @@ export interface SigningTimeoutDiagnostics {
 export const CHAIN_SYNC_TIMEOUT_OWNERS = [
   'proposal_sync_chain',
   'proposal_fee_faucet_read',
-  'rotation_sync_state',
+  'switch_guardian_sync_state',
   'adopt_commitment_read',
   'adopt_sync_chain'
 ] as const;

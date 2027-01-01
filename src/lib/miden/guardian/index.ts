@@ -3308,7 +3308,7 @@ export class MultisigService {
             const failed = new ProposalChainSyncError(error);
             annotateCrash(failed, { proposalStep: 'chain_sync' });
             if (isChainSyncTimeoutError(error)) {
-              annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner: 'rotation_sync_state' });
+              annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner: 'switch_guardian_sync_state' });
             }
             throw failed;
           } finally {
