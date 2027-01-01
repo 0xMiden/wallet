@@ -153,6 +153,7 @@ import {
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
 import {
   markSubmitGateRecordFailure,
+  readSubmitGateRecordFailureReason,
   type OffscreenGuardianSubmitGateFailureReason
 } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
@@ -308,6 +309,7 @@ import {
   landedExecuteDeliveryValues
 } from './reconcile-unconfirmed';
 import { bridgeProviderOf, hasPendingBridgeSubmit } from './retry';
+import { tagLockedSignReason } from './sign-callback';
 import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
 import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
 import { queuedUncertainBurn } from './uncertain-burn';
@@ -869,7 +871,14 @@ const stageStampFor =
       } catch (err) {
         // A reliable stamp is written in this realm before its submit call, so failing it keeps the write off the
         // network. A replayed one arrives after the fact and can only under-report, which the attempt's catch backs up.
-        if (detail?.reliable !== false) throw new SubmitCrossingUnrecordedError(txId, err);
+        if (detail?.reliable !== false) {
+          const reason = readSubmitGateRecordFailureReason(err);
+          const unrecorded = new SubmitCrossingUnrecordedError(txId, err, reason);
+          // The recovery copy needs the vault. A lock that lands here is before the submit, as a lock at the sign is,
+          // so the row gets the same tag: the loop puts it back in the queue and does not fail it.
+          if (reason === 'wallet_locked') tagLockedSignReason(unrecorded, 'locked');
+          throw unrecorded;
+        }
         console.warn(`Stage stamp '${stage}' for transaction ${txId} failed; ignoring`, err);
         return;
       }
@@ -8042,7 +8051,8 @@ export const generateTransactionsLoop = async (
       // what `getTransactionsInProgress()` selects - so a bare `return` would pin
       // the FIFO for every account until the stuck reaper Failed this row half an
       // hour later. Nothing reached the chain: the failure is a locked vault at
-      // sign time, which is strictly pre-submit, so requeueing cannot double-spend.
+      // sign time, or at the crossing's recovery copy. Both are strictly pre-submit,
+      // so requeueing cannot double-spend.
       // Wrapped: `updateTransactionStatus` throws on an already-terminal row (a
       // concurrent cancel), and that throw must not escape the loop's catch.
       try {

@@ -6126,6 +6126,79 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     );
   });
 
+  // The offscreen realm gets only text for the refusal, so the write's own rejection must carry the failure back: else
+  // the row shows the raw text, and a claim that a wallet lock stopped before its submit fails for good.
+  const refusedGuardianLeaf = async (
+    recordFailure: (modules: {
+      SubmitCrossingUnrecordedError: typeof import('../sdk/sdk-error-code').SubmitCrossingUnrecordedError;
+      markSubmitGateRecordFailure: typeof import('lib/telemetry/offscreen-guardian-diagnostics').markSubmitGateRecordFailure;
+    }) => Error,
+    reply: { errorName?: string; errorBeforeSubmit: true } = { errorBeforeSubmit: true }
+  ) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    const { SubmitCrossingUnrecordedError, isSubmitCrossingUnrecorded } = await import('../sdk/sdk-error-code');
+    const { markSubmitGateRecordFailure } = await import('lib/telemetry/offscreen-guardian-diagnostics');
+    const { isLockedError } = await import('../transaction/helper');
+    const refusal = recordFailure({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure });
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const answer = await handleOffscreenSubmitGate(gateReq(env.op_id));
+      const error = answer.ok ? 'the gate opened' : `offscreen submit gate refused: ${answer.error}`;
+      return { ok: false, op_id: env.op_id, error, ...reply };
+    });
+    const settled = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      jest.fn(async () => Promise.reject(refusal))
+    ).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    const error = await settled;
+    return { error, refusal, locked: isLockedError(error), unrecorded: isSubmitCrossingUnrecorded(error) };
+  };
+
+  it('gives a wallet lock at the crossing back to the write as a lock, with its closed reason in the text', async () => {
+    const { error, refusal, locked, unrecorded } = await refusedGuardianLeaf(
+      ({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure }) => {
+        const lock = new Error('vault is null');
+        markSubmitGateRecordFailure(lock, 'wallet_locked');
+        return new SubmitCrossingUnrecordedError('tx-1', lock, 'wallet_locked');
+      }
+    );
+    expect(error).toMatchObject({ errorBeforeSubmit: true, cause: refusal });
+    expect(String(error)).toContain('could not record its submit crossing (wallet_locked)');
+    expect({ locked, unrecorded }).toEqual({ locked: true, unrecorded: true });
+  });
+
+  it('gives any other record failure back as an unrecorded crossing, and never as a lock', async () => {
+    const { error, locked, unrecorded } = await refusedGuardianLeaf(
+      ({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure }) => {
+        const full = new Error('journal is full');
+        markSubmitGateRecordFailure(full, 'retain_journal_capacity');
+        return new SubmitCrossingUnrecordedError('tx-1', full, 'retain_journal_capacity');
+      }
+    );
+    expect(String(error)).toContain('(retain_journal_capacity)');
+    expect({ locked, unrecorded }).toEqual({ locked: false, unrecorded: true });
+  });
+
+  it('gives no refusal back to an eviction, whose pipeline can still submit', async () => {
+    const { error, locked, unrecorded } = await refusedGuardianLeaf(
+      ({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure }) => {
+        const lock = new Error('vault is null');
+        markSubmitGateRecordFailure(lock, 'wallet_locked');
+        return new SubmitCrossingUnrecordedError('tx-1', lock, 'wallet_locked');
+      },
+      { errorName: 'WasmClientPoisonedError', errorBeforeSubmit: true }
+    );
+    expect(error).toMatchObject({ name: 'WasmClientPoisonedError' });
+    expect({ locked, unrecorded }).toEqual({ locked: false, unrecorded: false });
+  });
+
   it('refuses an op that is no longer in flight, and never asks its gate', async () => {
     const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
     const submitGate = jest.fn(async () => true);

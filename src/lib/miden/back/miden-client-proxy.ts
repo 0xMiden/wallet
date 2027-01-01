@@ -598,6 +598,25 @@ export type SubmitGate = ((evidence?: SubmitEvidenceFields) => Promise<boolean>)
 /** op_id → that write's {@link SubmitGate}, on the same lifetime as {@link opStageCallbacks}. */
 const opSubmitGates = new Map<string, SubmitGate>();
 
+/**
+ * op_id → why that write's {@link SubmitGate} could not record the crossing, on the same lifetime as the gate. The
+ * offscreen leaf gets only text for an answer, and a refusal always stops it, so {@link attachSubmitRefusal} gives the
+ * failure back to the write's own rejection.
+ */
+const opSubmitRefusals = new Map<string, Error>();
+
+/**
+ * Make the recorded refusal the cause of the write's rejection, so this realm reads it as the inline path does: the row
+ * gets the copy of an unrecorded crossing, and a wallet lock puts it back in the queue. Only an error that the leaf
+ * raised before its submit qualifies. A kill is never tagged so, and its pipeline can still run.
+ */
+function attachSubmitRefusal(err: unknown, op_id: string): void {
+  const refusal = opSubmitRefusals.get(op_id);
+  if (refusal === undefined || !(err instanceof Error) || !hasErrorBeforeSubmit(err)) return;
+  err.cause ??= refusal;
+  if (readSubmitGateRecordFailureReason(refusal) === 'wallet_locked') tagLockedSignReason(err, 'locked');
+}
+
 function newOpId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (c?.randomUUID) return c.randomUUID();
@@ -1330,11 +1349,16 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
         return { ok: false, error: `op ${op_id} has already settled`, reason: 'already_settled' };
       }
     } catch (err) {
+      const reason = verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other';
+      // The reason is a closed code, and the error object shows its causes: this line is how a console tells why.
+      console.warn(`[submit-gate] op ${op_id} could not ${verb} its submit, reason: ${reason}`, err);
+      // Only while the op still holds its gate: the write's `finally` has run otherwise, and nothing would remove it.
+      if (verb === 'record' && opSubmitGates.has(op_id) && err instanceof Error) opSubmitRefusals.set(op_id, err);
       return {
         ok: false,
         error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
         ...(hasErrorBeforeSubmit(err) ? { errorBeforeSubmit: true } : {}),
-        reason: verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other'
+        reason
       };
     }
     if (inFlight.has(op_id)) return { ok: true };
@@ -1575,11 +1599,13 @@ async function dispatchOffscreenWrite(
     // If this op's failure was a LOCKED sign, the tag on the thrown error is what
     // makes the tx loop DEFER (not Fail) the write - the issue #313 note-loss guard.
     tagLockedSignReason(err, opSignReasons.get(op_id));
+    attachSubmitRefusal(err, op_id);
     throw err;
   } finally {
     decrementCriticalOp();
     opSignCallbacks.delete(op_id);
     opSignReasons.delete(op_id);
+    opSubmitRefusals.delete(op_id);
     // Same lifetime as the sign callback: the op is over, so a stamp that lands
     // from here on has nowhere to go and is dropped by `handleOffscreenStageEvent`.
     opStageCallbacks.delete(op_id);

@@ -11864,6 +11864,156 @@ describe('generateTransaction - Guardian routing', () => {
       }
     });
 
+    // The submit crossing keeps a recovery copy, which needs the vault, so a lock after the sign stops the claim there.
+    describe('a submit crossing that could not be recorded', () => {
+      const stoppedAtCrossing = async (
+        offscreen: boolean,
+        id: string,
+        failure: Error,
+        reason: 'wallet_locked' | 'retain_journal_capacity',
+        fields: Record<string, unknown> = { type: 'consume', noteId: `note-${id}` }
+      ) => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        const { markSubmitGateRecordFailure } = jest.requireActual<
+          typeof import('lib/telemetry/offscreen-guardian-diagnostics')
+        >('lib/telemetry/offscreen-guardian-diagnostics');
+        markSubmitGateRecordFailure(failure, reason);
+        const { retainWalletTransfer } = await import('../back/storage-recovery');
+        jest.mocked(retainWalletTransfer).mockRejectedValueOnce(failure);
+        const service = busyService();
+        mockGetOrCreateMultisigService.mockResolvedValue(service);
+        const client = makeClientApi(makeResult());
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => {}),
+          client
+        });
+        queueRow(id, fields);
+        try {
+          if (offscreen) {
+            process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
+            mockDispatchGuardianPipeline.mockImplementationOnce(async (...a: unknown[]) => {
+              const gate = a[6];
+              if (typeof gate !== 'function') throw new Error('the leaf got no submit gate');
+              const refusal = await gate().catch((error: Error) => error);
+              // The rejection `dispatchOffscreenWrite` makes of a refused gate; the proxy's own tests pin that shape.
+              const rejection = new Error(`Offscreen call 'guardianPipeline' failed: ${String(refusal)}`, {
+                cause: refusal
+              });
+              markErrorBeforeSubmit(rejection);
+              throw reason === 'wallet_locked' ? Object.assign(rejection, { reason: 'locked' }) : rejection;
+            });
+          }
+          await generateTransactionsLoop(
+            jest.fn(async () => new Uint8Array([2])),
+            false,
+            makeGuardianProvider(true)
+          );
+        } finally {
+          delete process.env.MIDEN_USE_OFFSCREEN_CLIENT;
+        }
+        return { row: stored(id), service, client };
+      };
+
+      it.each([
+        ['inline', false],
+        ['offscreen', true]
+      ])('puts a claim that the wallet lock stopped back in the queue, %s', async (route, offscreen) => {
+        const { row, service, client } = await stoppedAtCrossing(
+          offscreen,
+          `crossing-locked-${route}`,
+          new Error('vault is null'),
+          'wallet_locked'
+        );
+
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(row).toMatchObject({ status: ITransactionStatus.Queued, lastDeferral: 'wallet_locked' });
+        expect(row.nextEligibleAt).toEqual(expect.any(Number));
+        expect(row.error).toBeUndefined();
+        // Its co-signed candidate is withdrawn, so the next attempt does not wait behind it.
+        expect(service.abandonCandidate).toHaveBeenCalledWith(8, 'prop-8');
+      });
+
+      it.each([
+        ['inline', false],
+        ['offscreen', true]
+      ])(
+        'fails a claim that any other record failure stopped, with the clear copy and the reason, %s',
+        async (route, offscreen) => {
+          const { row, client } = await stoppedAtCrossing(
+            offscreen,
+            `crossing-full-${route}`,
+            new Error('journal is full'),
+            'retain_journal_capacity'
+          );
+
+          expect(client.transactions.submitProven).not.toHaveBeenCalled();
+          expect(row).toMatchObject({
+            status: ITransactionStatus.Failed,
+            error: SUBMIT_CROSSING_UNRECORDED_ERROR,
+            rawError: expect.stringContaining('could not record its submit crossing (retain_journal_capacity)')
+          });
+        }
+      );
+
+      it('fails a Sepolia burn that the wallet lock stopped, since an unlock makes its review invalid', async () => {
+        const sepoliaApproval = require('./sepolia-approval');
+        const bridgeOperation = require('lib/bridge/operation');
+        const actualApproval = jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval');
+        const actualOperation = jest.requireActual<typeof import('lib/bridge/operation')>('lib/bridge/operation');
+        const requestBytes = new Uint8Array([1, 2, 3]);
+        const expiresAt = Date.now() + 60_000;
+        sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(() => undefined);
+        sepoliaApproval.sepoliaApproval.mockImplementation(() => ({ expiresAt, assertCurrent: () => undefined }));
+        bridgeOperation.assertBridgeOperationCurrent.mockImplementation(() => undefined);
+        bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(() => undefined);
+        try {
+          const { row, client } = await stoppedAtCrossing(
+            false,
+            'crossing-locked-sepolia',
+            new Error('vault is null'),
+            'wallet_locked',
+            {
+              type: 'bridged-send',
+              faucetId: 'faucet-usdcx',
+              amount: '3000000',
+              requestBytes,
+              approvedOutputNoteIds: ['0xnote-1'],
+              extraInputs: {
+                provider: 'usdcx',
+                destinationNetwork: 11155111,
+                usdcxBurn: { sourceNetwork: 'testnet', destinationDomain: 0, noteId: '0xnote-1' },
+                bridgeOperation: {
+                  owner: 'wallet',
+                  version: 1,
+                  operationId: 'op-crossing-locked-sepolia',
+                  revision: 'rev-1',
+                  walletScope: { network: 'testnet', rpcUrl: 'https://rpc.testnet.example' },
+                  review: { quote: { validity: { kind: 'time', expiresAt } } },
+                  sepoliaBurn: {
+                    unlockId: 'unlock-1',
+                    noteId: '0xnote-1',
+                    requestHash: actualOperation.bridgeRequestHash(requestBytes),
+                    expiresAt
+                  }
+                }
+              }
+            }
+          );
+
+          expect(client.transactions.submitProven).not.toHaveBeenCalled();
+          expect(row).toMatchObject({ status: ITransactionStatus.Failed, error: SUBMIT_CROSSING_UNRECORDED_ERROR });
+          expect(row.lastDeferral).not.toBe('wallet_locked');
+        } finally {
+          sepoliaApproval.assertQueuedSepoliaCurrent.mockImplementation(actualApproval.assertQueuedSepoliaCurrent);
+          sepoliaApproval.sepoliaApproval.mockImplementation(actualApproval.sepoliaApproval);
+          bridgeOperation.assertBridgeOperationCurrent.mockImplementation(actualOperation.assertBridgeOperationCurrent);
+          bridgeOperation.assertSepoliaBurnCurrent.mockImplementation(actualOperation.assertSepoliaBurnCurrent);
+        }
+      });
+    });
+
     it('re-reads stored Sepolia bridgeOperation after stamping on the inline Guardian path and retires on mutation', async () => {
       const sepoliaApproval = require('./sepolia-approval');
       const bridgeOperation = require('lib/bridge/operation');
