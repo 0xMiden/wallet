@@ -38,10 +38,10 @@ jest.mock('./client', () => ({
 }));
 type MockSdkOptions = {
   allocatorUrl?: string;
-  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+  onNativeSendFailure?: (failure: ReownNativeFailure | undefined) => void;
   relayHooks?: RelaySendHooks;
 };
-const mockGetEpochSdk = jest.fn(async (_opts?: MockSdkOptions) => ({}));
+const mockGetEpochSdk = jest.fn<Promise<object | null>, [opts?: MockSdkOptions]>(async () => ({}));
 jest.mock('./sdk', () => ({ getEpochSdk: (opts?: MockSdkOptions) => mockGetEpochSdk(opts) }));
 let mockDocumentAllocator = 'https://allocator.document';
 jest.mock('lib/remote-config/values', () => ({ getEpochAllocatorUrl: () => mockDocumentAllocator }));
