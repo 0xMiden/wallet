@@ -109,7 +109,7 @@ jest.mock('../repo', () => ({
     orderBy: () => ({ reverse: () => ({ limit: () => ({ toArray: async () => [] }) }) }),
     where: () => ({ aboveOrEqual: () => ({ filter: () => mockSpendingHistory }) })
   },
-  spendingLimits: { toArray: async () => [] },
+  spendingLimits: { toArray: () => mockListSpendingLimits() },
   readWalletStoreGeneration: jest.fn(),
   writeWalletStoreGeneration: jest.fn()
 }));
@@ -151,6 +151,7 @@ const mockReloadOffscreenClient = jest.fn<Promise<boolean>, [recoveryStore?: Sdk
 const mockGetQuarantinedNoteIds = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetQuarantinedNoteCommitments = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetTransaction = jest.fn<Promise<ITransaction | undefined>, [string]>();
+const mockListSpendingLimits = jest.fn<Promise<unknown[]>, []>(async () => []);
 const mockBlockCommitment = jest.fn<Promise<string>, [number]>();
 const mockNullifierHeight = jest.fn<Promise<number | undefined>, [string, number, number]>();
 const testAccount: WalletAccount = {
@@ -240,6 +241,7 @@ beforeEach(() => {
   mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
   mockGetQuarantinedNoteIds.mockResolvedValue(new Set());
   mockGetQuarantinedNoteCommitments.mockResolvedValue(new Set());
+  mockListSpendingLimits.mockResolvedValue([]);
   mockWriteStorage.mockImplementation(async (key, value) => {
     mockStorage.set(key, value);
   });
@@ -2768,6 +2770,38 @@ describe('retainWalletTransfer submit-gate failure tags', () => {
     expect(wrappedErr).toBeInstanceOf(Error);
     expect((wrappedErr as Error).message).toBe('journal wrapper');
     expect(readSubmitGateRecordFailureReason(wrappedErr)).toBe('retain_row_unmarked');
+  });
+
+  it('tags Dexie read throws as retain_dexie_read and rethrows the original error', async () => {
+    const txReadErr = new Error('transactions get failed');
+    mockGetTransaction.mockRejectedValueOnce(txReadErr);
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    await expect(retainWalletTransfer('tx-dexie-tx')).rejects.toBe(txReadErr);
+    expect(readSubmitGateRecordFailureReason(txReadErr)).toBe('retain_dexie_read');
+
+    const limitsErr = new Error('spending limits toArray failed');
+    mockGetTransaction.mockResolvedValueOnce({ id: 'tx-dexie-lim', mayHaveSubmitted: true } as ITransaction);
+    mockListSpendingLimits.mockRejectedValueOnce(limitsErr);
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    await expect(retainWalletTransfer('tx-dexie-lim')).rejects.toBe(limitsErr);
+    expect(readSubmitGateRecordFailureReason(limitsErr)).toBe('retain_dexie_read');
+  });
+
+  it('tags serializeRecoveryTransfer throws as retain_serialize and rethrows the original error', async () => {
+    const serializeErr = new TypeError('cannot serialize value');
+    mockGetTransaction.mockResolvedValueOnce({ id: 'tx-ser', mayHaveSubmitted: true } as ITransaction);
+    jest.mocked(Repo.serializeRecoveryTransfer).mockImplementationOnce(() => {
+      throw serializeErr;
+    });
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    await expect(retainWalletTransfer('tx-ser')).rejects.toBe(serializeErr);
+    expect(readSubmitGateRecordFailureReason(serializeErr)).toBe('retain_serialize');
   });
 
   it('tags other retain throws as retain_failed and rethrows the original error', async () => {

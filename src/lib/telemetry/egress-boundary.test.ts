@@ -4622,6 +4622,64 @@ it('sends only closed offscreen guardian submit-gate diagnostics through the Sen
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it.each([
+  'retain_journal_lock',
+  'retain_journal_read',
+  'retain_network_changed',
+  'retain_dexie_read',
+  'retain_serialize',
+  'retain_journal_capacity',
+  'retain_journal_validate',
+  'retain_journal_encrypt',
+  'retain_storage_write',
+  'retain_readback_mismatch'
+] as const)(
+  'sends closed offscreen guardian retain sub-reason %s through the Sentry envelope without leaking error data',
+  async reason => {
+    consentOn();
+    const { annotateOffscreenGuardian } = await import('./offscreen-guardian-diagnostics');
+    const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+    const rawHex = '0x' + 'ab'.repeat(32);
+    const rawAmount = '987654321';
+    const offscreenError = new Error(
+      `Offscreen call 'guardianPipeline' failed: account ${rawAccount} digest ${rawHex} amount ${rawAmount}`
+    );
+    annotateOffscreenGuardian(offscreenError, {
+      offscreenGuardianSubstep: 'submit_gate',
+      offscreenGuardianPass: 'initial',
+      offscreenGuardianErrorClass: 'submit_gate_refused',
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: reason
+    });
+
+    reportTransactionFailure({
+      type: 'execute',
+      stage: 'sending',
+      delegateTransaction: true,
+      error: offscreenError
+    });
+    await flushEgress();
+
+    const events = sentryEvents();
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    if (!event) throw new Error('Expected one Sentry event');
+    expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+      expect.objectContaining({
+        offscreenGuardianSubstep: 'submit_gate',
+        offscreenGuardianPass: 'initial',
+        offscreenGuardianErrorClass: 'submit_gate_refused',
+        offscreenGuardianSignReason: 'none',
+        offscreenGuardianSubmitGateReason: reason
+      })
+    );
+    expect(wireText()).not.toContain(rawAccount);
+    expect(wireText()).not.toContain(rawHex);
+    expect(wireText()).not.toContain(rawAmount);
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);
+
 it('sends only closed bridge relay diagnostics in walletDiagnostics without leaking revert data', async () => {
   consentOn();
   const { RelayRevertedError } = await import('lib/evm-relay/errors');
