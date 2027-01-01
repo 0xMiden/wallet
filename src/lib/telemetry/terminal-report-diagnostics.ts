@@ -140,6 +140,19 @@ export const QUEUE_HIDDEN_BUCKETS = [
 export type QueueHiddenBucket = (typeof QUEUE_HIDDEN_BUCKETS)[number];
 export const PROOF_WINDOW_BUCKETS = ['under_30_blocks', '30_to_180_blocks', 'over_180_blocks', 'unavailable'] as const;
 export type ProofWindowBucket = (typeof PROOF_WINDOW_BUCKETS)[number];
+export const PRE_SUBMIT_ELAPSED_BUCKETS = [
+  'under_1m',
+  '1m_to_5m',
+  '5m_to_9m',
+  '9m_to_15m',
+  'over_15m',
+  'unavailable'
+] as const;
+export type PreSubmitElapsedBucket = (typeof PRE_SUBMIT_ELAPSED_BUCKETS)[number];
+export const PRE_SUBMIT_DOMINANT_PHASES = ['before_executing', 'executing_to_end', 'unavailable'] as const;
+export type PreSubmitDominantPhase = (typeof PRE_SUBMIT_DOMINANT_PHASES)[number];
+export const APPROVAL_EXPIRED_REEXECUTIONS = ['yes', 'no'] as const;
+export type ApprovalExpiredReexecution = (typeof APPROVAL_EXPIRED_REEXECUTIONS)[number];
 export const SUBMIT_HIDDEN_ANSWERS = ['yes', 'no', 'unavailable'] as const;
 export type SubmitHiddenAnswer = (typeof SUBMIT_HIDDEN_ANSWERS)[number];
 export const SUBMIT_LEG_BUCKETS: readonly ['under_9s', '9_to_11s', 'over_11s', 'unavailable'] = [
@@ -171,6 +184,10 @@ export interface TerminalReportDiagnostics {
   reapMayHaveSubmitted?: ReapMayHaveSubmitted;
   submitApproachHidden?: QueueHiddenBucket;
   proofWindow?: ProofWindowBucket;
+  preSubmitElapsed?: PreSubmitElapsedBucket;
+  preSubmitHidden?: QueueHiddenBucket;
+  preSubmitDominantPhase?: PreSubmitDominantPhase;
+  approvalExpiredReexecution?: ApprovalExpiredReexecution;
   submitHidden?: SubmitHiddenAnswer;
   submitLeg?: SubmitLegBucket;
 }
@@ -224,6 +241,16 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
   const reapMayHaveSubmitted = listed(safeOwnDiagnosticData(value, 'reapMayHaveSubmitted'), REAP_MAY_HAVE_SUBMITTED);
   const approach = listed(safeOwnDiagnosticData(value, 'submitApproachHidden'), QUEUE_HIDDEN_BUCKETS);
   const proofWindow = listed(safeOwnDiagnosticData(value, 'proofWindow'), PROOF_WINDOW_BUCKETS);
+  const preSubmitElapsed = listed(safeOwnDiagnosticData(value, 'preSubmitElapsed'), PRE_SUBMIT_ELAPSED_BUCKETS);
+  const preSubmitHidden = listed(safeOwnDiagnosticData(value, 'preSubmitHidden'), QUEUE_HIDDEN_BUCKETS);
+  const preSubmitDominantPhase = listed(
+    safeOwnDiagnosticData(value, 'preSubmitDominantPhase'),
+    PRE_SUBMIT_DOMINANT_PHASES
+  );
+  const approvalExpiredReexecution = listed(
+    safeOwnDiagnosticData(value, 'approvalExpiredReexecution'),
+    APPROVAL_EXPIRED_REEXECUTIONS
+  );
   const submitHidden = listed(safeOwnDiagnosticData(value, 'submitHidden'), SUBMIT_HIDDEN_ANSWERS);
   const submitLeg = listed(safeOwnDiagnosticData(value, 'submitLeg'), SUBMIT_LEG_BUCKETS);
   return queue ||
@@ -244,6 +271,10 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
     reapMayHaveSubmitted ||
     approach ||
     proofWindow ||
+    preSubmitElapsed ||
+    preSubmitHidden ||
+    preSubmitDominantPhase ||
+    approvalExpiredReexecution ||
     submitHidden ||
     submitLeg
     ? {
@@ -272,6 +303,10 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
         ...(reapMayHaveSubmitted ? { reapMayHaveSubmitted } : {}),
         ...(approach ? { submitApproachHidden: approach } : {}),
         ...(proofWindow ? { proofWindow } : {}),
+        ...(preSubmitElapsed ? { preSubmitElapsed } : {}),
+        ...(preSubmitHidden ? { preSubmitHidden } : {}),
+        ...(preSubmitDominantPhase ? { preSubmitDominantPhase } : {}),
+        ...(approvalExpiredReexecution ? { approvalExpiredReexecution } : {}),
         ...(submitHidden ? { submitHidden } : {}),
         ...(submitLeg ? { submitLeg } : {})
       }

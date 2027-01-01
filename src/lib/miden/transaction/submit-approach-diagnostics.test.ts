@@ -2,7 +2,12 @@ import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mo
 import { installHiddenDocument, type HiddenDocument } from 'lib/mobile/testing/hidden-document';
 import { isMobile } from 'lib/platform';
 
-import { proofWindowBucket, submitApproach, submitApproachHiddenBucket } from './submit-approach-diagnostics';
+import {
+  preSubmitApprovalContext,
+  proofWindowBucket,
+  submitApproach,
+  submitApproachHiddenBucket
+} from './submit-approach-diagnostics';
 import { ITransactionStatus, type ISubmitEvidence, type ITransaction } from '../db/types';
 
 jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: jest.fn(() => true) }));
@@ -220,5 +225,185 @@ describe('submitApproach', () => {
       submitApproachHidden: expect.any(String),
       proofWindow: 'under_30_blocks'
     });
+  });
+});
+
+describe('preSubmitApprovalContext', () => {
+  let doc: HiddenDocument;
+  let clock: jest.SpyInstance;
+  const RETURNED_AT = PROPOSAL_AT + 60_000;
+
+  const hide = (fromMs: number, toMs: number) => {
+    clock.mockReturnValue(fromMs);
+    doc.setHidden(true);
+    clock.mockReturnValue(toMs);
+    doc.setHidden(false);
+  };
+
+  beforeEach(() => {
+    jest.mocked(isMobile).mockReturnValue(true);
+    __resetBackgroundTimeForTest();
+    doc = installHiddenDocument();
+    clock = jest.spyOn(Date, 'now').mockReturnValue(PROPOSAL_AT - 1_000);
+    initBackgroundTimeTracking();
+  });
+
+  afterEach(() => {
+    clock.mockRestore();
+    doc.restore();
+    __resetBackgroundTimeForTest();
+  });
+
+  it.each([
+    [59_999, 'under_1m'],
+    [60_000, '1m_to_5m'],
+    [299_999, '1m_to_5m'],
+    [300_000, '5m_to_9m'],
+    [539_999, '5m_to_9m'],
+    [540_000, '9m_to_15m'],
+    [899_999, '9m_to_15m'],
+    [900_000, 'over_15m']
+  ])('buckets elapsed %s ms as %s', (elapsedMs, bucket) => {
+    const tx = row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT }, submitEvidence: undefined });
+    expect(preSubmitApprovalContext(tx, PROPOSAL_AT + elapsedMs).preSubmitElapsed).toBe(bucket);
+  });
+
+  it('prefers creating-proposal, then signing-locally, then current-attempt guardianCandidate.proposedAt', () => {
+    const returnedAt = PROPOSAL_AT + 600_000;
+    const candidate = {
+      endpoint: 'https://guardian.invalid',
+      nonce: 1,
+      proposedAt: PROPOSAL_AT + 570_000,
+      attemptId: 'a1'
+    };
+    expect(
+      preSubmitApprovalContext(
+        row({
+          stageTimestamps: { 'creating-proposal': PROPOSAL_AT, 'signing-locally': PROPOSAL_AT + 240_000 },
+          guardianCandidate: candidate
+        }),
+        returnedAt
+      ).preSubmitElapsed
+    ).toBe('9m_to_15m');
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: { 'signing-locally': PROPOSAL_AT + 240_000 }, guardianCandidate: candidate }),
+        returnedAt
+      ).preSubmitElapsed
+    ).toBe('5m_to_9m');
+    expect(
+      preSubmitApprovalContext(row({ stageTimestamps: {}, guardianCandidate: candidate }), returnedAt).preSubmitElapsed
+    ).toBe('under_1m');
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: {}, guardianCandidate: { ...candidate, attemptId: 'a0' } }),
+        returnedAt
+      ).preSubmitElapsed
+    ).toBe('unavailable');
+    expect(
+      preSubmitApprovalContext(
+        row({
+          stageTimestamps: { 'creating-proposal': Number.NaN, 'signing-locally': PROPOSAL_AT + 240_000 },
+          guardianCandidate: candidate
+        }),
+        returnedAt
+      ).preSubmitElapsed
+    ).toBe('unavailable');
+  });
+
+  it('uses submitting stamp when present and refuses corrupt end stamps', () => {
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, submitting: PROPOSAL_AT + 30_000 } }),
+        PROPOSAL_AT + 999_000
+      ).preSubmitElapsed
+    ).toBe('under_1m');
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, submitting: Number.NaN } }),
+        PROPOSAL_AT + 999_000
+      ).preSubmitElapsed
+    ).toBe('unavailable');
+    expect(
+      preSubmitApprovalContext(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT)
+        .preSubmitElapsed
+    ).toBe('unavailable');
+    expect(
+      preSubmitApprovalContext(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT - 1)
+        .preSubmitElapsed
+    ).toBe('unavailable');
+  });
+
+  it('buckets pre-submit hidden share between start and failure return or submit stamp', () => {
+    hide(PROPOSAL_AT + 10_000, PROPOSAL_AT + 45_000);
+    const tx = row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT }, submitEvidence: undefined });
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('half_or_more');
+
+    jest.mocked(isMobile).mockReturnValue(false);
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('not_measured');
+
+    jest.mocked(isMobile).mockReturnValue(true);
+    __resetBackgroundTimeForTest();
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('unobserved');
+
+    clock.mockReturnValue(RETURNED_AT + 60_000);
+    initBackgroundTimeTracking();
+    expect(preSubmitApprovalContext(tx, RETURNED_AT).preSubmitHidden).toBe('unobserved');
+  });
+
+  it('classifies dominant phase relative to executing and rejects invalid order', () => {
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, executing: PROPOSAL_AT + 30_000 } }),
+        PROPOSAL_AT + 60_000
+      ).preSubmitDominantPhase
+    ).toBe('before_executing');
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, executing: PROPOSAL_AT + 10_000 } }),
+        PROPOSAL_AT + 60_000
+      ).preSubmitDominantPhase
+    ).toBe('executing_to_end');
+    expect(
+      preSubmitApprovalContext(row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } }), PROPOSAL_AT + 60_000)
+        .preSubmitDominantPhase
+    ).toBe('unavailable');
+    expect(
+      preSubmitApprovalContext(
+        row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT, executing: PROPOSAL_AT + 70_000 } }),
+        PROPOSAL_AT + 60_000
+      ).preSubmitDominantPhase
+    ).toBe('unavailable');
+  });
+
+  it('reuses knownProofWindow without reading submitEvidence', () => {
+    const evidenceGetter = jest.fn(() => [entry()]);
+    const tx = row({ stageTimestamps: { 'creating-proposal': PROPOSAL_AT } });
+    Object.defineProperty(tx, 'submitEvidence', { get: evidenceGetter, enumerable: true });
+    expect(preSubmitApprovalContext(tx, RETURNED_AT, '30_to_180_blocks').proofWindow).toBe('30_to_180_blocks');
+    expect(evidenceGetter).not.toHaveBeenCalled();
+  });
+
+  it('returns closed fields without invoking getters on hostile rows', () => {
+    const getter = jest.fn(() => PROPOSAL_AT);
+    const hostileEntry = entry();
+    Object.defineProperty(hostileEntry, 'attemptId', { get: getter, enumerable: true });
+    Object.defineProperty(hostileEntry, 'refBlock', { get: getter, enumerable: true });
+    Object.defineProperty(hostileEntry, 'expirationBlock', { get: getter, enumerable: true });
+    const hostile = row({ submitEvidence: undefined });
+    Object.defineProperty(hostile, 'stageTimestamps', { get: getter, enumerable: true });
+    Object.defineProperty(hostile, 'guardianCandidate', { get: getter, enumerable: true });
+    Object.defineProperty(hostile, 'attemptId', { get: getter, enumerable: true });
+    Object.defineProperty(hostile, 'submitEvidence', { get: getter, enumerable: true });
+    expect(preSubmitApprovalContext(hostile, RETURNED_AT)).toEqual({
+      preSubmitElapsed: 'unavailable',
+      preSubmitHidden: 'unavailable',
+      preSubmitDominantPhase: 'unavailable',
+      proofWindow: 'unavailable'
+    });
+    expect(preSubmitApprovalContext(row({ submitEvidence: [hostileEntry] }), RETURNED_AT).proofWindow).toBe(
+      'unavailable'
+    );
+    expect(getter).not.toHaveBeenCalled();
   });
 });

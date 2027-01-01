@@ -110,7 +110,12 @@ import {
   queueSightingFor,
   type QueueAdmissionMember
 } from './queue-admission-diagnostics';
-import { attemptSubmitCrossing, hiddenShareBucket, submitApproach } from './submit-approach-diagnostics';
+import {
+  attemptSubmitCrossing,
+  hiddenShareBucket,
+  preSubmitApprovalContext,
+  submitApproach
+} from './submit-approach-diagnostics';
 import { hasPendingBridgeSubmit, queuedUncertainBurn } from './uncertain-burn';
 import { canAwaitVerdict, crossedCandidateNonce, isNoteHoldingRow, upsertEvidenceEntry } from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
@@ -508,6 +513,7 @@ export const cancelTransaction = async (
         ? classifySwapSettleKind(committed)
         : undefined;
     if (submitNodeError === 'state_conflict') recordRecentStateConflict(committed, conflictNowMono);
+    const approach = submitApproach(committed);
     reportTransactionFailure({
       point: 'pipeline',
       type: committed.type,
@@ -565,7 +571,10 @@ export const cancelTransaction = async (
       hiddenDuringSubmit: hiddenDuringSubmit(committed, returnedAtMs),
       submitLegMs: submitLegMs(committed, returnedAtMs),
       ...expiryWait(committed),
-      ...submitApproach(committed)
+      ...(failureReason === undefined
+        ? { approvalExpiredContext: preSubmitApprovalContext(committed, returnedAtMs, approach.proofWindow) }
+        : {}),
+      ...approach
     });
   }
 
