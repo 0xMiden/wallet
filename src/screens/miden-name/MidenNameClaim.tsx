@@ -38,6 +38,7 @@ import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
+import type { MidenNameRegistrationClaimFailure } from 'lib/telemetry/ui-producer-diagnostics';
 import { HistoryAction, navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
@@ -212,7 +213,10 @@ export const MidenNameClaim: FC = () => {
   const { label, quote, recheck } = quoteState;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string>();
+  const [submitError, setSubmitError] = useState<{
+    message: string;
+    failure: MidenNameRegistrationClaimFailure;
+  }>();
   const [challenge, setChallenge] = useState<ChallengeState>();
   const [wasmReady, setWasmReady] = useState(false);
 
@@ -334,7 +338,7 @@ export const MidenNameClaim: FC = () => {
         facts.shownQuote.priceBaseUnits !== priceBaseUnits ||
         facts.shownQuote.networkFeeBaseUnits !== networkFeeBaseUnits
       ) {
-        setSubmitError(uncoveredFundingMessage(fundingResult, t));
+        setSubmitError({ message: uncoveredFundingMessage(fundingResult, t), failure: 'funding_unavailable' });
       }
     },
     [t]
@@ -358,22 +362,25 @@ export const MidenNameClaim: FC = () => {
       switch (errorName(error)) {
         case 'MidenNameTakenError':
           quoteState.recheck();
-          setSubmitError(t('midenNameTaken', { name: formatMidenName(label) }));
+          setSubmitError({ message: t('midenNameTaken', { name: formatMidenName(label) }), failure: 'taken' });
           return;
         case 'MidenNamePriceChangedError':
           quoteState.recheck();
-          setSubmitError(t('midenNamePriceChanged'));
+          setSubmitError({ message: t('midenNamePriceChanged'), failure: 'price_changed' });
           return;
         case 'MidenNameScriptNotAllowedError':
-          setSubmitError(t('midenNameRegistryUnavailable'));
+          setSubmitError({ message: t('midenNameRegistryUnavailable'), failure: 'script_not_allowed' });
           return;
         case 'MidenNameRegistryMismatchError':
           quoteState.recheck();
-          setSubmitError(t('midenNameRegistryUnavailable'));
+          setSubmitError({ message: t('midenNameRegistryUnavailable'), failure: 'registry_mismatch' });
           return;
         default:
           console.error('[miden-name] claim failed', error);
-          setSubmitError(error instanceof Error ? error.message : String(error));
+          setSubmitError({
+            message: error instanceof Error ? error.message : String(error),
+            failure: 'unexpected'
+          });
       }
     },
     [label, openUnpricedChallenge, quoteState, t]
@@ -384,7 +391,7 @@ export const MidenNameClaim: FC = () => {
       const facts = claimFactsRef.current;
       if (facts === null) {
         recheck();
-        setSubmitError(t('tokenDetailBalanceUnavailable'));
+        setSubmitError({ message: t('tokenDetailBalanceUnavailable'), failure: 'funding_unavailable' });
         return;
       }
       if (facts.accountId !== pending.accountId) return;
@@ -509,9 +516,18 @@ export const MidenNameClaim: FC = () => {
             <ErrorLine
               className="text-center"
               errorId="raw_miden_name_registration_failed"
+              errorDiagnostics={
+                submitError
+                  ? {
+                      kind: 'miden_name_registration_claim',
+                      midenNameRegistrationProducer: 'claim',
+                      midenNameRegistrationFailure: submitError.failure
+                    }
+                  : undefined
+              }
               data-testid="miden-name-error"
             >
-              {submitError}
+              {submitError?.message}
             </ErrorLine>
             <Button
               data-testid="miden-name-claim-cta"

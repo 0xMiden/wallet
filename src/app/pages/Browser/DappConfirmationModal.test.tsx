@@ -534,7 +534,11 @@ describe('DappConfirmationModal - dApp transaction biometric confirmation', () =
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 1050));
     });
-    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_dapp_approval_failed', 'inline');
+    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_dapp_approval_failed', 'inline', {
+      kind: 'dapp_approval_failure',
+      dappApprovalRequestType: 'transaction',
+      uiFailureKind: 'unknown'
+    });
 
     confirmMock.mockResolvedValue(true);
     await act(async () => {

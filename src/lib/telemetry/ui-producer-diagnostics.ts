@@ -1,6 +1,8 @@
 import type { PerpsErrorCode } from 'lib/perps/errors';
+import type { PredictionsErrorCode as RawPredictionsErrorCode } from 'lib/predictions/errors';
 import { BURN_FEE_FAILURES, type BurnFeeFailure } from 'lib/usdcx/burn-fee-failure';
 
+import { BRIDGE_SOURCE_ROUTES, type BridgeSourceRoute } from './bridge-receive-failure';
 import { classifyError } from './classify';
 import { closedDiagnosticPair, ownDiagnosticData } from './closed-root-diagnostics';
 
@@ -264,6 +266,167 @@ export type BridgeDepositNoticeReason = (typeof BRIDGE_DEPOSIT_NOTICE_REASONS)[n
 export const DEADLETTER_NOTE_REASONS = ['transport', 'malformed', 'rejected', 'unavailable', 'mixed'] as const;
 export type DeadletterNoteReason = (typeof DEADLETTER_NOTE_REASONS)[number];
 
+export const MIDEN_NAME_REGISTRATION_PRODUCERS = ['claim', 'status'] as const;
+export type MidenNameRegistrationProducer = (typeof MIDEN_NAME_REGISTRATION_PRODUCERS)[number];
+export const MIDEN_NAME_REGISTRATION_CLAIM_FAILURES = [
+  'taken',
+  'price_changed',
+  'script_not_allowed',
+  'registry_mismatch',
+  'funding_unavailable',
+  'unexpected'
+] as const;
+export type MidenNameRegistrationClaimFailure = (typeof MIDEN_NAME_REGISTRATION_CLAIM_FAILURES)[number];
+export const MIDEN_NAME_REGISTRATION_STATUS_FAILURES = [
+  'taken',
+  'expired',
+  'discarded',
+  'claim_failed',
+  'tx_failed'
+] as const;
+export type MidenNameRegistrationStatusFailure = (typeof MIDEN_NAME_REGISTRATION_STATUS_FAILURES)[number];
+export const MIDEN_NAME_REGISTRATION_FAILURES = [
+  'taken',
+  'price_changed',
+  'script_not_allowed',
+  'registry_mismatch',
+  'funding_unavailable',
+  'expired',
+  'discarded',
+  'claim_failed',
+  'tx_failed',
+  'unexpected'
+] as const;
+export type MidenNameRegistrationFailure = (typeof MIDEN_NAME_REGISTRATION_FAILURES)[number];
+
+export const PREDICTIONS_WITHDRAW_PRODUCERS = [
+  'below_min',
+  'exceeds_available',
+  'execute_withdraw',
+  'execute_withdraw_sheet',
+  'sweep_perp_to_spot'
+] as const;
+export type PredictionsWithdrawProducer = (typeof PREDICTIONS_WITHDRAW_PRODUCERS)[number];
+export const PREDICTIONS_ERROR_CODES = [
+  'validation',
+  'insufficient_balance',
+  'min_notional',
+  'close_only',
+  'stale_price',
+  'agent_unapproved',
+  'rate_limited',
+  'network',
+  'user_rejected',
+  'withdraw_failed',
+  'cancel_failed',
+  'unknown'
+] as const;
+export type PredictionsErrorCode = (typeof PREDICTIONS_ERROR_CODES)[number];
+const PREDICTIONS_ERROR_CODE_MAP: Readonly<Record<RawPredictionsErrorCode, PredictionsErrorCode>> = {
+  VALIDATION: 'validation',
+  INSUFFICIENT_BALANCE: 'insufficient_balance',
+  MIN_NOTIONAL: 'min_notional',
+  CLOSE_ONLY: 'close_only',
+  STALE_PRICE: 'stale_price',
+  AGENT_UNAPPROVED: 'agent_unapproved',
+  RATE_LIMITED: 'rate_limited',
+  NETWORK: 'network',
+  USER_REJECTED: 'user_rejected',
+  WITHDRAW_FAILED: 'withdraw_failed',
+  CANCEL_FAILED: 'cancel_failed',
+  UNKNOWN: 'unknown'
+};
+export function toPredictionsErrorCode(code: unknown): PredictionsErrorCode {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(PREDICTIONS_ERROR_CODE_MAP, code)
+    ? PREDICTIONS_ERROR_CODE_MAP[code as RawPredictionsErrorCode]
+    : 'unknown';
+}
+
+export const PERPS_FUNDING_QUOTE_PRODUCERS = ['deposit', 'deposit_rescue', 'withdraw', 'quick_fund_drawer'] as const;
+export type PerpsFundingQuoteProducer = (typeof PERPS_FUNDING_QUOTE_PRODUCERS)[number];
+export const PERPS_FUNDING_QUOTE_FAILURES = [
+  'rescue_unavailable',
+  'missing_params',
+  'config_unavailable',
+  'below_minimum',
+  'burn_fee_unavailable',
+  'network',
+  'rpc',
+  'proving',
+  'validation',
+  'storage',
+  'access_denied',
+  'timeout',
+  'unknown',
+  'unavailable'
+] as const;
+export type PerpsFundingQuoteFailure = (typeof PERPS_FUNDING_QUOTE_FAILURES)[number];
+export function classifyPerpsFundingQuoteFailure(error: unknown): PerpsFundingQuoteFailure {
+  try {
+    if (error instanceof RangeError) {
+      return error.message.toLowerCase().includes('minimum') ? 'below_minimum' : 'validation';
+    }
+    if (error instanceof Error) {
+      const msg = error.message.toLowerCase();
+      if (
+        msg.includes('missing deposit quote parameters') ||
+        msg.includes('missing withdraw quote parameters') ||
+        msg.includes('missing funding adapter')
+      ) {
+        return 'missing_params';
+      }
+      if (msg.includes('burn fee')) return 'burn_fee_unavailable';
+      if (
+        msg.includes('funding is unavailable') ||
+        msg.includes('unconfigured') ||
+        msg.includes('executor config') ||
+        msg.includes('missing miden or hypercore usdc pair')
+      ) {
+        return 'config_unavailable';
+      }
+    }
+    return classifyUiFailure(error);
+  } catch {
+    return 'unavailable';
+  }
+}
+
+export const BRIDGE_DEPOSIT_SUBMIT_PRODUCERS = [
+  'handle_confirm_catch',
+  'relay_start_catch',
+  'relay_start_fallback'
+] as const;
+export type BridgeDepositSubmitProducer = (typeof BRIDGE_DEPOSIT_SUBMIT_PRODUCERS)[number];
+
+export const DAPP_APPROVAL_REQUEST_TYPES = [
+  'connect',
+  'sign',
+  'login_sign',
+  'guardian_request',
+  'multisig_proposal_approval',
+  'transaction',
+  'consume',
+  'import_private_note',
+  'private_data'
+] as const;
+export type DappApprovalRequestType = (typeof DAPP_APPROVAL_REQUEST_TYPES)[number];
+const DAPP_APPROVAL_REQUEST_TYPE_MAP: Readonly<Record<string, DappApprovalRequestType>> = {
+  connect: 'connect',
+  sign: 'sign',
+  loginSign: 'login_sign',
+  guardianAuth: 'guardian_request',
+  multisigProposalApproval: 'multisig_proposal_approval',
+  transaction: 'transaction',
+  consume: 'consume',
+  importPrivateNote: 'import_private_note',
+  privateData: 'private_data'
+};
+export function toDappApprovalRequestType(type: unknown): DappApprovalRequestType | undefined {
+  return typeof type === 'string' && Object.prototype.hasOwnProperty.call(DAPP_APPROVAL_REQUEST_TYPE_MAP, type)
+    ? DAPP_APPROVAL_REQUEST_TYPE_MAP[type]
+    : undefined;
+}
+
 export type UiEvidenceInput =
   | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
   | { kind: 'earn_deposit_submit'; earnDepositSubmitOrigin: EarnDepositSubmitOrigin }
@@ -323,7 +486,38 @@ export type UiEvidenceInput =
       bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
       bridgeDepositNoticeReason: BridgeDepositNoticeReason;
     }
-  | { kind: 'deadletter_notes'; deadletterNoteReason: DeadletterNoteReason };
+  | { kind: 'deadletter_notes'; deadletterNoteReason: DeadletterNoteReason }
+  | {
+      kind: 'miden_name_registration_claim';
+      midenNameRegistrationProducer: 'claim';
+      midenNameRegistrationFailure: MidenNameRegistrationClaimFailure;
+    }
+  | {
+      kind: 'miden_name_registration_status';
+      midenNameRegistrationProducer: 'status';
+      midenNameRegistrationFailure: MidenNameRegistrationStatusFailure;
+    }
+  | {
+      kind: 'predictions_withdraw';
+      predictionsWithdrawProducer: PredictionsWithdrawProducer;
+      predictionsErrorCode: PredictionsErrorCode;
+    }
+  | {
+      kind: 'perps_funding_quote';
+      perpsFundingQuoteProducer: PerpsFundingQuoteProducer;
+      perpsFundingQuoteFailure: PerpsFundingQuoteFailure;
+    }
+  | {
+      kind: 'bridge_deposit_submit';
+      bridgeDepositSubmitProducer: BridgeDepositSubmitProducer;
+      bridgeSourceRoute: BridgeSourceRoute;
+      uiFailureKind: UiFailureKind;
+    }
+  | {
+      kind: 'dapp_approval_failure';
+      dappApprovalRequestType: DappApprovalRequestType;
+      uiFailureKind: UiFailureKind;
+    };
 export type UiProducerDiagnostics = {
   confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
   guardianOutageReason?: GuardianOutageReason;
@@ -358,6 +552,15 @@ export type UiProducerDiagnostics = {
   bridgeDepositNoticeRoute?: BridgeDepositNoticeRoute;
   bridgeDepositNoticeReason?: BridgeDepositNoticeReason;
   deadletterNoteReason?: DeadletterNoteReason;
+  midenNameRegistrationProducer?: MidenNameRegistrationProducer;
+  midenNameRegistrationFailure?: MidenNameRegistrationFailure;
+  predictionsWithdrawProducer?: PredictionsWithdrawProducer;
+  predictionsErrorCode?: PredictionsErrorCode;
+  perpsFundingQuoteProducer?: PerpsFundingQuoteProducer;
+  perpsFundingQuoteFailure?: PerpsFundingQuoteFailure;
+  bridgeDepositSubmitProducer?: BridgeDepositSubmitProducer;
+  bridgeSourceRoute?: BridgeSourceRoute;
+  dappApprovalRequestType?: DappApprovalRequestType;
 };
 export const UI_PRODUCER_KEYS = [
   'confirmApprovalFailureOrigin',
@@ -392,7 +595,16 @@ export const UI_PRODUCER_KEYS = [
   'bridgeDepositNoticeStep',
   'bridgeDepositNoticeRoute',
   'bridgeDepositNoticeReason',
-  'deadletterNoteReason'
+  'deadletterNoteReason',
+  'midenNameRegistrationProducer',
+  'midenNameRegistrationFailure',
+  'predictionsWithdrawProducer',
+  'predictionsErrorCode',
+  'perpsFundingQuoteProducer',
+  'perpsFundingQuoteFailure',
+  'bridgeDepositSubmitProducer',
+  'bridgeSourceRoute',
+  'dappApprovalRequestType'
 ] as const;
 const groups = {
   confirm_approval_failure: {
@@ -545,6 +757,55 @@ const groups = {
     id: ['deadletteredNotesBodyOne', 'deadletteredNotesBody'],
     surface: 'inline',
     fields: { deadletterNoteReason: DEADLETTER_NOTE_REASONS }
+  },
+  miden_name_registration_claim: {
+    id: 'raw_miden_name_registration_failed',
+    surface: 'inline',
+    fields: {
+      midenNameRegistrationProducer: ['claim'],
+      midenNameRegistrationFailure: MIDEN_NAME_REGISTRATION_CLAIM_FAILURES
+    }
+  },
+  miden_name_registration_status: {
+    id: 'raw_miden_name_registration_failed',
+    surface: 'notice',
+    fields: {
+      midenNameRegistrationProducer: ['status'],
+      midenNameRegistrationFailure: MIDEN_NAME_REGISTRATION_STATUS_FAILURES
+    }
+  },
+  predictions_withdraw: {
+    id: 'predictionsWithdrawFailed',
+    surface: 'inline',
+    fields: {
+      predictionsWithdrawProducer: PREDICTIONS_WITHDRAW_PRODUCERS,
+      predictionsErrorCode: PREDICTIONS_ERROR_CODES
+    }
+  },
+  perps_funding_quote: {
+    id: 'perpsFundingQuoteFailed',
+    surface: 'inline',
+    fields: {
+      perpsFundingQuoteProducer: PERPS_FUNDING_QUOTE_PRODUCERS,
+      perpsFundingQuoteFailure: PERPS_FUNDING_QUOTE_FAILURES
+    }
+  },
+  bridge_deposit_submit: {
+    id: 'raw_bridge_deposit_submit_failed',
+    surface: ['review', 'notice'],
+    fields: {
+      bridgeDepositSubmitProducer: BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
+      bridgeSourceRoute: BRIDGE_SOURCE_ROUTES,
+      uiFailureKind: UI_FAILURE_KINDS
+    }
+  },
+  dapp_approval_failure: {
+    id: 'raw_dapp_approval_failed',
+    surface: ['notice', 'inline'],
+    fields: {
+      dappApprovalRequestType: DAPP_APPROVAL_REQUEST_TYPES,
+      uiFailureKind: UI_FAILURE_KINDS
+    }
   }
 } as const;
 export function validateUiEvidence(id: unknown, surface: unknown, value: unknown): UiEvidenceInput | undefined {

@@ -21,6 +21,7 @@ import { evmQuote } from 'lib/prices/evm';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { evmUsdcLabel } from 'lib/remote-config/token-labels';
 import { selectAgglayerRegistryToken, selectNativeEthFaucet, selectNativeEthToken } from 'lib/remote-config/values';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { CIRCLE_USDC_SYMBOL, USDCX_DECIMALS, USDCX_SYMBOL } from 'lib/usdcx/constant';
 import { chromeExtensionWalletConnectId } from 'lib/walletconnect/identity';
@@ -295,7 +296,11 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
     if (!units || units <= 0n) return undefined;
     return { assetId: usdcxAssetId, amount: formatUnits(units, USDCX_DECIMALS), symbol: USDCX_SYMBOL };
   }, [amount, token, usdcxAssetId, usdcxAvailable, usdcxQuotedFeeUnits, usdcxSource]);
-  const displayedError: { text: string; id: UserErrorId | null } | null =
+  const displayedError: {
+    text: string;
+    id: UserErrorId | null;
+    diagnostics?: UiEvidenceInput;
+  } | null =
     route === 'epoch' && epochFlow === 'evm-to-miden'
       ? epochWalletReply !== undefined
         ? {
@@ -308,6 +313,7 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
       : slowError;
   const error = displayedError?.text;
   const errorId = displayedError?.id;
+  const errorDiagnostics = displayedError?.diagnostics;
 
   // Every route step holds Confirm on the selected balance, which can be re-read while the step is up: picking Slow
   // moves it to the AggLayer chain's, and another wallet or chain re-reads it. While that read is pending or failed, or
@@ -464,6 +470,7 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
               errorId={
                 error != null ? errorId : usdcxFeeHoldNotice ? 'usdcxDepositFeeAboveBalance' : (capHoldErrorId ?? null)
               }
+              errorDiagnostics={error != null ? errorDiagnostics : undefined}
               onConfirm={handleConfirm}
               onBack={handleHeaderBack}
             />
@@ -593,6 +600,7 @@ export const WalletDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props 
       reviewAmount,
       error,
       errorId,
+      errorDiagnostics,
       evmAddress,
       midenAccount.name,
       canQuoteEpoch,

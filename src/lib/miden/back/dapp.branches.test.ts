@@ -621,7 +621,13 @@ describe('an approved connect whose account key read fails, on mobile and deskto
       const [first, second] = sheets();
       expect(sheets()).toHaveLength(2);
       expect(first).not.toHaveProperty('previousAttemptError');
-      expect(second).toEqual({ ...first, id: expect.any(String), previousAttemptError: message });
+      expect(first).not.toHaveProperty('previousAttemptErrorKind');
+      expect(second).toEqual({
+        ...first,
+        id: expect.any(String),
+        previousAttemptError: message,
+        previousAttemptErrorKind: 'unknown'
+      });
       expect(second.id).not.toBe(first.id);
       expect(savedSession()).toEqual([expect.objectContaining({ accountId: 'miden-account-1', publicKey: 'AQID' })]);
     }
