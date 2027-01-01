@@ -449,6 +449,11 @@ export function markLockEvictedError(err: unknown): void {
   }
 }
 
+/** True when `err` itself was recorded via {@link markLockEvictedError}. */
+export function isLockEvictedLink(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && lockEvictedErrors.has(err);
+}
+
 /** True when any link in `err`'s cause chain was recorded via {@link markLockEvictedError}. */
 export function isLockEvictedError(err: unknown): boolean {
   return someInCauseChain(err, link => lockEvictedErrors.has(link));

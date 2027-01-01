@@ -10,6 +10,7 @@ import { findOwnSignerCommitment, getSignerCommitmentsFromAccount, resolveGuardi
 import { readGuardianAuthFacts, withGuardianAuthFacts } from '../guardian/auth-facts';
 import { canonicalWalletAccountId, sameWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, retireWasmClientForUnheldTrap, withWasmClientLock } from '../sdk/miden-client';
+import { recordServiceAccountReadError } from '../sdk/service-account-read-error';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, wasmClientGeneration } from '../sdk/wasm-client-poison';
 import { isWasmTrap } from '../sdk/wasm-handle';
 
@@ -249,8 +250,11 @@ export async function getOrCreateMultisigService(
     const { sdkAccount, commitment, accountIdHex, signerCommitments } = await withWasmClientLock(async hold => {
       // Use the matched account's stored publicKey (the form the in-wallet path
       // uses) rather than the possibly-bare dApp-supplied id.
-      const sdkAccount = await withProposalStep('service_account_read', () =>
-        midenClientProxy.getAccount(account.publicKey)
+      const sdkAccount = await withProposalStep(
+        'service_account_read',
+        () => midenClientProxy.getAccount(account.publicKey),
+        undefined,
+        recordServiceAccountReadError
       );
       if (!sdkAccount)
         return { sdkAccount: undefined, commitment: undefined, accountIdHex: undefined, signerCommitments: [] };
@@ -281,7 +285,10 @@ export async function getOrCreateMultisigService(
 
     if (!sdkAccount) {
       const missing = new Error('Account not found in local storage');
-      annotateCrash(missing, { proposalStep: 'service_account_read' });
+      annotateCrash(missing, {
+        proposalStep: 'service_account_read',
+        serviceAccountReadOutcome: 'missing_local'
+      });
       throw missing;
     }
     // No slot holds this device's hot key. Fail here as a missing hot key does; this

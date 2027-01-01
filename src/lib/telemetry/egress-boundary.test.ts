@@ -46,7 +46,7 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
-import { annotateCrash, annotateSpentElsewhereActor } from './crash-diagnostics';
+import { annotateCrash, annotateSpentElsewhereActor, SERVICE_ACCOUNT_READ_OUTCOMES } from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { containsSeedMaterial } from './redact';
@@ -5264,3 +5264,56 @@ it.each([
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+
+it('sends only closed serviceAccountReadOutcome in walletDiagnostics without changing tags, message, or grouping', async () => {
+  consentOn();
+  const baseError = new Error(`Account not found ${POISON.addressMainnet} ${POISON.noteId} ${POISON.amount}`);
+  annotateCrash(baseError, { proposalStep: 'service_account_read' });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: baseError });
+  await flushEgress();
+
+  const baseline = sentryEvents()[0];
+  if (baseline === undefined) throw new Error('Expected baseline Sentry event');
+  const baselineException = objectAt(baseline, 'exception');
+  if (!Array.isArray(baselineException.values)) throw new Error('Expected baseline exception values');
+  const baselineMessage = stringAt(baselineException.values[0] as Record<string, unknown>, 'value');
+  const baselineTags = objectAt(baseline, 'tags');
+
+  for (const outcome of SERVICE_ACCOUNT_READ_OUTCOMES) {
+    captured.length = 0;
+    const error = new Error(`Account not found ${POISON.addressMainnet} ${POISON.noteId} ${POISON.amount}`);
+    annotateCrash(error, { proposalStep: 'service_account_read', serviceAccountReadOutcome: outcome });
+    reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error });
+    await flushEgress();
+
+    const event = sentryEvents()[0];
+    if (event === undefined) throw new Error('Expected Sentry event');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({
+      proposalStep: 'service_account_read',
+      serviceAccountReadOutcome: outcome
+    });
+    const tags = objectAt(event, 'tags');
+    expect(tags).toEqual(baselineTags);
+    expect(tags).not.toHaveProperty('serviceAccountReadOutcome');
+    expect(tags).not.toHaveProperty('service_account_read_outcome');
+    expect(event.fingerprint).toEqual(baseline.fingerprint);
+    const exception = objectAt(event, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    expect(stringAt(exception.values[0] as Record<string, unknown>, 'value')).toBe(baselineMessage);
+    expect(wireText()).not.toContain(POISON.addressMainnet);
+    expect(wireText()).not.toContain(POISON.noteId);
+    expect(wireText()).not.toContain(POISON.amount);
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+
+  captured.length = 0;
+  const forged = new Error(`forged ${POISON.addressMainnet}`);
+  annotateCrash(forged, { proposalStep: 'service_account_read', serviceAccountReadOutcome: POISON.noteId });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: forged });
+  await flushEgress();
+  const forgedEvent = sentryEvents()[0];
+  if (forgedEvent === undefined) throw new Error('Expected forged Sentry event');
+  expect(objectAt(objectAt(forgedEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('serviceAccountReadOutcome');
+  expect(leaksIn(wireText())).toEqual([]);
+});

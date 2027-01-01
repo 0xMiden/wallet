@@ -121,9 +121,37 @@ it.each(['service_account_read', 'service_signer_read', 'service_load'])(
           : mockServiceLoad;
     boundary.mockRejectedValueOnce(error);
     await expect(getOrCreateMultisigService(account.publicKey, providerFor([account]))).rejects.toBe(error);
-    expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: step });
+    expect(snapshotCrashDiagnostics(error)).toEqual(
+      step === 'service_account_read'
+        ? { proposalStep: step, serviceAccountReadOutcome: 'read_rejected' }
+        : { proposalStep: step }
+    );
   }
 );
+
+it('names missing_local at service_account_read when local storage returns no account', async () => {
+  mockAccountRead.mockResolvedValueOnce(null as never);
+  const error: unknown = await getOrCreateMultisigService(account.publicKey, providerFor([account])).catch(
+    value => value
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'missing_local'
+  });
+  expect(mockServiceLoad).not.toHaveBeenCalled();
+});
+
+it('names storage_unavailable when service_account_read rejects with WalletStorageUnavailableError', async () => {
+  const error = Object.assign(new Error('Wallet storage unavailable'), { name: 'WalletStorageUnavailableError' });
+  mockAccountRead.mockRejectedValueOnce(error);
+  await expect(getOrCreateMultisigService(account.publicKey, providerFor([account]))).rejects.toBe(error);
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'service_account_read',
+    serviceAccountReadOutcome: 'storage_unavailable'
+  });
+  expect(mockServiceLoad).not.toHaveBeenCalled();
+});
 
 it('does not infer a local guard from an unrelated load error message', async () => {
   const error = new Error('Account is not a Guardian account; hotPublicKey missing private-account');
