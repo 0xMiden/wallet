@@ -9,17 +9,6 @@ export type ProofFreshnessPhase = (typeof PROOF_FRESHNESS_PHASES)[number];
 export const PROOF_FRESHNESS_ATTEMPTS = ['1', '2'] as const;
 export type ProofFreshnessAttempts = (typeof PROOF_FRESHNESS_ATTEMPTS)[number];
 
-export const PROOF_FRESHNESS_ERROR_CLASSES = [
-  'none',
-  'unsettled_read_cap',
-  'timeout',
-  'network',
-  'grpc',
-  'wasm_trap',
-  'other'
-] as const;
-export type ProofFreshnessErrorClass = (typeof PROOF_FRESHNESS_ERROR_CLASSES)[number];
-
 export const PROOF_FRESHNESS_FIRST_ERROR_CLASSES = [
   'unsettled_read_cap',
   'timeout',
@@ -30,27 +19,30 @@ export const PROOF_FRESHNESS_FIRST_ERROR_CLASSES = [
 ] as const;
 export type ProofFreshnessFirstErrorClass = (typeof PROOF_FRESHNESS_FIRST_ERROR_CLASSES)[number];
 
-export const PROOF_FRESHNESS_TIMEOUT_PATHS = [
-  'timer_fired',
-  'late_resolve',
-  'rejected_past_bound',
-  'remaining_below_retry_delay',
-  'retry_delay_expired',
-  'retry_rejected_past_bound'
-] as const;
-export type ProofFreshnessTimeoutPath = (typeof PROOF_FRESHNESS_TIMEOUT_PATHS)[number];
+export const PROOF_FRESHNESS_ERROR_CLASSES = ['none', ...PROOF_FRESHNESS_FIRST_ERROR_CLASSES] as const;
+export type ProofFreshnessErrorClass = (typeof PROOF_FRESHNESS_ERROR_CLASSES)[number];
 
 const SILENT_TIMEOUT_PATHS = ['timer_fired', 'late_resolve'] as const;
 export type ProofFreshnessSilentTimeoutPath = (typeof SILENT_TIMEOUT_PATHS)[number];
 
-const TIMEOUT_AFTER_ERROR_ATTEMPT_1_PATHS = [
-  'timer_fired',
+const ATTEMPT_1_ONLY_TIMEOUT_PATHS = [
   'rejected_past_bound',
   'remaining_below_retry_delay',
   'retry_delay_expired'
 ] as const;
+const RETRY_REJECTED_TIMEOUT_PATH = 'retry_rejected_past_bound' as const;
 
-const TIMEOUT_AFTER_ERROR_ATTEMPT_2_PATHS = ['timer_fired', 'late_resolve', 'retry_rejected_past_bound'] as const;
+const TIMEOUT_AFTER_ERROR_ATTEMPT_1_PATHS = [SILENT_TIMEOUT_PATHS[0], ...ATTEMPT_1_ONLY_TIMEOUT_PATHS] as const;
+export type ProofFreshnessAttempt1TimeoutPath = (typeof TIMEOUT_AFTER_ERROR_ATTEMPT_1_PATHS)[number];
+
+const TIMEOUT_AFTER_ERROR_ATTEMPT_2_PATHS = [...SILENT_TIMEOUT_PATHS, RETRY_REJECTED_TIMEOUT_PATH] as const;
+
+export const PROOF_FRESHNESS_TIMEOUT_PATHS = [
+  ...SILENT_TIMEOUT_PATHS,
+  ...ATTEMPT_1_ONLY_TIMEOUT_PATHS,
+  RETRY_REJECTED_TIMEOUT_PATH
+] as const;
+export type ProofFreshnessTimeoutPath = (typeof PROOF_FRESHNESS_TIMEOUT_PATHS)[number];
 
 export const PROOF_FRESHNESS_ELAPSED_BUCKETS = ['3_to_5s', '5_to_15s', 'over_15s'] as const;
 export type ProofFreshnessElapsedBucket = (typeof PROOF_FRESHNESS_ELAPSED_BUCKETS)[number];
