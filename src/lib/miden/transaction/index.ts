@@ -139,7 +139,8 @@ import {
   annotateCrash,
   withProposalStep,
   type ProposalGuard,
-  type ProposalStep
+  type ProposalStep,
+  type ServiceAccountReadOutcome
 } from 'lib/telemetry/crash-diagnostics';
 import {
   logOperationStep,
@@ -417,6 +418,7 @@ import {
   someInCauseChain,
   SubmitCrossingUnrecordedError
 } from '../sdk/sdk-error-code';
+import { recordServiceAccountReadError } from '../sdk/service-account-read-error';
 import { readSubmitEvidence } from '../sdk/submit-evidence';
 import {
   assertTestGuardianRequestAuthorization,
@@ -3923,12 +3925,18 @@ const buildColdServiceForAccount = async (
       proposalGuard: 'account_not_guardian'
     });
   }
-  const sdkAccount = await step('service_account_read', () =>
-    withWasmClientLock(async () => midenClientProxy.getAccount(walletAccount.publicKey))
-  );
+  const sdkAccount = await (forProposal
+    ? withProposalStep(
+        'service_account_read',
+        () => withWasmClientLock(async () => midenClientProxy.getAccount(walletAccount.publicKey)),
+        undefined,
+        recordServiceAccountReadError
+      )
+    : withWasmClientLock(async () => midenClientProxy.getAccount(walletAccount.publicKey)));
   if (!sdkAccount) {
     throw atProposalStep(new Error(`Guardian account ${accountId} not found in local client`), forProposal, {
-      proposalStep: 'service_account_read'
+      proposalStep: 'service_account_read',
+      serviceAccountReadOutcome: 'missing_local'
     });
   }
   return step('service_load', () =>
@@ -3939,7 +3947,11 @@ const buildColdServiceForAccount = async (
 function atProposalStep(
   error: Error,
   forProposal: boolean,
-  diagnostics: { proposalStep: ProposalStep; proposalGuard?: ProposalGuard }
+  diagnostics: {
+    proposalStep: ProposalStep;
+    proposalGuard?: ProposalGuard;
+    serviceAccountReadOutcome?: ServiceAccountReadOutcome;
+  }
 ): Error {
   if (forProposal) annotateCrash(error, diagnostics);
   return error;
@@ -6219,12 +6231,16 @@ const generateGuardianTransaction = async (
       if (await completeOwnLandedAddIfConfirmed(rTx, walletAccount.publicKey, guardianProvider)) {
         return;
       }
-      const sdkAccount = await withProposalStep('service_account_read', () =>
-        withWasmClientLock(async () => midenClientProxy.getAccount(walletAccount.publicKey))
+      const sdkAccount = await withProposalStep(
+        'service_account_read',
+        () => withWasmClientLock(async () => midenClientProxy.getAccount(walletAccount.publicKey)),
+        undefined,
+        recordServiceAccountReadError
       );
       if (!sdkAccount) {
         throw atProposalStep(new Error(`Guardian account ${transaction.accountId} not found in local client`), true, {
-          proposalStep: 'service_account_read'
+          proposalStep: 'service_account_read',
+          serviceAccountReadOutcome: 'missing_local'
         });
       }
       service = await withProposalStep('service_load', () =>

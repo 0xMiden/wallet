@@ -699,15 +699,32 @@ describe.each(['update-procedure-threshold', 'replace-hot-key'] as const)('a %s 
     mockAccountRead.mockRejectedValueOnce(error);
     expectTerminal(await runStructural());
     expect(mockLoad).not.toHaveBeenCalled();
-    await failureEvent('service_account_read', undefined, structuralAtProposal);
-    expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'service_account_read' });
+    const observation = { proposalStep: 'service_account_read', serviceAccountReadOutcome: 'read_rejected' } as const;
+    await failureEventWith(observation, structuralAtProposal);
+    expect(snapshotCrashDiagnostics(error)).toEqual(observation);
   });
 
   it('reports a missing SDK account as the account read', async () => {
     mockAccountRead.mockResolvedValueOnce(null);
     expectTerminal(await runStructural());
     expect(mockLoad).not.toHaveBeenCalled();
-    await failureEvent('service_account_read', undefined, structuralAtProposal);
+    await failureEventWith(
+      { proposalStep: 'service_account_read', serviceAccountReadOutcome: 'missing_local' },
+      structuralAtProposal
+    );
+  });
+
+  it('reports a WalletStorageUnavailableError from the SDK account read as storage_unavailable', async () => {
+    const error = Object.assign(new Error('Wallet storage unavailable'), { name: 'WalletStorageUnavailableError' });
+    mockAccountRead.mockRejectedValueOnce(error);
+    expectTerminal(await runStructural());
+    expect(mockLoad).not.toHaveBeenCalled();
+    const observation = {
+      proposalStep: 'service_account_read',
+      serviceAccountReadOutcome: 'storage_unavailable'
+    } as const;
+    await failureEventWith(observation, structuralAtProposal);
+    expect(snapshotCrashDiagnostics(error)).toEqual(observation);
   });
 
   it('reports a failed cold service build as the service load', async () => {
