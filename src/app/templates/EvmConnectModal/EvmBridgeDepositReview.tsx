@@ -14,6 +14,7 @@ import { Pill } from 'components/ui/Pill';
 import { Skeleton } from 'components/ui/Skeleton';
 import { IBridgeProvider } from 'lib/miden/db/types';
 import type { TokenPriceInfo } from 'lib/prices/binance';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { USDCX_SYMBOL, usdcxArrivalKey } from 'lib/usdcx/constant';
 
@@ -69,6 +70,7 @@ export interface EvmBridgeDepositReviewProps {
   /** Bridge submit error, shown above the CTAs. */
   error?: string;
   errorId?: UserErrorId | null;
+  errorDiagnostics?: UiEvidenceInput;
   onConfirm: () => void;
   onBack: () => void;
 }
@@ -130,6 +132,7 @@ export const EvmBridgeDepositReview: React.FC<EvmBridgeDepositReviewProps> = ({
   confirmLabel,
   error,
   errorId = 'raw_bridge_deposit_submit_failed',
+  errorDiagnostics,
   onConfirm,
   onBack
 }) => {
@@ -197,6 +200,7 @@ export const EvmBridgeDepositReview: React.FC<EvmBridgeDepositReviewProps> = ({
       dividers={false}
       error={error}
       errorId={errorId}
+      errorDiagnostics={errorDiagnostics}
       primary={{
         label: confirmLabel ?? t('confirmDeposit'),
         onPress: onConfirm,

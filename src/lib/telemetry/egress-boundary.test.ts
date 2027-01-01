@@ -4127,13 +4127,26 @@ it('sends only closed queued-expired backpressure, head-of-line, and loop-idle d
     queueLoopIdleReason: 'storage_unavailable',
     error: new Error(`unsighted ${privateHex} ${privateAddress}`)
   });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    reason: 'queued_expired',
+    lastDeferral: 'guardian_backpressure',
+    backpressureReason: 'conflict_pending_delta',
+    candidateAbandonOutcome: 'abandon_succeeded',
+    deferralCount: '4_to_9',
+    queueAge: '1h_to_6h',
+    queueSighting: 'selected',
+    preflightSync: 'returned',
+    error: new Error(`tx-fake-987 ${privateHex} ${privateAddress} amount=99000`)
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(3);
-  const [first, second, third] = events;
-  if (first === undefined || second === undefined || third === undefined) {
-    throw new Error('Expected three Sentry events');
+  expect(events).toHaveLength(4);
+  const [first, second, third, fourth] = events;
+  if (first === undefined || second === undefined || third === undefined || fourth === undefined) {
+    throw new Error('Expected four Sentry events');
   }
   expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
     expect.objectContaining({
@@ -4158,9 +4171,20 @@ it('sends only closed queued-expired backpressure, head-of-line, and loop-idle d
       queueLoopIdleReason: 'storage_unavailable'
     })
   );
+  expect(objectAt(objectAt(fourth, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_succeeded',
+      deferralCount: '4_to_9',
+      queueSighting: 'selected',
+      preflightSync: 'returned'
+    })
+  );
   expect(wireText()).not.toContain(privateHex);
   expect(wireText()).not.toContain(privateAddress);
   expect(wireText()).not.toContain('count 7');
+  expect(wireText()).not.toContain('tx-fake-987');
+  expect(wireText()).not.toContain('99000');
   expect(leaksIn(wireText())).toEqual([]);
 });
 
@@ -5321,6 +5345,173 @@ it.each([
     ]) {
       for (const variant of encodingVariantsOf(secret)) expect(wireText()).not.toContain(variant);
     }
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);
+
+it.each([
+  [
+    'raw_miden_name_registration_failed',
+    'inline',
+    {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'short_payment'
+    },
+    {
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'short_payment'
+    }
+  ],
+  [
+    'raw_miden_name_registration_failed',
+    'notice',
+    {
+      kind: 'miden_name_registration_status',
+      midenNameRegistrationProducer: 'status',
+      midenNameRegistrationFailure: 'claim_failed'
+    },
+    {
+      midenNameRegistrationProducer: 'status',
+      midenNameRegistrationFailure: 'claim_failed'
+    }
+  ],
+  [
+    'predictionsWithdrawFailed',
+    'inline',
+    {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'execute_withdraw',
+      predictionsErrorCode: 'rate_limited'
+    },
+    {
+      predictionsWithdrawProducer: 'execute_withdraw',
+      predictionsErrorCode: 'rate_limited'
+    }
+  ],
+  [
+    'predictionsWithdrawFailed',
+    'passcode',
+    {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'execute_withdraw_sheet',
+      predictionsErrorCode: 'network'
+    },
+    {
+      predictionsWithdrawProducer: 'execute_withdraw_sheet',
+      predictionsErrorCode: 'network'
+    }
+  ],
+  [
+    'perpsFundingQuoteFailed',
+    'inline',
+    {
+      kind: 'perps_funding_quote',
+      perpsFundingQuoteProducer: 'deposit_rescue',
+      perpsFundingQuoteFailure: 'config_unavailable'
+    },
+    {
+      perpsFundingQuoteProducer: 'deposit_rescue',
+      perpsFundingQuoteFailure: 'config_unavailable'
+    }
+  ],
+  [
+    'raw_bridge_deposit_submit_failed',
+    'review',
+    {
+      kind: 'bridge_deposit_submit',
+      bridgeDepositSubmitProducer: 'handle_confirm_catch',
+      bridgeSourceRoute: 'cctp_executor',
+      uiFailureKind: 'rpc'
+    },
+    {
+      bridgeDepositSubmitProducer: 'handle_confirm_catch',
+      bridgeSourceRoute: 'cctp_executor',
+      uiFailureKind: 'rpc'
+    }
+  ],
+  [
+    'raw_bridge_deposit_submit_failed',
+    'notice',
+    {
+      kind: 'bridge_deposit_submit',
+      bridgeDepositSubmitProducer: 'relay_start_fallback',
+      bridgeSourceRoute: 'unrecorded',
+      uiFailureKind: 'unavailable'
+    },
+    {
+      bridgeDepositSubmitProducer: 'relay_start_fallback',
+      bridgeSourceRoute: 'unrecorded',
+      uiFailureKind: 'unavailable'
+    }
+  ],
+  [
+    'raw_dapp_approval_failed',
+    'notice',
+    {
+      kind: 'dapp_approval_failure',
+      dappApprovalRequestType: 'connect',
+      uiFailureKind: 'network'
+    },
+    {
+      dappApprovalRequestType: 'connect',
+      uiFailureKind: 'network'
+    }
+  ],
+  [
+    'raw_dapp_approval_failed',
+    'inline',
+    {
+      kind: 'dapp_approval_failure',
+      dappApprovalRequestType: 'guardian_request',
+      uiFailureKind: 'unavailable'
+    },
+    {
+      dappApprovalRequestType: 'guardian_request',
+      uiFailureKind: 'unavailable'
+    }
+  ]
+] as const)(
+  'sends closed UI error diagnostics for %s on %s without leaking poisoned fields or adding tags',
+  async (id, surface, valid, expectedFields) => {
+    consentOn();
+    captured.length = 0;
+    _resetUserVisibleErrorLimitsForTest();
+    reportUserVisibleError(id, surface, {
+      ...valid,
+      extraLeak: '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 420.50 mtst1qprivate'
+    } as never);
+    await flushEgress();
+
+    const rejected = sentryEvents()[0];
+    if (rejected === undefined) throw new Error('Expected rejected Sentry event');
+    const rejectedDiagnostics = objectAt(objectAt(rejected, 'extra'), 'walletDiagnostics');
+    for (const key of Object.keys(expectedFields)) {
+      expect(rejectedDiagnostics).not.toHaveProperty(key);
+    }
+    expect(wireText()).not.toContain('0x9a2f');
+    expect(wireText()).not.toContain('420.50');
+    expect(wireText()).not.toContain('mtst1qprivate');
+
+    captured.length = 0;
+    _resetUserVisibleErrorLimitsForTest();
+    reportUserVisibleError(id, surface, valid);
+    await flushEgress();
+
+    const validEvent = sentryEvents()[0];
+    if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+    const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+    expect(validDiagnostics).toMatchObject({
+      userErrorId: id,
+      userErrorSurface: surface,
+      ...expectedFields
+    });
+    const validTags = objectAt(validEvent, 'tags');
+    for (const key of Object.keys(expectedFields)) {
+      expect(validTags).not.toHaveProperty(key);
+      expect(validTags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+    }
+    expect(validEvent.fingerprint).toEqual(rejected.fingerprint);
     expect(leaksIn(wireText())).toEqual([]);
   }
 );

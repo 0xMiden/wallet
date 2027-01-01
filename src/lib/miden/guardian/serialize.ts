@@ -83,10 +83,24 @@ export interface GuardianCandidate {
 
 // Per realm, keyed like the lock chains above (the canonical account id), and dropped with them.
 const guardianCandidates = new Map<string, GuardianCandidate>();
+// Monotonic per-realm counter bumped only when a new candidate is recorded (not on same-candidate rewrites or clears),
+// scoping one-shot abandon diagnostics to the candidate they acted on. Strictly local; never sent in telemetry.
+let nextCandidateGen = 0;
+const guardianCandidateGens = new Map<string, number>();
 
 /** Record the candidate a write on `accountId` left on its Guardian, replacing any earlier one. */
-export function recordGuardianCandidate(accountId: string, candidate: GuardianCandidate): void {
+export function recordGuardianCandidate(
+  accountId: string,
+  candidate: GuardianCandidate,
+  options?: { sameCandidate?: boolean }
+): void {
   guardianCandidates.set(accountId, candidate);
+  if (options?.sameCandidate !== true) guardianCandidateGens.set(accountId, ++nextCandidateGen);
+}
+
+/** Local write generation of `accountId`'s latest recorded candidate (0 before any record in this realm). */
+export function getGuardianCandidateGen(accountId: string): number {
+  return guardianCandidateGens.get(accountId) ?? 0;
 }
 
 /** The candidate recorded for `accountId`, if any. */
@@ -103,6 +117,7 @@ export function clearGuardianCandidate(accountId: string, nonce: number): void {
 export function clearGuardianAccountLocks(): void {
   guardianTxChains.clear();
   guardianCandidates.clear();
+  guardianCandidateGens.clear();
 }
 
 /**

@@ -13,6 +13,7 @@ import { getPlatformUnlockSupport } from 'lib/platform-auth/capabilities';
 import type { PlatformAuthCredential, PlatformUnlockState } from 'lib/platform-auth/types';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
 import { useWalletStore } from 'lib/store';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
@@ -31,6 +32,7 @@ export interface WalletUnlockAuthSheetProps {
   submitting?: boolean;
   error?: string | null;
   errorId?: UserErrorId | null;
+  errorDiagnostics?: UiEvidenceInput;
   onConfirm: (auth: WalletUnlockAuthResult) => Promise<void> | void;
   passwordTestId?: string;
   confirmTestId?: string;
@@ -62,6 +64,7 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
   submitting = false,
   error = null,
   errorId = null,
+  errorDiagnostics,
   onConfirm,
   passwordTestId,
   confirmTestId,
@@ -255,6 +258,7 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
               subtitle={subtitle ? t('enterYourPasscode') : undefined}
               error={displayError}
               errorId={displayErrorId}
+              errorDiagnostics={passkeyError ? undefined : errorDiagnostics}
               disabled={busy}
               isSubmitting={submitting}
               onChange={() => setPasskeyError(null)}
@@ -301,7 +305,9 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
                 data-testid={passwordTestId}
               />
 
-              <ErrorLine errorId={displayErrorId}>{displayError}</ErrorLine>
+              <ErrorLine errorId={displayErrorId} errorDiagnostics={passkeyError ? undefined : errorDiagnostics}>
+                {displayError}
+              </ErrorLine>
 
               <Button
                 type="submit"

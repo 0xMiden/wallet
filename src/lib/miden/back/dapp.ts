@@ -148,6 +148,7 @@ import {
   type ConfirmationRegistryState,
   type ConfirmationRequestShape
 } from 'lib/telemetry/crash-diagnostics';
+import { classifyUiFailure, type UiFailureKind } from 'lib/telemetry/ui-producer-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 import { capitalizeFirstLetter, truncateAddress } from 'utils/string';
 
@@ -513,6 +514,7 @@ export async function generatePromisifyRequestPermission(
     // One deadline bounds every sheet and key read of this connect, so a failed read never buys a fresh window.
     const deadline = waits.deadline ?? Date.now() + AUTODECLINE_AFTER;
     let previousAttemptError: string | undefined;
+    let previousAttemptErrorKind: UiFailureKind | undefined;
     for (;;) {
       const id = nanoid();
       dappLog(`[DApp] Non-extension requesting confirmation for: ${origin} id: ${id} sessionId: ${sessionId}`);
@@ -531,7 +533,8 @@ export async function generatePromisifyRequestPermission(
         privateDataPermission: privateDataPermission || PrivateDataPermission.UponRequest,
         allowedPrivateData: allowedPrivateData || AllowedPrivateData.None,
         existingPermission,
-        ...(previousAttemptError !== undefined && { previousAttemptError })
+        ...(previousAttemptError !== undefined && { previousAttemptError }),
+        ...(previousAttemptErrorKind !== undefined && { previousAttemptErrorKind })
       });
       dappLog(`[DApp] requestConfirmation returned! confirmed: ${result.confirmed}`);
 
@@ -549,6 +552,7 @@ export async function generatePromisifyRequestPermission(
         // asked again with its error, until a read succeeds, the user denies or the deadline passes.
         if (Date.now() >= deadline) throw new Error(MidenDAppErrorType.NotGranted);
         previousAttemptError = e instanceof Error ? e.message : '';
+        previousAttemptErrorKind = classifyUiFailure(e);
         continue;
       }
       if (publicKey === KEY_READ_PAST_DEADLINE) throw new Error(MidenDAppErrorType.NotGranted);
