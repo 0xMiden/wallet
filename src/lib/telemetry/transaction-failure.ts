@@ -93,9 +93,17 @@ import type {
   ReapTrigger
 } from './reap-start-diagnostics';
 import {
+  ASSERTION_CODE,
+  PROTOCOL_TEXT_LIMIT,
+  REQUEST_FAILED,
+  U32_ASSERTION_CODE,
+  annotateChainSyncTimeout,
   annotateSigningTimeout,
+  annotateTipPreparation,
   isSigningTimeoutProposalStep,
-  snapshotSigningTimeout
+  snapshotChainSyncTimeout,
+  snapshotSigningTimeout,
+  snapshotTipPreparation
 } from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
@@ -669,11 +677,6 @@ function rejectionMatch(error: unknown, outer: string | undefined): RejectionMat
 
 // Each chain link is read only this far: an assertion opens its link's text, and a crafted long message must not cost
 // the failure path more. Both patterns are fixed text, so each is linear in what it reads.
-const PROTOCOL_TEXT_LIMIT = 4096;
-const ASSERTION_CODE = /assertion failed with error code:\s{0,8}(\d{1,20})(?!\d)/;
-// VM 0.35 `U32AssertionFailed` puts its code after the check's own text, beside the stack values it refused.
-const U32_ASSERTION_CODE =
-  /u32 assertion failed: u32assert2 requires both stack values to be valid 32-bit unsigned integers; error code:\s{0,8}(\d{1,20})(?!\d)/;
 
 function protocolIdentity(message: string): string | undefined {
   const text = message.slice(0, PROTOCOL_TEXT_LIMIT);
@@ -899,7 +902,6 @@ const SUBMIT_ENDPOINT_BY_NAME = new Map<unknown, (typeof SUBMIT_ENDPOINTS)[numbe
   ['get_transaction_encryption_key', 'get_transaction_encryption_key']
 ]);
 
-const REQUEST_FAILED = /grpc request failed for ([a-z_]{1,64}): /;
 // web-sdk 0.17.3's contexts for its two submit calls: a request that fails under them is part of the submit.
 const SUBMIT_CONTEXT = /failed to submit (?:proven transaction|transaction batch)/;
 
@@ -1463,6 +1465,12 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
     if (inherited.completionStep === undefined && isSigningTimeoutProposalStep(inherited.proposalStep)) {
       annotateSigningTimeout(report, snapshotSigningTimeout(failure.error));
+    }
+    if (inherited.completionStep === undefined && inherited.proposalStep === 'chain_sync') {
+      annotateChainSyncTimeout(report, snapshotChainSyncTimeout(failure.error));
+    }
+    if (inherited.completionStep === undefined && inherited.proposalStep === undefined && realm === 'unknown') {
+      annotateTipPreparation(report, snapshotTipPreparation(failure.error));
     }
     if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
     if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);

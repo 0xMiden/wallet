@@ -54,7 +54,11 @@ import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diag
 import { beginFlow, classifyError } from './report-flow';
 import { __resetRunForTest } from './run';
 import { WIRE_KEYS } from './serialize';
-import { annotateSigningTimeout } from './signing-timeout-diagnostics';
+import {
+  annotateChainSyncTimeout,
+  annotateSigningTimeout,
+  annotateTipPreparation
+} from './signing-timeout-diagnostics';
 import { sendEvent } from './sink';
 import {
   _resetStorageRecoveryTelemetryForTest,
@@ -5141,6 +5145,86 @@ it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics with
   expect(objectAt(objectAt(wrongStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
   expect(objectAt(objectAt(completedStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
   expect(objectAt(objectAt(completedStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
+
+  for (const needle of [POISON.noteId, POISON.addressMainnet, POISON.amount, POISON.rpcUrlWithCredentials]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends closed chainSyncTimeoutOwner and tipPreparation diagnostics without changing grouping or leaking text', async () => {
+  consentOn();
+  const secretSuffix = `${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`;
+  const chainWithOwner = new Error(`chain sync before the proposal failed: request timed out ${secretSuffix}`);
+  const chainPlain = new Error(`chain sync before the proposal failed: request timed out ${secretSuffix}`);
+  const tipWithDiag = new Error(
+    `grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load ${secretSuffix}`
+  );
+  const tipPlain = new Error(
+    `grpc request failed for sync_chain_mmr: request to Miden node timed out; the node may be under heavy load ${secretSuffix}`
+  );
+
+  annotateCrash(chainWithOwner, { proposalStep: 'chain_sync' });
+  annotateChainSyncTimeout(chainWithOwner, { chainSyncTimeoutOwner: 'proposal_sync_chain' });
+  annotateCrash(chainPlain, { proposalStep: 'chain_sync' });
+  annotateTipPreparation(tipWithDiag, {
+    tipPreparationSubstep: 'sync_chain',
+    tipPreparationTimeoutSource: 'node_deadline'
+  });
+
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    delegateTransaction: true,
+    error: chainWithOwner
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    delegateTransaction: true,
+    error: chainPlain
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'executing',
+    delegateTransaction: true,
+    error: tipWithDiag
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'executing',
+    delegateTransaction: true,
+    error: tipPlain
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [chainDiag, chainNoDiag, tipDiag, tipNoDiag] = events;
+  if (!chainDiag || !chainNoDiag || !tipDiag || !tipNoDiag) throw new Error('Expected four Sentry events');
+
+  expect(chainDiag.fingerprint).toEqual(chainNoDiag.fingerprint);
+  expect(objectAt(chainDiag, 'exception')).toEqual(objectAt(chainNoDiag, 'exception'));
+  expect(objectAt(chainDiag, 'tags')).toEqual(objectAt(chainNoDiag, 'tags'));
+  expect(objectAt(objectAt(chainDiag, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proposalStep: 'chain_sync',
+      chainSyncTimeoutOwner: 'proposal_sync_chain'
+    })
+  );
+  expect(objectAt(objectAt(chainNoDiag, 'extra'), 'walletDiagnostics')).not.toHaveProperty('chainSyncTimeoutOwner');
+
+  expect(tipDiag.fingerprint).toEqual(tipNoDiag.fingerprint);
+  expect(objectAt(tipDiag, 'exception')).toEqual(objectAt(tipNoDiag, 'exception'));
+  expect(objectAt(tipDiag, 'tags')).toEqual(objectAt(tipNoDiag, 'tags'));
+  expect(objectAt(objectAt(tipDiag, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      tipPreparationSubstep: 'sync_chain',
+      tipPreparationTimeoutSource: 'node_deadline'
+    })
+  );
+  expect(objectAt(objectAt(tipNoDiag, 'extra'), 'walletDiagnostics')).not.toHaveProperty('tipPreparationSubstep');
+  expect(objectAt(objectAt(tipNoDiag, 'extra'), 'walletDiagnostics')).not.toHaveProperty('tipPreparationTimeoutSource');
 
   for (const needle of [POISON.noteId, POISON.addressMainnet, POISON.amount, POISON.rpcUrlWithCredentials]) {
     expect(wireText()).not.toContain(needle);
