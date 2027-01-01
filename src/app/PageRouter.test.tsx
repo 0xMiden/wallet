@@ -293,6 +293,16 @@ jest.mock('screens/developer-settings/DeveloperSettings', () => ({
     <div data-testid="developer-settings" data-read-only={String(!!readOnly)} />
   )
 }));
+jest.mock('screens/borrow-flow/OpenAmount', () => ({ OpenAmount: () => <div data-testid="borrow-new" /> }));
+jest.mock('screens/borrow-flow/OpenReview', () => ({ OpenReview: () => <div data-testid="borrow-review" /> }));
+jest.mock('screens/borrow-flow/LoanPage', () => ({
+  LoanPage: ({ loanId }: { loanId: string }) => <div data-testid="borrow-loan" data-loan-id={loanId} />
+}));
+jest.mock('screens/borrow-flow/LoanAction', () => ({
+  LoanAction: ({ loanId, kind }: { loanId: string; kind: string }) => (
+    <div data-testid="borrow-action" data-loan-id={loanId} data-kind={kind} />
+  )
+}));
 jest.mock('screens/earn-flow/EarnDepositAmount', () => ({
   __esModule: true,
   default: ({ vaultId }: { vaultId?: string }) => <div data-testid="earn-deposit-amount" data-vault-id={vaultId} />
@@ -1375,6 +1385,35 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
   it('/earn/positions renders EarnPositions inside FullScreenPage', () => {
     renderAt('/earn/positions', ready);
     expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('earn-positions'));
+  });
+
+  it.each([
+    ['/earn/borrow/new', 'borrow-new'],
+    ['/earn/borrow/review', 'borrow-review']
+  ])('%s is a page of its own, not a loan id', (path, testId) => {
+    renderAt(path, ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId(testId));
+    expect(screen.queryByTestId('borrow-loan')).not.toBeInTheDocument();
+  });
+
+  it('/earn/borrow/:loanId decodes the loan id', () => {
+    renderAt('/earn/borrow/mtst1abc%3A0', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('borrow-loan'));
+    expect(screen.getByTestId('borrow-loan')).toHaveAttribute('data-loan-id', 'mtst1abc:0');
+  });
+
+  it.each(['more', 'take', 'sell', 'repay', 'add'])('/earn/borrow/:loanId/%s opens that action', kind => {
+    renderAt(`/earn/borrow/mtst1abc%3A0/${kind}`, ready);
+    expect(screen.getByTestId('borrow-action')).toHaveAttribute('data-loan-id', 'mtst1abc:0');
+    expect(screen.getByTestId('borrow-action')).toHaveAttribute('data-kind', kind);
+  });
+
+  it.each([
+    ['an action that does not exist', '/earn/borrow/mtst1abc%3A0/other', '/earn/borrow/mtst1abc%3A0'],
+    ['a loan id that will not decode', '/earn/borrow/%', '/earn']
+  ])('redirects %s', (_, path, to) => {
+    renderAt(path, ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', to);
   });
 
   it('/earn renders an (empty) TabLayout', () => {

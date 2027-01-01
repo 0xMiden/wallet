@@ -443,6 +443,45 @@ describe('TransactionSuccess', () => {
     }
   });
 
+  it('ends the trip to a loan with a way to the loan, and never says that the loan is open', async () => {
+    mockState.assetsMetadata = { 'faucet-1': { symbol: 'ETH', decimals: 6 } };
+    mockNavigate.mockClear();
+    const transaction = baseTransaction({
+      type: 'bridged-send',
+      status: 2,
+      amount: 5n,
+      faucetId: 'faucet-1',
+      extraInputs: {
+        provider: 'epoch',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 11155111,
+        outputAmount: '4.9',
+        outputSymbol: 'ETH',
+        epochStatus: 'pending',
+        borrow: { loanId: 'account:0', operationId: 'operation', kind: 'open' }
+      }
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('borrowTripEthLocked');
+      expect(container.textContent).toContain('5 ETH');
+      expect(container.textContent).not.toContain('4.9');
+      expect(container.textContent).toContain('borrowTripNext');
+      expect(container.textContent).not.toContain('0x1111');
+      const [primary] = Array.from(container.querySelectorAll('[data-testid="done-button"]'));
+      expect(primary).toHaveAttribute('data-title', 'borrowViewLoan');
+      expect(primary).toHaveAttribute('data-accent', 'borrow');
+      act(() => {
+        primary?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(mockNavigate).toHaveBeenCalledWith('/earn/borrow/account%3A0');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it('reads the state of a Fast bridge from its row: You bridged only once it arrived', async () => {
     mockState.assetsMetadata = { 'faucet-1': { symbol: 'USDCX', decimals: 6 } };
     const row = (epochStatus: string) =>

@@ -72,6 +72,20 @@ jest.mock('screens/earn-flow/useEarnPositions', () => ({
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
 
+// The Borrow side has its own tests in `screens/borrow-flow`. Here it is present or absent.
+const mockSides = jest.fn((_facts: { empty: boolean; paused: boolean }) => ({ shown: false }));
+jest.mock('screens/borrow-flow/earn-side', () => ({
+  useEarnSides: (facts: { empty: boolean; paused: boolean }) => mockSides(facts)
+}));
+jest.mock('screens/borrow-flow/EarnSwitch', () => ({
+  EarnSwitch: ({ sides, children }: { sides: { shown: boolean }; children: React.ReactNode }) => (
+    <>
+      {sides.shown && <div data-testid="earn-switch" />}
+      {children}
+    </>
+  )
+}));
+
 // i18n: the page renders every user-facing string through `t()`. Stub the hook
 // so `t(key)` returns the key verbatim, letting us assert on the stable key
 // instead of the English copy. An interpolated call appends its values
@@ -592,6 +606,42 @@ it('lists the Testnet native funding asset while keeping the vault underlying se
   expect(row).toHaveTextContent('earnVaultAssetOnNetwork:USDCx,Miden');
   expect(row).not.toHaveTextContent(`earnVaultAssetOnNetwork:${vault.asset},${vault.network}`);
   expect(screen.getByTestId(`earn-vault-row-${morpho.id}`)).toHaveTextContent('earnVaultAssetOnNetwork:USDCx,Miden');
+});
+
+describe('the Borrow side of the Earn tab', () => {
+  beforeEach(() => mockSides.mockReset().mockReturnValue({ shown: false }));
+
+  it('draws no switch without a market and a loan', () => {
+    render(<Earn />);
+    expect(screen.queryByTestId('earn-switch')).not.toBeInTheDocument();
+    expect(mockSides).toHaveBeenLastCalledWith({ empty: false, paused: false });
+  });
+
+  it('keeps the switch on a network with no Earn', () => {
+    mockSides.mockReturnValue({ shown: true });
+    mockUseEarnPositions.mockReturnValue({ ...EARN_DATA, positions: [], vaults: [], notOnNetwork: true });
+    render(<Earn />);
+    expect(screen.getByTestId('earn-switch')).toBeInTheDocument();
+    expect(mockSides).toHaveBeenLastCalledWith({ empty: true, paused: true });
+  });
+
+  it('does not call Earn empty while the positions load or after they failed', () => {
+    mockUseEarnPositions.mockReturnValue({ ...EARN_DATA, positions: [], isLoading: true });
+    render(<Earn />);
+    expect(mockSides).toHaveBeenLastCalledWith({ empty: false, paused: false });
+  });
+
+  it('draws the switch in the Command view', () => {
+    mockSides.mockReturnValue({ shown: true });
+    render(
+      <CommandDraftProvider scope={{ accountId: 'account', network: 'testnet', rpcUrl: 'https://rpc.example' }}>
+        <FlowPresentationProvider value="command">
+          <Earn />
+        </FlowPresentationProvider>
+      </CommandDraftProvider>
+    );
+    expect(screen.getByTestId('earn-switch')).toBeInTheDocument();
+  });
 });
 
 describe('Earn page availability notice', () => {

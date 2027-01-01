@@ -454,6 +454,43 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
     expect(row.className).not.toContain('select-none');
   });
 
+  it.each([
+    ['pending', 'earn', 'bg-tx-borrow', '-0.5 ETH'],
+    ['failed', 'Close', 'bg-status-negative', '0.5 ETH']
+  ] as const)('names a %s trip to a loan for its purpose', (status, icon, iconBg, amount) => {
+    mockBridgeRowDisplay.mockReturnValue({
+      inSymbol: 'ETH',
+      outSymbol: 'ETH',
+      inLabel: 'ETH',
+      outLabel: 'ETH',
+      outAmount: '0.49',
+      providerLabel: 'Epoch',
+      network: 'Base',
+      status
+    });
+    render(
+      <HistoryView
+        {...baseProps}
+        entries={[
+          makeEntry({
+            key: 'loan-trip',
+            txType: 'bridged-send',
+            txId: 'loan-tx',
+            amount: '0.5',
+            borrow: { loanId: 'account:0', operationId: 'operation', kind: 'open' }
+          })
+        ]}
+        fullHistory
+      />
+    );
+
+    const row = rowByTitle('borrowTripEthLocked');
+    expect(iconNameIn(row)?.toLowerCase()).toBe(icon.toLowerCase());
+    expect(row).toHaveAttribute('data-iconbg', iconBg);
+    expect(row).toHaveAttribute('data-amount-value', amount);
+    expect(row).toHaveAttribute('data-subtitle', '');
+  });
+
   it('uses failed styling for a failed bridge row', () => {
     mockBridgeRowDisplay.mockReturnValue({
       inSymbol: 'MIDEN',

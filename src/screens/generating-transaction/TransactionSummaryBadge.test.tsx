@@ -386,6 +386,28 @@ describe('useTransactionSummaryBadgeContent', () => {
     act(() => root.unmount());
   });
 
+  it('says what goes to a loan, in the Borrow colour and with no address', async () => {
+    mockState.assetsMetadata = { 'faucet-eth': { symbol: 'ETH', decimals: 6 } };
+    const { container, root } = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 500_000n,
+        faucetId: 'faucet-eth',
+        extraInputs: {
+          provider: 'epoch',
+          destinationAddress: '0x1111111111111111111111111111111111111111',
+          destinationNetwork: 8453,
+          borrow: { loanId: 'account:0', operationId: 'operation', kind: 'open' }
+        }
+      })
+    );
+    expect(container.querySelector('[data-testid="lhs"]')?.textContent).toBe('0.5 ETH');
+    expect(container.textContent).toMatch(/borrowLoan|Loan/);
+    expect(container.textContent).not.toContain('0x1111');
+    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-borrow)');
+    act(() => root.unmount());
+  });
+
   it('paints the earn-deposit disc in the earn activity token', async () => {
     const { container, root } = await renderProbe(
       baseTransaction({

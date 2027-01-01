@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { HISTORY_PAGE_SIZE } from 'app/defaults';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { usePageActive } from 'app/layouts/page-active';
+import { borrowLinkOf } from 'lib/borrow/link';
 import {
   cancelTransactionById,
   ClaimEvidenceLookup,
@@ -1133,6 +1134,7 @@ async function fetchTransactionsAsHistoryEntries(
       isCancelled,
       isUnconfirmed: walletReplyUnconfirmed || readsAsNotConfirmed(tx),
       bridgeInWalletReplyUnconfirmed: walletReplyUnconfirmed,
+      borrow: borrowLinkOf(tx),
       bridgeProvider: bridge?.provider,
       bridgeDestinationAddress: bridge?.destinationAddress,
       bridgeDestinationNetwork: bridge?.destinationNetwork,
@@ -1309,6 +1311,7 @@ async function fetchPendingTransactionsAsHistoryEntries(address: string, tokenId
       previousGuardianEndpoint: guardianSwitch?.previousGuardianEndpoint,
       newGuardianEndpoint: guardianSwitch?.newGuardianEndpoint,
       guardianSwitchVerdict: rotationVerdict(tx)?.kind,
+      borrow: borrowLinkOf(tx),
       bridgeProvider: bridge?.provider,
       bridgeDestinationAddress: bridge?.destinationAddress,
       bridgeDestinationNetwork: bridge?.destinationNetwork,

@@ -8,7 +8,6 @@
  * never of what exists (see `ActivityGroup.count`).
  */
 
-import type { ITransactionType } from 'lib/miden/db/types';
 import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
@@ -31,14 +30,17 @@ export type ActivityCategory = 'transfer' | 'swap' | 'earn' | 'others';
  *
  * The switch has a case for each `ITransactionType` and no default. Thus a new type does not
  * compile until it gets a category, and no row can go missing from every chip.
+ *
+ * A bridge row of a loan is in Earn, which is where the user finds Borrow.
  */
-export function activityCategoryOf(entry: { txType: ITransactionType }): ActivityCategory {
+export function activityCategoryOf(entry: Pick<IHistoryEntry, 'txType' | 'borrow'>): ActivityCategory {
   switch (entry.txType) {
     case 'send':
     case 'consume':
+      return 'transfer';
     case 'bridged-send':
     case 'bridged-receive':
-      return 'transfer';
+      return entry.borrow ? 'earn' : 'transfer';
     case 'swap':
       return 'swap';
     case 'earn-deposit':
@@ -227,7 +229,8 @@ export function activityGroupKeyOf(entry: IHistoryEntry): ActivityGroupKey {
   }
   if (entry.txType === 'swap') return { kind: 'swap', id: 'swap' };
   if (isFaucetRequest(entry)) return { kind: 'faucet', id: 'faucet' };
-  return activityAddressGroupKey(entry.secondaryAddress);
+  // The address of a loan is the wallet's own, not a counterparty. It joins the earn legs.
+  return activityAddressGroupKey(entry.borrow ? undefined : entry.secondaryAddress);
 }
 
 function activityAddressGroupKey(counterparty?: string): ActivityGroupKey {

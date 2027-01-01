@@ -1,5 +1,6 @@
 import React, { FC } from 'react';
 
+import { borrowLinkOf } from 'lib/borrow/link';
 import { IBridgedSendExtraInputs, ITransactionStatus } from 'lib/miden/db/types';
 
 import { marketDepositOf, nearIntentsSendTracking } from './helper';
@@ -67,7 +68,7 @@ export const TransactionSuccess: FC<TransactionSuccessProps> = props => {
   }
 
   if (isBridgedSendExtraInputs(extraInputs)) {
-    return <BridgeSuccess {...props} bridgedInputs={extraInputs} />;
+    return <BridgeSuccess {...props} bridgedInputs={extraInputs} borrow={borrowLinkOf(props.transaction)} />;
   }
 
   return <SendSuccess {...props} />;

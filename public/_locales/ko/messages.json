@@ -19093,9 +19093,49 @@
     "message": "제출된 건과 결제 대기 중인 건을 모두 처리합니다. 버너는 결제가 완료될 때까지 활성 상태를 유지합니다.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   },
+  "borrowTripEthLocked": {
+    "message": "대출을 위한 ETH",
+    "englishSource": "ETH for a loan"
+  },
+  "borrowTripMoreEth": {
+    "message": "대출을 위한 추가 ETH",
+    "englishSource": "More ETH for a loan"
+  },
+  "borrowTripRepayment": {
+    "message": "대출 상환",
+    "englishSource": "Loan repayment"
+  },
+  "borrowTripBorrowed": {
+    "message": "차입한 USDC",
+    "englishSource": "Borrowed USDC"
+  },
+  "borrowTripEthBack": {
+    "message": "대출에서 반환된 ETH",
+    "englishSource": "ETH back from a loan"
+  },
+  "borrowTripUsdcBack": {
+    "message": "대출에서 상환된 USDC",
+    "englishSource": "USDC back from a loan"
+  },
+  "borrowTripNext": {
+    "message": "대출 페이지에 다음 단계가 표시됩니다.",
+    "englishSource": "Your loan page shows the next steps."
+  },
   "borrowViewLoan": {
     "message": "대출 보기",
     "englishSource": "View loan"
+  },
+  "borrowLoan": {
+    "message": "대출",
+    "englishSource": "Loan"
+  },
+  "borrowSendingEth": {
+    "message": "ETH 전송",
+    "englishSource": "Sending ETH"
+  },
+  "borrowSendingRepayment": {
+    "message": "상환 송금",
+    "englishSource": "Sending repayment"
   },
   "borrowAlertLowTitle": {
     "message": "대출에 주의가 필요합니다",
@@ -19121,6 +19161,14 @@
     "message": "이번 매각으로 대출금의 일부가 상환되었습니다. 잔액을 확인하려면 계정을 열어보세요.",
     "englishSource": "The sale paid a part of your loan. Open it to see what is left."
   },
+  "borrowTabBorrow": {
+    "message": "차입",
+    "englishSource": "Borrow"
+  },
+  "borrowTabLabel": {
+    "message": "수익 창출 또는 차입",
+    "englishSource": "Earn or borrow"
+  },
   "borrowAlertNear": {
     "message": "ETH는 최대 $percent$만 더 하락할 수 있습니다",
     "englishSource": "ETH can fall only $percent$ more",
@@ -19129,5 +19177,1038 @@
         "content": "$1"
       }
     }
+  },
+  "borrowIntroUpTo": {
+    "message": "최대",
+    "englishSource": "You can borrow up to"
+  },
+  "borrowIntroWith": {
+    "message": "$eth$ 대비",
+    "englishSource": "Against your $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowIntroRiskBody": {
+    "message": "상환할 때까지 귀하의 ETH는 잠겨 있습니다. 가격이 너무 많이 하락하면, Aave는 대출금을 상환하기 위해 이를 매도합니다.",
+    "englishSource": "Your ETH is locked until you pay back. If its price falls too far, Aave sells it to pay the loan."
+  },
+  "borrowIntroAction": {
+    "message": "USDC 차입",
+    "englishSource": "Borrow USDC"
+  },
+  "borrowIntroNoEth": {
+    "message": "Miden에서 자금을 빌리려면 ETH가 필요합니다.",
+    "englishSource": "You need ETH on Miden to borrow."
+  },
+  "borrowIntroGetEth": {
+    "message": "ETH 받기",
+    "englishSource": "Get ETH"
+  },
+  "borrowIntroNoPrice": {
+    "message": "새로운 대출은 Bread가 ETH 가격을 다시 파악할 때까지 대기합니다.",
+    "englishSource": "New loans wait until Bread has the ETH price again."
+  },
+  "borrowNotAvailable": {
+    "message": "현재 대출 서비스는 이용하실 수 없습니다.",
+    "englishSource": "Borrowing is not available right now."
+  },
+  "borrowStale": {
+    "message": "이 정의들은 최신 정보가 아닙니다.",
+    "englishSource": "These values are not up to date."
+  },
+  "borrowNewLoan": {
+    "message": "신규 대출",
+    "englishSource": "New loan"
+  },
+  "borrowMarketOn": {
+    "message": "$market$의 $chain$",
+    "englishSource": "$market$ on $chain$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowMarketTitle": {
+    "message": "어디서 빌릴 수 있나요?",
+    "englishSource": "Where to borrow"
+  },
+  "borrowMarketClosed": {
+    "message": "현재 신규 대출은 불가능합니다",
+    "englishSource": "No new loans now"
+  },
+  "borrowPoolClosed": {
+    "message": "$chain$상의 Aave는 현재 새로운 대출을 제공하지 않습니다.",
+    "englishSource": "Aave on $chain$ gives no new loans now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLabel": {
+    "message": "이해하셨다면",
+    "englishSource": "You get"
+  },
+  "borrowAmountUpTo": {
+    "message": "최대 $amount$",
+    "englishSource": "Up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountTooMuch": {
+    "message": "귀하의 ETH는 최대 $amount$까지 보장됩니다.",
+    "englishSource": "Your ETH covers up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountRouteMax": {
+    "message": "현재 한 건의 대출 한도는 최대 $amount$까지 가능합니다.",
+    "englishSource": "One loan can be up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountPoolMax": {
+    "message": "Aave는 현재 최대 $amount$까지 대출할 수 있습니다.",
+    "englishSource": "Aave can lend up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLock": {
+    "message": "잠그다",
+    "englishSource": "You lock"
+  },
+  "borrowAmountLockSlider": {
+    "message": "잠글 ETH",
+    "englishSource": "ETH to lock"
+  },
+  "borrowAmountLeast": {
+    "message": "최소 ETH",
+    "englishSource": "Least ETH"
+  },
+  "borrowAmountMost": {
+    "message": "ETH가 많을수록 더 안전합니다",
+    "englishSource": "More ETH, safer"
+  },
+  "borrowAmountAll": {
+    "message": "이 대출에는 귀하의 모든 ETH가 필요합니다.",
+    "englishSource": "This loan needs all your ETH."
+  },
+  "borrowEthNow": {
+    "message": "ETH 현재",
+    "englishSource": "ETH now"
+  },
+  "borrowSellsBelow": {
+    "message": "Aave는 다음 가격보다 낮게 판매합니다",
+    "englishSource": "Aave sells below"
+  },
+  "borrowReviewTitle": {
+    "message": "대출 검토",
+    "englishSource": "Review loan"
+  },
+  "borrowReviewSaleValue": {
+    "message": "$price$ (−$percent$)",
+    "englishSource": "$price$ (−$percent$)",
+    "placeholders": {
+      "price": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewLoss": {
+    "message": "$eth$를 잃게 됩니다",
+    "englishSource": "You lose $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewInterest": {
+    "message": "이자",
+    "englishSource": "Interest"
+  },
+  "borrowReviewInterestValue": {
+    "message": "연간 $rate$",
+    "englishSource": "$rate$ a year",
+    "placeholders": {
+      "rate": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewSummary": {
+    "message": "$market$ on $chain$ · 공개 · 마감일 없음",
+    "englishSource": "$market$ on $chain$ · Public · No due date",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewMonth": {
+    "message": "월 이자",
+    "englishSource": "Interest a month"
+  },
+  "borrowReviewFees": {
+    "message": "수수료",
+    "englishSource": "Fees"
+  },
+  "borrowReviewLeast": {
+    "message": "최소한 다음을 이해해야 합니다.",
+    "englishSource": "You get at least"
+  },
+  "borrowReviewDue": {
+    "message": "상환",
+    "englishSource": "Pay back"
+  },
+  "borrowReviewDueValue": {
+    "message": "언제든지",
+    "englishSource": "Any time"
+  },
+  "borrowReviewSeen": {
+    "message": "누가 볼 수 있나요",
+    "englishSource": "Who can see it"
+  },
+  "borrowReviewSeenValue": {
+    "message": "모든 분들께",
+    "englishSource": "Everyone"
+  },
+  "borrowReviewSwipe": {
+    "message": "스와이프하여 대출받기",
+    "englishSource": "Swipe to borrow"
+  },
+  "borrowReviewStale": {
+    "message": "ETH 가격이 변동되었습니다. 돌아가서 금액을 다시 선택하세요.",
+    "englishSource": "The ETH price changed. Go back and choose the amount again."
+  },
+  "borrowAbout": {
+    "message": "$amount$에 관하여",
+    "englishSource": "About $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowConfirmOpen": {
+    "message": "이 대출을 확인하십시오",
+    "englishSource": "Confirm this loan"
+  },
+  "borrowConfirmChange": {
+    "message": "이 변경 사항을 확인하십시오",
+    "englishSource": "Confirm this change"
+  },
+  "borrowConfirmReturn": {
+    "message": "이 답변을 확인하십시오",
+    "englishSource": "Confirm this return"
+  },
+  "borrowSignFailed": {
+    "message": "작동이 되지 않았으며, 아무것도 전송되지 않았습니다. 다시 시도해 주십시오.",
+    "englishSource": "That did not work, and nothing was sent. Try again."
+  },
+  "borrowSignAgain": {
+    "message": "대출 주소가 변경되었습니다. 다시 스와이프하세요.",
+    "englishSource": "The loan address changed. Swipe again."
+  },
+  "borrowTryAgain": {
+    "message": "성공하지 못했습니다. 다시 시도해 주세요.",
+    "englishSource": "That did not work. Try again."
+  },
+  "borrowQuoteAboveLimit": {
+    "message": "이건 지금 한 번의 여행으로 소화하기엔 너무 많은 ETH 정보입니다. 더 적은 양을 선택하세요.",
+    "englishSource": "This is more ETH than one trip can take now. Choose less."
+  },
+  "borrowQuoteTooSmall": {
+    "message": "이 금액은 수수료에 비해 너무 적습니다.",
+    "englishSource": "This amount is too small for its fees."
+  },
+  "borrowQuoteNoRoute": {
+    "message": "현재 이 금액을 $chain$로 보낼 수 있는 경로는 없습니다.",
+    "englishSource": "There is no route to $chain$ for this amount now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowQuoteFeeHigh": {
+    "message": "$chain$의 수수료가 현재 너무 높습니다: $fee$.",
+    "englishSource": "The fee on $chain$ is too high now: $fee$.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "fee": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowQuoteUnavailable": {
+    "message": "Bread는 현재 수수료를 받을 수 없습니다.",
+    "englishSource": "Bread cannot get the fees now."
+  },
+  "borrowQuoteChanged": {
+    "message": "가격이 변경되었습니다. 금액을 다시 선택하십시오.",
+    "englishSource": "The price changed. Choose the amount again."
+  },
+  "borrowQuoteUseOther": {
+    "message": "$chain$를 사용하십시오.",
+    "englishSource": "Use $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningTitle": {
+    "message": "대출 개설",
+    "englishSource": "Opening your loan"
+  },
+  "borrowOpeningClose": {
+    "message": "Bread 계정을 해지할 수 있습니다.",
+    "englishSource": "You can close Bread"
+  },
+  "borrowOpeningCloseBody": {
+    "message": "서명만 하면 됩니다. 나머지는 여러분이 개입하지 않아도 자동으로 진행됩니다.",
+    "englishSource": "You signed. The rest runs without you."
+  },
+  "borrowOpeningLate": {
+    "message": "귀하의 ETH가 지연되고 있습니다",
+    "englishSource": "Your ETH is late"
+  },
+  "borrowOpeningLateBody": {
+    "message": "아직 도착하지 않았습니다. 귀하께서는 아무것도 지불할 의무가 없습니다.",
+    "englishSource": "It has not arrived yet. You owe nothing."
+  },
+  "borrowOpeningSummary": {
+    "message": "$usdc$ 대 $eth$",
+    "englishSource": "$usdc$ against $eth$",
+    "placeholders": {
+      "usdc": {
+        "content": "$1"
+      },
+      "eth": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowOpeningStepSend": {
+    "message": "ETH는 $chain$로 이동합니다.",
+    "englishSource": "ETH goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningStepLoan": {
+    "message": "Aave는 이를 잠그고 USDC를 대출합니다.",
+    "englishSource": "Aave locks it and lends USDC"
+  },
+  "borrowOpeningStepReturn": {
+    "message": "USDC가 Miden에 상륙합니다",
+    "englishSource": "USDC comes to Miden"
+  },
+  "borrowRouteLoan": {
+    "message": "$chain$에서의 대출",
+    "englishSource": "Your loan on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBackToEarn": {
+    "message": "'Earn'으로 돌아가기",
+    "englishSource": "Back to Earn"
+  },
+  "borrowArrivedTitle": {
+    "message": "귀하의 USDC는 Miden에 있습니다.",
+    "englishSource": "Your USDC is on Miden"
+  },
+  "borrowRefusedTitle": {
+    "message": "대출이 개설되지 않았습니다",
+    "englishSource": "Your loan did not open"
+  },
+  "borrowNotOpened": {
+    "message": "귀하의 ETH는 대출에 사용되지 않았습니다. 귀하에게는 아무런 빚도 없습니다.",
+    "englishSource": "Your ETH did not go to the loan. You owe nothing."
+  },
+  "borrowNotOpenedSent": {
+    "message": "귀하의 ETH는 대출처에 도달하지 않았습니다. 귀하에게는 아무런 채무도 없습니다. ‘활동 내역’에서 귀하의 ETH를 확인하십시오.",
+    "englishSource": "Your ETH did not reach the loan. You owe nothing. Follow your ETH in Activity."
+  },
+  "borrowRefusedPrice": {
+    "message": "ETH 가격이 그 과정에서 지나치게 하락했습니다. 귀하께서는 아무것도 갚을 의무가 없습니다.",
+    "englishSource": "ETH fell too far on the way. You owe nothing."
+  },
+  "borrowRefusedPool": {
+    "message": "Aave는 현재 이 규모의 대출을 제공하지 않습니다. 귀하께서는 빚진 것이 없습니다.",
+    "englishSource": "Aave gives no loans of this size now. You owe nothing."
+  },
+  "borrowRefusedLittle": {
+    "message": "이 대출에 필요한 ETH보다 적은 양이 도착했습니다. 귀하는 아무것도 갚을 의무가 없습니다.",
+    "englishSource": "Less ETH arrived than this loan needs. You owe nothing."
+  },
+  "borrowRefusedFee": {
+    "message": "네트워크 수수료가 귀하의 한도를 초과했습니다. 귀하께서는 지불할 금액이 없습니다.",
+    "englishSource": "The network fee went above your limit. You owe nothing."
+  },
+  "borrowRefusedLate": {
+    "message": "귀하의 ETH가 너무 늦게 도착하여 대출이 자동으로 개설되지 않았습니다. 귀하께서는 빚진 것이 없습니다.",
+    "englishSource": "Your ETH came too late, so the loan did not open by itself. You owe nothing."
+  },
+  "borrowRefusedOther": {
+    "message": "Aave는 대출을 받은 것이 아닙니다. 귀하께서는 빚진 것이 없습니다.",
+    "englishSource": "Aave did not take the loan. You owe nothing."
+  },
+  "borrowRefusedWaits": {
+    "message": "대출 주소에서 대기 중",
+    "englishSource": "Waits at your loan address"
+  },
+  "borrowRefusedRetry": {
+    "message": "지금 $amount$을 차용하세요",
+    "englishSource": "Borrow $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBringBack": {
+    "message": "다시 원래대로 되돌리기",
+    "englishSource": "Bring it back"
+  },
+  "borrowReturnTitle": {
+    "message": "다시 Miden으로 돌아가 봅시다",
+    "englishSource": "Bring it back to Miden"
+  },
+  "borrowReturnSwipe": {
+    "message": "스와이프하여 다시 불러오기",
+    "englishSource": "Swipe to bring back"
+  },
+  "borrowReturnParts": {
+    "message": "$count$개의 부분으로 도착합니다",
+    "englishSource": "Arrives in $count$ parts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnSmall": {
+    "message": "$amount$는 금액이 너무 적어 반환할 수 없습니다.",
+    "englishSource": "$amount$ is too small to send back.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnLater": {
+    "message": "여러분의 ETH는 돌아왔습니다. 이제 USDC도 돌려주십시오.",
+    "englishSource": "Your ETH is back. Bring the USDC back now."
+  },
+  "borrowReturnStopped": {
+    "message": "되돌리기 기능은 중단되었습니다",
+    "englishSource": "The way back stopped"
+  },
+  "borrowReturnStoppedBody": {
+    "message": "대출 주소에는 귀하의 자금이 안전하게 보관되어 있습니다.",
+    "englishSource": "Your money is safe at your loan address."
+  },
+  "borrowReturningTitle": {
+    "message": "Miden으로 돌아가서",
+    "englishSource": "Coming back to Miden"
+  },
+  "borrowArrives": {
+    "message": "Miden에 도착",
+    "englishSource": "Arrives on Miden"
+  },
+  "borrowIdle": {
+    "message": "$amount$가 귀하의 대출 주소에 대기 중입니다.",
+    "englishSource": "$amount$ waits at your loan address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowStopped": {
+    "message": "마지막 변경 사항은 적용되지 않았습니다. 귀하의 자금은 안전합니다.",
+    "englishSource": "Your last change did not go through. Your money is safe."
+  },
+  "borrowStoppedFee": {
+    "message": "네트워크 수수료가 한도를 초과하여 마지막 변경 작업이 중단되었습니다.",
+    "englishSource": "The network fee went above your limit, so your last change stopped."
+  },
+  "borrowStoppedSale": {
+    "message": "ETH 가격이 하락했기 때문에, 이제 한 번에 매도할 수 있는 양이 줄었습니다. 매도된 것은 없습니다.",
+    "englishSource": "ETH fell, so you can sell less at one time now. Nothing was sold."
+  },
+  "borrowStoppedPool": {
+    "message": "Aave는 현재 해당 금액을 대출해 줄 수 없으므로, 귀하의 마지막 변경 사항이 중단되었습니다.",
+    "englishSource": "Aave cannot lend that amount now, so your last change stopped."
+  },
+  "borrowLoanTitle": {
+    "message": "대출",
+    "englishSource": "Your loan"
+  },
+  "borrowLoanOwe": {
+    "message": "귀하는 다음을 준수해야 합니다.",
+    "englishSource": "You owe"
+  },
+  "borrowLoanLocked": {
+    "message": "대출 내의 $eth$",
+    "englishSource": "$eth$ in the loan",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanGrows": {
+    "message": "하루에 약 $amount$씩 증가합니다",
+    "englishSource": "Grows about $amount$ a day",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanNoDebt": {
+    "message": "당신은 아무것도 빚지지 않았습니다",
+    "englishSource": "You owe nothing"
+  },
+  "borrowLoanNoDebtBody": {
+    "message": "원할 때 언제든지 ETH를 인출하세요.",
+    "englishSource": "Take your ETH out when you want."
+  },
+  "borrowLevelCalm": {
+    "message": "여유 공간",
+    "englishSource": "Plenty of room"
+  },
+  "borrowLevelWatch": {
+    "message": "줄이기",
+    "englishSource": "Less room"
+  },
+  "borrowLevelAct": {
+    "message": "지금 바로 행동하세요",
+    "englishSource": "Act now"
+  },
+  "borrowRoomCalm": {
+    "message": "Aave가 귀하의 ETH를 매도하기 전에 ETH 가격이 $percent$까지 하락할 수 있습니다",
+    "englishSource": "ETH can fall $percent$ before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomWatch": {
+    "message": "Aave가 귀하의 ETH를 매도하기 전까지 ETH 가격은$percent$ 더 하락할 수 있습니다.",
+    "englishSource": "ETH can fall $percent$ more before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomAct": {
+    "message": "ETH가 $percent$ 더 하락하면, Aave는 귀하의 자산을 매도합니다",
+    "englishSource": "If ETH falls $percent$ more, Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActWhole": {
+    "message": "Aave는 대출금 전액과$percent$를 상환할 수 있을 만큼의 ETH를 매도할 것입니다.",
+    "englishSource": "Aave would sell enough ETH to pay the whole loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActPart": {
+    "message": "Aave는 대출금의 최대 절반과$percent$를 지불하기 위해 ETH를 매도할 것입니다.",
+    "englishSource": "Aave would sell ETH to pay up to half of the loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowGroupFast": {
+    "message": "대출과 관련하여",
+    "englishSource": "Right from the loan"
+  },
+  "borrowGroupFastSub": {
+    "message": "더 빠르게",
+    "englishSource": "Faster"
+  },
+  "borrowGroupSlow": {
+    "message": "Miden 잔고에서",
+    "englishSource": "From your Miden balance"
+  },
+  "borrowGroupSlowSub": {
+    "message": "더 오래 걸립니다",
+    "englishSource": "Takes longer"
+  },
+  "borrowActMore": {
+    "message": "더 빌리기",
+    "englishSource": "Borrow more"
+  },
+  "borrowActTake": {
+    "message": "ETH 인출",
+    "englishSource": "Take ETH out"
+  },
+  "borrowActSell": {
+    "message": "대출금을 상환하기 위해 ETH를 매도하다",
+    "englishSource": "Sell ETH to pay the loan"
+  },
+  "borrowActSellShort": {
+    "message": "ETH 매도",
+    "englishSource": "Sell ETH"
+  },
+  "borrowActSellSub": {
+    "message": "이를 위해 USDC는 필요하지 않습니다.",
+    "englishSource": "You need no USDC for this"
+  },
+  "borrowActRepay": {
+    "message": "USDC로 상환",
+    "englishSource": "Repay with USDC"
+  },
+  "borrowActRepayShort": {
+    "message": "상환",
+    "englishSource": "Repay"
+  },
+  "borrowActRepaySub": {
+    "message": "ETH를 되찾기 위한 일부 또는 전체 절차",
+    "englishSource": "A part, or all to get your ETH back"
+  },
+  "borrowActAdd": {
+    "message": "ETH 추가",
+    "englishSource": "Add ETH"
+  },
+  "borrowActAddSub": {
+    "message": "더 많은 여유를 드립니다",
+    "englishSource": "Gives you more room"
+  },
+  "borrowActNoRoom": {
+    "message": "이 ETH 가격에서는 여유가 없습니다",
+    "englishSource": "No room at this ETH price"
+  },
+  "borrowActNoPrice": {
+    "message": "ETH 가격을 기다립니다",
+    "englishSource": "Waits for the ETH price"
+  },
+  "borrowActWait": {
+    "message": "마지막 변경 사항이 먼저 완료되어야 합니다.",
+    "englishSource": "The last change must finish first"
+  },
+  "borrowActNone": {
+    "message": "Miden에는 해당 용어가 없습니다.",
+    "englishSource": "None on Miden"
+  },
+  "borrowDetailLocked": {
+    "message": "대출에 사용된 ETH",
+    "englishSource": "ETH in the loan"
+  },
+  "borrowDetailInterest": {
+    "message": "지금까지의 관심사",
+    "englishSource": "Interest so far"
+  },
+  "borrowDetailAddress": {
+    "message": "$chain$상의 대출 주소",
+    "englishSource": "Loan address on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPriceUnknownTitle": {
+    "message": "Bread는 ETH 가격을 확인할 수 없습니다.",
+    "englishSource": "Bread cannot get the ETH price"
+  },
+  "borrowPriceUnknownBody": {
+    "message": "대출은 계속 유지됩니다. 변경 사항은 가격 변동을 기다립니다.",
+    "englishSource": "Your loan stays open. Changes wait for a price."
+  },
+  "borrowSaleTitle": {
+    "message": "Aave가 귀하의 ETH 일부를 매도했습니다",
+    "englishSource": "Aave sold a part of your ETH"
+  },
+  "borrowSaleSold": {
+    "message": "매도된 ETH",
+    "englishSource": "ETH sold"
+  },
+  "borrowSalePaid": {
+    "message": "대출금을 완납했습니다",
+    "englishSource": "Paid off your loan"
+  },
+  "borrowSalePenalty": {
+    "message": "벌칙",
+    "englishSource": "Penalty"
+  },
+  "borrowSalePenaltyValue": {
+    "message": "$amount$ ($percent$)",
+    "englishSource": "$amount$ ($percent$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowSaleKept": {
+    "message": "여전히 귀하의 것입니다",
+    "englishSource": "Still yours"
+  },
+  "borrowEndedTitle": {
+    "message": "대출이 종료되었습니다",
+    "englishSource": "Your loan ended"
+  },
+  "borrowEndedBody": {
+    "message": "ETH 가격이 너무 많이 떨어졌습니다. 귀하의 ETH를 매도하여 대출금 전액을 상환했습니다.",
+    "englishSource": "ETH fell too far. A sale of your ETH paid off the whole loan."
+  },
+  "borrowEndedNothing": {
+    "message": "ETH 가격이 너무 많이 떨어졌습니다. 매도 거래로 인해 귀하의 ETH가 모두 소진되었으며, 귀하에게 빚진 금액은 없습니다.",
+    "englishSource": "ETH fell too far. The sale took all your ETH, and you owe nothing."
+  },
+  "borrowEndedPaid": {
+    "message": "대출금 전액을 상환하셨습니다.",
+    "englishSource": "You paid back the whole loan."
+  },
+  "borrowEndedWaits": {
+    "message": "여전히 여러분의 것, $chain$에서",
+    "englishSource": "Still yours, on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowEndedKeep": {
+    "message": "다음과 같이 유지하십시오",
+    "englishSource": "You keep"
+  },
+  "borrowEndedKeepValue": {
+    "message": "귀하가 차입한 USDC",
+    "englishSource": "The USDC you borrowed"
+  },
+  "borrowEndedCard": {
+    "message": "여러분은 아무것도 빚진 것이 없습니다. $eth$는 여전히 $chain$ 상에서 여러분의 것입니다.",
+    "englishSource": "You owe nothing. $eth$ is still yours, on $chain$.",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowEndedCardNone": {
+    "message": "당신은 아무것도 빚지지 않았습니다. 판매로 인해 모든 ETH가 소진되었습니다.",
+    "englishSource": "You owe nothing. The sale took all the ETH."
+  },
+  "borrowPendingMore": {
+    "message": "$amount$ 차입",
+    "englishSource": "Borrowing $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTake": {
+    "message": "$amount$ 인출",
+    "englishSource": "Taking $amount$ out",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingSell": {
+    "message": "$amount$ 매도",
+    "englishSource": "Selling $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingRepay": {
+    "message": "$amount$ 상환",
+    "englishSource": "Repaying $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingAdd": {
+    "message": "$amount$ 추가",
+    "englishSource": "Adding $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingFast": {
+    "message": "$chain$상의 한 건의 거래",
+    "englishSource": "One transaction on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTravel": {
+    "message": "Miden에서 전송 중입니다. Bread를 닫으셔도 됩니다.",
+    "englishSource": "On its way from Miden. You can close Bread."
+  },
+  "borrowPendingArrive": {
+    "message": "이는 $chain$에 있습니다. Aave가 현재 이를 처리하고 있습니다.",
+    "englishSource": "It is on $chain$. Aave takes it now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingBack": {
+    "message": "Miden으로 이동 중입니다. Bread를 닫으실 수 있습니다.",
+    "englishSource": "On its way to Miden. You can close Bread."
+  },
+  "borrowDoneMore": {
+    "message": "USDC는 Miden에 상장되어 있습니다.",
+    "englishSource": "The USDC is on Miden"
+  },
+  "borrowDoneTake": {
+    "message": "ETH는 Miden에 있습니다.",
+    "englishSource": "The ETH is on Miden"
+  },
+  "borrowDoneSell": {
+    "message": "판매 완료. 이제 빚이 줄었습니다.",
+    "englishSource": "Sold. You owe less now"
+  },
+  "borrowDoneRepay": {
+    "message": "결제 완료. 이제 지불해야 할 금액이 줄었습니다.",
+    "englishSource": "Paid. You owe less now"
+  },
+  "borrowDoneAdd": {
+    "message": "추가되었습니다. 이제 공간이 더 생겼습니다.",
+    "englishSource": "Added. You have more room now"
+  },
+  "borrowActionSell": {
+    "message": "ETH 일부 매도",
+    "englishSource": "Sell some ETH"
+  },
+  "borrowActionRoom": {
+    "message": "ETH는 하락할 수 있습니다",
+    "englishSource": "ETH can fall"
+  },
+  "borrowActionLoss": {
+    "message": "매도 시 손실이 발생합니다",
+    "englishSource": "You lose in a sale"
+  },
+  "borrowActionHave": {
+    "message": "$amount$를 보유하고 있습니다.",
+    "englishSource": "You have $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOver": {
+    "message": "현재 최대 금액은 $amount$입니다.",
+    "englishSource": "The most now is $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverHave": {
+    "message": "최대 $amount$까지 보낼 수 있습니다.",
+    "englishSource": "You can send up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverFees": {
+    "message": "수수료를 포함하면, 이는 귀하의 $amount$보다 더 많은 금액입니다.",
+    "englishSource": "With the fees, this is more than your $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionRoomChip": {
+    "message": "$percent$ 룸",
+    "englishSource": "$percent$ room",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionHalf": {
+    "message": "반",
+    "englishSource": "Half"
+  },
+  "borrowActionSellPart": {
+    "message": "지금 $amount$를 매도할 수 있습니다. 그 후 다시 매도하여 더 많은 금액을 얻으세요.",
+    "englishSource": "You can sell $amount$ now. Sell again after that for more.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionShort": {
+    "message": "귀하의 USDC는 대출금 전액을 충당하지 않습니다.",
+    "englishSource": "Your USDC does not cover the whole loan."
+  },
+  "borrowSwipeTake": {
+    "message": "스와이프하여 인출하기",
+    "englishSource": "Swipe to take out"
+  },
+  "borrowSwipeSell": {
+    "message": "스와이프하여 매도",
+    "englishSource": "Swipe to sell"
+  },
+  "borrowSwipeRepay": {
+    "message": "스와이프하여 상환하기",
+    "englishSource": "Swipe to repay"
+  },
+  "borrowSwipeAll": {
+    "message": "스와이프하여 닫기",
+    "englishSource": "Swipe to close"
+  },
+  "borrowSwipeAdd": {
+    "message": "스와이프하여 추가",
+    "englishSource": "Swipe to add"
+  },
+  "borrowClosingTitle": {
+    "message": "대출 종료",
+    "englishSource": "Closing your loan"
+  },
+  "borrowClosingStepSend": {
+    "message": "USDC는 $chain$로 이동합니다.",
+    "englishSource": "USDC goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowClosingStepPay": {
+    "message": "대출금이 상환됩니다",
+    "englishSource": "The loan is paid back"
+  },
+  "borrowClosingStepTake": {
+    "message": "Aave는 여러분의 ETH를 자유롭게 해줍니다",
+    "englishSource": "Aave frees your ETH"
+  },
+  "borrowClosingStepReturn": {
+    "message": "ETH가 Miden에 상륙합니다",
+    "englishSource": "ETH comes to Miden"
+  },
+  "borrowStepUnlock": {
+    "message": "귀하의 ETH는 $chain$에서 대기 중입니다.",
+    "englishSource": "Your ETH waits on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowUnlockBody": {
+    "message": "이 과정은 안전하며, 평소보다 시간이 더 걸립니다. 사용자는 별도로 할 일이 없습니다.",
+    "englishSource": "It is safe, and takes longer than usual. You have nothing to do."
+  },
+  "borrowClosedTitle": {
+    "message": "귀하의 ETH가 돌아왔습니다",
+    "englishSource": "Your ETH is back"
+  },
+  "borrowClosedPlain": {
+    "message": "대출이 종료되었습니다",
+    "englishSource": "Your loan is closed"
+  },
+  "borrowClosedBack": {
+    "message": "Miden으로 돌아가서",
+    "englishSource": "Back on Miden"
+  },
+  "borrowClosedBorrowed": {
+    "message": "당신은 빌렸습니다",
+    "englishSource": "You borrowed"
+  },
+  "borrowClosedInterest": {
+    "message": "지불한 이자",
+    "englishSource": "Interest you paid"
+  },
+  "borrowClosedOpen": {
+    "message": "개장일",
+    "englishSource": "Days open"
+  },
+  "borrowClosedToday": {
+    "message": "1 미만",
+    "englishSource": "Less than 1"
+  },
+  "borrowClosedAgain": {
+    "message": "다시 빌리기",
+    "englishSource": "Borrow again"
+  },
+  "borrowHomeOpening": {
+    "message": "계정 개설. Bread 계정을 해지할 수 있습니다.",
+    "englishSource": "Opening. You can close Bread."
+  },
+  "borrowHomeClosing": {
+    "message": "귀하의 ETH가 반환 중입니다",
+    "englishSource": "Your ETH is on its way back"
+  },
+  "borrowHomeRefused": {
+    "message": "계정이 열리지 않았습니다. 귀하의 ETH는 안전합니다.",
+    "englishSource": "It did not open. Your ETH is safe."
   }
 }

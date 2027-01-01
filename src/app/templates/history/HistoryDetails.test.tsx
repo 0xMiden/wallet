@@ -1986,6 +1986,56 @@ describe('HistoryDetails', () => {
     }
   );
 
+  it.each([
+    {
+      type: 'bridged-send',
+      title: 'borrowTripEthLocked',
+      extraInputs: {
+        provider: 'epoch',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 8453,
+        epochStatus: 'pending'
+      }
+    },
+    {
+      type: 'bridged-receive',
+      title: 'borrowTripBorrowed',
+      extraInputs: {
+        provider: 'usdcx',
+        phase: 'delivering',
+        sourceChainId: 8453,
+        sourceAmount: '100',
+        sourceSymbol: 'USDC',
+        sourceAddress: '0x1111111111111111111111111111111111111111',
+        cctp: { sourceDomain: 6 }
+      }
+    }
+  ])('names a $type of a loan and opens the loan, with no step of the bridge', async ({ type, title, extraInputs }) => {
+    setMockRow({
+      ...baseSendTx,
+      id: 'loan-trip',
+      type,
+      extraInputs: { ...extraInputs, borrow: { loanId: 'acct-A:0', operationId: 'operation', kind: 'open' } }
+    });
+    await renderAndLoad({ transactionId: 'loan-trip' });
+
+    expect(screen.getByText(title)).toBeInTheDocument();
+    expect(screen.queryByTestId('usdcx-deposit-steps')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('history-borrow-loan-button'));
+    expect(mockNavigate).toHaveBeenCalledWith('/earn/borrow/acct-A%3A0');
+  });
+
+  it('offers no loan on a bridge row with no loan', async () => {
+    setMockRow({
+      ...baseSendTx,
+      id: 'plain-bridge',
+      type: 'bridged-send',
+      extraInputs: { provider: 'epoch', destinationNetwork: 8453, epochStatus: 'pending' }
+    });
+    await renderAndLoad({ transactionId: 'plain-bridge' });
+    expect(screen.queryByTestId('history-borrow-loan-button')).not.toBeInTheDocument();
+  });
+
   it('shows both Guardians on a recovered switch receipt', async () => {
     setMockRow({
       ...baseSendTx,

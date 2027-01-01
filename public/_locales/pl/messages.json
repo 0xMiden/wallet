@@ -19098,9 +19098,49 @@
     "message": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   },
+  "borrowTripEthLocked": {
+    "message": "ETH jako zabezpieczenie pożyczki",
+    "englishSource": "ETH for a loan"
+  },
+  "borrowTripMoreEth": {
+    "message": "Więcej ETH na pożyczkę",
+    "englishSource": "More ETH for a loan"
+  },
+  "borrowTripRepayment": {
+    "message": "Spłata pożyczki",
+    "englishSource": "Loan repayment"
+  },
+  "borrowTripBorrowed": {
+    "message": "Pożyczone USDC",
+    "englishSource": "Borrowed USDC"
+  },
+  "borrowTripEthBack": {
+    "message": "ETH zwrócone z pożyczki",
+    "englishSource": "ETH back from a loan"
+  },
+  "borrowTripUsdcBack": {
+    "message": "USDC zwrócony z tytułu pożyczki",
+    "englishSource": "USDC back from a loan"
+  },
+  "borrowTripNext": {
+    "message": "Kolejne kroki są przedstawione na stronie pożyczki.",
+    "englishSource": "Your loan page shows the next steps."
+  },
   "borrowViewLoan": {
     "message": "Wyświetl pożyczkę",
     "englishSource": "View loan"
+  },
+  "borrowLoan": {
+    "message": "Pożyczka",
+    "englishSource": "Loan"
+  },
+  "borrowSendingEth": {
+    "message": "Wysyłanie ETH",
+    "englishSource": "Sending ETH"
+  },
+  "borrowSendingRepayment": {
+    "message": "Wysyłanie spłaty",
+    "englishSource": "Sending repayment"
   },
   "borrowAlertLowTitle": {
     "message": "Twoja pożyczka wymaga uwagi",
@@ -19126,6 +19166,14 @@
     "message": "Sprzedaż pokryła część Twojej pożyczki. Otwórz ją, aby sprawdzić, ile pozostało.",
     "englishSource": "The sale paid a part of your loan. Open it to see what is left."
   },
+  "borrowTabBorrow": {
+    "message": "Pożyczka",
+    "englishSource": "Borrow"
+  },
+  "borrowTabLabel": {
+    "message": "Zarabiać lub pożyczać",
+    "englishSource": "Earn or borrow"
+  },
   "borrowAlertNear": {
     "message": "Cena ETH może spaść tylko o $percent$ więcej",
     "englishSource": "ETH can fall only $percent$ more",
@@ -19134,5 +19182,1038 @@
         "content": "$1"
       }
     }
+  },
+  "borrowIntroUpTo": {
+    "message": "Możesz pożyczyć do",
+    "englishSource": "You can borrow up to"
+  },
+  "borrowIntroWith": {
+    "message": "W stosunku do Twojego $eth$",
+    "englishSource": "Against your $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowIntroRiskBody": {
+    "message": "Twoje ETH są zablokowane do momentu spłaty. Jeśli ich cena spadnie zbyt nisko, Aave sprzedaje je, aby spłacić pożyczkę.",
+    "englishSource": "Your ETH is locked until you pay back. If its price falls too far, Aave sells it to pay the loan."
+  },
+  "borrowIntroAction": {
+    "message": "Pożycz USDC",
+    "englishSource": "Borrow USDC"
+  },
+  "borrowIntroNoEth": {
+    "message": "Aby zaciągnąć pożyczkę na platformie Miden, potrzebujesz ETH.",
+    "englishSource": "You need ETH on Miden to borrow."
+  },
+  "borrowIntroGetEth": {
+    "message": "Zdobądź ETH",
+    "englishSource": "Get ETH"
+  },
+  "borrowIntroNoPrice": {
+    "message": "Nowe pożyczki czekają, aż Bread ponownie uzyska cenę ETH.",
+    "englishSource": "New loans wait until Bread has the ETH price again."
+  },
+  "borrowNotAvailable": {
+    "message": "W tej chwili nie ma możliwości zaciągnięcia pożyczki.",
+    "englishSource": "Borrowing is not available right now."
+  },
+  "borrowStale": {
+    "message": "Wartości te nie są aktualne.",
+    "englishSource": "These values are not up to date."
+  },
+  "borrowNewLoan": {
+    "message": "Nowa pożyczka",
+    "englishSource": "New loan"
+  },
+  "borrowMarketOn": {
+    "message": "$market$ na $chain$",
+    "englishSource": "$market$ on $chain$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowMarketTitle": {
+    "message": "Gdzie zaciągnąć pożyczkę",
+    "englishSource": "Where to borrow"
+  },
+  "borrowMarketClosed": {
+    "message": "Obecnie nie udzielamy nowych pożyczek",
+    "englishSource": "No new loans now"
+  },
+  "borrowPoolClosed": {
+    "message": "Aave na $chain$ nie udziela obecnie nowych pożyczek.",
+    "englishSource": "Aave on $chain$ gives no new loans now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLabel": {
+    "message": "Otrzymujesz",
+    "englishSource": "You get"
+  },
+  "borrowAmountUpTo": {
+    "message": "Do kwoty $amount$",
+    "englishSource": "Up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountTooMuch": {
+    "message": "Twoje ETH pokrywają kwotę do $amount$",
+    "englishSource": "Your ETH covers up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountRouteMax": {
+    "message": "Jedna pożyczka może obecnie wynosić do $amount$",
+    "englishSource": "One loan can be up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountPoolMax": {
+    "message": "Aave może obecnie pożyczyć do kwoty $amount$",
+    "englishSource": "Aave can lend up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLock": {
+    "message": "Blokujesz",
+    "englishSource": "You lock"
+  },
+  "borrowAmountLockSlider": {
+    "message": "ETH do zablokowania",
+    "englishSource": "ETH to lock"
+  },
+  "borrowAmountLeast": {
+    "message": "Najmniej ETH",
+    "englishSource": "Least ETH"
+  },
+  "borrowAmountMost": {
+    "message": "Więcej ETH, większe bezpieczeństwo",
+    "englishSource": "More ETH, safer"
+  },
+  "borrowAmountAll": {
+    "message": "Ta pożyczka wymaga wszystkich posiadanych przez Ciebie ETH.",
+    "englishSource": "This loan needs all your ETH."
+  },
+  "borrowEthNow": {
+    "message": "ETH obecnie",
+    "englishSource": "ETH now"
+  },
+  "borrowSellsBelow": {
+    "message": "Aave sprzedaje poniżej",
+    "englishSource": "Aave sells below"
+  },
+  "borrowReviewTitle": {
+    "message": "Przegląd pożyczki",
+    "englishSource": "Review loan"
+  },
+  "borrowReviewSaleValue": {
+    "message": "$price$ (−$percent$)",
+    "englishSource": "$price$ (−$percent$)",
+    "placeholders": {
+      "price": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewLoss": {
+    "message": "Tracisz $eth$",
+    "englishSource": "You lose $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewInterest": {
+    "message": "Odsetki",
+    "englishSource": "Interest"
+  },
+  "borrowReviewInterestValue": {
+    "message": "$rate$ rocznie",
+    "englishSource": "$rate$ a year",
+    "placeholders": {
+      "rate": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewSummary": {
+    "message": "$market$ na $chain$ · Publiczne · Bez terminu ważności",
+    "englishSource": "$market$ on $chain$ · Public · No due date",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewMonth": {
+    "message": "Odsetki miesięczne",
+    "englishSource": "Interest a month"
+  },
+  "borrowReviewFees": {
+    "message": "Opłaty",
+    "englishSource": "Fees"
+  },
+  "borrowReviewLeast": {
+    "message": "Otrzymujesz co najmniej",
+    "englishSource": "You get at least"
+  },
+  "borrowReviewDue": {
+    "message": "Spłata",
+    "englishSource": "Pay back"
+  },
+  "borrowReviewDueValue": {
+    "message": "Za każdym razem",
+    "englishSource": "Any time"
+  },
+  "borrowReviewSeen": {
+    "message": "Kto może to zobaczyć",
+    "englishSource": "Who can see it"
+  },
+  "borrowReviewSeenValue": {
+    "message": "Wszyscy",
+    "englishSource": "Everyone"
+  },
+  "borrowReviewSwipe": {
+    "message": "Przesuń, aby pożyczyć",
+    "englishSource": "Swipe to borrow"
+  },
+  "borrowReviewStale": {
+    "message": "Cena ETH uległa zmianie. Wróć i ponownie wybierz kwotę.",
+    "englishSource": "The ETH price changed. Go back and choose the amount again."
+  },
+  "borrowAbout": {
+    "message": "O kwocie $amount$",
+    "englishSource": "About $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowConfirmOpen": {
+    "message": "Potwierdź tę pożyczkę",
+    "englishSource": "Confirm this loan"
+  },
+  "borrowConfirmChange": {
+    "message": "Potwierdź tę zmianę",
+    "englishSource": "Confirm this change"
+  },
+  "borrowConfirmReturn": {
+    "message": "Potwierdź ten zwrot",
+    "englishSource": "Confirm this return"
+  },
+  "borrowSignFailed": {
+    "message": "To nie zadziałało i nic nie zostało wysłane. Spróbuj ponownie.",
+    "englishSource": "That did not work, and nothing was sent. Try again."
+  },
+  "borrowSignAgain": {
+    "message": "Adres pożyczki uległ zmianie. Przesuń palcem ponownie.",
+    "englishSource": "The loan address changed. Swipe again."
+  },
+  "borrowTryAgain": {
+    "message": "To nie zadziałało. Spróbuj ponownie.",
+    "englishSource": "That did not work. Try again."
+  },
+  "borrowQuoteAboveLimit": {
+    "message": "To więcej ETH, niż można obecnie zabrać na jedną podróż. Wybierz mniej.",
+    "englishSource": "This is more ETH than one trip can take now. Choose less."
+  },
+  "borrowQuoteTooSmall": {
+    "message": "Kwota ta jest zbyt mała w stosunku do opłat.",
+    "englishSource": "This amount is too small for its fees."
+  },
+  "borrowQuoteNoRoute": {
+    "message": "Obecnie nie ma możliwości przesłania tej kwoty do $chain$.",
+    "englishSource": "There is no route to $chain$ for this amount now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowQuoteFeeHigh": {
+    "message": "Opłata w sieci $chain$ jest obecnie zbyt wysoka: $fee$.",
+    "englishSource": "The fee on $chain$ is too high now: $fee$.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "fee": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowQuoteUnavailable": {
+    "message": "Bread nie może obecnie pobierać opłat.",
+    "englishSource": "Bread cannot get the fees now."
+  },
+  "borrowQuoteChanged": {
+    "message": "Cena uległa zmianie. Wybierz ponownie kwotę.",
+    "englishSource": "The price changed. Choose the amount again."
+  },
+  "borrowQuoteUseOther": {
+    "message": "Użyj $chain$",
+    "englishSource": "Use $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningTitle": {
+    "message": "Otwarcie kredytu",
+    "englishSource": "Opening your loan"
+  },
+  "borrowOpeningClose": {
+    "message": "Możesz zamknąć konto Bread",
+    "englishSource": "You can close Bread"
+  },
+  "borrowOpeningCloseBody": {
+    "message": "Podpisałeś. Reszta przebiega bez Twojego udziału.",
+    "englishSource": "You signed. The rest runs without you."
+  },
+  "borrowOpeningLate": {
+    "message": "Twoje ETH są opóźnione",
+    "englishSource": "Your ETH is late"
+  },
+  "borrowOpeningLateBody": {
+    "message": "To jeszcze nie nastąpiło. Nie jesteś nic winien.",
+    "englishSource": "It has not arrived yet. You owe nothing."
+  },
+  "borrowOpeningSummary": {
+    "message": "$usdc$ w stosunku do $eth$",
+    "englishSource": "$usdc$ against $eth$",
+    "placeholders": {
+      "usdc": {
+        "content": "$1"
+      },
+      "eth": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowOpeningStepSend": {
+    "message": "ETH trafia do $chain$",
+    "englishSource": "ETH goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningStepLoan": {
+    "message": "Aave blokuje środki i udziela pożyczki w USDC",
+    "englishSource": "Aave locks it and lends USDC"
+  },
+  "borrowOpeningStepReturn": {
+    "message": "USDC pojawia się na Miden",
+    "englishSource": "USDC comes to Miden"
+  },
+  "borrowRouteLoan": {
+    "message": "Twoja pożyczka na $chain$",
+    "englishSource": "Your loan on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBackToEarn": {
+    "message": "Powrót do sekcji „Zarabiaj”",
+    "englishSource": "Back to Earn"
+  },
+  "borrowArrivedTitle": {
+    "message": "Twoje USDC znajdują się na platformie Miden",
+    "englishSource": "Your USDC is on Miden"
+  },
+  "borrowRefusedTitle": {
+    "message": "Twoja pożyczka nie została uruchomiona",
+    "englishSource": "Your loan did not open"
+  },
+  "borrowNotOpened": {
+    "message": "Twoje ETH nie trafiły na poczet pożyczki. Nie jesteś nic winien.",
+    "englishSource": "Your ETH did not go to the loan. You owe nothing."
+  },
+  "borrowNotOpenedSent": {
+    "message": "Twoje ETH nie dotarły do pożyczki. Nie masz żadnych zobowiązań. Śledź swoje ETH w sekcji „Aktywność”.",
+    "englishSource": "Your ETH did not reach the loan. You owe nothing. Follow your ETH in Activity."
+  },
+  "borrowRefusedPrice": {
+    "message": "Cena ETH spadła po drodze zbyt nisko. Nie jesteś nic winien.",
+    "englishSource": "ETH fell too far on the way. You owe nothing."
+  },
+  "borrowRefusedPool": {
+    "message": "Aave nie udziela obecnie pożyczek tej wielkości. Nie masz żadnych zobowiązań.",
+    "englishSource": "Aave gives no loans of this size now. You owe nothing."
+  },
+  "borrowRefusedLittle": {
+    "message": "Otrzymano mniej ETH niż wymaga tej pożyczki. Nie jesteś nic winien.",
+    "englishSource": "Less ETH arrived than this loan needs. You owe nothing."
+  },
+  "borrowRefusedFee": {
+    "message": "Opłata sieciowa przekroczyła Twój limit. Nie masz żadnych zobowiązań.",
+    "englishSource": "The network fee went above your limit. You owe nothing."
+  },
+  "borrowRefusedLate": {
+    "message": "Twoje ETH dotarły zbyt późno, więc pożyczka nie została uruchomiona automatycznie. Nie jesteś nic winien.",
+    "englishSource": "Your ETH came too late, so the loan did not open by itself. You owe nothing."
+  },
+  "borrowRefusedOther": {
+    "message": "Aave nie zaciągnęło pożyczki. Nie jesteś nic winien.",
+    "englishSource": "Aave did not take the loan. You owe nothing."
+  },
+  "borrowRefusedWaits": {
+    "message": "Oczekuje na Twoim adresie pożyczkowym",
+    "englishSource": "Waits at your loan address"
+  },
+  "borrowRefusedRetry": {
+    "message": "Pożycz teraz $amount$",
+    "englishSource": "Borrow $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBringBack": {
+    "message": "Wróć do tematu",
+    "englishSource": "Bring it back"
+  },
+  "borrowReturnTitle": {
+    "message": "Wróćmy do Miden",
+    "englishSource": "Bring it back to Miden"
+  },
+  "borrowReturnSwipe": {
+    "message": "Przesuń, aby przywrócić",
+    "englishSource": "Swipe to bring back"
+  },
+  "borrowReturnParts": {
+    "message": "Dostarczane w $count$ częściach",
+    "englishSource": "Arrives in $count$ parts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnSmall": {
+    "message": "Kwota $amount$ jest zbyt mała, aby ją zwrócić.",
+    "englishSource": "$amount$ is too small to send back.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnLater": {
+    "message": "Wasze ETH wróciły. Przywróćcie teraz USDC.",
+    "englishSource": "Your ETH is back. Bring the USDC back now."
+  },
+  "borrowReturnStopped": {
+    "message": "Droga powrotna została wstrzymana",
+    "englishSource": "The way back stopped"
+  },
+  "borrowReturnStoppedBody": {
+    "message": "Twoje pieniądze są bezpieczne na Twoim adresie pożyczkowym.",
+    "englishSource": "Your money is safe at your loan address."
+  },
+  "borrowReturningTitle": {
+    "message": "Wracając do Miden",
+    "englishSource": "Coming back to Miden"
+  },
+  "borrowArrives": {
+    "message": "Dostarczone na Miden",
+    "englishSource": "Arrives on Miden"
+  },
+  "borrowIdle": {
+    "message": "Kwota $amount$ czeka na Twoim adresie pożyczkowym.",
+    "englishSource": "$amount$ waits at your loan address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowStopped": {
+    "message": "Twoja ostatnia zmiana nie została zrealizowana. Twoje pieniądze są bezpieczne.",
+    "englishSource": "Your last change did not go through. Your money is safe."
+  },
+  "borrowStoppedFee": {
+    "message": "Opłata sieciowa przekroczyła Twój limit, więc Twoja ostatnia transakcja została wstrzymana.",
+    "englishSource": "The network fee went above your limit, so your last change stopped."
+  },
+  "borrowStoppedSale": {
+    "message": "Cena ETH spadła, więc obecnie można sprzedać mniej w jednym transakcji. Nic nie zostało sprzedane.",
+    "englishSource": "ETH fell, so you can sell less at one time now. Nothing was sold."
+  },
+  "borrowStoppedPool": {
+    "message": "Aave nie może obecnie pożyczyć tej kwoty, więc Twoja ostatnia zmiana została wstrzymana.",
+    "englishSource": "Aave cannot lend that amount now, so your last change stopped."
+  },
+  "borrowLoanTitle": {
+    "message": "Twoja pożyczka",
+    "englishSource": "Your loan"
+  },
+  "borrowLoanOwe": {
+    "message": "Jesteś winien",
+    "englishSource": "You owe"
+  },
+  "borrowLoanLocked": {
+    "message": "$eth$ w pożyczce",
+    "englishSource": "$eth$ in the loan",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanGrows": {
+    "message": "Wzrost o $amount$ dziennie",
+    "englishSource": "Grows about $amount$ a day",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanNoDebt": {
+    "message": "Nie jesteś nic winien",
+    "englishSource": "You owe nothing"
+  },
+  "borrowLoanNoDebtBody": {
+    "message": "Wypłacaj swoje ETH, kiedy tylko chcesz.",
+    "englishSource": "Take your ETH out when you want."
+  },
+  "borrowLevelCalm": {
+    "message": "Dużo miejsca",
+    "englishSource": "Plenty of room"
+  },
+  "borrowLevelWatch": {
+    "message": "Mniej miejsca",
+    "englishSource": "Less room"
+  },
+  "borrowLevelAct": {
+    "message": "Działaj już teraz",
+    "englishSource": "Act now"
+  },
+  "borrowRoomCalm": {
+    "message": "Cena ETH może spaść o $percent$, zanim Aave sprzeda Twoje tokeny",
+    "englishSource": "ETH can fall $percent$ before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomWatch": {
+    "message": "Cena ETH może spaść o $percent$, zanim Aave sprzeda Twoje tokeny",
+    "englishSource": "ETH can fall $percent$ more before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomAct": {
+    "message": "Jeśli cena ETH spadnie o $percent$, Aave sprzeda Twoje tokeny",
+    "englishSource": "If ETH falls $percent$ more, Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActWhole": {
+    "message": "Aave sprzedałoby wystarczającą ilość ETH, aby spłacić całą pożyczkę plus $percent$.",
+    "englishSource": "Aave would sell enough ETH to pay the whole loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActPart": {
+    "message": "Aave sprzedałoby ETH, aby spłacić do połowy kwoty pożyczki plus $percent$.",
+    "englishSource": "Aave would sell ETH to pay up to half of the loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowGroupFast": {
+    "message": "Od samego początku pożyczki",
+    "englishSource": "Right from the loan"
+  },
+  "borrowGroupFastSub": {
+    "message": "Szybciej",
+    "englishSource": "Faster"
+  },
+  "borrowGroupSlow": {
+    "message": "Z salda na koncie Miden",
+    "englishSource": "From your Miden balance"
+  },
+  "borrowGroupSlowSub": {
+    "message": "Trwa to dłużej",
+    "englishSource": "Takes longer"
+  },
+  "borrowActMore": {
+    "message": "Pożycz więcej",
+    "englishSource": "Borrow more"
+  },
+  "borrowActTake": {
+    "message": "Wypłata ETH",
+    "englishSource": "Take ETH out"
+  },
+  "borrowActSell": {
+    "message": "Sprzedaj ETH, aby spłacić pożyczkę",
+    "englishSource": "Sell ETH to pay the loan"
+  },
+  "borrowActSellShort": {
+    "message": "Sprzedaj ETH",
+    "englishSource": "Sell ETH"
+  },
+  "borrowActSellSub": {
+    "message": "Nie potrzebujesz do tego USDC",
+    "englishSource": "You need no USDC for this"
+  },
+  "borrowActRepay": {
+    "message": "Spłata za pomocą USDC",
+    "englishSource": "Repay with USDC"
+  },
+  "borrowActRepayShort": {
+    "message": "Spłata",
+    "englishSource": "Repay"
+  },
+  "borrowActRepaySub": {
+    "message": "Część lub całość, aby odzyskać swoje ETH",
+    "englishSource": "A part, or all to get your ETH back"
+  },
+  "borrowActAdd": {
+    "message": "Dodaj ETH",
+    "englishSource": "Add ETH"
+  },
+  "borrowActAddSub": {
+    "message": "Daje to więcej swobody",
+    "englishSource": "Gives you more room"
+  },
+  "borrowActNoRoom": {
+    "message": "Przy obecnej cenie ETH nie ma na to miejsca",
+    "englishSource": "No room at this ETH price"
+  },
+  "borrowActNoPrice": {
+    "message": "Oczekiwanie na cenę ETH",
+    "englishSource": "Waits for the ETH price"
+  },
+  "borrowActWait": {
+    "message": "Ostatnia zmiana musi zostać zakończona jako pierwsza",
+    "englishSource": "The last change must finish first"
+  },
+  "borrowActNone": {
+    "message": "Brak na Miden",
+    "englishSource": "None on Miden"
+  },
+  "borrowDetailLocked": {
+    "message": "ETH w pożyczce",
+    "englishSource": "ETH in the loan"
+  },
+  "borrowDetailInterest": {
+    "message": "Dotychczasowe zainteresowanie",
+    "englishSource": "Interest so far"
+  },
+  "borrowDetailAddress": {
+    "message": "Adres pożyczki w sieci $chain$",
+    "englishSource": "Loan address on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPriceUnknownTitle": {
+    "message": "Bread nie może uzyskać ceny ETH",
+    "englishSource": "Bread cannot get the ETH price"
+  },
+  "borrowPriceUnknownBody": {
+    "message": "Twoja pożyczka pozostaje otwarta. Zmiany czekają na cenę.",
+    "englishSource": "Your loan stays open. Changes wait for a price."
+  },
+  "borrowSaleTitle": {
+    "message": "Aave sprzedało część Twoich ETH",
+    "englishSource": "Aave sold a part of your ETH"
+  },
+  "borrowSaleSold": {
+    "message": "Sprzedane ETH",
+    "englishSource": "ETH sold"
+  },
+  "borrowSalePaid": {
+    "message": "Spłaciłeś swoją pożyczkę",
+    "englishSource": "Paid off your loan"
+  },
+  "borrowSalePenalty": {
+    "message": "Kara",
+    "englishSource": "Penalty"
+  },
+  "borrowSalePenaltyValue": {
+    "message": "$amount$ ($percent$)",
+    "englishSource": "$amount$ ($percent$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowSaleKept": {
+    "message": "Wciąż Twoje",
+    "englishSource": "Still yours"
+  },
+  "borrowEndedTitle": {
+    "message": "Twoja pożyczka dobiegła końca",
+    "englishSource": "Your loan ended"
+  },
+  "borrowEndedBody": {
+    "message": "Kurs ETH spadł zbyt nisko. Sprzedaż posiadanych przez Ciebie ETH pozwoliła spłacić całą pożyczkę.",
+    "englishSource": "ETH fell too far. A sale of your ETH paid off the whole loan."
+  },
+  "borrowEndedNothing": {
+    "message": "Kurs ETH spadł zbyt nisko. Sprzedaż pochłonęła całe Twoje ETH i nie masz żadnych zobowiązań.",
+    "englishSource": "ETH fell too far. The sale took all your ETH, and you owe nothing."
+  },
+  "borrowEndedPaid": {
+    "message": "Spłaciłeś całą pożyczkę.",
+    "englishSource": "You paid back the whole loan."
+  },
+  "borrowEndedWaits": {
+    "message": "Nadal z pozdrowieniami, na $chain$",
+    "englishSource": "Still yours, on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowEndedKeep": {
+    "message": "Zachowujesz",
+    "englishSource": "You keep"
+  },
+  "borrowEndedKeepValue": {
+    "message": "Pożyczone przez Ciebie USDC",
+    "englishSource": "The USDC you borrowed"
+  },
+  "borrowEndedCard": {
+    "message": "Nie jesteś nic winien. $eth$ nadal należy do ciebie, na $chain$.",
+    "englishSource": "You owe nothing. $eth$ is still yours, on $chain$.",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowEndedCardNone": {
+    "message": "Nie jesteś nic winien. Sprzedaż pochłonęła całe ETH.",
+    "englishSource": "You owe nothing. The sale took all the ETH."
+  },
+  "borrowPendingMore": {
+    "message": "Pożyczka w wysokości $amount$",
+    "englishSource": "Borrowing $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTake": {
+    "message": "Wypłata kwoty $amount$",
+    "englishSource": "Taking $amount$ out",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingSell": {
+    "message": "Sprzedaż kwoty $amount$",
+    "englishSource": "Selling $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingRepay": {
+    "message": "Spłata kwoty $amount$",
+    "englishSource": "Repaying $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingAdd": {
+    "message": "Dodanie kwoty $amount$",
+    "englishSource": "Adding $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingFast": {
+    "message": "Jedna transakcja w sieci $chain$",
+    "englishSource": "One transaction on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTravel": {
+    "message": "W drodze z Miden. Możesz zamknąć Bread.",
+    "englishSource": "On its way from Miden. You can close Bread."
+  },
+  "borrowPendingArrive": {
+    "message": "Dzieje się to na $chain$. Aave przejmuje to teraz.",
+    "englishSource": "It is on $chain$. Aave takes it now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingBack": {
+    "message": "W drodze do Miden. Możesz zamknąć Bread.",
+    "englishSource": "On its way to Miden. You can close Bread."
+  },
+  "borrowDoneMore": {
+    "message": "USDC jest dostępny na platformie Miden",
+    "englishSource": "The USDC is on Miden"
+  },
+  "borrowDoneTake": {
+    "message": "ETH znajduje się na Miden",
+    "englishSource": "The ETH is on Miden"
+  },
+  "borrowDoneSell": {
+    "message": "Sprzedane. Teraz masz mniejsze zadłużenie",
+    "englishSource": "Sold. You owe less now"
+  },
+  "borrowDoneRepay": {
+    "message": "Opłacone. Teraz masz mniejsze zadłużenie",
+    "englishSource": "Paid. You owe less now"
+  },
+  "borrowDoneAdd": {
+    "message": "Dodano. Masz teraz więcej miejsca",
+    "englishSource": "Added. You have more room now"
+  },
+  "borrowActionSell": {
+    "message": "Sprzedaj trochę ETH",
+    "englishSource": "Sell some ETH"
+  },
+  "borrowActionRoom": {
+    "message": "Cena ETH może spaść",
+    "englishSource": "ETH can fall"
+  },
+  "borrowActionLoss": {
+    "message": "W przypadku sprzedaży ponosisz stratę",
+    "englishSource": "You lose in a sale"
+  },
+  "borrowActionHave": {
+    "message": "Masz $amount$",
+    "englishSource": "You have $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOver": {
+    "message": "Najwyższa kwota to obecnie $amount$",
+    "englishSource": "The most now is $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverHave": {
+    "message": "Możesz wysłać do $amount$",
+    "englishSource": "You can send up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverFees": {
+    "message": "Wraz z opłatami jest to kwota większa niż $amount$",
+    "englishSource": "With the fees, this is more than your $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionRoomChip": {
+    "message": "Pokój $percent$",
+    "englishSource": "$percent$ room",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionHalf": {
+    "message": "Połowa",
+    "englishSource": "Half"
+  },
+  "borrowActionSellPart": {
+    "message": "Możesz teraz sprzedać $amount$. Sprzedaj ponownie później, aby uzyskać więcej.",
+    "englishSource": "You can sell $amount$ now. Sell again after that for more.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionShort": {
+    "message": "Twoje USDC nie pokrywają całej kwoty pożyczki.",
+    "englishSource": "Your USDC does not cover the whole loan."
+  },
+  "borrowSwipeTake": {
+    "message": "Przesuń, aby wyjąć",
+    "englishSource": "Swipe to take out"
+  },
+  "borrowSwipeSell": {
+    "message": "Przesuń, aby sprzedać",
+    "englishSource": "Swipe to sell"
+  },
+  "borrowSwipeRepay": {
+    "message": "Przesuń, aby spłacić",
+    "englishSource": "Swipe to repay"
+  },
+  "borrowSwipeAll": {
+    "message": "Przesuń, aby zamknąć",
+    "englishSource": "Swipe to close"
+  },
+  "borrowSwipeAdd": {
+    "message": "Przesuń, aby dodać",
+    "englishSource": "Swipe to add"
+  },
+  "borrowClosingTitle": {
+    "message": "Zamknięcie kredytu",
+    "englishSource": "Closing your loan"
+  },
+  "borrowClosingStepSend": {
+    "message": "USDC trafia do $chain$",
+    "englishSource": "USDC goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowClosingStepPay": {
+    "message": "Pożyczka została spłacona",
+    "englishSource": "The loan is paid back"
+  },
+  "borrowClosingStepTake": {
+    "message": "Aave uwalnia Twoje ETH",
+    "englishSource": "Aave frees your ETH"
+  },
+  "borrowClosingStepReturn": {
+    "message": "ETH trafia do Miden",
+    "englishSource": "ETH comes to Miden"
+  },
+  "borrowStepUnlock": {
+    "message": "Twoje ETH czekają na $chain$",
+    "englishSource": "Your ETH waits on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowUnlockBody": {
+    "message": "Jest to bezpieczne i trwa dłużej niż zwykle. Nie musisz nic robić.",
+    "englishSource": "It is safe, and takes longer than usual. You have nothing to do."
+  },
+  "borrowClosedTitle": {
+    "message": "Twoje ETH wróciły",
+    "englishSource": "Your ETH is back"
+  },
+  "borrowClosedPlain": {
+    "message": "Twoja pożyczka została zamknięta",
+    "englishSource": "Your loan is closed"
+  },
+  "borrowClosedBack": {
+    "message": "Powrót do Miden",
+    "englishSource": "Back on Miden"
+  },
+  "borrowClosedBorrowed": {
+    "message": "Pożyczyłeś",
+    "englishSource": "You borrowed"
+  },
+  "borrowClosedInterest": {
+    "message": "Odsetki, które zapłaciłeś",
+    "englishSource": "Interest you paid"
+  },
+  "borrowClosedOpen": {
+    "message": "Dni otwarcia",
+    "englishSource": "Days open"
+  },
+  "borrowClosedToday": {
+    "message": "Mniej niż 1",
+    "englishSource": "Less than 1"
+  },
+  "borrowClosedAgain": {
+    "message": "Pożycz ponownie",
+    "englishSource": "Borrow again"
+  },
+  "borrowHomeOpening": {
+    "message": "Otwarcie. Możesz zamknąć konto w Bread.",
+    "englishSource": "Opening. You can close Bread."
+  },
+  "borrowHomeClosing": {
+    "message": "Twoje ETH są już w drodze powrotnej",
+    "englishSource": "Your ETH is on its way back"
+  },
+  "borrowHomeRefused": {
+    "message": "Nie doszło do otwarcia. Twoje ETH są bezpieczne.",
+    "englishSource": "It did not open. Your ETH is safe."
   }
 }

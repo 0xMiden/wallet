@@ -19095,9 +19095,49 @@
     "message": "Gönderilen ve bekleyen takas işlemlerini toplu olarak aktarın. Takas işlemi tamamlanana kadar \"burner\" aktif kalacaktır.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   },
+  "borrowTripEthLocked": {
+    "message": "Kredi karşılığında ETH",
+    "englishSource": "ETH for a loan"
+  },
+  "borrowTripMoreEth": {
+    "message": "Kredi karşılığında daha fazla ETH",
+    "englishSource": "More ETH for a loan"
+  },
+  "borrowTripRepayment": {
+    "message": "Kredi geri ödemesi",
+    "englishSource": "Loan repayment"
+  },
+  "borrowTripBorrowed": {
+    "message": "Ödünç alınan USDC",
+    "englishSource": "Borrowed USDC"
+  },
+  "borrowTripEthBack": {
+    "message": "Krediden geri dönen ETH",
+    "englishSource": "ETH back from a loan"
+  },
+  "borrowTripUsdcBack": {
+    "message": "Krediden geri dönen USDC",
+    "englishSource": "USDC back from a loan"
+  },
+  "borrowTripNext": {
+    "message": "Kredi sayfanızda sonraki adımlar gösterilmektedir.",
+    "englishSource": "Your loan page shows the next steps."
+  },
   "borrowViewLoan": {
     "message": "Krediyi görüntüle",
     "englishSource": "View loan"
+  },
+  "borrowLoan": {
+    "message": "Kredi",
+    "englishSource": "Loan"
+  },
+  "borrowSendingEth": {
+    "message": "ETH Gönderme",
+    "englishSource": "Sending ETH"
+  },
+  "borrowSendingRepayment": {
+    "message": "Geri ödeme gönderme",
+    "englishSource": "Sending repayment"
   },
   "borrowAlertLowTitle": {
     "message": "Kredinize dikkat etmeniz gerekiyor",
@@ -19123,6 +19163,14 @@
     "message": "Satış, kredinizin bir kısmını ödedi. Kalan tutarı görmek için hesabı açın.",
     "englishSource": "The sale paid a part of your loan. Open it to see what is left."
   },
+  "borrowTabBorrow": {
+    "message": "Borçlanma",
+    "englishSource": "Borrow"
+  },
+  "borrowTabLabel": {
+    "message": "Kazanma veya borçlanma",
+    "englishSource": "Earn or borrow"
+  },
   "borrowAlertNear": {
     "message": "ETH sadece $percent$ daha düşebilir",
     "englishSource": "ETH can fall only $percent$ more",
@@ -19131,5 +19179,1038 @@
         "content": "$1"
       }
     }
+  },
+  "borrowIntroUpTo": {
+    "message": "En fazla",
+    "englishSource": "You can borrow up to"
+  },
+  "borrowIntroWith": {
+    "message": "$eth$'inize karşı",
+    "englishSource": "Against your $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowIntroRiskBody": {
+    "message": "Geri ödeme yapana kadar ETH'niz kilitli kalır. Fiyatı çok fazla düşerse, Aave krediyi ödemek için ETH'nizi satar.",
+    "englishSource": "Your ETH is locked until you pay back. If its price falls too far, Aave sells it to pay the loan."
+  },
+  "borrowIntroAction": {
+    "message": "USDC ödünç alın",
+    "englishSource": "Borrow USDC"
+  },
+  "borrowIntroNoEth": {
+    "message": "Borç almak için Miden'de ETH'ye ihtiyacınız vardır.",
+    "englishSource": "You need ETH on Miden to borrow."
+  },
+  "borrowIntroGetEth": {
+    "message": "ETH Alın",
+    "englishSource": "Get ETH"
+  },
+  "borrowIntroNoPrice": {
+    "message": "Yeni krediler, Bread'in tekrar ETH fiyatına ulaşmasını bekler.",
+    "englishSource": "New loans wait until Bread has the ETH price again."
+  },
+  "borrowNotAvailable": {
+    "message": "Şu anda borçlanma işlemi kullanılamamaktadır.",
+    "englishSource": "Borrowing is not available right now."
+  },
+  "borrowStale": {
+    "message": "Bu değerler güncel değildir.",
+    "englishSource": "These values are not up to date."
+  },
+  "borrowNewLoan": {
+    "message": "Yeni kredi",
+    "englishSource": "New loan"
+  },
+  "borrowMarketOn": {
+    "message": "$market$ üzerinde $chain$",
+    "englishSource": "$market$ on $chain$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowMarketTitle": {
+    "message": "Nereden borç alınır?",
+    "englishSource": "Where to borrow"
+  },
+  "borrowMarketClosed": {
+    "message": "Şu anda yeni kredi verilmiyor",
+    "englishSource": "No new loans now"
+  },
+  "borrowPoolClosed": {
+    "message": "$chain$ üzerindeki Aave şu anda yeni kredi vermiyor.",
+    "englishSource": "Aave on $chain$ gives no new loans now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLabel": {
+    "message": "Anladınız mı?",
+    "englishSource": "You get"
+  },
+  "borrowAmountUpTo": {
+    "message": "$amount$'a kadar",
+    "englishSource": "Up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountTooMuch": {
+    "message": "ETH'niz $amount$ tutarına kadar teminat sağlar",
+    "englishSource": "Your ETH covers up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountRouteMax": {
+    "message": "Bir kredinin tutarı şu anda en fazla $amount$ olabilir",
+    "englishSource": "One loan can be up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountPoolMax": {
+    "message": "Aave şu anda $amount$'a kadar kredi verebilir",
+    "englishSource": "Aave can lend up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLock": {
+    "message": "Kilitlersiniz",
+    "englishSource": "You lock"
+  },
+  "borrowAmountLockSlider": {
+    "message": "ETH'yi kilitlemek",
+    "englishSource": "ETH to lock"
+  },
+  "borrowAmountLeast": {
+    "message": "En az ETH",
+    "englishSource": "Least ETH"
+  },
+  "borrowAmountMost": {
+    "message": "Daha fazla ETH, daha fazla güvenlik",
+    "englishSource": "More ETH, safer"
+  },
+  "borrowAmountAll": {
+    "message": "Bu kredi için tüm ETH'nize ihtiyaç vardır.",
+    "englishSource": "This loan needs all your ETH."
+  },
+  "borrowEthNow": {
+    "message": "ETH şu anda",
+    "englishSource": "ETH now"
+  },
+  "borrowSellsBelow": {
+    "message": "Aave, aşağıda belirtilen fiyatın altında satış yapıyor",
+    "englishSource": "Aave sells below"
+  },
+  "borrowReviewTitle": {
+    "message": "Krediyi gözden geçirin",
+    "englishSource": "Review loan"
+  },
+  "borrowReviewSaleValue": {
+    "message": "$price$ (−$percent$)",
+    "englishSource": "$price$ (−$percent$)",
+    "placeholders": {
+      "price": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewLoss": {
+    "message": "$eth$ kaybedersiniz",
+    "englishSource": "You lose $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewInterest": {
+    "message": "Faiz",
+    "englishSource": "Interest"
+  },
+  "borrowReviewInterestValue": {
+    "message": "Yıllık $rate$",
+    "englishSource": "$rate$ a year",
+    "placeholders": {
+      "rate": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewSummary": {
+    "message": "$market$'da $chain$ · Halka açık · Son tarih yok",
+    "englishSource": "$market$ on $chain$ · Public · No due date",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewMonth": {
+    "message": "Aylık faiz",
+    "englishSource": "Interest a month"
+  },
+  "borrowReviewFees": {
+    "message": "Ücretler",
+    "englishSource": "Fees"
+  },
+  "borrowReviewLeast": {
+    "message": "En azından şunu anlarsınız:",
+    "englishSource": "You get at least"
+  },
+  "borrowReviewDue": {
+    "message": "Geri ödeme",
+    "englishSource": "Pay back"
+  },
+  "borrowReviewDueValue": {
+    "message": "Her zaman",
+    "englishSource": "Any time"
+  },
+  "borrowReviewSeen": {
+    "message": "Kimler görebilir?",
+    "englishSource": "Who can see it"
+  },
+  "borrowReviewSeenValue": {
+    "message": "Herkes",
+    "englishSource": "Everyone"
+  },
+  "borrowReviewSwipe": {
+    "message": "Kredi almak için kaydırın",
+    "englishSource": "Swipe to borrow"
+  },
+  "borrowReviewStale": {
+    "message": "ETH fiyatı değişti. Geri dönün ve tutarı yeniden seçin.",
+    "englishSource": "The ETH price changed. Go back and choose the amount again."
+  },
+  "borrowAbout": {
+    "message": "$amount$ hakkında",
+    "englishSource": "About $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowConfirmOpen": {
+    "message": "Bu krediyi onaylayın",
+    "englishSource": "Confirm this loan"
+  },
+  "borrowConfirmChange": {
+    "message": "Bu değişikliği onaylayın",
+    "englishSource": "Confirm this change"
+  },
+  "borrowConfirmReturn": {
+    "message": "Bu beyannameyi onaylayın",
+    "englishSource": "Confirm this return"
+  },
+  "borrowSignFailed": {
+    "message": "Bu işlem başarısız oldu ve hiçbir şey gönderilmedi. Lütfen tekrar deneyin.",
+    "englishSource": "That did not work, and nothing was sent. Try again."
+  },
+  "borrowSignAgain": {
+    "message": "Kredi adresi değişti. Tekrar kaydırın.",
+    "englishSource": "The loan address changed. Swipe again."
+  },
+  "borrowTryAgain": {
+    "message": "Bu işe yaramadı. Lütfen tekrar deneyin.",
+    "englishSource": "That did not work. Try again."
+  },
+  "borrowQuoteAboveLimit": {
+    "message": "Bu, şu anda tek bir seyahatte taşınabilecek miktardan daha fazla ETH'dir. Daha azını seçin.",
+    "englishSource": "This is more ETH than one trip can take now. Choose less."
+  },
+  "borrowQuoteTooSmall": {
+    "message": "Bu tutar, ücretleri karşılamak için çok düşük.",
+    "englishSource": "This amount is too small for its fees."
+  },
+  "borrowQuoteNoRoute": {
+    "message": "Şu anda bu tutar iç$chain$'e giden bir yol bulunmamaktadır.",
+    "englishSource": "There is no route to $chain$ for this amount now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowQuoteFeeHigh": {
+    "message": "$chain$ üzerindeki ücret şu anda çok yüksek: $fee$.",
+    "englishSource": "The fee on $chain$ is too high now: $fee$.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "fee": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowQuoteUnavailable": {
+    "message": "Bread şu anda ücretleri alamıyor.",
+    "englishSource": "Bread cannot get the fees now."
+  },
+  "borrowQuoteChanged": {
+    "message": "Fiyat değişti. Tutarı yeniden seçin.",
+    "englishSource": "The price changed. Choose the amount again."
+  },
+  "borrowQuoteUseOther": {
+    "message": "$chain$ kullanın",
+    "englishSource": "Use $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningTitle": {
+    "message": "Kredinizi açma",
+    "englishSource": "Opening your loan"
+  },
+  "borrowOpeningClose": {
+    "message": "Bread hesabınızı kapatabilirsiniz",
+    "englishSource": "You can close Bread"
+  },
+  "borrowOpeningCloseBody": {
+    "message": "Siz imzaladınız. Gerisi siz olmadan ilerler.",
+    "englishSource": "You signed. The rest runs without you."
+  },
+  "borrowOpeningLate": {
+    "message": "ETH'niz gecikti",
+    "englishSource": "Your ETH is late"
+  },
+  "borrowOpeningLateBody": {
+    "message": "Henüz gelmedi. Hiçbir borcunuz yok.",
+    "englishSource": "It has not arrived yet. You owe nothing."
+  },
+  "borrowOpeningSummary": {
+    "message": "$usdc$'ye karşı $eth$",
+    "englishSource": "$usdc$ against $eth$",
+    "placeholders": {
+      "usdc": {
+        "content": "$1"
+      },
+      "eth": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowOpeningStepSend": {
+    "message": "ETH, $chain$ adresine gider",
+    "englishSource": "ETH goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningStepLoan": {
+    "message": "Aave bunu kilitler ve USDC ödünç verir",
+    "englishSource": "Aave locks it and lends USDC"
+  },
+  "borrowOpeningStepReturn": {
+    "message": "USDC, Miden'e geliyor",
+    "englishSource": "USDC comes to Miden"
+  },
+  "borrowRouteLoan": {
+    "message": "$chain$ üzerindeki krediniz",
+    "englishSource": "Your loan on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBackToEarn": {
+    "message": "Kazanç Sayfasına Geri Dön",
+    "englishSource": "Back to Earn"
+  },
+  "borrowArrivedTitle": {
+    "message": "USDC'niz Miden'de",
+    "englishSource": "Your USDC is on Miden"
+  },
+  "borrowRefusedTitle": {
+    "message": "Krediniz açılmadı",
+    "englishSource": "Your loan did not open"
+  },
+  "borrowNotOpened": {
+    "message": "ETH'niz krediye aktarılmadı. Hiçbir borcunuz yok.",
+    "englishSource": "Your ETH did not go to the loan. You owe nothing."
+  },
+  "borrowNotOpenedSent": {
+    "message": "ETH'niz krediye ulaşmadı. Hiçbir borcunuz yok. \"Etkinlik\" bölümünden ETH'nizin durumunu takip edin.",
+    "englishSource": "Your ETH did not reach the loan. You owe nothing. Follow your ETH in Activity."
+  },
+  "borrowRefusedPrice": {
+    "message": "ETH bu süreçte çok fazla değer kaybetti. Hiçbir borcunuz yok.",
+    "englishSource": "ETH fell too far on the way. You owe nothing."
+  },
+  "borrowRefusedPool": {
+    "message": "Aave şu anda bu büyüklükte kredi vermemektedir. Hiçbir borcunuz yoktur.",
+    "englishSource": "Aave gives no loans of this size now. You owe nothing."
+  },
+  "borrowRefusedLittle": {
+    "message": "Bu kredinin gerektirdiğinden daha az ETH geldi. Hiçbir borcunuz yok.",
+    "englishSource": "Less ETH arrived than this loan needs. You owe nothing."
+  },
+  "borrowRefusedFee": {
+    "message": "Ağ ücreti limitinizi aştı. Hiçbir borcunuz yok.",
+    "englishSource": "The network fee went above your limit. You owe nothing."
+  },
+  "borrowRefusedLate": {
+    "message": "ETH'niz çok geç geldiği için kredi kendiliğinden açılmadı. Hiçbir borcunuz yok.",
+    "englishSource": "Your ETH came too late, so the loan did not open by itself. You owe nothing."
+  },
+  "borrowRefusedOther": {
+    "message": "Aave krediyi almadı. Hiçbir borcunuz yok.",
+    "englishSource": "Aave did not take the loan. You owe nothing."
+  },
+  "borrowRefusedWaits": {
+    "message": "Kredi adresinizde bekliyor",
+    "englishSource": "Waits at your loan address"
+  },
+  "borrowRefusedRetry": {
+    "message": "$amount$'ı şimdi ödünç alın",
+    "englishSource": "Borrow $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBringBack": {
+    "message": "Geri getirin",
+    "englishSource": "Bring it back"
+  },
+  "borrowReturnTitle": {
+    "message": "Konuyu Miden'e geri getirin",
+    "englishSource": "Bring it back to Miden"
+  },
+  "borrowReturnSwipe": {
+    "message": "Geri getirmek için kaydırın",
+    "englishSource": "Swipe to bring back"
+  },
+  "borrowReturnParts": {
+    "message": "$count$ parça halinde gelir",
+    "englishSource": "Arrives in $count$ parts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnSmall": {
+    "message": "$amount$, geri gönderilemeyecek kadar küçük bir tutardır.",
+    "englishSource": "$amount$ is too small to send back.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnLater": {
+    "message": "ETH'niz geri geldi. Şimdi de USDC'yi geri getirin.",
+    "englishSource": "Your ETH is back. Bring the USDC back now."
+  },
+  "borrowReturnStopped": {
+    "message": "Geri dönüş yolu kesildi",
+    "englishSource": "The way back stopped"
+  },
+  "borrowReturnStoppedBody": {
+    "message": "Paranız, kredi adresinizde güvendedir.",
+    "englishSource": "Your money is safe at your loan address."
+  },
+  "borrowReturningTitle": {
+    "message": "Miden'e geri dönersek",
+    "englishSource": "Coming back to Miden"
+  },
+  "borrowArrives": {
+    "message": "Miden'e geliyor",
+    "englishSource": "Arrives on Miden"
+  },
+  "borrowIdle": {
+    "message": "$amount$, kredi adresinizde sizi bekliyor.",
+    "englishSource": "$amount$ waits at your loan address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowStopped": {
+    "message": "Son değişiklik işleminiz gerçekleştirilmedi. Paranız güvende.",
+    "englishSource": "Your last change did not go through. Your money is safe."
+  },
+  "borrowStoppedFee": {
+    "message": "Ağ ücreti limitinizi aştığı için son işleminiz durduruldu.",
+    "englishSource": "The network fee went above your limit, so your last change stopped."
+  },
+  "borrowStoppedSale": {
+    "message": "ETH düştü, bu nedenle artık tek seferde daha az satabilirsiniz. Hiçbir şey satılmadı.",
+    "englishSource": "ETH fell, so you can sell less at one time now. Nothing was sold."
+  },
+  "borrowStoppedPool": {
+    "message": "Aave şu anda bu tutarı ödünç veremediğinden, son işleminiz durduruldu.",
+    "englishSource": "Aave cannot lend that amount now, so your last change stopped."
+  },
+  "borrowLoanTitle": {
+    "message": "Krediniz",
+    "englishSource": "Your loan"
+  },
+  "borrowLoanOwe": {
+    "message": "Borcunuz var",
+    "englishSource": "You owe"
+  },
+  "borrowLoanLocked": {
+    "message": "Kredideki $eth$",
+    "englishSource": "$eth$ in the loan",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanGrows": {
+    "message": "Günde yaklaşık $amount$ artar",
+    "englishSource": "Grows about $amount$ a day",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanNoDebt": {
+    "message": "Hiçbir borcunuz yoktur",
+    "englishSource": "You owe nothing"
+  },
+  "borrowLoanNoDebtBody": {
+    "message": "İstediğiniz zaman ETH'nizi çekin.",
+    "englishSource": "Take your ETH out when you want."
+  },
+  "borrowLevelCalm": {
+    "message": "Bolca yer var",
+    "englishSource": "Plenty of room"
+  },
+  "borrowLevelWatch": {
+    "message": "Daha az yer",
+    "englishSource": "Less room"
+  },
+  "borrowLevelAct": {
+    "message": "Hemen harekete geçin",
+    "englishSource": "Act now"
+  },
+  "borrowRoomCalm": {
+    "message": "Aave sizinkini satmadan önce ETH, $percent$ değerinde düşebilir",
+    "englishSource": "ETH can fall $percent$ before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomWatch": {
+    "message": "Aave sizinkini satmadan önce ETH, $percent$ daha düşebilir",
+    "englishSource": "ETH can fall $percent$ more before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomAct": {
+    "message": "ETH $percent$ daha düşerse, Aave sizinkini satar",
+    "englishSource": "If ETH falls $percent$ more, Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActWhole": {
+    "message": "Aave, kredinin tamamını ve ek olarak $percent$ tutarını ödemek için yeterli miktarda ETH satacaktır.",
+    "englishSource": "Aave would sell enough ETH to pay the whole loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActPart": {
+    "message": "Aave, kredinin yarısına kadar olan kısmı artı $percent$ tutarını ödemek için ETH satacaktır.",
+    "englishSource": "Aave would sell ETH to pay up to half of the loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowGroupFast": {
+    "message": "Krediden itibaren",
+    "englishSource": "Right from the loan"
+  },
+  "borrowGroupFastSub": {
+    "message": "Daha hızlı",
+    "englishSource": "Faster"
+  },
+  "borrowGroupSlow": {
+    "message": "Miden bakiyenizden",
+    "englishSource": "From your Miden balance"
+  },
+  "borrowGroupSlowSub": {
+    "message": "Daha uzun sürer",
+    "englishSource": "Takes longer"
+  },
+  "borrowActMore": {
+    "message": "Daha fazla bilgi edinin",
+    "englishSource": "Borrow more"
+  },
+  "borrowActTake": {
+    "message": "ETH'yi çekin",
+    "englishSource": "Take ETH out"
+  },
+  "borrowActSell": {
+    "message": "Krediyi ödemek için ETH satmak",
+    "englishSource": "Sell ETH to pay the loan"
+  },
+  "borrowActSellShort": {
+    "message": "ETH Sat",
+    "englishSource": "Sell ETH"
+  },
+  "borrowActSellSub": {
+    "message": "Bunun için USDC'ye ihtiyacınız yoktur",
+    "englishSource": "You need no USDC for this"
+  },
+  "borrowActRepay": {
+    "message": "USDC ile geri ödeme yapın",
+    "englishSource": "Repay with USDC"
+  },
+  "borrowActRepayShort": {
+    "message": "Geri ödeme",
+    "englishSource": "Repay"
+  },
+  "borrowActRepaySub": {
+    "message": "ETH'nizi geri almak için bir kısmı veya tamamı",
+    "englishSource": "A part, or all to get your ETH back"
+  },
+  "borrowActAdd": {
+    "message": "ETH ekle",
+    "englishSource": "Add ETH"
+  },
+  "borrowActAddSub": {
+    "message": "Size daha fazla alan sağlar",
+    "englishSource": "Gives you more room"
+  },
+  "borrowActNoRoom": {
+    "message": "Bu ETH fiyatında yer yok",
+    "englishSource": "No room at this ETH price"
+  },
+  "borrowActNoPrice": {
+    "message": "ETH fiyatını bekler",
+    "englishSource": "Waits for the ETH price"
+  },
+  "borrowActWait": {
+    "message": "Son değişiklik ilk olarak tamamlanmalıdır",
+    "englishSource": "The last change must finish first"
+  },
+  "borrowActNone": {
+    "message": "Miden'de yok",
+    "englishSource": "None on Miden"
+  },
+  "borrowDetailLocked": {
+    "message": "Kredideki ETH",
+    "englishSource": "ETH in the loan"
+  },
+  "borrowDetailInterest": {
+    "message": "Şu ana kadar ilgi",
+    "englishSource": "Interest so far"
+  },
+  "borrowDetailAddress": {
+    "message": "$chain$ üzerindeki kredi adresi",
+    "englishSource": "Loan address on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPriceUnknownTitle": {
+    "message": "Bread, ETH fiyatını alamaz",
+    "englishSource": "Bread cannot get the ETH price"
+  },
+  "borrowPriceUnknownBody": {
+    "message": "Krediniz açık kalır. Değişiklikler fiyatın belirlenmesini bekler.",
+    "englishSource": "Your loan stays open. Changes wait for a price."
+  },
+  "borrowSaleTitle": {
+    "message": "Aave, ETH'nizin bir kısmını sattı",
+    "englishSource": "Aave sold a part of your ETH"
+  },
+  "borrowSaleSold": {
+    "message": "Satılan ETH",
+    "englishSource": "ETH sold"
+  },
+  "borrowSalePaid": {
+    "message": "Kredinizi kapattınız",
+    "englishSource": "Paid off your loan"
+  },
+  "borrowSalePenalty": {
+    "message": "Ceza",
+    "englishSource": "Penalty"
+  },
+  "borrowSalePenaltyValue": {
+    "message": "$amount$ ($percent$)",
+    "englishSource": "$amount$ ($percent$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowSaleKept": {
+    "message": "Hâlâ sizindir",
+    "englishSource": "Still yours"
+  },
+  "borrowEndedTitle": {
+    "message": "Krediniz sona erdi",
+    "englishSource": "Your loan ended"
+  },
+  "borrowEndedBody": {
+    "message": "ETH çok fazla değer kaybetti. ETH'lerinizi satmanız, kredinin tamamını kapattı.",
+    "englishSource": "ETH fell too far. A sale of your ETH paid off the whole loan."
+  },
+  "borrowEndedNothing": {
+    "message": "ETH çok fazla değer kaybetti. Satış işlemi tüm ETH'lerinizi aldı ve hiçbir borcunuz kalmadı.",
+    "englishSource": "ETH fell too far. The sale took all your ETH, and you owe nothing."
+  },
+  "borrowEndedPaid": {
+    "message": "Kredinin tamamını geri ödediniz.",
+    "englishSource": "You paid back the whole loan."
+  },
+  "borrowEndedWaits": {
+    "message": "Hala sizindir, $chain$ üzerinde",
+    "englishSource": "Still yours, on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowEndedKeep": {
+    "message": "Şunlara dikkat edin",
+    "englishSource": "You keep"
+  },
+  "borrowEndedKeepValue": {
+    "message": "Ödünç aldığınız USDC",
+    "englishSource": "The USDC you borrowed"
+  },
+  "borrowEndedCard": {
+    "message": "Hiçbir borcunuz yok. $eth$, $chain$ üzerinde hâlâ size aittir.",
+    "englishSource": "You owe nothing. $eth$ is still yours, on $chain$.",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowEndedCardNone": {
+    "message": "Hiçbir borcunuz yok. Satış, tüm ETH’yi aldı.",
+    "englishSource": "You owe nothing. The sale took all the ETH."
+  },
+  "borrowPendingMore": {
+    "message": "$amount$ tutarında borçlanma",
+    "englishSource": "Borrowing $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTake": {
+    "message": "$amount$'ı çekmek",
+    "englishSource": "Taking $amount$ out",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingSell": {
+    "message": "$amount$ satışı",
+    "englishSource": "Selling $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingRepay": {
+    "message": "$amount$ tutarını geri ödeme",
+    "englishSource": "Repaying $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingAdd": {
+    "message": "$amount$ ekleme",
+    "englishSource": "Adding $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingFast": {
+    "message": "$chain$ üzerinde bir işlem",
+    "englishSource": "One transaction on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTravel": {
+    "message": "Miden'den yolda. Bread'i kapatabilirsiniz.",
+    "englishSource": "On its way from Miden. You can close Bread."
+  },
+  "borrowPendingArrive": {
+    "message": "$chain$ üzerinde. Aave şu anda bunu kabul ediyor.",
+    "englishSource": "It is on $chain$. Aave takes it now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingBack": {
+    "message": "Miden'e doğru yola çıktı. Bread'i kapatabilirsiniz.",
+    "englishSource": "On its way to Miden. You can close Bread."
+  },
+  "borrowDoneMore": {
+    "message": "USDC, Miden'de yer almaktadır",
+    "englishSource": "The USDC is on Miden"
+  },
+  "borrowDoneTake": {
+    "message": "ETH, Miden'de",
+    "englishSource": "The ETH is on Miden"
+  },
+  "borrowDoneSell": {
+    "message": "Satıldı. Artık borcunuz azaldı",
+    "englishSource": "Sold. You owe less now"
+  },
+  "borrowDoneRepay": {
+    "message": "Ödendi. Artık borcunuz azaldı",
+    "englishSource": "Paid. You owe less now"
+  },
+  "borrowDoneAdd": {
+    "message": "Eklendi. Artık daha fazla yeriniz var",
+    "englishSource": "Added. You have more room now"
+  },
+  "borrowActionSell": {
+    "message": "Biraz ETH satın",
+    "englishSource": "Sell some ETH"
+  },
+  "borrowActionRoom": {
+    "message": "ETH düşebilir",
+    "englishSource": "ETH can fall"
+  },
+  "borrowActionLoss": {
+    "message": "Bir satışta zarar edersiniz",
+    "englishSource": "You lose in a sale"
+  },
+  "borrowActionHave": {
+    "message": "$amount$ tutarında bakiyeniz var",
+    "englishSource": "You have $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOver": {
+    "message": "Şu anda en fazla tutar $amount$'dır",
+    "englishSource": "The most now is $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverHave": {
+    "message": "$amount$ tutarına kadar gönderebilirsiniz",
+    "englishSource": "You can send up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverFees": {
+    "message": "Ücretler de dahil olmak üzere, bu tutar $amount$'dan fazladır.",
+    "englishSource": "With the fees, this is more than your $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionRoomChip": {
+    "message": "$percent$ odası",
+    "englishSource": "$percent$ room",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionHalf": {
+    "message": "Yarı",
+    "englishSource": "Half"
+  },
+  "borrowActionSellPart": {
+    "message": "Şu an $amount$'lık satabilirsiniz. Daha sonra tekrar satarak daha fazlasını elde edebilirsiniz.",
+    "englishSource": "You can sell $amount$ now. Sell again after that for more.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionShort": {
+    "message": "USDC'niz kredinin tamamını karşılamamaktadır.",
+    "englishSource": "Your USDC does not cover the whole loan."
+  },
+  "borrowSwipeTake": {
+    "message": "Kaydırarak çıkarın",
+    "englishSource": "Swipe to take out"
+  },
+  "borrowSwipeSell": {
+    "message": "Satmak için kaydırın",
+    "englishSource": "Swipe to sell"
+  },
+  "borrowSwipeRepay": {
+    "message": "Geri ödeme için kaydırın",
+    "englishSource": "Swipe to repay"
+  },
+  "borrowSwipeAll": {
+    "message": "Kapatmak için kaydırın",
+    "englishSource": "Swipe to close"
+  },
+  "borrowSwipeAdd": {
+    "message": "Kaydırarak ekleyin",
+    "englishSource": "Swipe to add"
+  },
+  "borrowClosingTitle": {
+    "message": "Kredinizi kapatma",
+    "englishSource": "Closing your loan"
+  },
+  "borrowClosingStepSend": {
+    "message": "USDC, $chain$'e gider",
+    "englishSource": "USDC goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowClosingStepPay": {
+    "message": "Kredi geri ödenir",
+    "englishSource": "The loan is paid back"
+  },
+  "borrowClosingStepTake": {
+    "message": "Aave, ETH'nizi serbest bırakır",
+    "englishSource": "Aave frees your ETH"
+  },
+  "borrowClosingStepReturn": {
+    "message": "ETH, Miden'e geliyor",
+    "englishSource": "ETH comes to Miden"
+  },
+  "borrowStepUnlock": {
+    "message": "ETH'niz $chain$ üzerinde bekliyor",
+    "englishSource": "Your ETH waits on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowUnlockBody": {
+    "message": "Bu işlem güvenlidir ve normalden daha uzun sürer. Sizin yapmanız gereken hiçbir şey yoktur.",
+    "englishSource": "It is safe, and takes longer than usual. You have nothing to do."
+  },
+  "borrowClosedTitle": {
+    "message": "ETH'niz geri geldi",
+    "englishSource": "Your ETH is back"
+  },
+  "borrowClosedPlain": {
+    "message": "Krediniz kapatılmıştır",
+    "englishSource": "Your loan is closed"
+  },
+  "borrowClosedBack": {
+    "message": "Miden'e geri dönelim",
+    "englishSource": "Back on Miden"
+  },
+  "borrowClosedBorrowed": {
+    "message": "Ödünç aldınız",
+    "englishSource": "You borrowed"
+  },
+  "borrowClosedInterest": {
+    "message": "Ödediğiniz faiz",
+    "englishSource": "Interest you paid"
+  },
+  "borrowClosedOpen": {
+    "message": "Açık günler",
+    "englishSource": "Days open"
+  },
+  "borrowClosedToday": {
+    "message": "1'den az",
+    "englishSource": "Less than 1"
+  },
+  "borrowClosedAgain": {
+    "message": "Tekrar ödünç alın",
+    "englishSource": "Borrow again"
+  },
+  "borrowHomeOpening": {
+    "message": "Açılış. Bread hesabınızı kapatabilirsiniz.",
+    "englishSource": "Opening. You can close Bread."
+  },
+  "borrowHomeClosing": {
+    "message": "ETH'niz geri geliyor",
+    "englishSource": "Your ETH is on its way back"
+  },
+  "borrowHomeRefused": {
+    "message": "Hesap açılmadı. ETH'niz güvende.",
+    "englishSource": "It did not open. Your ETH is safe."
   }
 }

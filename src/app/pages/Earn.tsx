@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { HomeGroupPane } from 'app/layouts/HomeGroupPane';
-import { FeatureUnavailableNotice } from 'components/FeatureUnavailable';
+import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { CardButton } from 'components/ui/Card';
 import { EmptyState } from 'components/ui/EmptyState';
@@ -13,6 +13,8 @@ import { TextAction } from 'components/ui/TextAction';
 import { useFeatureAvailability } from 'lib/remote-config/use-feature-availability';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
+import { useEarnSides } from 'screens/borrow-flow/earn-side';
+import { EarnSwitch } from 'screens/borrow-flow/EarnSwitch';
 import { CommandEarn } from 'screens/earn-flow/CommandEarn';
 import {
   EarnAssetMark,
@@ -50,32 +52,44 @@ const Earn: FC = () => {
   // The vault view's notice, said here too so the tab does not read as open before a vault is opened.
   const earnDeposit = useFeatureAvailability('earnDeposit', { hold: !notOnNetwork });
 
+  // The Borrow side. It is there only with an open market or a loan; without one the tab is Earn alone.
+  const sides = useEarnSides({
+    empty: positions.length === 0 && !isLoading && !loadFailed,
+    paused: notOnNetwork || isFeatureBlocked(earnDeposit)
+  });
+
   if (command)
     return (
-      <CommandEarn
-        summary={summary}
-        positions={positions}
-        vaults={vaults}
-        vaultsPending={vaultsPending}
-        isLoading={isLoading}
-        isRefreshing={isRefreshing}
-        error={error}
-        loadError={loadError}
-        notOnNetwork={notOnNetwork}
-        onRetry={refetch}
-        onDeposit={vaultId => navigate(`/earn/vaults/${encodeURIComponent(vaultId)}`)}
-        onWithdraw={positionId => navigate(`/earn/positions/${encodeURIComponent(positionId)}`)}
-      />
+      <EarnSwitch sides={sides}>
+        <CommandEarn
+          summary={summary}
+          positions={positions}
+          vaults={vaults}
+          vaultsPending={vaultsPending}
+          isLoading={isLoading}
+          isRefreshing={isRefreshing}
+          error={error}
+          loadError={loadError}
+          notOnNetwork={notOnNetwork}
+          onRetry={refetch}
+          onDeposit={vaultId => navigate(`/earn/vaults/${encodeURIComponent(vaultId)}`)}
+          onWithdraw={positionId => navigate(`/earn/positions/${encodeURIComponent(positionId)}`)}
+        />
+      </EarnSwitch>
     );
+  // The switch is the first line of the pane, at the height where a pane with no title starts.
+  const top = sides.shown ? 'visual' : 'root';
 
   // A network with no Earn has nothing to load or retry, so it gets neither the summary nor the load error.
   if (notOnNetwork) {
     return (
-      <HomeGroupPane paneTestId="earn-page">
+      <HomeGroupPane paneTestId="earn-page" top={top}>
         <h1 data-testid="earn-title" className="sr-only">
           {t('earnTitle')}
         </h1>
-        <EmptyState icon={IconName.Earn} title={t('earnUnavailableOnNetwork')} data-testid="earn-unavailable" />
+        <EarnSwitch sides={sides}>
+          <EmptyState icon={IconName.Earn} title={t('earnUnavailableOnNetwork')} data-testid="earn-unavailable" />
+        </EarnSwitch>
       </HomeGroupPane>
     );
   }
@@ -84,84 +98,86 @@ const Earn: FC = () => {
     // The shared home-group pane (HomeGroupPane): the page margin, the offset to the title, the
     // scroll and gesture contract and the clearance over the tab bar, the same as Send, Receive
     // and Swap. 20px between sections is this page's own.
-    <HomeGroupPane paneTestId="earn-page">
+    <HomeGroupPane paneTestId="earn-page" top={top}>
       {/* No visible title: the summary's "Total earned" is the pane's first line, at the height Send's
           and Swap's first lines sit, so nothing moves as you switch between them. The page is still
           named for assistive tech, as Receive's is. */}
       <h1 data-testid="earn-title" className="sr-only">
         {t('earnTitle')}
       </h1>
-      <div className="flex flex-col gap-5">
-        <FeatureUnavailableNotice
-          feature="earnDeposit"
-          availability={earnDeposit}
-          data-testid="earn-unavailable-notice"
-        />
-        {/* No summary until positions have loaded: an empty fallback, in flight or failed, would read as "$0". */}
-        {!(positions.length === 0 && (isLoading || loadFailed)) && (
-          <EarnSummaryPanel summary={summary} titleId="earn-summary-title" />
-        )}
+      <EarnSwitch sides={sides}>
+        <div className="flex flex-col gap-5">
+          <FeatureUnavailableNotice
+            feature="earnDeposit"
+            availability={earnDeposit}
+            data-testid="earn-unavailable-notice"
+          />
+          {/* No summary until positions have loaded: an empty fallback, in flight or failed, would read as "$0". */}
+          {!(positions.length === 0 && (isLoading || loadFailed)) && (
+            <EarnSummaryPanel summary={summary} titleId="earn-summary-title" />
+          )}
 
-        <section aria-label={t('earnCurrentPositionsTitle')}>
-          {/* The tab root's section title, with its text action, through the shared header. */}
-          <SectionHeader
-            size="xl"
-            action={
-              <TextAction onClick={() => navigate('/earn/positions')} data-testid="earn-see-all">
-                {t('earnSeeAll')}
-              </TextAction>
-            }
-          >
-            {t('earnCurrentPositionsTitle')}
-          </SectionHeader>
+          <section aria-label={t('earnCurrentPositionsTitle')}>
+            {/* The tab root's section title, with its text action, through the shared header. */}
+            <SectionHeader
+              size="xl"
+              action={
+                <TextAction onClick={() => navigate('/earn/positions')} data-testid="earn-see-all">
+                  {t('earnSeeAll')}
+                </TextAction>
+              }
+            >
+              {t('earnCurrentPositionsTitle')}
+            </SectionHeader>
 
-          {/* Only a load that settled with nothing says "no positions": while the first load is in
+            {/* Only a load that settled with nothing says "no positions": while the first load is in
               flight the slot shows a spinner, and a failed load says so and retries - in place of the
               list when there is nothing to show, above the last-good cards when there is. */}
-          {positions.length === 0 && loadFailed ? (
-            <EarnLoadError errorDiagnostics={errorDiagnostics} isRetrying={isRefreshing} onRetry={refetch} />
-          ) : positions.length === 0 && isLoading ? (
-            <EarnLoading />
-          ) : positions.length === 0 ? (
-            <EmptyState
-              surface="dashed"
-              size="compact"
-              icon={IconName.Earn}
-              title={t('earnNoActivePositionsTitle')}
-              description={t('earnNoActivePositionsBody')}
-              data-testid="earn-positions-empty"
-            />
-          ) : (
-            <>
-              {loadFailed && (
-                <EarnLoadError errorDiagnostics={errorDiagnostics} isRetrying={isRefreshing} onRetry={refetch} />
-              )}
-              <div className="-mx-4 overflow-x-auto overscroll-x-contain no-scrollbar touch-pan-x">
-                <div className="flex gap-3 px-4 pb-1">
-                  {positions.map(position => (
-                    <PositionCard key={position.id} position={position} fullWidth={positions.length === 1} />
-                  ))}
+            {positions.length === 0 && loadFailed ? (
+              <EarnLoadError errorDiagnostics={errorDiagnostics} isRetrying={isRefreshing} onRetry={refetch} />
+            ) : positions.length === 0 && isLoading ? (
+              <EarnLoading />
+            ) : positions.length === 0 ? (
+              <EmptyState
+                surface="dashed"
+                size="compact"
+                icon={IconName.Earn}
+                title={t('earnNoActivePositionsTitle')}
+                description={t('earnNoActivePositionsBody')}
+                data-testid="earn-positions-empty"
+              />
+            ) : (
+              <>
+                {loadFailed && (
+                  <EarnLoadError errorDiagnostics={errorDiagnostics} isRetrying={isRefreshing} onRetry={refetch} />
+                )}
+                <div className="-mx-4 overflow-x-auto overscroll-x-contain no-scrollbar touch-pan-x">
+                  <div className="flex gap-3 px-4 pb-1">
+                    {positions.map(position => (
+                      <PositionCard key={position.id} position={position} fullWidth={positions.length === 1} />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
-        </section>
-
-        {/* Show progress until the vault catalogue is ready. */}
-        {vaultsPending && vaults.length === 0 && <EarnLoading />}
-        {vaults.length > 0 && (
-          <section aria-label={t('earnVaultsTitle')}>
-            <SectionHeader size="xl">{t('earnVaultsTitle')}</SectionHeader>
-
-            {/* Cards in a list are separated by space, 12px, not hairlines. */}
-            <div className="flex flex-col gap-3">
-              {vaults.map(vault => (
-                <VaultRow key={vault.id} vault={vault} />
-              ))}
-            </div>
+              </>
+            )}
           </section>
-        )}
-      </div>
+
+          {/* Show progress until the vault catalogue is ready. */}
+          {vaultsPending && vaults.length === 0 && <EarnLoading />}
+          {vaults.length > 0 && (
+            <section aria-label={t('earnVaultsTitle')}>
+              <SectionHeader size="xl">{t('earnVaultsTitle')}</SectionHeader>
+
+              {/* Cards in a list are separated by space, 12px, not hairlines. */}
+              <div className="flex flex-col gap-3">
+                {vaults.map(vault => (
+                  <VaultRow key={vault.id} vault={vault} />
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </EarnSwitch>
     </HomeGroupPane>
   );
 };

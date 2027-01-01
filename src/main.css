@@ -871,6 +871,9 @@ body[data-page-card][data-page-card-home]::before {
     --action-perps-ink: #3a696e;
     --action-predictions-ink: #4747b8;
     --action-packet-ink: #9c2b20;
+    --action-borrow: #8a5633;
+    --action-borrow-tint: #f5ebe1;
+    --action-borrow-ink: #774625;
     /* Each flow's accent is its tab's action colour. */
     --accent-send: var(--action-send);
     --accent-send-tint: var(--action-send-tint);
@@ -893,6 +896,9 @@ body[data-page-card][data-page-card-home]::before {
     --accent-packet: var(--action-packet);
     --accent-packet-tint: var(--action-packet-tint);
     --accent-packet-ink: var(--action-packet-ink);
+    --accent-borrow: var(--action-borrow);
+    --accent-borrow-tint: var(--action-borrow-tint);
+    --accent-borrow-ink: var(--action-borrow-ink);
     /* What a flow draws ON its fill (a glyph, the toggle thumb, the CTA label) needs 3:1 there. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #ffffff;
@@ -902,6 +908,7 @@ body[data-page-card][data-page-card-home]::before {
     --accent-perps-on: #ffffff;
     --accent-predictions-on: #ffffff;
     --accent-packet-on: #ffffff;
+    --accent-borrow-on: #ffffff;
     --predictions-yes-bg: #2f7236;
     --predictions-yes-on: #ffffff;
     --predictions-no-bg: #b83227;
@@ -940,6 +947,7 @@ body[data-page-card][data-page-card-home]::before {
     --tx-perps: var(--action-perps);
     --tx-predictions: var(--action-predictions);
     --tx-packet: var(--action-packet);
+    --tx-borrow: var(--action-borrow);
     --tx-faucet: #ba839f;
     /* A mark with no category of its own (the Activity groups' "Other"): the same neutral a
      * cancelled or expired row's mark wears too. */
@@ -1183,6 +1191,9 @@ body[data-page-card][data-page-card-home]::before {
     --action-perps-ink: var(--action-perps);
     --action-predictions-ink: var(--action-predictions);
     --action-packet-ink: var(--action-packet);
+    --action-borrow: #d9a873;
+    --action-borrow-tint: #33291f;
+    --action-borrow-ink: #e2b98d;
     /* Dark mode's send, receive and swap fills are pastels, where white falls under 3:1. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #191919;
@@ -1192,7 +1203,9 @@ body[data-page-card][data-page-card-home]::before {
     --accent-perps-on: #191919;
     --accent-predictions-on: #191919;
     --accent-packet-on: #191919;
+    --accent-borrow-on: #191919;
     --tx-packet: #c94436;
+    --tx-borrow: #a86f45;
     --predictions-yes-bg: #82c48c;
     --predictions-yes-on: #191919;
     --predictions-no-bg: #f27469;

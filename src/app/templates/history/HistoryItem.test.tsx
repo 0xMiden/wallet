@@ -91,6 +91,7 @@ jest.mock('./TransactionIcon', () => ({
 }));
 jest.mock('./transactionUtils', () => ({
   isFaucetRequest: jest.fn(() => false),
+  formatMoneyAmount: jest.requireActual('./transactionUtils').formatMoneyAmount,
   bridgeRowDisplay: jest.fn(),
   bridgeInRowDisplay: jest.requireActual('./transactionUtils').bridgeInRowDisplay,
   nextNearIntentsEntryExpiryAt: jest.requireActual('./transactionUtils').nextNearIntentsEntryExpiryAt,
@@ -195,6 +196,36 @@ describe('HistoryItem', () => {
     render(<HistoryItem entry={makeEntry({ txType: 'bridged-send' })} fullHistory lastEntry={false} />);
 
     expect(screen.getByText('4.98 Test Epoch USDC')).toBeInTheDocument();
+  });
+
+  it('names a trip to a loan and what left Miden, without the route or the loan address', () => {
+    jest.mocked(bridgeRowDisplay).mockReturnValue({
+      inSymbol: 'ETH',
+      outSymbol: 'ETH',
+      inLabel: 'ETH',
+      outLabel: 'ETH',
+      outAmount: '0.49',
+      providerLabel: 'Epoch',
+      network: 'Base',
+      status: 'pending'
+    });
+
+    render(
+      <HistoryItem
+        entry={makeEntry({
+          txType: 'bridged-send',
+          amount: '0.5',
+          secondaryAddress: '0x1111111111111111111111111111111111111111',
+          borrow: { loanId: 'account:0', operationId: 'operation', kind: 'open' }
+        })}
+        fullHistory
+      />
+    );
+
+    expect(screen.getByText('t:borrowTripEthLocked')).toBeInTheDocument();
+    expect(screen.getByText('-0.5 ETH')).toBeInTheDocument();
+    expect(screen.queryByText('t:bridgeRowVia')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('addr')).not.toBeInTheDocument();
   });
 
   it('shows a NEAR Intents send with the quoted destination amount, its symbol and the destination chain', () => {

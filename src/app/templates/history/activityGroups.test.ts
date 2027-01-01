@@ -443,6 +443,16 @@ describe('activityGroupPath', () => {
   });
 });
 
+describe('a bridge row of a loan', () => {
+  const borrow = { loanId: 'me:0', operationId: 'operation', kind: 'open' } as const;
+
+  it.each(['bridged-send', 'bridged-receive'] as const)('puts a %s in Earn, and not under the loan address', txType => {
+    const trip = entry({ txType, secondaryAddress: '0x1111111111111111111111111111111111111111', borrow });
+    expect(activityCategoryOf(trip)).toBe('earn');
+    expect(activityGroupKeyOf(trip)).toEqual({ kind: 'other', id: 'other' });
+  });
+});
+
 describe('activityCategoryOf', () => {
   const EXPECTED: Record<ITransactionType, ActivityCategory> = {
     send: 'transfer',

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { claimAccentColor, TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
 import { TokenAmount } from 'components/ui/TokenAmount';
+import { borrowLinkOf } from 'lib/borrow/link';
 import { EARN_LENDER_FAMILY_NAMES, earnLenderFamily } from 'lib/epoch/pools';
 import { AmountRounding, formatAmountDisplay } from 'lib/i18n/amount-display';
 import { GC_DECIMALS } from 'lib/miden/arcade/gc-sale';
@@ -86,7 +87,8 @@ export const ARROW_INK = {
   'var(--tx-bridge)': '#ffffff',
   'var(--tx-earn)': '#ffffff',
   'var(--action-earn)': '#ffffff',
-  'var(--accent-earn)': '#ffffff'
+  'var(--accent-earn)': '#ffffff',
+  'var(--tx-borrow)': '#ffffff'
 } as const satisfies Record<string, string>;
 
 /** A fill the badge has an arrow ink for; any other fill is a compile error, not an unreadable arrow. */
@@ -413,6 +415,23 @@ export const useTransactionSummaryBadgeContent = (
         lhs: formatMarketDepositUsdcx(marketDeposit.amountUsd),
         rhs: <span className="min-w-0 truncate">{venueLabel}</span>,
         fillForArrow: marketDeposit.venue === 'predictions' ? 'var(--accent-predictions)' : 'var(--accent-perps)'
+      };
+    }
+
+    // A trip to a loan: what leaves Miden, and that it goes to the loan. What arrives is the loan page's to say.
+    if (transaction?.type === 'bridged-send' && borrowLinkOf(transaction)) {
+      const metadata = resolveDisplayMetadata(transaction.faucetId, assetsMetadata, nativeFaucetId);
+      const symbol = midenTokenLabel(bridgeConfig, transaction.faucetId, metadata.symbol);
+      const { amount } = transaction;
+      return {
+        lhs:
+          amount !== undefined && hasKnownScale(metadata) ? (
+            <TokenAmount amount={amount} decimals={metadata.decimals} symbol={symbol} rounding="up" />
+          ) : (
+            symbol
+          ),
+        rhs: t('borrowLoan'),
+        fillForArrow: TRANSACTION_COLORS.borrow
       };
     }
 

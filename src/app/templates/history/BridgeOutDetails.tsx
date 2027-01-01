@@ -91,6 +91,8 @@ interface BridgeOutHeroInput {
   endedTitle?: string;
   /** Why it did not arrive, in place of the network. */
   reason?: string;
+  /** The name of a Borrow trip. It is the line over the amount in each state, and the logo takes the Borrow colour. */
+  loanTitle?: string;
 }
 
 /**
@@ -100,17 +102,22 @@ interface BridgeOutHeroInput {
  */
 export const bridgeOutHero = (
   t: TFunction,
-  { status, faucetId, sent, received, network, endedTitle, reason }: BridgeOutHeroInput
+  { status, faucetId, sent, received, network, endedTitle, reason, loanTitle }: BridgeOutHeroInput
 ): DepositHero => {
   const stage = bridgeOutStage(status);
   const amounts = crossingAmounts(sent, stage === 'ended' ? undefined : received);
+  const bridgeTitle =
+    stage === 'ended' ? (endedTitle ?? t('commandBridge')) : t(stage === 'arrived' ? 'youBridged' : 'bridging');
 
   return {
     visual: (
-      <BridgeTokenLogo faucetId={faucetId} mark={stage === 'ended' && status !== 'unconfirmed' ? 'failed' : 'send'} />
+      <BridgeTokenLogo
+        faucetId={faucetId}
+        mark={stage === 'ended' && status !== 'unconfirmed' ? 'failed' : 'send'}
+        borrow={loanTitle !== undefined}
+      />
     ),
-    eyebrow:
-      stage === 'ended' ? (endedTitle ?? t('commandBridge')) : t(stage === 'arrived' ? 'youBridged' : 'bridging'),
+    eyebrow: loanTitle ?? bridgeTitle,
     amount: amounts.shown,
     caption:
       stage === 'ended' && reason !== undefined ? (

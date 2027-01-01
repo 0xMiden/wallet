@@ -2,6 +2,7 @@ import { NoteType } from '@miden-sdk/miden-sdk/lazy';
 
 import { getMessage, getNumberSymbols } from 'lib/i18n/core';
 import {
+  BridgedSendTransaction,
   ITransactionStatus,
   SendTransaction,
   type IOneClickPhase,
@@ -414,6 +415,18 @@ describe('getProcessingTitleKey', () => {
     [undefined, 'generatingTransaction']
   ])('titles the in-progress view for %s', (type, expected) => {
     expect(getProcessingTitleKey(type)).toBe(expected);
+  });
+
+  it.each([
+    ['open', 'borrowSendingEth'],
+    ['add', 'borrowSendingEth'],
+    ['repay', 'borrowSendingRepayment']
+  ])('titles the trip of a loan for its money (%s)', (kind, expected) => {
+    const row: ITransaction = {
+      ...new BridgedSendTransaction('account', 1n, '0x1111', 8453, 'epoch', 'faucet'),
+      extraInputs: { provider: 'epoch', borrow: { loanId: 'account:0', operationId: 'operation', kind } }
+    };
+    expect(getProcessingTitleKey('bridged-send', row)).toBe(expected);
   });
 });
 

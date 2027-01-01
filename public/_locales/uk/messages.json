@@ -19095,9 +19095,49 @@
     "message": "Очистіть подані та очікувані на розрахунок операції. «Бернер» залишатиметься активним до завершення розрахунку.",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   },
+  "borrowTripEthLocked": {
+    "message": "ETH як застава за позику",
+    "englishSource": "ETH for a loan"
+  },
+  "borrowTripMoreEth": {
+    "message": "Більше ETH за позику",
+    "englishSource": "More ETH for a loan"
+  },
+  "borrowTripRepayment": {
+    "message": "Погашення позики",
+    "englishSource": "Loan repayment"
+  },
+  "borrowTripBorrowed": {
+    "message": "Запозичені USDC",
+    "englishSource": "Borrowed USDC"
+  },
+  "borrowTripEthBack": {
+    "message": "Повернення ETH після позики",
+    "englishSource": "ETH back from a loan"
+  },
+  "borrowTripUsdcBack": {
+    "message": "Повернення USDC після позики",
+    "englishSource": "USDC back from a loan"
+  },
+  "borrowTripNext": {
+    "message": "На вашій сторінці позики вказано наступні кроки.",
+    "englishSource": "Your loan page shows the next steps."
+  },
   "borrowViewLoan": {
     "message": "Переглянути позику",
     "englishSource": "View loan"
+  },
+  "borrowLoan": {
+    "message": "Кредит",
+    "englishSource": "Loan"
+  },
+  "borrowSendingEth": {
+    "message": "Відправлення ETH",
+    "englishSource": "Sending ETH"
+  },
+  "borrowSendingRepayment": {
+    "message": "Відправлення погашення",
+    "englishSource": "Sending repayment"
   },
   "borrowAlertLowTitle": {
     "message": "Ваш кредит потребує уваги",
@@ -19123,6 +19163,14 @@
     "message": "Завдяки продажу було погашено частину вашого кредиту. Відкрийте його, щоб побачити, що залишилося.",
     "englishSource": "The sale paid a part of your loan. Open it to see what is left."
   },
+  "borrowTabBorrow": {
+    "message": "Запозичення",
+    "englishSource": "Borrow"
+  },
+  "borrowTabLabel": {
+    "message": "Заробляти або позичати",
+    "englishSource": "Earn or borrow"
+  },
   "borrowAlertNear": {
     "message": "ETH може впасти лише на $percent$",
     "englishSource": "ETH can fall only $percent$ more",
@@ -19131,5 +19179,1038 @@
         "content": "$1"
       }
     }
+  },
+  "borrowIntroUpTo": {
+    "message": "Ви можете позичити до",
+    "englishSource": "You can borrow up to"
+  },
+  "borrowIntroWith": {
+    "message": "Проти вашого $eth$",
+    "englishSource": "Against your $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowIntroRiskBody": {
+    "message": "Ваші ETH залишаються заблокованими до повного погашення боргу. Якщо їхня ціна надто сильно впаде, Aave продасть їх, щоб погасити позику.",
+    "englishSource": "Your ETH is locked until you pay back. If its price falls too far, Aave sells it to pay the loan."
+  },
+  "borrowIntroAction": {
+    "message": "Отримати USDC у позику",
+    "englishSource": "Borrow USDC"
+  },
+  "borrowIntroNoEth": {
+    "message": "Щоб отримати позику на Miden, вам потрібні ETH.",
+    "englishSource": "You need ETH on Miden to borrow."
+  },
+  "borrowIntroGetEth": {
+    "message": "Отримати ETH",
+    "englishSource": "Get ETH"
+  },
+  "borrowIntroNoPrice": {
+    "message": "Нові позики очікують, доки Bread знову не отримає ціну ETH.",
+    "englishSource": "New loans wait until Bread has the ETH price again."
+  },
+  "borrowNotAvailable": {
+    "message": "Позики наразі недоступні.",
+    "englishSource": "Borrowing is not available right now."
+  },
+  "borrowStale": {
+    "message": "Ці значення не є актуальними.",
+    "englishSource": "These values are not up to date."
+  },
+  "borrowNewLoan": {
+    "message": "Новий кредит",
+    "englishSource": "New loan"
+  },
+  "borrowMarketOn": {
+    "message": "$market$ на $chain$",
+    "englishSource": "$market$ on $chain$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowMarketTitle": {
+    "message": "Де взяти позику",
+    "englishSource": "Where to borrow"
+  },
+  "borrowMarketClosed": {
+    "message": "Наразі нових позик немає",
+    "englishSource": "No new loans now"
+  },
+  "borrowPoolClosed": {
+    "message": "Aave на $chain$ наразі не надає нових позик.",
+    "englishSource": "Aave on $chain$ gives no new loans now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLabel": {
+    "message": "Ви отримуєте",
+    "englishSource": "You get"
+  },
+  "borrowAmountUpTo": {
+    "message": "До $amount$",
+    "englishSource": "Up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountTooMuch": {
+    "message": "Ваші ETH покривають суму до $amount$",
+    "englishSource": "Your ETH covers up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountRouteMax": {
+    "message": "Один кредит зараз може становити до $amount$",
+    "englishSource": "One loan can be up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountPoolMax": {
+    "message": "Aave зараз може надати позику на суму до $amount$",
+    "englishSource": "Aave can lend up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLock": {
+    "message": "Ви блокуєте",
+    "englishSource": "You lock"
+  },
+  "borrowAmountLockSlider": {
+    "message": "ETH для блокування",
+    "englishSource": "ETH to lock"
+  },
+  "borrowAmountLeast": {
+    "message": "Найменша кількість ETH",
+    "englishSource": "Least ETH"
+  },
+  "borrowAmountMost": {
+    "message": "Більше ETH, безпечніше",
+    "englishSource": "More ETH, safer"
+  },
+  "borrowAmountAll": {
+    "message": "Для цього кредиту потрібні всі ваші ETH.",
+    "englishSource": "This loan needs all your ETH."
+  },
+  "borrowEthNow": {
+    "message": "ETH зараз",
+    "englishSource": "ETH now"
+  },
+  "borrowSellsBelow": {
+    "message": "Aave продає нижче",
+    "englishSource": "Aave sells below"
+  },
+  "borrowReviewTitle": {
+    "message": "Переглянути кредит",
+    "englishSource": "Review loan"
+  },
+  "borrowReviewSaleValue": {
+    "message": "$price$ (−$percent$)",
+    "englishSource": "$price$ (−$percent$)",
+    "placeholders": {
+      "price": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewLoss": {
+    "message": "Ви втрачаєте $eth$",
+    "englishSource": "You lose $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewInterest": {
+    "message": "Відсотки",
+    "englishSource": "Interest"
+  },
+  "borrowReviewInterestValue": {
+    "message": "$rate$ на рік",
+    "englishSource": "$rate$ a year",
+    "placeholders": {
+      "rate": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewSummary": {
+    "message": "$market$ на $chain$ · Публічне · Без терміну виконання",
+    "englishSource": "$market$ on $chain$ · Public · No due date",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewMonth": {
+    "message": "Відсотки на місяць",
+    "englishSource": "Interest a month"
+  },
+  "borrowReviewFees": {
+    "message": "Комісії",
+    "englishSource": "Fees"
+  },
+  "borrowReviewLeast": {
+    "message": "Ви отримуєте щонайменше",
+    "englishSource": "You get at least"
+  },
+  "borrowReviewDue": {
+    "message": "Погасити",
+    "englishSource": "Pay back"
+  },
+  "borrowReviewDueValue": {
+    "message": "У будь-який час",
+    "englishSource": "Any time"
+  },
+  "borrowReviewSeen": {
+    "message": "Хто може це бачити",
+    "englishSource": "Who can see it"
+  },
+  "borrowReviewSeenValue": {
+    "message": "Усі",
+    "englishSource": "Everyone"
+  },
+  "borrowReviewSwipe": {
+    "message": "Проведіть пальцем, щоб взяти в борг",
+    "englishSource": "Swipe to borrow"
+  },
+  "borrowReviewStale": {
+    "message": "Ціна ETH змінилася. Поверніться назад і виберіть суму ще раз.",
+    "englishSource": "The ETH price changed. Go back and choose the amount again."
+  },
+  "borrowAbout": {
+    "message": "Про $amount$",
+    "englishSource": "About $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowConfirmOpen": {
+    "message": "Підтвердіть цей кредит",
+    "englishSource": "Confirm this loan"
+  },
+  "borrowConfirmChange": {
+    "message": "Підтвердіть цю зміну",
+    "englishSource": "Confirm this change"
+  },
+  "borrowConfirmReturn": {
+    "message": "Підтвердіть це повернення",
+    "englishSource": "Confirm this return"
+  },
+  "borrowSignFailed": {
+    "message": "Це не спрацювало, і нічого не було надіслано. Спробуйте ще раз.",
+    "englishSource": "That did not work, and nothing was sent. Try again."
+  },
+  "borrowSignAgain": {
+    "message": "Адреса позики змінилася. Проведіть пальцем ще раз.",
+    "englishSource": "The loan address changed. Swipe again."
+  },
+  "borrowTryAgain": {
+    "message": "Це не спрацювало. Спробуйте ще раз.",
+    "englishSource": "That did not work. Try again."
+  },
+  "borrowQuoteAboveLimit": {
+    "message": "Це більше ETH, ніж можна взяти з собою за одну поїздку. Обирайте менше.",
+    "englishSource": "This is more ETH than one trip can take now. Choose less."
+  },
+  "borrowQuoteTooSmall": {
+    "message": "Ця сума занадто мала для сплати комісій.",
+    "englishSource": "This amount is too small for its fees."
+  },
+  "borrowQuoteNoRoute": {
+    "message": "Наразі немає шляху до $chain$ для цієї суми.",
+    "englishSource": "There is no route to $chain$ for this amount now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowQuoteFeeHigh": {
+    "message": "Комісія на $chain$ зараз занадто висока: $fee$.",
+    "englishSource": "The fee on $chain$ is too high now: $fee$.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "fee": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowQuoteUnavailable": {
+    "message": "Bread наразі не може отримувати комісійні.",
+    "englishSource": "Bread cannot get the fees now."
+  },
+  "borrowQuoteChanged": {
+    "message": "Ціна змінилася. Виберіть суму ще раз.",
+    "englishSource": "The price changed. Choose the amount again."
+  },
+  "borrowQuoteUseOther": {
+    "message": "Використовуйте $chain$",
+    "englishSource": "Use $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningTitle": {
+    "message": "Відкриття вашого кредиту",
+    "englishSource": "Opening your loan"
+  },
+  "borrowOpeningClose": {
+    "message": "Ви можете закрити Bread",
+    "englishSource": "You can close Bread"
+  },
+  "borrowOpeningCloseBody": {
+    "message": "Ви підписали. Решта відбувається без вашої участі.",
+    "englishSource": "You signed. The rest runs without you."
+  },
+  "borrowOpeningLate": {
+    "message": "Ваші ETH затримуються",
+    "englishSource": "Your ETH is late"
+  },
+  "borrowOpeningLateBody": {
+    "message": "Це ще не відбулося. Ви нічого не винні.",
+    "englishSource": "It has not arrived yet. You owe nothing."
+  },
+  "borrowOpeningSummary": {
+    "message": "$usdc$ проти $eth$",
+    "englishSource": "$usdc$ against $eth$",
+    "placeholders": {
+      "usdc": {
+        "content": "$1"
+      },
+      "eth": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowOpeningStepSend": {
+    "message": "ETH надходить у $chain$",
+    "englishSource": "ETH goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningStepLoan": {
+    "message": "Aave блокує їх і надає в позику USDC",
+    "englishSource": "Aave locks it and lends USDC"
+  },
+  "borrowOpeningStepReturn": {
+    "message": "USDC з’являється на Miden",
+    "englishSource": "USDC comes to Miden"
+  },
+  "borrowRouteLoan": {
+    "message": "Ваш кредит на $chain$",
+    "englishSource": "Your loan on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBackToEarn": {
+    "message": "Назад до «Заробляти»",
+    "englishSource": "Back to Earn"
+  },
+  "borrowArrivedTitle": {
+    "message": "Ваші USDC знаходяться на Miden",
+    "englishSource": "Your USDC is on Miden"
+  },
+  "borrowRefusedTitle": {
+    "message": "Ваш кредит не було відкрито",
+    "englishSource": "Your loan did not open"
+  },
+  "borrowNotOpened": {
+    "message": "Ваші ETH не пішли на кредит. Ви нікому нічого не винні.",
+    "englishSource": "Your ETH did not go to the loan. You owe nothing."
+  },
+  "borrowNotOpenedSent": {
+    "message": "Ваші ETH не надійшли на рахунок позики. Ви нічого не винні. Відстежуйте свої ETH у розділі «Активність».",
+    "englishSource": "Your ETH did not reach the loan. You owe nothing. Follow your ETH in Activity."
+  },
+  "borrowRefusedPrice": {
+    "message": "ETH впав занадто сильно по дорозі. Ви нічого не винні.",
+    "englishSource": "ETH fell too far on the way. You owe nothing."
+  },
+  "borrowRefusedPool": {
+    "message": "Наразі Aave не надає позик такого розміру. Ви нічого не винні.",
+    "englishSource": "Aave gives no loans of this size now. You owe nothing."
+  },
+  "borrowRefusedLittle": {
+    "message": "Надходить менше ETH, ніж потрібно для цього кредиту. Ви нічого не винні.",
+    "englishSource": "Less ETH arrived than this loan needs. You owe nothing."
+  },
+  "borrowRefusedFee": {
+    "message": "Комісія мережі перевищила ваш ліміт. Ви нічого не винні.",
+    "englishSource": "The network fee went above your limit. You owe nothing."
+  },
+  "borrowRefusedLate": {
+    "message": "Ваші ETH надійшли запізно, тому позика не відкрилася автоматично. Ви нічого не винні.",
+    "englishSource": "Your ETH came too late, so the loan did not open by itself. You owe nothing."
+  },
+  "borrowRefusedOther": {
+    "message": "Aave не брала позику. Ви нікому нічого не винні.",
+    "englishSource": "Aave did not take the loan. You owe nothing."
+  },
+  "borrowRefusedWaits": {
+    "message": "Очікує на вашій адресі для отримання позики",
+    "englishSource": "Waits at your loan address"
+  },
+  "borrowRefusedRetry": {
+    "message": "Отримати позику на суму $amount$",
+    "englishSource": "Borrow $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBringBack": {
+    "message": "Поверніть це",
+    "englishSource": "Bring it back"
+  },
+  "borrowReturnTitle": {
+    "message": "Повернімося до Miden",
+    "englishSource": "Bring it back to Miden"
+  },
+  "borrowReturnSwipe": {
+    "message": "Проведіть пальцем, щоб повернути",
+    "englishSource": "Swipe to bring back"
+  },
+  "borrowReturnParts": {
+    "message": "Надходить у $count$ частин",
+    "englishSource": "Arrives in $count$ parts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnSmall": {
+    "message": "Сума $amount$ занадто мала, щоб її повернути.",
+    "englishSource": "$amount$ is too small to send back.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnLater": {
+    "message": "Ваші ETH повернулися. Поверніть USDC негайно.",
+    "englishSource": "Your ETH is back. Bring the USDC back now."
+  },
+  "borrowReturnStopped": {
+    "message": "Шлях назад зупинився",
+    "englishSource": "The way back stopped"
+  },
+  "borrowReturnStoppedBody": {
+    "message": "Ваші кошти у безпеці на вашій кредитній адресі.",
+    "englishSource": "Your money is safe at your loan address."
+  },
+  "borrowReturningTitle": {
+    "message": "Повертаючись до Miden",
+    "englishSource": "Coming back to Miden"
+  },
+  "borrowArrives": {
+    "message": "З’являється на Miden",
+    "englishSource": "Arrives on Miden"
+  },
+  "borrowIdle": {
+    "message": "$amount$ чекає на вашій адресі для отримання позики.",
+    "englishSource": "$amount$ waits at your loan address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowStopped": {
+    "message": "Ваша остання зміна не відбулася. Ваші гроші в безпеці.",
+    "englishSource": "Your last change did not go through. Your money is safe."
+  },
+  "borrowStoppedFee": {
+    "message": "Комісія мережі перевищила ваш ліміт, тому ваше останнє змінення зупинилося.",
+    "englishSource": "The network fee went above your limit, so your last change stopped."
+  },
+  "borrowStoppedSale": {
+    "message": "Курс ETH впав, тому зараз ви можете продати менше за один раз. Нічого не було продано.",
+    "englishSource": "ETH fell, so you can sell less at one time now. Nothing was sold."
+  },
+  "borrowStoppedPool": {
+    "message": "Aave наразі не може надати позику на цю суму, тому ваша остання зміна зупинилася.",
+    "englishSource": "Aave cannot lend that amount now, so your last change stopped."
+  },
+  "borrowLoanTitle": {
+    "message": "Ваш кредит",
+    "englishSource": "Your loan"
+  },
+  "borrowLoanOwe": {
+    "message": "Ви зобов’язані",
+    "englishSource": "You owe"
+  },
+  "borrowLoanLocked": {
+    "message": "$eth$ у позиці",
+    "englishSource": "$eth$ in the loan",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanGrows": {
+    "message": "Зростає приблизно на $amount$ на день",
+    "englishSource": "Grows about $amount$ a day",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanNoDebt": {
+    "message": "Ви нічого не винні",
+    "englishSource": "You owe nothing"
+  },
+  "borrowLoanNoDebtBody": {
+    "message": "Виводьте свої ETH, коли захочете.",
+    "englishSource": "Take your ETH out when you want."
+  },
+  "borrowLevelCalm": {
+    "message": "Достатньо місця",
+    "englishSource": "Plenty of room"
+  },
+  "borrowLevelWatch": {
+    "message": "Менше місця",
+    "englishSource": "Less room"
+  },
+  "borrowLevelAct": {
+    "message": "Дійте вже зараз",
+    "englishSource": "Act now"
+  },
+  "borrowRoomCalm": {
+    "message": "ETH може впасти на $percent$, перш ніж Aave продасть ваші токени",
+    "englishSource": "ETH can fall $percent$ before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomWatch": {
+    "message": "ETH може впасти ще на $percent$, перш ніж Aave продасть ваші токени",
+    "englishSource": "ETH can fall $percent$ more before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomAct": {
+    "message": "Якщо ETH впаде ще на $percent$, Aave продасть ваші",
+    "englishSource": "If ETH falls $percent$ more, Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActWhole": {
+    "message": "Aave продасть достатню кількість ETH, щоб погасити весь кредит, плюс $percent$.",
+    "englishSource": "Aave would sell enough ETH to pay the whole loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActPart": {
+    "message": "Aave продасть ETH, щоб виплатити до половини суми позики плюс $percent$.",
+    "englishSource": "Aave would sell ETH to pay up to half of the loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowGroupFast": {
+    "message": "Відразу після надання позики",
+    "englishSource": "Right from the loan"
+  },
+  "borrowGroupFastSub": {
+    "message": "Швидше",
+    "englishSource": "Faster"
+  },
+  "borrowGroupSlow": {
+    "message": "З вашого балансу на Miden",
+    "englishSource": "From your Miden balance"
+  },
+  "borrowGroupSlowSub": {
+    "message": "Займає більше часу",
+    "englishSource": "Takes longer"
+  },
+  "borrowActMore": {
+    "message": "Дізнайтеся більше",
+    "englishSource": "Borrow more"
+  },
+  "borrowActTake": {
+    "message": "Вивести ETH",
+    "englishSource": "Take ETH out"
+  },
+  "borrowActSell": {
+    "message": "Продайте ETH, щоб погасити кредит",
+    "englishSource": "Sell ETH to pay the loan"
+  },
+  "borrowActSellShort": {
+    "message": "Продаж ETH",
+    "englishSource": "Sell ETH"
+  },
+  "borrowActSellSub": {
+    "message": "Для цього вам не потрібні USDC",
+    "englishSource": "You need no USDC for this"
+  },
+  "borrowActRepay": {
+    "message": "Погашення за допомогою USDC",
+    "englishSource": "Repay with USDC"
+  },
+  "borrowActRepayShort": {
+    "message": "Погашення",
+    "englishSource": "Repay"
+  },
+  "borrowActRepaySub": {
+    "message": "Частково або повністю, щоб повернути свої ETH",
+    "englishSource": "A part, or all to get your ETH back"
+  },
+  "borrowActAdd": {
+    "message": "Додати ETH",
+    "englishSource": "Add ETH"
+  },
+  "borrowActAddSub": {
+    "message": "Це дає вам більше свободи",
+    "englishSource": "Gives you more room"
+  },
+  "borrowActNoRoom": {
+    "message": "За такої ціни на ETH немає місця",
+    "englishSource": "No room at this ETH price"
+  },
+  "borrowActNoPrice": {
+    "message": "Очікування на ціну ETH",
+    "englishSource": "Waits for the ETH price"
+  },
+  "borrowActWait": {
+    "message": "Остання зміна має завершитися першою",
+    "englishSource": "The last change must finish first"
+  },
+  "borrowActNone": {
+    "message": "Немає на Miden",
+    "englishSource": "None on Miden"
+  },
+  "borrowDetailLocked": {
+    "message": "ETH у позиці",
+    "englishSource": "ETH in the loan"
+  },
+  "borrowDetailInterest": {
+    "message": "Інтерес на даний момент",
+    "englishSource": "Interest so far"
+  },
+  "borrowDetailAddress": {
+    "message": "Адреса позики на $chain$",
+    "englishSource": "Loan address on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPriceUnknownTitle": {
+    "message": "Bread не може отримати ціну ETH",
+    "englishSource": "Bread cannot get the ETH price"
+  },
+  "borrowPriceUnknownBody": {
+    "message": "Ваш кредит залишається відкритим. Зміни очікують на ціну.",
+    "englishSource": "Your loan stays open. Changes wait for a price."
+  },
+  "borrowSaleTitle": {
+    "message": "Aave продала частину ваших ETH",
+    "englishSource": "Aave sold a part of your ETH"
+  },
+  "borrowSaleSold": {
+    "message": "Продані ETH",
+    "englishSource": "ETH sold"
+  },
+  "borrowSalePaid": {
+    "message": "Погасив кредит",
+    "englishSource": "Paid off your loan"
+  },
+  "borrowSalePenalty": {
+    "message": "Штраф",
+    "englishSource": "Penalty"
+  },
+  "borrowSalePenaltyValue": {
+    "message": "$amount$ ($percent$)",
+    "englishSource": "$amount$ ($percent$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowSaleKept": {
+    "message": "Залишається вашим",
+    "englishSource": "Still yours"
+  },
+  "borrowEndedTitle": {
+    "message": "Ваш кредит закінчився",
+    "englishSource": "Your loan ended"
+  },
+  "borrowEndedBody": {
+    "message": "Курс ETH впав занадто сильно. Продаж ваших ETH дозволив повністю погасити кредит.",
+    "englishSource": "ETH fell too far. A sale of your ETH paid off the whole loan."
+  },
+  "borrowEndedNothing": {
+    "message": "Курс ETH впав занадто сильно. У результаті продажу всі ваші ETH були реалізовані, і ви нічого не винні.",
+    "englishSource": "ETH fell too far. The sale took all your ETH, and you owe nothing."
+  },
+  "borrowEndedPaid": {
+    "message": "Ви повністю погасили кредит.",
+    "englishSource": "You paid back the whole loan."
+  },
+  "borrowEndedWaits": {
+    "message": "Залишаюся вашим, на $chain$",
+    "englishSource": "Still yours, on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowEndedKeep": {
+    "message": "Ви зберігаєте",
+    "englishSource": "You keep"
+  },
+  "borrowEndedKeepValue": {
+    "message": "USDC, які ви позичили",
+    "englishSource": "The USDC you borrowed"
+  },
+  "borrowEndedCard": {
+    "message": "Ви нічого не винні. $eth$ все ще належить вам, на $chain$.",
+    "englishSource": "You owe nothing. $eth$ is still yours, on $chain$.",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowEndedCardNone": {
+    "message": "Ви нічого не винні. Усі ETH пішли на продаж.",
+    "englishSource": "You owe nothing. The sale took all the ETH."
+  },
+  "borrowPendingMore": {
+    "message": "Запозичення $amount$",
+    "englishSource": "Borrowing $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTake": {
+    "message": "Виведення $amount$",
+    "englishSource": "Taking $amount$ out",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingSell": {
+    "message": "Продаж $amount$",
+    "englishSource": "Selling $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingRepay": {
+    "message": "Погашення суми $amount$",
+    "englishSource": "Repaying $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingAdd": {
+    "message": "Додавання $amount$",
+    "englishSource": "Adding $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingFast": {
+    "message": "Одна транзакція на $chain$",
+    "englishSource": "One transaction on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTravel": {
+    "message": "На шляху з Мідену. Ви можете закрити Bread.",
+    "englishSource": "On its way from Miden. You can close Bread."
+  },
+  "borrowPendingArrive": {
+    "message": "Це на $chain$. Aave приймає це зараз.",
+    "englishSource": "It is on $chain$. Aave takes it now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingBack": {
+    "message": "На шляху до Miden. Ви можете закрити Bread.",
+    "englishSource": "On its way to Miden. You can close Bread."
+  },
+  "borrowDoneMore": {
+    "message": "USDC є на Miden",
+    "englishSource": "The USDC is on Miden"
+  },
+  "borrowDoneTake": {
+    "message": "ETH знаходиться на Miden",
+    "englishSource": "The ETH is on Miden"
+  },
+  "borrowDoneSell": {
+    "message": "Продано. Тепер ви винні менше",
+    "englishSource": "Sold. You owe less now"
+  },
+  "borrowDoneRepay": {
+    "message": "Оплачено. Тепер ви винні менше",
+    "englishSource": "Paid. You owe less now"
+  },
+  "borrowDoneAdd": {
+    "message": "Додано. Тепер у вас більше місця",
+    "englishSource": "Added. You have more room now"
+  },
+  "borrowActionSell": {
+    "message": "Продайте трохи ETH",
+    "englishSource": "Sell some ETH"
+  },
+  "borrowActionRoom": {
+    "message": "ETH може впасти",
+    "englishSource": "ETH can fall"
+  },
+  "borrowActionLoss": {
+    "message": "Ви зазнаєте збитків під час продажу",
+    "englishSource": "You lose in a sale"
+  },
+  "borrowActionHave": {
+    "message": "У вас є $amount$",
+    "englishSource": "You have $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOver": {
+    "message": "Максимальна сума на даний момент становить $amount$",
+    "englishSource": "The most now is $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverHave": {
+    "message": "Ви можете надіслати до $amount$",
+    "englishSource": "You can send up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverFees": {
+    "message": "З урахуванням комісій це більше, ніж ваші $amount$",
+    "englishSource": "With the fees, this is more than your $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionRoomChip": {
+    "message": "Кімната $percent$",
+    "englishSource": "$percent$ room",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionHalf": {
+    "message": "Половина",
+    "englishSource": "Half"
+  },
+  "borrowActionSellPart": {
+    "message": "Ви можете продати $amount$ зараз. Продайте ще раз після цього, щоб отримати більше.",
+    "englishSource": "You can sell $amount$ now. Sell again after that for more.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionShort": {
+    "message": "Ваші USDC не покривають всю суму позики.",
+    "englishSource": "Your USDC does not cover the whole loan."
+  },
+  "borrowSwipeTake": {
+    "message": "Проведіть пальцем, щоб вийти",
+    "englishSource": "Swipe to take out"
+  },
+  "borrowSwipeSell": {
+    "message": "Проведіть пальцем, щоб продати",
+    "englishSource": "Swipe to sell"
+  },
+  "borrowSwipeRepay": {
+    "message": "Проведіть пальцем, щоб здійснити оплату",
+    "englishSource": "Swipe to repay"
+  },
+  "borrowSwipeAll": {
+    "message": "Проведіть пальцем, щоб закрити",
+    "englishSource": "Swipe to close"
+  },
+  "borrowSwipeAdd": {
+    "message": "Проведіть пальцем, щоб додати",
+    "englishSource": "Swipe to add"
+  },
+  "borrowClosingTitle": {
+    "message": "Закриття вашого кредиту",
+    "englishSource": "Closing your loan"
+  },
+  "borrowClosingStepSend": {
+    "message": "USDC переходить на $chain$",
+    "englishSource": "USDC goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowClosingStepPay": {
+    "message": "Позика погашена",
+    "englishSource": "The loan is paid back"
+  },
+  "borrowClosingStepTake": {
+    "message": "Aave звільняє ваші ETH",
+    "englishSource": "Aave frees your ETH"
+  },
+  "borrowClosingStepReturn": {
+    "message": "ETH з’являється на Miden",
+    "englishSource": "ETH comes to Miden"
+  },
+  "borrowStepUnlock": {
+    "message": "Ваші ETH чекають на $chain$",
+    "englishSource": "Your ETH waits on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowUnlockBody": {
+    "message": "Це безпечно, але займає більше часу, ніж зазвичай. Вам нічого робити не потрібно.",
+    "englishSource": "It is safe, and takes longer than usual. You have nothing to do."
+  },
+  "borrowClosedTitle": {
+    "message": "Ваші ETH повернулися",
+    "englishSource": "Your ETH is back"
+  },
+  "borrowClosedPlain": {
+    "message": "Ваш кредит закрито",
+    "englishSource": "Your loan is closed"
+  },
+  "borrowClosedBack": {
+    "message": "Повернутися до Miden",
+    "englishSource": "Back on Miden"
+  },
+  "borrowClosedBorrowed": {
+    "message": "Ви позичили",
+    "englishSource": "You borrowed"
+  },
+  "borrowClosedInterest": {
+    "message": "Відсотки, які ви сплатили",
+    "englishSource": "Interest you paid"
+  },
+  "borrowClosedOpen": {
+    "message": "Дні відкриття",
+    "englishSource": "Days open"
+  },
+  "borrowClosedToday": {
+    "message": "Менше 1",
+    "englishSource": "Less than 1"
+  },
+  "borrowClosedAgain": {
+    "message": "Позичити знову",
+    "englishSource": "Borrow again"
+  },
+  "borrowHomeOpening": {
+    "message": "Відкриття. Ви можете закрити Bread.",
+    "englishSource": "Opening. You can close Bread."
+  },
+  "borrowHomeClosing": {
+    "message": "Ваші ETH вже повертаються",
+    "englishSource": "Your ETH is on its way back"
+  },
+  "borrowHomeRefused": {
+    "message": "Він не відкрився. Ваші ETH у безпеці.",
+    "englishSource": "It did not open. Your ETH is safe."
   }
 }

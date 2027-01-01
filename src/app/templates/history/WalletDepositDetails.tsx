@@ -26,6 +26,8 @@ interface WalletDepositHeroInput {
   received?: DepositSide;
   /** The chain the money came from, when the row names one. */
   network?: string;
+  /** The name of a Borrow trip. It is the line over the amount in each state, and the logo takes the Borrow colour. */
+  loanTitle?: string;
 }
 
 /**
@@ -35,15 +37,21 @@ interface WalletDepositHeroInput {
  */
 export const walletDepositHero = (
   t: TFunction,
-  { status, arrived, faucetId, sent, received, network }: WalletDepositHeroInput
+  { status, arrived, faucetId, sent, received, network, loanTitle }: WalletDepositHeroInput
 ): DepositHero => {
   // On its way, or on Miden with its claim still to run. Any other state has nothing on Miden to show.
   const arrives = arrived || status === 'pending' || status === 'confirmed' || status === 'depositClaimFailed';
   const amounts = crossingAmounts(sent, arrives ? received : undefined);
 
   return {
-    visual: <BridgeTokenLogo faucetId={faucetId} mark={status === 'failed' ? 'failed' : 'receive'} />,
-    eyebrow: t(arrived ? 'youDeposited' : 'nearIntentsDepositTitle'),
+    visual: (
+      <BridgeTokenLogo
+        faucetId={faucetId}
+        mark={status === 'failed' ? 'failed' : 'receive'}
+        borrow={loanTitle !== undefined}
+      />
+    ),
+    eyebrow: loanTitle ?? t(arrived ? 'youDeposited' : 'nearIntentsDepositTitle'),
     amount: amounts.shown,
     caption: network && <DepositCaption network={network} sent={amounts.sent} />
   };

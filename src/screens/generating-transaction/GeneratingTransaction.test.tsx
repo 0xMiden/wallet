@@ -720,6 +720,19 @@ describe('GeneratingTransactionPage container effects', () => {
     act(() => root.unmount());
   });
 
+  it('draws a trip to a loan in the Borrow colour', async () => {
+    const extraInputs = {
+      provider: 'epoch',
+      borrow: { loanId: 'account:0', operationId: 'operation', kind: 'open' }
+    };
+    mockRowState = { row: makeTx({ status: 3, type: 'bridged-send', extraInputs }), loaded: true };
+
+    const { container, root } = await mount(<GeneratingTransactionPage txId="tx-1" />);
+
+    expect(buttonLabelled(container, 'done')).toHaveAttribute('data-accent', 'borrow');
+    act(() => root.unmount());
+  });
+
   it.each([
     ['send', 'send'],
     ['swap', 'swap'],
