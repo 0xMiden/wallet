@@ -1369,7 +1369,11 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     kernelProgramEvent: 'none',
     kernelProgramUnknownReason: 'unmatched_text',
     kernelProgramTextShape: 'plain_other',
-    earnAction: 'deposit'
+    earnAction: 'deposit',
+    earnSettlementFromPhase: 'delivering',
+    earnSettlementSubmissionState: 'accepted',
+    earnSettlementStep: 'delivery_poll_destination_failed',
+    earnSettlementErrorClass: 'epoch_intent_failed'
   });
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
