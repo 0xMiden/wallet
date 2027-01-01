@@ -157,6 +157,7 @@ import {
 } from './storage-recovery-contract';
 import {
   BACKPRESSURE_REASONS,
+  CANDIDATE_ABANDON_OUTCOMES,
   DEFERRAL_COUNT_BUCKETS,
   HEAD_OF_LINE_AGE_BUCKETS,
   HEAD_OF_LINE_STAGES,
@@ -417,6 +418,7 @@ it.each<[string, readonly string[]]>([
   ['recentStateConflict', RECENT_STATE_CONFLICT_STATES],
   ['accountCommitmentRelation', ACCOUNT_COMMITMENT_RELATIONS],
   ['backpressureReason', BACKPRESSURE_REASONS],
+  ['candidateAbandonOutcome', CANDIDATE_ABANDON_OUTCOMES],
   ['deferralCount', DEFERRAL_COUNT_BUCKETS],
   ['headOfLineType', HEAD_OF_LINE_TYPES],
   ['headOfLineStatus', HEAD_OF_LINE_STATUSES],
@@ -463,6 +465,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'accountCommitmentRelation',
     'preflightSyncErrorClass',
     'backpressureReason',
+    'candidateAbandonOutcome',
     'deferralCount',
     'headOfLineType',
     'headOfLineStatus',
@@ -519,6 +522,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...ACCOUNT_COMMITMENT_RELATIONS,
     ...PREFLIGHT_SYNC_ERROR_CLASSES,
     ...BACKPRESSURE_REASONS,
+    ...CANDIDATE_ABANDON_OUTCOMES,
     ...DEFERRAL_COUNT_BUCKETS,
     ...HEAD_OF_LINE_TYPES,
     ...HEAD_OF_LINE_STATUSES,

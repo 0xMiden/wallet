@@ -51,6 +51,7 @@ describe('source-bound crash diagnostics', () => {
       submitHidden: 'yes',
       submitLeg: 'under_9s',
       backpressureReason: 'prior_candidate_settling',
+      candidateAbandonOutcome: 'abandon_failed',
       deferralCount: '4_to_9',
       headOfLineType: 'tx_swap',
       headOfLineStatus: 'generating',

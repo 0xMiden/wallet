@@ -39,6 +39,7 @@ import { GUARDIAN_REQUEST_TIMEOUT_MS, GuardianRequestTimeoutError } from 'lib/mi
 import { MAX_PROOF_REEXECUTIONS } from 'lib/miden/guardian/proof-freshness';
 import {
   clearGuardianAccountLocks,
+  clearGuardianCandidate,
   getGuardianCandidate,
   type GuardianCandidate,
   markNewGuardianAnswer,
@@ -11165,6 +11166,7 @@ describe('generateTransaction - Guardian routing', () => {
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 30, streak: 2 });
       expect(row.backpressureReason).toBe('conflict_pending_delta');
+      expect(row.candidateAbandonOutcome).toBe('no_prior_candidate');
       // The log states the wait the row got, as the 429 and unreachable arms' do.
       expect(warnSpy).toHaveBeenCalledWith(
         '[Guardian] Guardian still settling the previous delta, requeueing in 30s',
@@ -11225,6 +11227,7 @@ describe('generateTransaction - Guardian routing', () => {
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
       expect(row.backpressureReason).toBe('conflict_pending_proposal');
+      expect(row.candidateAbandonOutcome).toBeUndefined();
       expect(row.deferralCount).toBe(1);
     } finally {
       jest.useRealTimers();
@@ -13142,7 +13145,518 @@ describe('generateTransaction - Guardian routing', () => {
           expect(service.abandonCandidate).toHaveBeenCalledWith(7, undefined);
           expect(service.createSendProposal).toHaveBeenCalledTimes(1);
           expect(stored(row.id).guardianBusy).toBe(true);
+          expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
           expect(getGuardianCandidate('guardian-acc')).toEqual(mark);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it.each([
+        ['no_prior_candidate', undefined, 'resolve'],
+        ['abandon_not_marked', () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow() }), 'resolve'],
+        [
+          'other_endpoint',
+          () => ({ endpoint: 'https://previous.guardian', nonce: 7, ...proposedNow(), abandon: true as const }),
+          'resolve'
+        ],
+        [
+          'abandon_window_expired',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          }),
+          'resolve'
+        ],
+        [
+          'abandon_failed',
+          () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const }),
+          'reject'
+        ],
+        [
+          'abandon_succeeded',
+          () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const }),
+          'resolve'
+        ]
+      ] as const)(
+        'records closed candidateAbandonOutcome %s on conflict_pending_delta without leaking error text',
+        async (expectedOutcome, makeCandidate, abandonBehavior) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            const fakeHex = '0x' + 'ef'.repeat(32);
+            const fakeAddress = 'mtst1qfakeacct00000000000000';
+            if (makeCandidate !== undefined) {
+              recordGuardianCandidate('guardian-acc', makeCandidate());
+            }
+            const service = busyService();
+            service.priorCandidateState.mockResolvedValue('unknown');
+            if (abandonBehavior === 'reject') {
+              service.abandonCandidate.mockRejectedValue(
+                new Error(`abandon failed tx-fake-111 ${fakeHex} ${fakeAddress} 98765`)
+              );
+            } else {
+              service.abandonCandidate.mockResolvedValue(undefined);
+            }
+            service.createSendProposal.mockRejectedValue({
+              status: 409,
+              code: 'conflict_pending_delta',
+              body: `pending tx-fake-222 ${fakeHex} ${fakeAddress} amount=54321`
+            });
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-${expectedOutcome}`, SEND);
+
+            await runPastInlineRetry(row);
+
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+            const serialized = String(stored(row.id).candidateAbandonOutcome);
+            expect(serialized).not.toContain('tx-fake-111');
+            expect(serialized).not.toContain('tx-fake-222');
+            expect(serialized).not.toContain(fakeHex);
+            expect(serialized).not.toContain(fakeAddress);
+            expect(serialized).not.toContain('98765');
+            expect(serialized).not.toContain('54321');
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it('clears candidateAbandonOutcome when a later requeue is conflict_pending_proposal', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true });
+          const service = busyService();
+          service.abandonCandidate.mockRejectedValue(new TypeError('Failed to fetch'));
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.createSendProposal.mockRejectedValueOnce(PENDING_DELTA_409);
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-cleared', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
+
+          service.createSendProposal.mockRejectedValueOnce({ status: 409, code: 'conflict_pending_proposal' });
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).backpressureReason).toBe('conflict_pending_proposal');
+          expect(stored(row.id).candidateAbandonOutcome).toBeUndefined();
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it.each([
+        [
+          'other_endpoint',
+          () => ({ endpoint: 'https://previous.guardian', nonce: 7, ...proposedNow(), abandon: true as const })
+        ],
+        ['abandon_succeeded', () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const })],
+        [
+          'abandon_window_expired',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          })
+        ]
+      ] as const)(
+        'preserves one-shot candidateAbandonOutcome %s across a follow-up conflict_pending_delta retry',
+        async (expectedOutcome, makeCandidate) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            recordGuardianCandidate('guardian-acc', makeCandidate());
+            const service = busyService();
+            service.priorCandidateState.mockResolvedValue('unknown');
+            service.abandonCandidate.mockResolvedValue(undefined);
+            service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-persist-${expectedOutcome}`, SEND);
+
+            await runPastInlineRetry(row);
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+
+            // Second retry sees only the cleared or unmarked candidate left by the first attempt.
+            await runPastInlineRetry({ ...stored(row.id) });
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it('transitions abandon_failed to abandon_window_expired and keeps it on retry, resets on new incarnation, and accepts a new abandon_failed', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          const initialStamps = proposedNow();
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...initialStamps, abandon: true });
+          const service = busyService();
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.abandonCandidate.mockRejectedValue(new TypeError('Failed to fetch'));
+          service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-transitions', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
+
+          jest.setSystemTime(Date.now() + RETRY_WINDOW_MS);
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_window_expired');
+
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_window_expired');
+
+          // A new marked candidate failing replaces the preserved one-shot outcome.
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 8, ...proposedNow(), abandon: true });
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_failed');
+
+          // A new queued incarnation starts fresh and does not inherit the prior one-shot outcome.
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 8, ...proposedNow(), abandon: true });
+          service.abandonCandidate.mockResolvedValue(undefined);
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+
+          stored(row.id).queuedSeq = 99;
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_not_marked');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it.each([
+        ['abandon_succeeded', () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const })],
+        [
+          'abandon_window_expired',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          })
+        ]
+      ] as const)(
+        'preserves %s when assertPriorCandidateSettled clears the plain record before a follow-up conflict_pending_delta',
+        async (expectedOutcome, makeCandidate) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            recordGuardianCandidate('guardian-acc', makeCandidate());
+            const service = busyService();
+            service.abandonCandidate.mockResolvedValue(undefined);
+            service.priorCandidateState.mockResolvedValue('settled');
+            service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-settled-${expectedOutcome}`, SEND);
+
+            await runPastInlineRetry(row);
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+            expect(getGuardianCandidate('guardian-acc')).toBeUndefined();
+
+            // Second retry sees no_prior_candidate after 'settled' cleared the plain record.
+            await runPastInlineRetry({ ...stored(row.id) });
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it.each([
+        [
+          'abandon_succeeded',
+          'prior_candidate_settling',
+          () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const })
+        ],
+        [
+          'abandon_window_expired',
+          'prior_candidate_settling',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          })
+        ],
+        [
+          'other_endpoint',
+          'conflict_pending_proposal',
+          () => ({ endpoint: 'https://previous.guardian', nonce: 7, ...proposedNow(), abandon: true as const })
+        ]
+      ] as const)(
+        'preserves one-shot %s across intervening %s requeue until a later conflict_pending_delta',
+        async (expectedOutcome, interveningReason, makeCandidate) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            recordGuardianCandidate('guardian-acc', makeCandidate());
+            const service = busyService();
+            service.abandonCandidate.mockResolvedValue(undefined);
+            if (interveningReason === 'prior_candidate_settling') {
+              service.priorCandidateState.mockResolvedValueOnce('candidate').mockResolvedValue('unknown');
+              service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+            } else {
+              service.priorCandidateState.mockResolvedValue('unknown');
+              service.createSendProposal
+                .mockRejectedValueOnce({ status: 409, code: 'conflict_pending_proposal' })
+                .mockRejectedValueOnce(PENDING_DELTA_409);
+            }
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-intervening-${expectedOutcome}-${interveningReason}`, SEND);
+
+            await runPastInlineRetry(row);
+            expect(stored(row.id).backpressureReason).toBe(interveningReason);
+
+            await runPastInlineRetry({ ...stored(row.id) });
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe(expectedOutcome);
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it('preserves a valid prior candidateAbandonOutcome when a follow-up conflict_pending_delta fires before releaseUnabandonedCandidate', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true });
+          const service = busyService();
+          service.abandonCandidate.mockResolvedValue(undefined);
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.createSendProposal.mockRejectedValueOnce(PENDING_DELTA_409);
+          mockGetOrCreateMultisigService.mockResolvedValueOnce(service).mockRejectedValueOnce(PENDING_DELTA_409);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-pre-release-409', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it.each([
+        ['abandon_succeeded', () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const })],
+        [
+          'abandon_window_expired',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          })
+        ]
+      ] as const)(
+        'replaces stale %s when another transaction records a new unmarked candidate before retry',
+        async (initialOutcome, makeCandidate) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            recordGuardianCandidate('guardian-acc', makeCandidate());
+            const service = busyService();
+            service.abandonCandidate.mockResolvedValue(undefined);
+            service.priorCandidateState.mockResolvedValue('unknown');
+            service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-replaced-unmarked-${initialOutcome}`, SEND);
+
+            await runPastInlineRetry(row);
+            expect(stored(row.id).candidateAbandonOutcome).toBe(initialOutcome);
+
+            // An intervening transaction records a different unmarked candidate on the same account.
+            recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 8, ...proposedNow() });
+            await runPastInlineRetry({ ...stored(row.id) });
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_not_marked');
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it.each([
+        [
+          'other_endpoint',
+          () => ({ endpoint: 'https://previous.guardian', nonce: 7, ...proposedNow(), abandon: true as const })
+        ],
+        ['abandon_succeeded', () => ({ endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true as const })],
+        [
+          'abandon_window_expired',
+          () => ({
+            endpoint: GUARDIAN,
+            nonce: 7,
+            proposedAt: Date.now() - RETRY_WINDOW_MS,
+            proposedAtMono: performance.now() - RETRY_WINDOW_MS,
+            abandon: true as const
+          })
+        ]
+      ] as const)(
+        'replaces stale %s with no_prior_candidate when another transaction records and clears a newer candidate',
+        async (initialOutcome, makeCandidate) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            recordGuardianCandidate('guardian-acc', makeCandidate());
+            const service = busyService();
+            service.abandonCandidate.mockResolvedValue(undefined);
+            service.priorCandidateState.mockResolvedValue('unknown');
+            service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-replaced-cleared-${initialOutcome}`, SEND);
+
+            await runPastInlineRetry(row);
+            expect(stored(row.id).candidateAbandonOutcome).toBe(initialOutcome);
+
+            recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 8, ...proposedNow() });
+            clearGuardianCandidate('guardian-acc', 8);
+            await runPastInlineRetry({ ...stored(row.id) });
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe('no_prior_candidate');
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it.each([
+        ['guardian_rate_limited', { status: 429, code: 'rate_limit_exceeded' }],
+        ['guardian_unreachable', { status: 503, body: 'service unavailable' }]
+      ] as const)(
+        'preserves abandon_succeeded across intervening %s requeue until a later conflict_pending_delta',
+        async (expectedDeferral, proposalError) => {
+          jest.spyOn(console, 'warn').mockImplementation(() => {});
+          jest.useFakeTimers();
+          try {
+            recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true });
+            const service = busyService();
+            service.abandonCandidate.mockResolvedValue(undefined);
+            service.priorCandidateState.mockResolvedValue('unknown');
+            service.createSendProposal.mockRejectedValueOnce(proposalError).mockRejectedValueOnce(PENDING_DELTA_409);
+            mockGetOrCreateMultisigService.mockResolvedValue(service);
+            arrangeClient();
+            const row = queueRow(`abandon-outcome-non-bp-${expectedDeferral}`, SEND);
+
+            await runPastInlineRetry(row);
+            expect(stored(row.id).lastDeferral).toBe(expectedDeferral);
+            expect(stored(row.id).backpressureReason).toBeUndefined();
+
+            await runPastInlineRetry({ ...stored(row.id) });
+            expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+            expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+          } finally {
+            jest.useRealTimers();
+          }
+        }
+      );
+
+      it('drops one-shot candidateAbandonOutcome when deferral binding fields are invalid', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true });
+          const service = busyService();
+          service.abandonCandidate.mockResolvedValue(undefined);
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.createSendProposal.mockRejectedValueOnce({ status: 429, code: 'rate_limit_exceeded' });
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-unbound-row', { ...SEND, initiatedAt: Number.NaN });
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).backpressureReason).toBeUndefined();
+          expect(stored(row.id).deferralAt).toBeUndefined();
+          expect(stored(row.id).deferralSeq).toBeUndefined();
+          expect(stored(row.id).candidateAbandonOutcome).toBeUndefined();
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('stores unavailable instead of stale no_prior_candidate when a newer candidate is recorded mid-proposal', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          const service = busyService();
+          service.createSendProposal.mockImplementationOnce(async () => {
+            // Simulates startup handBackInterruptedCandidate inserting a candidate while proposal creation awaits.
+            recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 9, ...proposedNow() });
+            throw PENDING_DELTA_409;
+          });
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-mid-proposal-insert', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+          expect(stored(row.id).candidateAbandonOutcome).toBe('unavailable');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('does not discard a committed one-shot outcome when a follow-up requeue write rejects', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true });
+          const service = busyService();
+          service.abandonCandidate.mockResolvedValue(undefined);
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-failed-requeue-write', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+
+          // Force the second requeue to see a mismatched queuedSeq and fail its DB write before committing.
+          const origSeq = stored(row.id).queuedSeq;
+          stored(row.id).queuedSeq = 99;
+          const helper = require('./helper');
+          const spy = jest
+            .spyOn(helper, 'updateTransactionStatus')
+            .mockImplementationOnce(helper.updateTransactionStatus)
+            .mockRejectedValueOnce(new Error('db write failed'));
+          try {
+            await runPastInlineRetry({ ...stored(row.id) }).catch(() => {});
+          } finally {
+            spy.mockRestore();
+            stored(row.id).queuedSeq = origSeq;
+          }
+
+          // Third attempt sees abandon_not_marked at the same candidate gen and must still preserve abandon_succeeded.
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
         } finally {
           jest.useRealTimers();
         }

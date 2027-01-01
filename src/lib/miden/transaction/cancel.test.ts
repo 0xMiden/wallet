@@ -953,6 +953,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       queuedSeq: 2,
       lastDeferral: 'guardian_backpressure',
       backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_failed',
       deferralCount: 5,
       deferralAt: nowSec - 7200,
       deferralSeq: 2,
@@ -966,6 +967,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       expect.objectContaining({
         reason: 'queued_expired',
         backpressureReason: 'conflict_pending_delta',
+        candidateAbandonOutcome: 'abandon_failed',
         deferralCount: '4_to_9',
         queueSighting: 'selected'
       })
@@ -973,10 +975,35 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
     expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('headOfLine');
     expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('queueLoopIdleReason');
 
+    const bpMissingOutcome = {
+      ...bpRow,
+      id: 'bp-missing-outcome',
+      candidateAbandonOutcome: '0xdeadbeef mtst1qfakeaddr 12345'
+    } as unknown as Transaction;
+    mockRows.set(bpMissingOutcome.id, bpMissingOutcome as unknown as Record<string, unknown>);
+    await cancelTransaction(bpMissingOutcome, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        backpressureReason: 'conflict_pending_delta',
+        candidateAbandonOutcome: 'unavailable'
+      })
+    );
+
+    const bpProposal = {
+      ...bpRow,
+      id: 'bp-proposal',
+      backpressureReason: 'conflict_pending_proposal',
+      candidateAbandonOutcome: 'abandon_failed'
+    } as unknown as Transaction;
+    mockRows.set(bpProposal.id, bpProposal as unknown as Record<string, unknown>);
+    await cancelTransaction(bpProposal, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('candidateAbandonOutcome');
+
     const bpLegacy = {
       ...bpRow,
       id: 'bp-legacy',
       backpressureReason: undefined,
+      candidateAbandonOutcome: 'abandon_failed',
       deferralSeq: 1
     } as unknown as Transaction;
     mockRows.set(bpLegacy.id, bpLegacy as unknown as Record<string, unknown>);
@@ -987,6 +1014,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
         deferralCount: 'unavailable'
       })
     );
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('candidateAbandonOutcome');
 
     const lockedRow = {
       id: 'locked-1',
@@ -997,6 +1025,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       queuedSeq: 9,
       lastDeferral: 'wallet_locked',
       backpressureReason: 'conflict_pending_delta',
+      candidateAbandonOutcome: 'abandon_failed',
       deferralCount: 10,
       deferralAt: nowSec - 7200,
       deferralSeq: 9
@@ -1005,6 +1034,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
     await cancelTransaction(lockedRow, 'expired', 'Failed', undefined, 'queued_expired');
     const lockedCall = reportTransactionFailure.mock.calls.at(-1)?.[0];
     expect(lockedCall).not.toHaveProperty('backpressureReason');
+    expect(lockedCall).not.toHaveProperty('candidateAbandonOutcome');
     expect(lockedCall.deferralCount).toBe('10_or_more');
     expect(lockedCall.queueSighting).toBe('never');
     expect(lockedCall.queueLoopIdleReason).toBe('lock_held');

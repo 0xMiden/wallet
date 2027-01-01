@@ -969,6 +969,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'preflightSync',
     'preflightSyncErrorClass',
     'backpressureReason',
+    'candidateAbandonOutcome',
     'deferralCount',
     'headOfLineType',
     'headOfLineStatus',
