@@ -54,6 +54,7 @@ import {
   PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
+  SPENT_ELSEWHERE_ACTORS,
   STORAGE_OPERATIONS,
   STORAGE_OWNERS
 } from './crash-diagnostics';
@@ -419,6 +420,7 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramUnknownReason', KERNEL_PROGRAM_UNKNOWN_REASONS],
   ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
   ['earnAction', EARN_ACTIONS],
+  ['spentElsewhereActor', SPENT_ELSEWHERE_ACTORS],
   ['earnSettlementFromPhase', EARN_SETTLEMENT_FROM_PHASES],
   ['earnSettlementSubmissionState', EARN_SETTLEMENT_SUBMISSION_STATES],
   ['earnSettlementStep', EARN_SETTLEMENT_STEPS],
@@ -464,6 +466,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramUnknownReason',
     'kernelProgramTextShape',
     'earnAction',
+    'spentElsewhereActor',
     'earnSettlementFromPhase',
     'earnSettlementSubmissionState',
     'earnSettlementStep',
@@ -518,6 +521,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_UNKNOWN_REASONS,
     ...KERNEL_PROGRAM_TEXT_SHAPES,
     ...EARN_ACTIONS,
+    ...SPENT_ELSEWHERE_ACTORS,
     ...EARN_SETTLEMENT_FROM_PHASES,
     ...EARN_SETTLEMENT_SUBMISSION_STATES,
     ...EARN_SETTLEMENT_STEPS,

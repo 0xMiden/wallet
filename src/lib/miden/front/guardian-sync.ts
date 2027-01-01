@@ -52,6 +52,7 @@ import { WalletType } from 'screens/onboarding/types';
 import {
   clearGuardianServiceFor,
   getOrCreateMultisigService,
+  guardianClaimedNotesReader,
   isHotKeySignerMissingError,
   type GuardianAccountProvider
 } from './guardian-manager';
@@ -120,7 +121,10 @@ export const zustandProvider: GuardianAccountProvider = {
 
 /** The app realm's reconciler pass (#1081), releasing kept Guardian candidates through the store. */
 export const reconcileUnconfirmedInApp = (): Promise<void> =>
-  reconcileUnconfirmedTransactions({ release: guardianCandidateRelease(zustandProvider) });
+  reconcileUnconfirmedTransactions({
+    release: guardianCandidateRelease(zustandProvider),
+    readClaimedNotes: guardianClaimedNotesReader(zustandProvider)
+  });
 
 /**
  * Sync Guardian state for all Guardian accounts. Called from AutoSync after chain

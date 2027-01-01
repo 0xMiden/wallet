@@ -46,7 +46,7 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
-import { annotateCrash } from './crash-diagnostics';
+import { annotateCrash, annotateSpentElsewhereActor } from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { containsSeedMaterial } from './redact';
@@ -4979,6 +4979,64 @@ it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics with
   }
 });
 
+it('sends only closed spentElsewhereActor in walletDiagnostics without changing tags, message, or grouping', async () => {
+  consentOn();
+  const baseFailure: TransactionFailure = {
+    type: 'consume',
+    stage: 'submitting',
+    entryPoint: 'arcade_gc_purchase',
+    point: 'node_verdict',
+    reason: 'never_committed',
+    neverCommittedRule: 'spent_elsewhere',
+    error: `synthetic error ${POISON.noteId} ${POISON.addressMainnet} ${POISON.amount}`
+  };
+  reportTransactionFailure(baseFailure);
+  await flushEgress();
+  const baseline = sentryEvents()[0];
+  if (baseline === undefined) throw new Error('Expected baseline Sentry event');
+  const baselineException = objectAt(baseline, 'exception');
+  if (!Array.isArray(baselineException.values)) throw new Error('Expected baseline exception values');
+  const baselineMessage = stringAt(baselineException.values[0] as Record<string, unknown>, 'value');
+  const baselineTags = objectAt(baseline, 'tags');
+
+  for (const actor of ['self_canonical_history', 'external_or_unlisted', 'read_failed'] as const) {
+    captured.length = 0;
+    const failure: TransactionFailure = { ...baseFailure };
+    annotateSpentElsewhereActor(failure, actor);
+    reportTransactionFailure(failure);
+    await flushEgress();
+
+    const event = sentryEvents()[0];
+    if (event === undefined) throw new Error('Expected Sentry event');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({ spentElsewhereActor: actor });
+    const tags = objectAt(event, 'tags');
+    expect(tags).toEqual(baselineTags);
+    expect(tags).not.toHaveProperty('spentElsewhereActor');
+    expect(tags).not.toHaveProperty('spent_elsewhere_actor');
+    expect(event.fingerprint).toEqual(baseline.fingerprint);
+    const exception = objectAt(event, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    expect(stringAt(exception.values[0] as Record<string, unknown>, 'value')).toBe(baselineMessage);
+    expect(wireText()).not.toContain(POISON.noteId);
+    expect(wireText()).not.toContain(POISON.addressMainnet);
+    expect(wireText()).not.toContain(POISON.amount);
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+
+  captured.length = 0;
+  const forged: TransactionFailure = { ...baseFailure };
+  annotateSpentElsewhereActor(forged, POISON.noteId);
+  Object.defineProperty(forged, 'spentElsewhereActor', { value: 'self_canonical_history', enumerable: true });
+  reportTransactionFailure(forged);
+  await flushEgress();
+  const forgedEvent = sentryEvents()[0];
+  if (forgedEvent === undefined) throw new Error('Expected forged Sentry event');
+  const forgedDiag = objectAt(objectAt(forgedEvent, 'extra'), 'walletDiagnostics');
+  expect(forgedDiag).not.toHaveProperty('spentElsewhereActor');
+  expect(wireText()).not.toContain(POISON.noteId);
+  expect(leaksIn(wireText())).toEqual([]);
+});
 it.each([
   ['terms_changed', (): unknown => markReownAbsenceReason(walletRaised(new Error('terms changed')), 'terms_changed')],
   ['invalid_tx_hash', (): unknown => markReownAbsenceReason(walletRaised(new Error('no hash')), 'invalid_tx_hash')],

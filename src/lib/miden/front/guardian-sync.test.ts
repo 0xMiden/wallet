@@ -92,10 +92,12 @@ jest.mock('lib/store', () => ({
 
 const mockGetOrCreateMultisigService = jest.fn();
 const mockClearGuardianServiceFor = jest.fn();
+const mockGuardianClaimedNotesReader = jest.fn();
 jest.mock('./guardian-manager', () => ({
   ...jest.requireActual('./guardian-manager'),
   getOrCreateMultisigService: (...args: unknown[]) => mockGetOrCreateMultisigService(...args),
-  clearGuardianServiceFor: (...args: unknown[]) => mockClearGuardianServiceFor(...args)
+  clearGuardianServiceFor: (...args: unknown[]) => mockClearGuardianServiceFor(...args),
+  guardianClaimedNotesReader: (...args: unknown[]) => mockGuardianClaimedNotesReader(...args)
 }));
 
 // The self-heal hook dynamic-imports this; stub it so the sync test stays focused
@@ -411,14 +413,17 @@ describe('reconcileUnconfirmedInApp (#1081)', () => {
 
   it("runs the reconciler pass with a release built on the app realm's store provider", async () => {
     const release = { abandon: jest.fn() };
+    const readClaimedNotes = jest.fn();
     mockGuardianCandidateRelease.mockReturnValue(release);
+    mockGuardianClaimedNotesReader.mockReturnValue(readClaimedNotes);
     mockReconcileUnconfirmedTransactions.mockResolvedValue(undefined);
 
     await reconcileUnconfirmedInApp();
 
     expect(mockGuardianCandidateRelease).toHaveBeenCalledWith(zustandProvider);
+    expect(mockGuardianClaimedNotesReader).toHaveBeenCalledWith(zustandProvider);
     expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledTimes(1);
-    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({ release });
+    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({ release, readClaimedNotes });
   });
 });
 
