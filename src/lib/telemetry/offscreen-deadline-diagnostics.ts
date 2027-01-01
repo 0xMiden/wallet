@@ -103,7 +103,7 @@ const RPC_TIMEOUT_TEXT = /^RPC "[^"\r\n]{1,128}" timed out after \d{1,12}ms$/;
 const DELEGATED_PROVE_TIMEOUT_TEXT = /^[A-Za-z0-9 _-]{1,64} timed out after \d{1,12}ms waiting for the remote prover$/;
 const CONFIRMATION_TIMEOUT_TEXT = /^Transaction confirmation timed out after \d{1,12}ms$/;
 const GUARDIAN_REQUEST_TIMEOUT_SUFFIX = / timed out after \d{1,12} ms$/;
-const GRPC_DEADLINE_TEXT = 'request to Miden node timed out; the node may be under heavy load';
+export const GRPC_DEADLINE_TEXT = 'request to Miden node timed out; the node may be under heavy load';
 const GRPC_DEADLINE_VARIANT = /\bDeadlineExceeded\b/;
 
 function timeoutOriginFromLink(link: unknown): TimeoutOrigin | undefined {
