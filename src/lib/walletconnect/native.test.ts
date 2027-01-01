@@ -1477,6 +1477,27 @@ describe('buildNativeReownProvider', () => {
     expect(onNativeSendFailure).toHaveBeenCalledTimes(2);
     expect(onNativeSendFailure).toHaveBeenNthCalledWith(1, snapshot);
     expect(onNativeSendFailure).toHaveBeenNthCalledWith(2, snapshot);
+
+    onNativeSendFailure.mockClear();
+    rawNativeSend.mockRejectedValueOnce(original);
+    await expect(observed.request({ method: 'eth_sendTransaction', params: [{ to: '0xto' }] })).rejects.toBe(original);
+    rawNativeSend.mockResolvedValueOnce({ hash: '0x01' });
+    await expect(observed.request({ method: 'eth_sendTransaction', params: [{ to: '0xto' }] })).resolves.toBe('0x01');
+    rawNativeSend.mockResolvedValueOnce({ hash: '0x02' });
+    await expect(observed.request({ method: 'eth_sendTransaction', params: [{ to: '0xto' }] })).resolves.toBe('0x02');
+    expect(onNativeSendFailure).toHaveBeenCalledTimes(2);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(1, snapshot);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(2, undefined);
+
+    onNativeSendFailure.mockClear();
+    rawNativeRequest.mockRejectedValueOnce(original);
+    await expect(observed.request({ method: 'personal_sign', params: ['0x01', '0xowner'] })).rejects.toBe(original);
+    const unmarked = new Error('unmarked');
+    rawNativeRequest.mockRejectedValueOnce(unmarked);
+    await expect(observed.request({ method: 'personal_sign', params: ['0x01', '0xowner'] })).rejects.toBe(unmarked);
+    expect(onNativeSendFailure).toHaveBeenCalledTimes(2);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(1, snapshot);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(2, undefined);
   });
 
   it.each(['preparation', 'fee', 'RPC', 'transaction field'])(

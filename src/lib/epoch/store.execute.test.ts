@@ -277,6 +277,53 @@ it('preserves non-request_expired native wallet error observations on epoch_solv
   expect(diagnosticsCause).toHaveProperty('message', error);
 });
 
+it('clears a recovered native failure before a later unmarked solve error and preserves request_expired across non-expiry failures', async () => {
+  const error = 'Unrelated error';
+  const expired: ReownNativeFailure = {
+    nativeOrigin: 'request_expired',
+    requestAge: 'over_300s',
+    published: 'confirmed',
+    backgrounded: 'yes'
+  };
+  const reverted: ReownNativeFailure = {
+    nativeOrigin: 'wallet_error',
+    walletResponseCode: 'execution_reverted',
+    requestAge: 'under_30s',
+    published: 'confirmed',
+    backgrounded: 'no'
+  };
+  mockGetEpochSdk.mockImplementationOnce(async opts => ({
+    run: () => {
+      opts?.onNativeSendFailure?.(expired);
+      opts?.onNativeSendFailure?.(undefined);
+    }
+  }));
+  mockBuildIntent.mockImplementationOnce(async (sdk: { run: () => void }) => {
+    sdk.run();
+    return { taskTypeString: 'bridge', intentData: {}, error };
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase.mock.calls[0]?.[2]?.errorId).toBeUndefined();
+  expect(readReownNativeFailure(mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause)).toBeUndefined();
+
+  mockUpdatePhase.mockClear();
+  mockGetEpochSdk.mockImplementationOnce(async opts => ({
+    run: () => {
+      opts?.onNativeSendFailure?.(expired);
+      opts?.onNativeSendFailure?.(reverted);
+    }
+  }));
+  mockBuildIntent.mockImplementationOnce(async (sdk: { run: () => void }) => {
+    sdk.run();
+    return { taskTypeString: 'bridge', intentData: {}, error };
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase.mock.calls[0]?.[2]?.errorId).toBe('bridgeWalletReplyUnconfirmed');
+  expect(readReownNativeFailure(mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause)).toEqual(expired);
+});
+
 it.each([
   ['switched wallet', { address: '0xother', isNative: true }],
   ['disconnected wallet', { address: undefined, isNative: true }]

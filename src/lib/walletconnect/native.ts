@@ -517,8 +517,8 @@ export interface NativeReownProviderOptions {
    * (`eth_call`, `eth_estimateGas`, receipts, …) must hit a node directly.
    */
   rpcUrl: string;
-  /** Observes a marked failure from this provider's native send or sign requests. */
-  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+  /** Observes a marked failure from this provider's native send or sign requests; emits `undefined` to clear after a subsequent resolution or unmarked rejection. */
+  onNativeSendFailure?: (failure: ReownNativeFailure | undefined) => void;
 }
 
 // Methods the external wallet must sign - routed over the WalletConnect relay.
@@ -590,13 +590,29 @@ export function buildNativeReownProvider({
 }: NativeReownProviderOptions) {
   let selectedChainId = chainId;
   let selectedRpcUrl = rpcUrl;
+  let lastFailureReported = false;
+  const clearNativeFailure = () => {
+    if (onNativeSendFailure && lastFailureReported) {
+      lastFailureReported = false;
+      try {
+        onNativeSendFailure(undefined);
+      } catch {
+        // The observer must preserve the wallet's original outcome.
+      }
+    }
+  };
   const observeNativeFailure = (err: unknown): never => {
     const failure = readReownNativeFailure(err);
-    if (onNativeSendFailure && failure !== undefined) {
-      try {
-        onNativeSendFailure(failure);
-      } catch {
-        // The observer must preserve the wallet's original rejection.
+    if (onNativeSendFailure) {
+      if (failure !== undefined) {
+        lastFailureReported = true;
+        try {
+          onNativeSendFailure(failure);
+        } catch {
+          // The observer must preserve the wallet's original rejection.
+        }
+      } else {
+        clearNativeFailure();
       }
     }
     throw err;
@@ -644,15 +660,19 @@ export function buildNativeReownProvider({
             ? { maxFeePerGas: txField(tx, 'maxFeePerGas'), maxPriorityFeePerGas: txField(tx, 'maxPriorityFeePerGas') }
             : await readNativeFeeFields(selectedChainId))
         };
-        const { hash } = await NativeReown.sendTransaction(sendOptions).catch(observeNativeFailure);
+        const { hash } = await NativeReown.sendTransaction(sendOptions).then(value => {
+          clearNativeFailure();
+          return value;
+        }, observeNativeFailure);
         return unwrapNativeResult(hash);
       }
       default:
         if (NATIVE_SIGN_METHODS.has(method)) {
           await prepareNativeSessionChain(selectedChainId);
-          const { result } = await NativeReown.request({ chainId: selectedChainId, method, params }).catch(
-            observeNativeFailure
-          );
+          const { result } = await NativeReown.request({ chainId: selectedChainId, method, params }).then(value => {
+            clearNativeFailure();
+            return value;
+          }, observeNativeFailure);
           return unwrapNativeResult(result);
         }
         return rpcRead(selectedRpcUrl, method, params);

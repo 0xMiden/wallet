@@ -477,8 +477,15 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
       const allocatorUrl = inputs?.epochAllocatorUrl ?? getEpochAllocatorUrl();
       let nativeSendFailure: ReownNativeFailure | undefined;
       // Epoch SDK 2.0.1 drops the native rejection's cause when it wraps the error.
-      const onNativeSendFailure = (failure: ReownNativeFailure) => {
-        nativeSendFailure = failure;
+      const onNativeSendFailure = (failure: ReownNativeFailure | undefined) => {
+        if (failure === undefined) {
+          nativeSendFailure = undefined;
+          return;
+        }
+        // Keep an unresolved request_expired safety state if a later request fails differently before succeeding.
+        if (failure.nativeOrigin === 'request_expired' || nativeSendFailure?.nativeOrigin !== 'request_expired') {
+          nativeSendFailure = failure;
+        }
       };
       const sdk = await getEpochSdk({
         chainId: sourceChainId,

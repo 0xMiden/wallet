@@ -96,7 +96,7 @@ export async function buildEpochWalletClient(
   opts?: {
     chainOverride?: number;
     relayHooks?: RelaySendHooks;
-    onNativeSendFailure?: (failure: ReownNativeFailure) => void;
+    onNativeSendFailure?: (failure: ReownNativeFailure | undefined) => void;
   }
 ): Promise<WalletClient> {
   const baseChain = epochChain(opts?.chainOverride);
@@ -115,7 +115,7 @@ async function epochTransport(
   chainId: number,
   rpcUrl: string,
   relayHooks: RelaySendHooks | undefined,
-  onNativeSendFailure: ((failure: ReownNativeFailure) => void) | undefined
+  onNativeSendFailure: ((failure: ReownNativeFailure | undefined) => void) | undefined
 ): Promise<Transport> {
   await initBridgeConfig();
   const relay = findRelaySource(address);
