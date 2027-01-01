@@ -174,6 +174,31 @@ describe('resolveEarnIntentOutcome', () => {
     expect(failedLeg).toBe('destination');
   });
 
+  it('prefers a failed duplicate destination entry even when a failed source entry precedes it', () => {
+    const { outcome, failedLeg } = resolveEarnIntentOutcome(
+      [
+        { chainId: MIDEN_CHAIN, status: 'failed' },
+        { chainId: SEPOLIA, status: 'pending' },
+        { chainId: SEPOLIA, status: 'failed' }
+      ],
+      SEPOLIA
+    );
+    expect(outcome).toBe('failed');
+    expect(failedLeg).toBe('destination');
+  });
+
+  it('leaves failedLeg undefined when a failed entry has a missing or non-numeric chainId', () => {
+    const missing = resolveEarnIntentOutcome([{ status: 'failed' }], SEPOLIA);
+    expect(missing.outcome).toBe('failed');
+    expect(missing.failedLeg).toBeUndefined();
+    const stringChain = resolveEarnIntentOutcome(
+      [{ chainId: String(SEPOLIA) as unknown as number, status: 'failed' }],
+      SEPOLIA
+    );
+    expect(stringChain.outcome).toBe('failed');
+    expect(stringChain.failedLeg).toBeUndefined();
+  });
+
   it('matches statuses case-insensitively and treats an empty result set as pending', () => {
     expect(resolveEarnIntentOutcome([{ chainId: SEPOLIA, status: 'COMPLETED' }], SEPOLIA).outcome).toBe('done');
     expect(resolveEarnIntentOutcome([], SEPOLIA).outcome).toBe('pending');

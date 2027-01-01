@@ -603,11 +603,18 @@ export function pollEarnWithdrawDelivery(args: {
               await updatePhase(txId, 'delivering', evmTxHash ? { evmTxHash } : undefined, undefined, expected);
             } else if (outcome === 'failed') {
               const step =
-                failedLeg === 'destination' ? 'delivery_poll_destination_failed' : 'delivery_poll_source_failed';
+                failedLeg === 'destination'
+                  ? 'delivery_poll_destination_failed'
+                  : failedLeg === 'source'
+                    ? 'delivery_poll_source_failed'
+                    : undefined;
               await updatePhase(
                 txId,
                 'failed',
-                { error: 'The withdrawal intent failed on Epoch.', failure: { step } },
+                {
+                  error: 'The withdrawal intent failed on Epoch.',
+                  ...(step !== undefined ? { failure: { step } } : {})
+                },
                 undefined,
                 expected
               );

@@ -408,11 +408,18 @@ export function resolveEarnIntentOutcome(
   if (EARN_FAILED_STATUSES.has(destinationStatus)) {
     return { outcome: 'failed', failedLeg: 'destination', destination, source };
   }
+  if (
+    results.some(
+      entry => entry.chainId === destinationChainId && EARN_FAILED_STATUSES.has((entry.status ?? '').toLowerCase())
+    )
+  ) {
+    return { outcome: 'failed', failedLeg: 'destination', destination, source };
+  }
   const failedEntry = results.find(entry => EARN_FAILED_STATUSES.has((entry.status ?? '').toLowerCase()));
   if (failedEntry !== undefined) {
     return {
       outcome: 'failed',
-      failedLeg: failedEntry.chainId === destinationChainId ? 'destination' : 'source',
+      ...(Number.isSafeInteger(failedEntry.chainId) ? { failedLeg: 'source' as const } : {}),
       destination,
       source
     };
