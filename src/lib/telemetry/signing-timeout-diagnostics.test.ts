@@ -42,7 +42,10 @@ describe('signing-timeout-diagnostics', () => {
     expect(signingStepWaitBucketOf(elapsedMs)).toBe(expected);
   });
 
-  it('classifies every closed timeout source and matches precedence rules', () => {
+  it('keeps closed timeout sources scoped to reachable producers and matches precedence rules', () => {
+    expect(SIGNING_TIMEOUT_SOURCES).toEqual(['wasm_lock_watchdog', 'guardian_request_timeout', 'other_timeout']);
+    expect(new Set<string>(SIGNING_STEP_WAIT_BUCKETS).has('60_to_120s')).toBe(true);
+
     expect(classifySigningTimeoutSource(new WasmClientPoisonedError('watchdog'))).toBe('wasm_lock_watchdog');
     expect(
       classifySigningTimeoutSource(
@@ -54,10 +57,10 @@ describe('signing-timeout-diagnostics', () => {
     );
 
     expect(classifySigningTimeoutSource(new OperationAbortedError(`op-${FAKE_SECRETS.hex}`, 'deadline'))).toBe(
-      'offscreen_deadline'
+      undefined
     );
     expect(classifySigningTimeoutSource(new OperationAbortedError(`op-${FAKE_SECRETS.hex}`, 'deadline-no-kill'))).toBe(
-      'offscreen_deadline'
+      undefined
     );
     expect(
       classifySigningTimeoutSource(
@@ -75,14 +78,21 @@ describe('signing-timeout-diagnostics', () => {
     ).toBe('guardian_request_timeout');
 
     expect(classifySigningTimeoutSource(new GuardianProbeTimeoutError(`probe ${secretTail} timed out`))).toBe(
-      'guardian_probe_timeout'
+      'other_timeout'
     );
-    expect(classifySigningTimeoutSource(new RpcTimeoutError(`rpc ${secretTail}`, 15_000))).toBe('rpc_timeout');
+    expect(classifySigningTimeoutSource(new RpcTimeoutError(`rpc ${secretTail}`, 15_000))).toBe('other_timeout');
     expect(
       classifySigningTimeoutSource(Object.assign(new Error(`timeout ${secretTail}`), { name: 'TimeoutError' }))
     ).toBe('other_timeout');
     expect(classifySigningTimeoutSource(new Error(`request timed out ${secretTail}`))).toBe('other_timeout');
     expect(classifySigningTimeoutSource(new Error(`plain failure ${secretTail}`))).toBe(undefined);
+
+    expect(
+      classifySigningTimeoutSource(
+        new Error('WebClient terminated', { cause: new GuardianRequestTimeoutError(FAKE_SECRETS.url, 60_000) })
+      )
+    ).toBe(undefined);
+    expect(classifySigningTimeoutSource(new Error(`WebClient terminated: timed out ${secretTail}`))).toBe(undefined);
 
     const guardianHttp = Object.assign(new Error(`timed out ${secretTail}`), {
       name: 'GuardianHttpError',
@@ -105,28 +115,23 @@ describe('signing-timeout-diagnostics', () => {
       }
     );
     expect(classifySigningTimeoutSource(hostile)).toBe(undefined);
-
-    const sourceSet = new Set<string>(SIGNING_TIMEOUT_SOURCES);
-    const bucketSet = new Set<string>(SIGNING_STEP_WAIT_BUCKETS);
-    expect(sourceSet.has('guardian_request_timeout')).toBe(true);
-    expect(bucketSet.has('60_to_120s')).toBe(true);
   });
 
-  it('stores only root-bound validated pairs and clears on non-inner proposal boundary changes', () => {
+  it('stores only root-bound validated pairs, gates snapshotCrashDiagnostics on signing steps, and clears on boundary changes', () => {
     const cause = new Error('inner timeout');
     annotateSigningTimeout(cause, {
-      signingTimeoutSource: 'rpc_timeout',
+      signingTimeoutSource: 'guardian_request_timeout',
       signingStepWaitBucket: '10_to_30s'
     });
     const wrapper = new Error('outer', { cause });
     expect(snapshotSigningTimeout(cause)).toEqual({
-      signingTimeoutSource: 'rpc_timeout',
+      signingTimeoutSource: 'guardian_request_timeout',
       signingStepWaitBucket: '10_to_30s'
     });
     expect(snapshotSigningTimeout(wrapper)).toBeUndefined();
 
     annotateSigningTimeout(wrapper, {
-      signingTimeoutSource: 'rpc_timeout',
+      signingTimeoutSource: 'guardian_request_timeout',
       signingStepWaitBucket: '10_to_30s',
       extra: FAKE_SECRETS.url
     } as never);
@@ -137,6 +142,43 @@ describe('signing-timeout-diagnostics', () => {
       signingStepWaitBucket: '10_to_30s'
     });
     expect(snapshotSigningTimeout(wrapper)).toBeUndefined();
+
+    const nonErrorTimeout = { name: 'TimeoutError', message: `timed out ${secretTail}` };
+    annotateSigningTimeout(nonErrorTimeout, {
+      signingTimeoutSource: 'other_timeout',
+      signingStepWaitBucket: '10_to_30s'
+    });
+    expect(snapshotCrashDiagnostics(nonErrorTimeout)).toEqual({});
+    annotateCrash(nonErrorTimeout, { proposalStep: 'proposal_create' });
+    expect(snapshotCrashDiagnostics(nonErrorTimeout)).toEqual({});
+
+    const createError = new Error(`timed out ${secretTail}`);
+    annotateCrash(createError, { proposalStep: 'proposal_create' });
+    annotateSigningTimeout(createError, {
+      signingTimeoutSource: 'guardian_request_timeout',
+      signingStepWaitBucket: '10_to_30s'
+    });
+    expect(snapshotCrashDiagnostics(createError)).toEqual({ proposalStep: 'proposal_create' });
+
+    const completed = new Error(`timed out ${secretTail}`);
+    annotateCrash(completed, { completionStep: 'result_read' });
+    annotateSigningTimeout(completed, {
+      signingTimeoutSource: 'guardian_request_timeout',
+      signingStepWaitBucket: '10_to_30s'
+    });
+    expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
+
+    const signError = new Error(`timed out ${secretTail}`);
+    annotateCrash(signError, { proposalStep: 'proposal_sign' });
+    annotateSigningTimeout(signError, {
+      signingTimeoutSource: 'guardian_request_timeout',
+      signingStepWaitBucket: '10_to_30s'
+    });
+    expect(snapshotCrashDiagnostics(signError)).toEqual({
+      proposalStep: 'proposal_sign',
+      signingTimeoutSource: 'guardian_request_timeout',
+      signingStepWaitBucket: '10_to_30s'
+    });
 
     annotateSigningTimeout('not-an-object', {
       signingTimeoutSource: 'other_timeout',
