@@ -243,6 +243,18 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
     }
 
+    case WalletMessageType.GetBorrowLoanAddressRequest:
+      return {
+        type: WalletMessageType.GetBorrowLoanAddressResponse,
+        address: await Actions.getBorrowLoanAddress(req.accountPublicKey, req.loanIndex)
+      };
+
+    case WalletMessageType.SignBorrowLoanRequest:
+      return {
+        type: WalletMessageType.SignBorrowLoanResponse,
+        result: await Actions.signBorrowLoan(req.accountPublicKey, req.loanIndex, req.request, req.epochClaim)
+      };
+
     case WalletMessageType.PerpsListBurnersRequest:
       return {
         type: WalletMessageType.PerpsListBurnersResponse,

@@ -1496,6 +1496,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.SignRelayResponse,
         result: relaySignResult
       };
+    case WalletMessageType.GetBorrowLoanAddressRequest:
+      return {
+        type: WalletMessageType.GetBorrowLoanAddressResponse,
+        address: await Actions.getBorrowLoanAddress(req.accountPublicKey, req.loanIndex)
+      };
+    case WalletMessageType.SignBorrowLoanRequest:
+      return {
+        type: WalletMessageType.SignBorrowLoanResponse,
+        result: await Actions.signBorrowLoan(req.accountPublicKey, req.loanIndex, req.request, req.epochClaim)
+      };
     case WalletMessageType.PerpsListBurnersRequest:
       return {
         type: WalletMessageType.PerpsListBurnersResponse,

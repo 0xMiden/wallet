@@ -148,6 +148,8 @@ const mockEstimateUsdcxBurnFee = jest.fn(async (_req: unknown) => ({
 }));
 const mockSignEvm = jest.fn(async (..._args: unknown[]) => '0xsigned');
 const mockSignRelay = jest.fn(async (_accountPublicKey: string, _request: RelaySignRequest) => RELAY_RESULT);
+const mockGetBorrowLoanAddress = jest.fn(async (..._args: unknown[]) => `0x${'11'.repeat(20)}`);
+const mockSignBorrowLoan = jest.fn(async (..._args: unknown[]) => RELAY_RESULT);
 const signatureSchemeStatus: GuardianSignatureSchemeStatus = {
   scheme: 'ecdsa',
   pending: false,
@@ -183,6 +185,8 @@ jest.mock('lib/miden/back/actions', () => ({
   getClaimPacketSyncHeight: () => mockGetClaimPacketSyncHeight(),
   signEvm: (...args: unknown[]) => mockSignEvm(...args),
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => mockSignRelay(accountPublicKey, request),
+  getBorrowLoanAddress: (...args: unknown[]) => mockGetBorrowLoanAddress(...args),
+  signBorrowLoan: (...args: unknown[]) => mockSignBorrowLoan(...args),
   estimateUsdcxBurnFee: (req: unknown) => mockEstimateUsdcxBurnFee(req),
   retryDeadletteredNotes: () => mockRetryDeadletteredNotes(),
   exportAccountFile: (...args: unknown[]) => mockExportAccountFile(...(args as [string, string | undefined])),
@@ -365,6 +369,27 @@ describe('processInProcessRequest', () => {
 
     expect(res).toEqual({ type: WalletMessageType.SignRelayResponse, result: RELAY_RESULT });
     expect(mockSignRelay).toHaveBeenCalledWith('pk1', request);
+  });
+
+  it('runs the two Borrow loan actions, with the Epoch claim', async () => {
+    const address = await processInProcessRequest(
+      { type: WalletMessageType.GetBorrowLoanAddressRequest, accountPublicKey: 'pk1', loanIndex: 2 },
+      'test-adapter'
+    );
+    expect(address).toEqual({
+      type: WalletMessageType.GetBorrowLoanAddressResponse,
+      address: `0x${'11'.repeat(20)}`
+    });
+    expect(mockGetBorrowLoanAddress).toHaveBeenCalledWith('pk1', 2);
+
+    const request: RelaySignRequest = { op: 'authorization', chainId: 8453, nonce: 0 };
+    const epochClaim = { nonce: '1', expires: '2', minTokenOut: '3' };
+    const signed = await processInProcessRequest(
+      { type: WalletMessageType.SignBorrowLoanRequest, accountPublicKey: 'pk1', loanIndex: 2, request, epochClaim },
+      'test-adapter'
+    );
+    expect(signed).toEqual({ type: WalletMessageType.SignBorrowLoanResponse, result: RELAY_RESULT });
+    expect(mockSignBorrowLoan).toHaveBeenCalledWith('pk1', 2, request, epochClaim);
   });
 
   it('SignEvmRequest never passes a key role on, so the relay key cannot sign a generic payload', async () => {

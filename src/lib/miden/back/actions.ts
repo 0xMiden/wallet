@@ -47,6 +47,7 @@ import {
   currentAccountUpdated
 } from 'lib/miden/back/store';
 import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
+import { readBorrowChainContext } from 'lib/miden/borrow-key/context';
 import {
   clearEphemeralClaimSecrets,
   deleteEphemeralClaimSecret,
@@ -129,6 +130,7 @@ import { b64ToU8 } from 'lib/shared/helpers';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
+  BorrowEpochClaim,
   GetStateResponse,
   GuardianRecoveryAction,
   GuardianSyncStatus,
@@ -1156,6 +1158,35 @@ export async function signRelay(accountPublicKey: string, request: RelaySignRequ
           return { op: 'batch', digest: plan.digest, signature };
       }
     });
+  } catch (error) {
+    if (error instanceof RelaySignRuleError) throw new PublicError(error.message);
+    throw error;
+  }
+}
+
+/** The EVM address of one Borrow loan. The wallet derives it from the account's own EVM key. */
+export function getBorrowLoanAddress(accountPublicKey: string, loanIndex: number): Promise<Address> {
+  return withPerpsVault(vault => vault.getBorrowLoanAddress(accountPublicKey, loanIndex));
+}
+
+/**
+ * Sign with the key of one Borrow loan under the loan rules (`lib/miden/borrow-key/sign-rules.ts`). The backend reads
+ * each address from its own config. It does not read `features.borrow`, so a user can always repay an open loan while
+ * the document lists the market.
+ */
+export async function signBorrowLoan(
+  accountPublicKey: string,
+  loanIndex: number,
+  request: RelaySignRequest,
+  epochClaim?: BorrowEpochClaim
+): Promise<RelaySignResult> {
+  try {
+    const chainId = relaySignChainId(request);
+    await initBridgeConfig();
+    const context = await readBorrowChainContext(chainId, request);
+    return await withPerpsVault(vault =>
+      vault.signBorrowLoan(accountPublicKey, loanIndex, context, request, epochClaim)
+    );
   } catch (error) {
     if (error instanceof RelaySignRuleError) throw new PublicError(error.message);
     throw error;

@@ -20,7 +20,7 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { CARD_COLOR_STORAGE_KEY, NOMINAL_UNQUOTED_PRICE_STORAGE_KEY } from 'lib/settings/constants';
 import { setNominalUnquotedPriceSetting } from 'lib/settings/nominal-price';
-import { WalletMessageType, WalletStatus } from 'lib/shared/types';
+import { type RelaySignRequest, WalletMessageType, WalletStatus } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
 import {
@@ -268,6 +268,41 @@ describe('useWalletStore', () => {
       mockRequest.mockResolvedValueOnce({ type: WalletMessageType.BackupRefreshResponse, outcome: 'updated' });
 
       await expect(useWalletStore.getState().deleteBackup()).rejects.toThrow();
+    });
+  });
+
+  describe('Borrow loan keys', () => {
+    const request: RelaySignRequest = { op: 'authorization', chainId: 8453, nonce: 0 };
+
+    it('asks the backend for a loan address', async () => {
+      const address = `0x${'11'.repeat(20)}`;
+      mockRequest.mockResolvedValueOnce({ type: WalletMessageType.GetBorrowLoanAddressResponse, address });
+      await expect(useWalletStore.getState().getBorrowLoanAddress('pk', 2)).resolves.toBe(address);
+      expect(mockRequest).toHaveBeenCalledWith({
+        type: WalletMessageType.GetBorrowLoanAddressRequest,
+        accountPublicKey: 'pk',
+        loanIndex: 2
+      });
+    });
+
+    it('asks the backend to sign, and gives it the Epoch claim', async () => {
+      const result = { op: 'batch', digest: '0x11', signature: '0x22' };
+      const epochClaim = { nonce: '1', expires: '2', minTokenOut: '3' };
+      mockRequest.mockResolvedValueOnce({ type: WalletMessageType.SignBorrowLoanResponse, result });
+      await expect(useWalletStore.getState().signBorrowLoan('pk', 2, request, epochClaim)).resolves.toBe(result);
+      expect(mockRequest).toHaveBeenCalledWith({
+        type: WalletMessageType.SignBorrowLoanRequest,
+        accountPublicKey: 'pk',
+        loanIndex: 2,
+        request,
+        epochClaim
+      });
+    });
+
+    it('rejects a response of another type', async () => {
+      mockRequest.mockResolvedValue({ type: WalletMessageType.SignRelayResponse });
+      await expect(useWalletStore.getState().getBorrowLoanAddress('pk', 2)).rejects.toThrow();
+      await expect(useWalletStore.getState().signBorrowLoan('pk', 2, request)).rejects.toThrow();
     });
   });
 

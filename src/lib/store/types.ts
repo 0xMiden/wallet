@@ -24,6 +24,7 @@ import {
   ApplyUserEndpointOutcome,
   BackupRefreshOutcome,
   BackupRefreshReason,
+  BorrowEpochClaim,
   GuardianSyncStatus,
   ImportedAccountBackup,
   GuardianRecoveryAction,
@@ -240,6 +241,18 @@ export interface WalletActions {
   signEvm: (accountPublicKey: string, operation: SignEvmOperation) => Promise<`0x${string}`>;
   /** Signs with the account's relay key; the backend builds what it signs (`lib/miden/relay-key/sign-rules.ts`). */
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => Promise<RelaySignResult>;
+  /** The EVM address of one Borrow loan (`lib/miden/borrow-key/derive.ts`). Rejects for an account with no EVM key. */
+  getBorrowLoanAddress: (accountPublicKey: string, loanIndex: number) => Promise<`0x${string}`>;
+  /**
+   * Signs with the key of one Borrow loan, only the calls that a loan needs (`lib/miden/borrow-key/sign-rules.ts`). A
+   * batch with an Epoch deposit also needs its `epochClaim`.
+   */
+  signBorrowLoan: (
+    accountPublicKey: string,
+    loanIndex: number,
+    request: RelaySignRequest,
+    epochClaim?: BorrowEpochClaim
+  ) => Promise<RelaySignResult>;
   perpsListBurners: (accountPublicKey: string) => Promise<PerpsBurnerMetadata[]>;
   perpsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PerpsBurnerMetadata>;
   perpsRenameBurner: (accountPublicKey: string, burnerIndex: number, alias: string) => Promise<PerpsBurnerMetadata[]>;

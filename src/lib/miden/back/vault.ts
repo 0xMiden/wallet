@@ -52,6 +52,7 @@ import {
   type BadgeWitness
 } from 'lib/badges/types';
 import type { HardwareDecryptPrompt } from 'lib/biometric';
+import type { CaliburSignPlan } from 'lib/evm-relay/calibur-sign-rules';
 import { RELAY_RESUME_GRACE_SECONDS } from 'lib/evm-relay/submit';
 import { getMessage } from 'lib/i18n';
 import { isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
@@ -75,6 +76,9 @@ import {
   reportWrapMigrationFailed,
   type WrapMigrationStage
 } from 'lib/miden/back/wrap-migration-report';
+import type { BorrowChainContext } from 'lib/miden/borrow-key/context';
+import { deriveBorrowLoanKey } from 'lib/miden/borrow-key/derive';
+import { BorrowSignRuleError, planBorrowSignature } from 'lib/miden/borrow-key/sign-rules';
 import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
@@ -141,6 +145,7 @@ import { commitmentFromPublicKeyHex, commitmentToHex, sameCommitment } from 'lib
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
 import {
   AuthScheme,
+  BorrowEpochClaim,
   GuardianRecoveryAction,
   SeedPhraseStatus,
   GuardianSyncStatus,
@@ -4924,16 +4929,47 @@ export class Vault {
       if (err instanceof ShieldSignRuleError) throw new PublicError(err.message);
       throw err;
     }
-    const signature = await privateKeyToAccount(privateKey).sign({ hash: plan.digest });
-    if (plan.op === 'authorization') {
-      const parsed = parseSignature(signature);
-      const yParity: 0 | 1 = parsed.yParity === 1 || parsed.v === 28n ? 1 : 0;
-      return {
-        op: 'authorization',
-        authorization: { ...plan.authorization, r: parsed.r, s: parsed.s, yParity }
-      };
-    }
-    return { op: 'batch', digest: plan.digest, signature };
+    return signCaliburPlan(privateKey, plan);
+  }
+
+  /** The EVM address of one Borrow loan of an account. */
+  async getBorrowLoanAddress(accountPublicKey: string, loanIndex: number): Promise<Address> {
+    return withError('Failed to read the Borrow loan address', async () => {
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      return deriveBorrowLoanKey(evmRootKey, loanIndex).address;
+    });
+  }
+
+  /**
+   * Signs with the key of one Borrow loan, only what `planBorrowSignature` allows. `context` comes from the backend's
+   * own config (`readBorrowChainContext`). The vault adds the loan address, and the account as it is stored.
+   */
+  async signBorrowLoan(
+    accountPublicKey: string,
+    loanIndex: number,
+    context: BorrowChainContext,
+    request: RelaySignRequest,
+    epochClaim?: BorrowEpochClaim
+  ): Promise<RelaySignResult> {
+    return withError('Failed to sign for the Borrow loan', async () => {
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const target = normPerpsAccountKey(accountPublicKey);
+      const account = (await this.fetchAccounts()).find(acc => normPerpsAccountKey(acc.publicKey) === target);
+      if (!account) throw new PublicError('Account has no EVM key');
+      const { address, privateKey } = deriveBorrowLoanKey(evmRootKey, loanIndex);
+      try {
+        const plan = planBorrowSignature(request, epochClaim, {
+          ...context,
+          loanAddress: address,
+          accountPublicKey: account.publicKey,
+          nowSeconds: Math.floor(Date.now() / 1000)
+        });
+        return await signCaliburPlan(privateKey, plan);
+      } catch (err) {
+        if (err instanceof BorrowSignRuleError) throw new PublicError(err.message);
+        throw err;
+      }
+    });
   }
 
   async signShieldEvmOp(
@@ -5654,6 +5690,23 @@ function toPublicError(err: unknown): PublicError {
     Object.assign(publicError, { code: err.code });
   }
   return publicError;
+}
+
+/** Signs the digest of a checked Calibur plan with a derived key. */
+async function signCaliburPlan(privateKey: Hex, plan: CaliburSignPlan): Promise<RelaySignResult> {
+  const signature = await privateKeyToAccount(privateKey).sign({ hash: plan.digest });
+  switch (plan.op) {
+    case 'authorization': {
+      const parsed = parseSignature(signature);
+      const yParity: 0 | 1 = parsed.yParity === 1 || parsed.v === 28n ? 1 : 0;
+      return {
+        op: 'authorization',
+        authorization: { ...plan.authorization, r: parsed.r, s: parsed.s, yParity }
+      };
+    }
+    case 'batch':
+      return { op: 'batch', digest: plan.digest, signature };
+  }
 }
 
 async function withError<T>(errMessage: string, factory: (doThrow: () => void) => Promise<T>) {
