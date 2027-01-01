@@ -599,11 +599,11 @@ describe('Receive - Address', () => {
     }
   });
 
-  it('renders Share and Cross-chain as two chunky tiles side by side, with one haptic per tap', async () => {
+  it('renders Share and Cross-chain as two tiles on a ledge side by side, with one haptic per tap', async () => {
     const container = await renderReceive();
 
     const actions = container.querySelector('[data-testid="receive-actions"]')!;
-    // Two equal choices in a row, each its own chunky tile, with room under them for the edge.
+    // Two equal choices in a row, each its own tile, with room under them for the ledge.
     expect(actions).toHaveClass('flex', 'gap-3', 'pb-1.5');
     const share = actions.querySelector('[data-testid="receive-share"]')!;
     const crossChain = actions.querySelector('[data-testid="receive-cross-chain"]')!;
@@ -615,7 +615,8 @@ describe('Receive - Address', () => {
         'flex-col',
         'items-center',
         'text-center',
-        'shadow-chunky',
+        'shadow-ledge',
+        'border-ledge-edge',
         'focus-visible:ring-2',
         'disabled:hover:bg-page'
       );
@@ -623,7 +624,7 @@ describe('Receive - Address', () => {
     }
     expect(share.querySelector('[data-slot="title"]')?.textContent).toBe('share');
     expect(share.querySelector('[data-slot="caption"]')?.textContent).toBe('receiveShareCaption');
-    expect(crossChain.querySelector('[data-slot="title"]')?.textContent).toBe('crossChain');
+    expect(crossChain.querySelector('[data-slot="title"]')?.textContent).toBe('homeDeposit');
     // The captions are semibold, the one weight step up from the body caption.
     expect(share.querySelector('[data-slot="caption"]')).toHaveClass('text-caption', 'font-semibold', 'text-muted');
     // No label is sized by hand any more (the 40px `text-[2.5rem]` spans).
@@ -833,7 +834,7 @@ describe('Receive - Address', () => {
       const container = await renderReceive();
 
       const chip = container.querySelector('[data-testid="receive-network"]')!;
-      expect(chip).toHaveClass('bg-fill', 'text-ink', 'rounded-xl');
+      expect(chip).toHaveClass('bg-fill', 'text-ink', 'rounded-full');
       expect(chip.querySelector('[data-testid="miden-logo"]')).not.toBeNull();
     });
   });
@@ -1357,7 +1358,7 @@ describe('Receive - Address', () => {
       const container = await renderReceive();
 
       const tile = container.querySelector('[data-testid="receive-cross-chain"]');
-      expect(tile?.textContent).toContain('crossChain');
+      expect(tile?.textContent).toContain('homeDeposit');
       expect(tile?.textContent).not.toContain('crossChainFromNetwork');
     });
   });

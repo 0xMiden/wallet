@@ -66,7 +66,7 @@ import {
   readRecoverablePublicNotes,
   resolveRecoveryScanRange
 } from 'lib/miden/sdk/recovery-public-notes';
-import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
+import { hasErrorBeforeSubmit, markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
 import {
   fetchPublicAccountStateB64,
   readRecoveryNoteFilesPage,
@@ -372,7 +372,7 @@ function assertRecoveryContext(bound: RecoveryBoundContext, generation: string |
  * 90s, sized when a local prove could not finish at all (below), and that was
  * shorter than the slowest write the wallet itself allows: a delegated prove
  * may take `DELEGATED_PROVE_TIMEOUT_MS`
- * (120s) and then still has to submit and apply. Once local proving ran in the
+ * (30s) and then still has to submit and apply. Once local proving ran in the
  * prove worker (#945), a legitimate on-device proof of a multi-note claim ran
  * past 90s too, and each cut-off kept a Guardian proposal that blocked the
  * account (#1644). 180s covers the delegated timeout with margin, and the claim
@@ -404,7 +404,7 @@ function assertRecoveryContext(bound: RecoveryBoundContext, generation: string |
  * override could have let such a write through — an earlier 180s value was read as
  * having cut a legitimately-slow local prove short, but that prove had already
  * crashed and was never going to finish at any deadline. The bound that actually
- * binds is the delegated one: `DELEGATED_PROVE_TIMEOUT_MS` (120s), plus the execute,
+ * binds is the delegated one: `DELEGATED_PROVE_TIMEOUT_MS` (30s), plus the execute,
  * submit and apply around it.
  *
  * 240s clears that with margin and stays well under the per-test timeout. It leaves
@@ -582,6 +582,7 @@ const opStageCallbacks = new Map<string, StageCallback>();
  * refuses the gate too, since a crossing that cannot be recorded must not happen.
  */
 export type SubmitGate = ((evidence?: SubmitEvidenceFields) => Promise<boolean>) & {
+  recheck?: () => Promise<boolean>;
   retract?: () => Promise<boolean>;
   settle?: () => void;
   failClosed?: () => Promise<void>;
@@ -1288,8 +1289,12 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
     return { ok: false, error: `op ${op_id} is not awaiting a submit`, reason: 'not_awaiting_submit' };
   }
   let run: () => Promise<boolean>;
-  let verb: 'retract' | 'record';
-  if (msg.action === 'retract') {
+  let verb: 'retract' | 'record' | 'recheck';
+  if (msg.action === 'recheck') {
+    if (!gate.recheck) return { ok: false, error: 'No active withdrawal review' };
+    run = gate.recheck;
+    verb = 'recheck';
+  } else if (msg.action === 'retract') {
     const retract = gate.retract;
     if (retract === undefined) {
       return { ok: false, error: `op ${op_id} does not support retracting its submit`, reason: 'retract_unsupported' };
@@ -1309,6 +1314,7 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
       return {
         ok: false,
         error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
+        ...(hasErrorBeforeSubmit(err) ? { errorBeforeSubmit: true } : {}),
         reason: verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other'
       };
     }
@@ -1603,7 +1609,8 @@ export function dispatchGuardianPipeline(
   submitGate?: SubmitGate,
   oneClickDeadline?: string,
   oneClickRequired = false,
-  testAuthorizationKind?: GuardianPipelineArgs[6]
+  testAuthorizationKind?: GuardianPipelineArgs[6],
+  sepoliaExpiresAt?: number
 ): Promise<TransactionResult> {
   // Typed against the shared wire contract so a dropped or reordered slot is a
   // compile error here rather than an argument the offscreen leaf silently misreads.
@@ -1615,7 +1622,8 @@ export function dispatchGuardianPipeline(
     oneClickDeadline ?? null,
     oneClickRequired
   ];
-  if (testAuthorizationKind !== undefined) args.push(testAuthorizationKind);
+  if (testAuthorizationKind !== undefined || sepoliaExpiresAt !== undefined) args.push(testAuthorizationKind ?? null);
+  if (sepoliaExpiresAt !== undefined) args.push(sepoliaExpiresAt);
   return dispatchOffscreenWrite('guardianPipeline', args, signCallback, onStage, submitGate);
 }
 
@@ -2711,7 +2719,12 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
         withHoldSigner(hold, signCallback, async () => {
-          const client = await getMidenClient();
+          let client: Awaited<ReturnType<typeof getMidenClient>>;
+          try {
+            client = await getMidenClient();
+          } catch (error) {
+            throw submitGate ? markErrorBeforeSubmit(error) : error;
+          }
           try {
             return await client.sendTransaction(transaction, onStage);
           } catch (error) {
@@ -2774,7 +2787,12 @@ export const midenClientProxy = {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
         withHoldSigner(hold, signCallback, async () => {
-          const client = await getMidenClient();
+          let client: Awaited<ReturnType<typeof getMidenClient>>;
+          try {
+            client = await getMidenClient();
+          } catch (error) {
+            throw submitGate ? markErrorBeforeSubmit(error) : error;
+          }
           try {
             return await client.swapTransaction(transaction, onStage, feeContext);
           } catch (error) {
@@ -2828,7 +2846,8 @@ export const midenClientProxy = {
     delegateTransaction: boolean | undefined,
     signCallback: RawSignCallback,
     onStage?: StageCallback,
-    submitGate?: SubmitGate
+    submitGate?: SubmitGate,
+    sepolia?: { expiresAt: number; assertCurrent: () => void }
   ): Promise<TransactionResult> {
     const guardedStage: StageCallback | undefined = submitGate
       ? async (stage, detail) => {
@@ -2838,11 +2857,35 @@ export const midenClientProxy = {
         }
       : onStage;
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      const recheck = submitGate?.recheck;
+      const beforeSubmit = recheck
+        ? Object.assign(
+            () => {
+              sepolia?.assertCurrent();
+            },
+            {
+              recheck: async () => {
+                if (!(await recheck())) throw markErrorBeforeSubmit(new Error('Submit review was refused'));
+              }
+            }
+          )
+        : sepolia?.assertCurrent;
       return withWasmClientLock(async hold =>
         withHoldSigner(hold, signCallback, async () => {
-          const client = await getMidenClient();
+          let client: Awaited<ReturnType<typeof getMidenClient>>;
           try {
-            return await client.newTransaction(accountId, requestBytes, delegateTransaction, guardedStage);
+            client = await getMidenClient();
+          } catch (error) {
+            throw submitGate ? markErrorBeforeSubmit(error) : error;
+          }
+          try {
+            return await client.newTransaction(
+              accountId,
+              requestBytes,
+              delegateTransaction,
+              guardedStage,
+              ...(beforeSubmit ? [beforeSubmit] : [])
+            );
           } catch (error) {
             await observeVaultShortfallInHold({
               error,
@@ -2858,7 +2901,7 @@ export const midenClientProxy = {
     return dispatchOffscreenWrite(
       'newTransaction',
       submitGate
-        ? [accountId, requestBytes, delegateTransaction, true]
+        ? [accountId, requestBytes, delegateTransaction, true, ...(sepolia ? [sepolia.expiresAt] : [])]
         : [accountId, requestBytes, delegateTransaction],
       signCallback,
       onStage,

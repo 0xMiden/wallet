@@ -107,7 +107,7 @@ test.describe('reveal recovery phrase', () => {
     await walletPage.screenshot({ path: testInfo.outputPath('reveal-seed-phrase-light.png') });
 
     // Hide, then reveal again: the page opens on its warning.
-    await reviewPage.getByRole('button', { name: 'Hide Recovery Phrase', exact: true }).click({ timeout: 10_000 });
+    await reviewPage.getByRole('button', { name: 'Hide recovery phrase', exact: true }).click({ timeout: 10_000 });
 
     await walletPage.getByTestId('recovery-phrase-reveal').click({ timeout: 15_000 });
     await expect(viewButton).toBeVisible({ timeout: 10_000 });

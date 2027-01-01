@@ -3,6 +3,7 @@
 import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { useGuardianHoldUntil } from 'app/hooks/useGuardianHoldUntil';
@@ -18,6 +19,7 @@ import { SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { outlineSurfaceClassName } from 'components/ui/surfaces';
+import { durations, easings, springs, useMotion } from 'lib/animation';
 import {
   acknowledgementOf,
   bridgeProviderOf,
@@ -35,9 +37,15 @@ import { isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
+import {
+  displayTransactionError,
+  isDefinitivelyUnretryableSepoliaBurn,
+  needsWithdrawalRecoveryNotice
+} from 'lib/miden/transaction/uncertain-burn';
 import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { openExternalUrl } from 'lib/mobile/external-browser';
+import { hapticError, hapticSuccess } from 'lib/mobile/haptics';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import { isExtension } from 'lib/platform';
 import { WalletStatus } from 'lib/shared/types';
@@ -62,6 +70,7 @@ import {
 } from './constants';
 import {
   getActiveStepIndex,
+  getFailedStepLabelKey,
   getMarketDepositStepStates,
   getProcessingTitleKey,
   getStageDescriptionKey,
@@ -269,7 +278,10 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
   // added on top is `bridgeProvider`: a bare row does not carry it (it lives on the
   // UI history entry), so without it the Epoch (Fast) guard never fires.
   const canRetry =
-    !!active && !readFailed && isRequeueableTransaction({ ...active, bridgeProvider: bridgeProviderOf(active) });
+    !!active &&
+    !readFailed &&
+    !isDefinitivelyUnretryableSepoliaBurn(active) &&
+    isRequeueableTransaction({ ...active, bridgeProvider: bridgeProviderOf(active) });
 
   const handleRetry = useCallback(
     async (acknowledged?: { attemptId: string | null }) => {
@@ -433,6 +445,24 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
   );
 };
 
+/**
+ * Whether the transaction settled in front of the user: this screen showed it processing first. Gives one success or
+ * error tap when it does. A transaction opened after it settled is only shown.
+ */
+function useWatchedSettle(txId: string | undefined, state: TransactionHeroState): boolean {
+  const watchedId = useRef<string | undefined>(undefined);
+  const watched = txId !== undefined && watchedId.current === txId && state !== 'processing';
+  useEffect(() => {
+    if (state === 'processing') watchedId.current = txId;
+  }, [state, txId]);
+  useEffect(() => {
+    if (!watched) return;
+    if (state === 'success') hapticSuccess();
+    if (state === 'failed') hapticError();
+  }, [state, watched]);
+  return watched;
+}
+
 export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   onDoneClick,
   transactionComplete,
@@ -458,6 +488,12 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   transactionWait
 }) => {
   const [showSuccessReceipt, setShowSuccessReceipt] = useState(false);
+  const titleOut = useMotion({ duration: 0.12, ease: easings.easeInCubic });
+  // The new title starts as the old one is nearly gone, so the two are never read on top of each other.
+  const titleIn = useMotion({
+    y: { ...springs.standard, delay: 0.08 },
+    opacity: { duration: durations.fast, delay: 0.08, ease: easings.easeOutCubic }
+  });
   useUserVisibleError(
     !showSuccessReceipt && retryError ? retryErrorId : null,
     'inline',
@@ -630,7 +666,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
       // be the MIDEN for the network fee rather than the amount sent, which the generic
       // string cannot. `HistoryDetails` already renders these verbatim. Falls back when
       // the row carries no message, or carries a raw one from a lower layer.
-      const rowError = activeTransaction?.error ?? completedTransaction?.error;
+      const row = activeTransaction ?? completedTransaction;
+      const rowError = row ? displayTransactionError(row) : undefined;
       return rowError && rowError.trim().length > 0 ? rowError : t('transactionErrorDescription');
     }
     if (transactionComplete) {
@@ -701,6 +738,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   // the spinner — while the title already reads "Transaction completed".
   const failedHeroState: TransactionHeroState = unconfirmed ? 'unconfirmed' : 'failed';
   const heroState: TransactionHeroState = !transactionComplete ? 'processing' : hasErrors ? failedHeroState : 'success';
+  const settledHere = useWatchedSettle(trackingRow?.id, heroState);
   // While the row waits its turn, the Guardian's step waits rather than spinning (#312).
   const waitState: TransactionStepState = 'pending';
   const actionTitle = transactionComplete ? t('done') : t('hide');
@@ -730,6 +768,8 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const swapRow = activeTransaction ?? completedTransaction;
   const privateSwapOrder = isSwap && swapRow !== undefined && isPrivateSwapOrder(swapRow);
 
+  const withdrawalRecoveryUnavailable =
+    transactionComplete && hasErrors && !unconfirmed && !canRetry && needsWithdrawalRecoveryNotice(failedRow);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       <FlowLayout
@@ -788,6 +828,11 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
               >
                 {t('marketDepositStartNew', { defaultValue: 'Start a new deposit' })}
               </Button>
+            )}
+            {withdrawalRecoveryUnavailable && (
+              <p data-testid="withdrawal-recovery-unavailable" className="text-center text-sm text-ink">
+                {t('withdrawalRecoveryUnavailable')}
+              </p>
             )}
             <Button
               type="button"
@@ -867,8 +912,20 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                 </div>
               </TransactionHeroSlot>
 
-              <h2 className="mt-5 w-full px-1 text-center font-heading text-[1.75rem] font-bold leading-none text-ink">
-                {visibleTitle}
+              <h2 className="relative mt-5 w-full px-1 text-center font-heading text-[1.75rem] font-bold leading-none text-ink">
+                {/* Keyed by the outcome, not the words, so only a transaction settling here moves the title. */}
+                <AnimatePresence initial={false} mode="popLayout">
+                  <motion.span
+                    key={settledHere ? heroState : 'shown'}
+                    className="block"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10, transition: titleOut }}
+                    transition={titleIn}
+                  >
+                    {visibleTitle}
+                  </motion.span>
+                </AnimatePresence>
               </h2>
 
               {transactionSummaryBadgeContent && (
@@ -912,12 +969,21 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                     stepHasErrors,
                     stepUnconfirmed
                   );
+              const failedStepLabelKey =
+                state === 'failed'
+                  ? getFailedStepLabelKey(step.id, activeStage, failedRow?.error, activeType, failedRow?.rawError)
+                  : undefined;
+              const stepLabel = stepWaitCopy
+                ? t(stepWaitCopy.step)
+                : failedStepLabelKey
+                  ? t(failedStepLabelKey)
+                  : undefined;
               return (
                 <TransactionStepRow
                   key={step.id}
                   step={step}
                   state={state}
-                  label={stepWaitCopy && t(stepWaitCopy.step)}
+                  label={stepLabel}
                   accent={accent}
                   isLast={index === steps.length - 1 && marketDeposit === undefined}
                   meta={state === 'complete' ? stepDurationLabels[index] : undefined}

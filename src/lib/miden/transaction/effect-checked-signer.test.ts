@@ -44,6 +44,13 @@ jest.mock('lib/miden-chain/native-asset', () => ({
 jest.mock('../sdk/miden-client', () => ({ withWasmClientLock: jest.fn() }));
 jest.mock('lib/miden/sdk/fee-sponsorship', () => ({ canonicalFeeSponsorshipNoteId: jest.fn(() => 'sponsor') }));
 jest.mock('lib/i18n/core', () => ({ getMessage: jest.fn((key: string) => `copy:${key}`) }));
+let mockSepoliaApprovalOverride: (() => { expiresAt: number; assertCurrent: () => void } | undefined) | undefined;
+jest.mock('./sepolia-approval', () => ({
+  sepoliaApproval: (row: unknown) =>
+    mockSepoliaApprovalOverride
+      ? mockSepoliaApprovalOverride()
+      : jest.requireActual<typeof import('./sepolia-approval')>('./sepolia-approval').sepoliaApproval(row as never)
+}));
 
 type Asset = { faucetId: () => { __faucet: string }; amount: () => bigint };
 type StubNote = {
@@ -758,4 +765,146 @@ it('checks each write of one account against its own row while both run', async 
     reason: { message: 'Refused to sign this consume transaction: 500 of bech32:fA leaves (approved 0)' }
   });
   expect(sign).toHaveBeenCalledTimes(1);
+});
+
+it('tags ProposalFeeUnknownError and sepoliaApproval failures as errorBeforeSubmit for Sepolia burns', async () => {
+  const { hasErrorBeforeSubmit } = jest.requireActual<typeof import('../sdk/sdk-error-code')>('../sdk/sdk-error-code');
+  const { store } = jest.requireMock('lib/miden/back/store') as {
+    store: { getState: () => { status: number; unlockId: string } };
+  };
+  const sepolia = {
+    ...execute,
+    id: 'sepolia-burn-1',
+    type: 'bridged-send' as const,
+    extraInputs: {
+      provider: 'usdcx',
+      destinationNetwork: 11155111,
+      bridgeOperation: {
+        owner: 'wallet',
+        version: 1,
+        operationId: 'op-1',
+        revision: 'rev-1',
+        review: { quote: { validity: { kind: 'time', expiresAt: Date.now() + 60_000 } } },
+        sepoliaBurn: {
+          unlockId: 'unlock-1',
+          noteId: '0x1',
+          requestHash: '0x2',
+          expiresAt: Date.now() + 60_000
+        }
+      }
+    }
+  };
+  jest.mocked(refreshVerificationBaseFee).mockResolvedValueOnce(null);
+  jest.mocked(isVerificationBaseFeeKnownAbsent).mockReturnValueOnce(false);
+  const feeErr = await withEffectCheckedSigner(sepolia, baseSigner(), jest.fn()).catch((error: unknown) => error);
+  expect(feeErr).toBeInstanceOf(ProposalFeeUnknownError);
+  expect(hasErrorBeforeSubmit(feeErr)).toBe(true);
+
+  const prevGetState = store.getState;
+  store.getState = () => ({ status: 0, unlockId: 'unlock-rotated' });
+  try {
+    jest.mocked(refreshVerificationBaseFee).mockResolvedValueOnce(2);
+    const approvalErr = await withEffectCheckedSigner(sepolia, baseSigner(), jest.fn()).catch(
+      (error: unknown) => error
+    );
+    expect(hasErrorBeforeSubmit(approvalErr)).toBe(true);
+  } finally {
+    store.getState = prevGetState;
+  }
+});
+
+it('preserves errorBeforeSubmit when check.failed replaces a tagged wrapper or ProposalFeeUnknownError on Sepolia', async () => {
+  const { hasErrorBeforeSubmit, markErrorBeforeSubmit } =
+    jest.requireActual<typeof import('../sdk/sdk-error-code')>('../sdk/sdk-error-code');
+  const sepolia = row({
+    id: 'sepolia-burn-inside-signer',
+    type: 'bridged-send',
+    faucetId: 'bech32:usdcx',
+    amount: 100n,
+    approvedOutputNoteIds: ['burn'],
+    extraInputs: {
+      provider: 'usdcx',
+      destinationNetwork: 11155111,
+      usdcxBurn: {
+        noteId: 'burn',
+        destinationDomain: 0,
+        phase: 'pending',
+        networkFeeBudget: {
+          faucetId: 'bech32:usdcx',
+          maxAmount: '5',
+          scope: '0eab4363008ac48565a556005f9429c4a85838ec79dc00c463d15dcbb4c14c5c'
+        }
+      },
+      bridgeOperation: {
+        owner: 'wallet',
+        version: 1,
+        operationId: 'op-2',
+        revision: 'rev-1',
+        review: { quote: { validity: { kind: 'time', expiresAt: Date.now() + 60_000 } } },
+        sepoliaBurn: {
+          unlockId: 'unlock-1',
+          noteId: 'burn',
+          requestHash: '0x2',
+          expiresAt: Date.now() + 60_000
+        }
+      }
+    }
+  });
+  givenSigning(
+    summaryInputs(
+      summary('acct-a', {
+        removed: [fa('usdcx', 105n)],
+        added: [],
+        inputs: [],
+        outputs: [note([fa('usdcx', 100n)], 'burn'), note([fa('usdcx', 3n)], 'sponsor'), feeNote(2n)]
+      })
+    )
+  );
+  let shouldVetoInSigner = false;
+  let beforeSignCalls = 0;
+  mockSepoliaApprovalOverride = () => ({
+    expiresAt: Date.now() + 60_000,
+    assertCurrent: () => {
+      beforeSignCalls += 1;
+      if (shouldVetoInSigner) throw new Error('Circle withdrawal requires a new review');
+    }
+  });
+
+  try {
+    // 1. beforeSign throws inside signer while run throws a separate tagged wrapper.
+    shouldVetoInSigner = true;
+    beforeSignCalls = 0;
+    const taggedWrapper = markErrorBeforeSubmit(new Error('wrapped veto'));
+    const caughtTagged = await withEffectCheckedSigner(sepolia, baseSigner(), async signer => {
+      await signer('pk', 'aa').catch(() => undefined);
+      throw taggedWrapper;
+    }).catch((error: unknown) => error);
+    expect(beforeSignCalls).toBe(1);
+    expect(hasErrorBeforeSubmit(caughtTagged)).toBe(true);
+
+    // 2. Late ProposalFeeUnknownError inside assertSignable is tagged even if run throws an untagged wrapper.
+    shouldVetoInSigner = false;
+    beforeSignCalls = 0;
+    jest.mocked(getVerificationBaseFeeSync).mockReturnValueOnce(null);
+    jest.mocked(isVerificationBaseFeeKnownAbsent).mockReturnValueOnce(false);
+    const caughtFee = await withEffectCheckedSigner(sepolia, baseSigner(), async signer => {
+      await signer('pk', 'aa').catch(() => undefined);
+      throw new Error('untagged wrapper');
+    }).catch((error: unknown) => error);
+    expect(beforeSignCalls).toBe(0);
+    expect(caughtFee).toBeInstanceOf(ProposalFeeUnknownError);
+    expect(hasErrorBeforeSubmit(caughtFee)).toBe(true);
+
+    // 3. Untagged non-ProposalFeeUnknownError wrapper does not tag check.failed.error.
+    shouldVetoInSigner = true;
+    beforeSignCalls = 0;
+    const caughtUntagged = await withEffectCheckedSigner(sepolia, baseSigner(), async signer => {
+      await signer('pk', 'aa').catch(() => undefined);
+      throw new Error('untagged non-veto wrapper');
+    }).catch((error: unknown) => error);
+    expect(beforeSignCalls).toBe(1);
+    expect(hasErrorBeforeSubmit(caughtUntagged)).toBe(false);
+  } finally {
+    mockSepoliaApprovalOverride = undefined;
+  }
 });

@@ -235,7 +235,8 @@ describe('AssetRow', () => {
     render(<AssetRow asset={makeAsset({ balance: 0.001234 })} tokenPrices={tokenPrices} />);
 
     expect(screen.getByTestId('row-amount')).toHaveTextContent('0.0012 BTC');
-    expect(screen.getByTestId('row-price')).toHaveTextContent('$0.0025');
+    // Rounded down, like every value of something held.
+    expect(screen.getByTestId('row-price')).toHaveTextContent('$0.0024');
   });
 
   it('shows a known zero balance as $0.00 and preserves a tiny positive value', () => {

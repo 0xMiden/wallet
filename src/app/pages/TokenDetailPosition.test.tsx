@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import type { TrackedPositionState } from 'lib/miden/front/use-tracked-position';
 import type { TokenPriceInfo } from 'lib/prices';
@@ -24,6 +24,12 @@ jest.mock('lib/miden/front/use-tracked-position', () => ({
   useTrackedPosition: (...args: unknown[]) => mockUseTrackedPosition(...args)
 }));
 
+/** The sentence behind the (i). */
+const hint = () => {
+  fireEvent.click(screen.getByTestId('token-detail-pnl-hint'));
+  return screen.getByRole('tooltip');
+};
+
 const DOLLAR = 1_000_000n;
 const market = (price: number): TokenPriceInfo => ({
   price,
@@ -40,8 +46,8 @@ const show = (quote: TokenPriceInfo | undefined, held = 2n * DOLLAR) =>
       faucetId="faucet"
       held={held}
       decimals={6}
-      symbol="AAA"
       quote={quote}
+      cellsBefore={2}
     />
   );
 
@@ -53,14 +59,15 @@ beforeEach(() => {
 it('labels the tracked USD value at arrival and preserves the gain and tracking start', () => {
   show(market(2.5));
   expect(screen.getByTestId('token-detail-pnl-value')).toHaveTextContent('+$1.00 (+25.00%)');
-  expect(screen.getByTestId('token-detail-pnl-value')).toHaveClass('text-positive-tint-ink');
+  expect(screen.getByTestId('token-detail-pnl-value')).toHaveClass('text-positive-ink');
   expect(screen.getByTestId('token-detail-pnl-cost')).toHaveTextContent('$4.00');
-  expect(screen.getByTestId('token-detail-pnl-average')).toHaveTextContent('$2.00 per AAA');
-  expect(screen.getByTestId('token-detail-pnl-since')).toHaveTextContent(new Date(0).toLocaleDateString());
+  expect(screen.getByTestId('token-detail-pnl-average')).toHaveTextContent('$2.00');
   expect(mockUseTrackedPosition).toHaveBeenCalledWith('acct', 'mainnet', 'faucet', true);
   expect(screen.getByTestId('token-detail-pnl-cost')).toHaveTextContent('Value at arrival');
   expect(screen.getByTestId('token-detail-pnl-average')).toHaveTextContent('Average value at arrival');
-  expect(screen.getByTestId('token-detail-pnl-since')).toHaveTextContent(/USD value when tokens arrived/i);
+  const since = hint();
+  expect(since).toHaveTextContent(new Date(0).toLocaleDateString());
+  expect(since).toHaveTextContent(/USD value when tokens arrived/i);
 });
 
 it('shows a loss in the negative tone', () => {
@@ -77,8 +84,9 @@ it.each([
   const unknown = screen.getByTestId('token-detail-pnl-unknown');
   expect(unknown).toHaveTextContent('Not known');
   expect(screen.queryByTestId('token-detail-pnl')).toBeNull();
-  expect(unknown).not.toHaveTextContent('There is no current price for this token.');
-  expect(unknown).toHaveTextContent(
+  const why = hint();
+  expect(why).not.toHaveTextContent('There is no current price for this token.');
+  expect(why).toHaveTextContent(
     "This balance may differ from this device's recorded activity, or a USD price at arrival may be missing."
   );
 });
@@ -88,17 +96,19 @@ it('explains an unknown result when the recorded arrival has no USD price', () =
   show(market(2.5));
   expect(screen.getByTestId('token-detail-pnl-unknown')).toHaveTextContent('Not known');
   expect(screen.queryByTestId('token-detail-pnl')).toBeNull();
-  expect(screen.queryByTestId('token-detail-pnl-since')).toBeNull();
-  expect(screen.getByTestId('token-detail-pnl-unknown')).toHaveTextContent(/USD price at arrival/i);
+  const why = hint();
+  expect(why).toHaveTextContent(/USD price at arrival/i);
+  // Nothing was tracked, so no start date is claimed.
+  expect(why).not.toHaveTextContent(/USD value when tokens arrived/i);
 });
 
 it('says why when there is no current price, and for a basket token', () => {
   const { unmount } = show({ ...market(2.5), observedAt: Date.now() - 11 * 60_000 });
-  expect(screen.getByTestId('token-detail-pnl-unknown')).toHaveTextContent('There is no current price for this token.');
+  expect(hint()).toHaveTextContent('There is no current price for this token.');
   unmount();
 
   show({ ...market(2.5), kind: 'basket' });
-  expect(screen.getByTestId('token-detail-pnl-unknown')).toHaveTextContent('Not tracked for basket tokens.');
+  expect(hint()).toHaveTextContent('Not tracked for basket tokens.');
   expect(mockUseTrackedPosition).toHaveBeenLastCalledWith('acct', 'mainnet', 'faucet', false);
 });
 
@@ -126,4 +136,14 @@ it('formats hundredths of a percent with a sign', () => {
   expect(signedPercent(-7n)).toBe('-0.07');
   expect(signedPercent(0n)).toBe('0.00');
   expect(signedPercent(-12_345n)).toBe('-123.45');
+});
+
+it('gives profit and loss the whole row when it would sit alone in one', () => {
+  const { unmount } = show(market(2.5));
+  // Available, value, average, cost: the fifth box.
+  expect(screen.getByTestId('token-detail-pnl')).toHaveClass('col-span-2');
+  unmount();
+  mockTracked = { position: { quantity: 2n * DOLLAR, costMicro: undefined }, trackingSince: undefined };
+  show(market(2.5));
+  expect(screen.getByTestId('token-detail-pnl-unknown')).toHaveClass('col-span-2');
 });

@@ -177,7 +177,8 @@ jest.mock('./History', () => ({
     onLoadingChange,
     hideLoadingSpinner,
     deferInitialLoad,
-    counterpartyNameOf
+    counterpartyNameOf,
+    emptyState
   }: {
     pendingItems: PendingActivityItem[];
     drawnPendingItems?: PendingActivityItem[];
@@ -187,6 +188,7 @@ jest.mock('./History', () => ({
     hideLoadingSpinner?: boolean;
     deferInitialLoad?: boolean;
     counterpartyNameOf?: ActivityCounterpartyName;
+    emptyState?: React.ReactNode;
   }) => {
     jest.requireActual<typeof import('react')>('react').useEffect(() => {
       onLoadingChange(mockState.isLoadingHistory);
@@ -201,13 +203,16 @@ jest.mock('./History', () => ({
       counterpartyNameOf
     });
     return (
-      <div data-testid="timeline">
-        {(drawnPendingItems ?? pendingItems).map(item => (
-          <div key={item.note.id} data-pending-note-id={item.note.id}>
-            {renderPendingItem(item)}
-          </div>
-        ))}
-      </div>
+      <>
+        <div data-testid="timeline">
+          {(drawnPendingItems ?? pendingItems).map(item => (
+            <div key={item.note.id} data-pending-note-id={item.note.id}>
+              {renderPendingItem(item)}
+            </div>
+          ))}
+        </div>
+        <div data-testid="empty-state">{emptyState}</div>
+      </>
     );
   }
 }));
@@ -842,6 +847,37 @@ it('draws each pending transfer as an outlined card on the page', () => {
   expect(card).toHaveClass('bg-page', 'border', 'border-hairline', 'rounded-2xl', 'overflow-hidden');
   expect(card).not.toHaveClass('bg-fill');
   expect(card).not.toHaveClass('bg-white');
+});
+
+describe('what a feed with nothing in it says', () => {
+  const emptyText = () => screen.getByTestId('empty-state').textContent;
+
+  it('names the filter that is empty, and leaves All to the list', () => {
+    const { rerender } = render(<ActivityPendingHistory search="" filter="all" />);
+    expect(emptyText()).toBe('');
+
+    const titles = {
+      pending: 'activityEmptyPending',
+      transfer: 'activityEmptyTransfer',
+      swap: 'activityEmptySwap',
+      earn: 'activityEmptyEarn',
+      others: 'activityEmptyOthers'
+    } as const;
+    for (const filter of ['pending', 'transfer', 'swap', 'earn', 'others'] as const) {
+      rerender(<ActivityPendingHistory search="" filter={filter} />);
+      expect(emptyText()).toBe(titles[filter]);
+    }
+  });
+
+  it('says nothing matched a search, whichever filter is on and over a card of its own', () => {
+    render(<ActivityPendingHistory search=" zzz " filter="swap" emptyState={<p>Arcade</p>} />);
+    expect(emptyText()).toContain('activityEmptySearch');
+  });
+
+  it("keeps the page's own card for a filter that has one", () => {
+    render(<ActivityPendingHistory search="  " filter="swap" emptyState={<p>Arcade</p>} />);
+    expect(emptyText()).toBe('Arcade');
+  });
 });
 
 describe('a search for the name a transfer is shown under', () => {

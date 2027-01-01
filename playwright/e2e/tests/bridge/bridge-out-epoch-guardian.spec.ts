@@ -139,7 +139,7 @@ test.describe('bridge-out Fast (Epoch) from a Guardian account', () => {
       )
     ).toBeVisible();
     await expect(
-      workbench.getByTestId('command-footer').getByRole('button', { name: 'Review Details' })
+      workbench.getByTestId('command-footer').getByRole('button', { name: 'Review details' })
     ).toBeDisabled();
     await bridge.getByRole('radio', { name: 'Bridge out', exact: true }).click();
     // One route here, so every pill is fixed text.
@@ -155,7 +155,7 @@ test.describe('bridge-out Fast (Epoch) from a Guardian account', () => {
     const formId = await form.getAttribute('id');
     if (!formId) throw new Error('Missing original Command Bridge form');
     const footer = workbench.getByTestId('command-footer');
-    const review = footer.getByRole('button', { name: 'Review Details', exact: true });
+    const review = footer.getByRole('button', { name: 'Review details', exact: true });
     await expect(review).toHaveAttribute('type', 'submit');
     await expect(review).toHaveAttribute('form', formId);
     await expect(review).toBeEnabled();

@@ -78,7 +78,7 @@ async function readRecoveryPhrase(popup: Page) {
   await words.last().waitFor({ state: 'visible' });
   const mnemonic = (await words.allTextContents()).join(' ');
   if (mnemonic.split(' ').length !== 12) throw new Error('The recovery phrase screen did not expose 12 words');
-  await popup.getByRole('button', { name: 'Hide Recovery Phrase', exact: true }).click();
+  await popup.getByRole('button', { name: 'Hide recovery phrase', exact: true }).click();
   await popup.getByTestId('recovery-phrase-settings').getByTestId('page-back').click();
   await expect(popup.getByTestId('profile-scroll')).toBeVisible();
   return mnemonic;

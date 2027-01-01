@@ -316,7 +316,7 @@ export function CommandPortfolio({
                 key={key}
                 data-testid="command-live-balance"
                 value={Number(value)}
-                format={amount => `${formatAmountDisplay(amount, displayOptions)} USD`}
+                format={amount => `${formatAmountDisplay(amount, { ...displayOptions, rounding: 'down' })} USD`}
               />
             )}
           </p>
@@ -366,7 +366,6 @@ export function CommandPortfolio({
             <SegmentedControl<HistoryRange>
               aria-label={t('commandHistoryRange')}
               size="lg"
-              bubble="tint"
               layout="scroll"
               className="min-w-0 max-w-full px-1"
               value={range}

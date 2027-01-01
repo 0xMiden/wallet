@@ -98,4 +98,6 @@ export interface TransactionStepRowProps {
   accent?: FlowAccent;
   /** A sub-step of the step above it: drawn indented and in a smaller face. */
   nested?: boolean;
+  /** Drawn on the page itself, not in a card, so it keeps no side padding. */
+  flush?: boolean;
 }

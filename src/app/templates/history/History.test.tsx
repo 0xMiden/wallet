@@ -4889,6 +4889,31 @@ describe('History on the real SWR cache', () => {
     await waitFor(() => expect(mockGetUncompletedTransactions).toHaveBeenCalledTimes(2));
   }, 10_000);
 
+  it('pages to the end of the history when it opens on a page another list already read', async () => {
+    const lists = (activityOpen: boolean) =>
+      inCache(
+        <>
+          {page(true, { numItems: 3 })}
+          {activityOpen && page(true, { fullHistory: true, filter: 'swap' })}
+        </>
+      );
+    let utils: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      utils = render(lists(false));
+    });
+    await waitFor(() => expect(mockHistoryViewProps.initialLoading).toBe(false));
+
+    await act(async () => {
+      utils?.rerender(lists(true));
+    });
+    mockGetCompletedTransactions.mockResolvedValue([]);
+    await act(async () => {
+      await visibleView()?.loadMore(0);
+    });
+    // Left true, a filter with no rows shows its spinner for good instead of its empty state.
+    await waitFor(() => expect(visibleView()?.hasMore).toBe(false));
+  });
+
   it('reads settled history again when the filter leaves Pending', async () => {
     let utils: ReturnType<typeof render> | undefined;
     await act(async () => {
@@ -5317,5 +5342,40 @@ describe('patchLoadedActivityStatus', () => {
     };
     const loaded = patchLoadedActivityStatus(initial, 'scope', ids, new Map([[row.id, row]]));
     expect(loaded.entries[0]?.oneClickTracking).toBe(tracking);
+  });
+
+  it('uses displayTransactionError for never-committed Sepolia burns in both initial mapping and status patching', async () => {
+    const { SEPOLIA_NEVER_COMMITTED_ERROR } = jest.requireActual<typeof import('lib/miden/transaction/constants')>(
+      'lib/miden/transaction/constants'
+    );
+    const row = {
+      id: 'sepolia-never-committed-history',
+      accountId: '0xme',
+      type: 'bridged-send',
+      status: ITransactionStatus.Failed,
+      initiatedAt: 1000,
+      completedAt: 1000,
+      neverCommittedAt: 1010,
+      error: TRANSACTION_NEVER_COMMITTED_ERROR,
+      displayIcon: 'SEND',
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    } as ITransaction;
+    mockGetCompletedTransactions.mockResolvedValueOnce([row]);
+    mockGetUncompletedTransactions.mockResolvedValue([]);
+    await renderHistory({ numItems: 5, fullHistory: true });
+    const mapped = (mockHistoryViewProps.entries as IHistoryEntry[]).find(e => e.txId === row.id);
+    expect(mapped?.errorMessage).toBe(SEPOLIA_NEVER_COMMITTED_ERROR);
+
+    const ids = new Set([row.id]);
+    const initial = {
+      key: 'scope',
+      entries: [{ key: `completed-${row.id}`, txId: row.id } as IHistoryEntry],
+      rawIds: new Set<string>(),
+      cursor: null,
+      cursorInitialized: true,
+      hasMore: false
+    };
+    const patched = patchLoadedActivityStatus(initial, 'scope', ids, new Map([[row.id, row]]));
+    expect(patched.entries[0]?.errorMessage).toBe(SEPOLIA_NEVER_COMMITTED_ERROR);
   });
 });

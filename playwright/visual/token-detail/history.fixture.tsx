@@ -22,7 +22,7 @@ const loadNothing = async () => undefined;
 type Props = {
   tokenId?: string;
   numItems?: number;
-  dateStyle?: 'header' | 'caption';
+  dateStyle?: 'header' | 'row';
   drawnPendingItems?: PendingActivityItem[];
   renderPendingItem?: (item: PendingActivityItem) => React.ReactNode;
 };

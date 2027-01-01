@@ -21,10 +21,12 @@ import { quoteAmounts } from 'lib/bridge/core/quote';
 import { ITransactionStatus } from 'lib/miden/db/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
+import { isUserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { navigate } from 'lib/woozie';
 import { useCommandWorkbenchSlots } from 'screens/command/CommandWorkbench';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 import { getBridgeNetwork } from 'screens/send-flow/bridge-networks';
+import { SepoliaGuardianNotice } from 'screens/send-flow/UsdcxPayoutRows';
 import { truncateHash } from 'utils/string';
 
 import {
@@ -81,6 +83,16 @@ export function CommandBridge(): React.ReactElement {
   const pair = route ? pairRoutes(bridge.routes, route) : [];
   const isCircleSend = route?.provider === 'xreserve' && route.mode === 'send';
   const networkFeeBudget = bridge.review?.networkFeeBudget ?? bridge.networkFeeBudget;
+  const sepolia = bridge.minimum !== undefined;
+  const { amountIssue, quoteFailure } = bridge;
+  const showBalanceUnavailable = bridge.funding === 'unknown' && !bridge.balanceLoading;
+  const fundingError =
+    bridge.funding === 'insufficient'
+      ? 'amountMustBeLessThanBalance'
+      : showBalanceUnavailable
+        ? 'tokenDetailBalanceUnavailable'
+        : undefined;
+  const inlineFees = sepolia && Boolean(bridge.review);
   useUserVisibleError(
     isCircleSend && !bridge.operationId && bridge.burnFee.status === 'failed' ? 'usdcxBurnFeeUnavailable' : null,
     'review'
@@ -129,19 +141,22 @@ export function CommandBridge(): React.ReactElement {
       type="submit"
       form={formId}
       className="w-full max-w-none sm:w-auto sm:min-w-40"
-      disabled={locked || (bridge.review ? false : !bridge.canReview)}
+      disabled={locked || (!quoteFailure && (!bridge.review || sepolia) && !bridge.canReview)}
       isLoading={bridge.isSubmitting}
     >
-      {t(bridge.review ? 'confirm' : bridge.isQuoting ? 'preparing' : 'reviewDetails')}
+      {t(bridge.review ? 'confirm' : quoteFailure ? 'retry' : bridge.isQuoting ? 'preparing' : 'reviewDetails')}
     </Button>
   );
-  const details = route ? (
-    <DetailCard>
-      <DetailRow label={t('commandBridgeEnvironment')}>{bridge.environment}</DetailRow>
-      <DetailRow label={t('commandBridgeProvider')}>{t(`commandBridgeProvider_${route.provider}`)}</DetailRow>
-      {amounts && (
-        <DetailRow label={t(isCircleSend ? 'amount' : 'commandBridgeSourceTotal')} token={routeToken}>
-          <TokenAmount amount={amounts.sourceTotal} symbol={route.source.symbol} formatting="exact" />
+  const fees = route && (
+    <>
+      {bridge.minimum !== undefined && !bridge.operationId && (
+        <DetailRow label={t('usdcxMinimumBurn')} token={routeToken}>
+          <TokenAmount
+            amount={bridge.minimum}
+            decimals={route.source.decimals}
+            symbol={route.source.symbol}
+            formatting="exact"
+          />
         </DetailRow>
       )}
       {isCircleSend && (
@@ -165,10 +180,25 @@ export function CommandBridge(): React.ReactElement {
         </DetailRow>
       )}
       {amounts?.fee !== undefined && feeDisplay && (
-        <DetailRow label={t(feeDisplay.labelKey)} sub={isCircleSend ? t('usdcxPayoutFeeVaries') : undefined}>
+        <DetailRow
+          label={t(sepolia ? 'usdcxEstimatedCircleFee' : feeDisplay.labelKey)}
+          sub={isCircleSend ? t('usdcxPayoutFeeVaries') : undefined}
+        >
           <TokenAmount amount={amounts.fee} symbol={feeDisplay.symbol} formatting="exact" />
         </DetailRow>
       )}
+    </>
+  );
+  const details = route ? (
+    <DetailCard>
+      <DetailRow label={t('commandBridgeEnvironment')}>{bridge.environment}</DetailRow>
+      <DetailRow label={t('commandBridgeProvider')}>{t(`commandBridgeProvider_${route.provider}`)}</DetailRow>
+      {amounts && (
+        <DetailRow label={t(isCircleSend ? 'amount' : 'commandBridgeSourceTotal')} token={routeToken}>
+          <TokenAmount amount={amounts.sourceTotal} symbol={route.source.symbol} formatting="exact" />
+        </DetailRow>
+      )}
+      {!inlineFees && fees}
     </DetailCard>
   ) : undefined;
   const outlets = useCommandWorkbenchSlots(
@@ -192,9 +222,11 @@ export function CommandBridge(): React.ReactElement {
           if (locked) return;
           hapticLight();
           if (bridge.review) void bridge.submit();
+          else if (quoteFailure) bridge.retryQuote();
           else bridge.reviewTransfer();
         }}
       >
+        {sepolia && !bridge.operationId && <SepoliaGuardianNotice />}
         {bridge.review && route ? (
           <DetailCard>
             <DetailRow label={t('commandBridgeFrom')} stacked>
@@ -212,6 +244,7 @@ export function CommandBridge(): React.ReactElement {
             <DetailRow label={t('commandBridgeMidenAccount')} stacked>
               {bridge.review.accounts.midenAccount}
             </DetailRow>
+            {inlineFees && fees}
             <DetailRow label={t('commandBridgeReceiveEstimate')} token={routeToken}>
               <TokenAmount amount={quote?.received} symbol={route.destination.symbol} formatting="exact" />
             </DetailRow>
@@ -305,6 +338,7 @@ export function CommandBridge(): React.ReactElement {
                     label={t('amount')}
                     value={bridge.amount}
                     onValueChange={value => bridge.setAmount(value ?? '')}
+                    invalid={Boolean(amountIssue || fundingError)}
                     preservePrecision
                     maxLength={128}
                     decimalsLimit={route.source.decimals}
@@ -313,7 +347,12 @@ export function CommandBridge(): React.ReactElement {
                 )}
                 {route && side === 'destination' && (
                   <DetailRow label={t('commandBridgeReceiveEstimate')} token={routeToken}>
-                    <TokenAmount amount={bridge.quote?.received} symbol={route.destination.symbol} rounding="down" />
+                    <TokenAmount
+                      amount={bridge.quote?.received}
+                      symbol={route.destination.symbol}
+                      formatting={sepolia ? 'exact' : 'adaptive'}
+                      rounding="down"
+                    />
                   </DetailRow>
                 )}
               </section>
@@ -375,6 +414,42 @@ export function CommandBridge(): React.ReactElement {
             </div>
           </fieldset>
         )}
+        {sepolia && !bridge.operationId && (
+          <>
+            {bridge.review && <Notice>{t('usdcxCircleWithdrawalNotice')}</Notice>}
+            <ErrorLine errorId={amountIssue?.key}>{amountIssue && t(amountIssue.key, amountIssue.values)}</ErrorLine>
+            {showBalanceUnavailable ? (
+              <Notice
+                tone="negative"
+                errorId="tokenDetailBalanceUnavailable"
+                role="alert"
+                trailing={
+                  <Button
+                    type="button"
+                    size="sm"
+                    title={t('retry')}
+                    variant={ButtonVariant.Secondary}
+                    onClick={() => {
+                      hapticLight();
+                      void bridge.retryBalanceRead();
+                    }}
+                    disabled={bridge.balanceReadInFlight}
+                    data-testid="command-bridge-balance-retry"
+                  />
+                }
+              >
+                {t('tokenDetailBalanceUnavailable')}
+              </Notice>
+            ) : (
+              <ErrorLine errorId={fundingError}>{fundingError && t(fundingError)}</ErrorLine>
+            )}
+            <ErrorLine
+              errorId={quoteFailure && isUserErrorId(quoteFailure.translationKey) ? quoteFailure.translationKey : null}
+            >
+              {quoteFailure && t(quoteFailure.translationKey, quoteFailure.values)}
+            </ErrorLine>
+          </>
+        )}
         {bridge.blocked && <Notice>{t('commandBridgeEpochReceiveUnavailable')}</Notice>}
         {!route && <Notice>{t('commandBridgeNoRoutes')}</Notice>}
         {route?.mode === 'receive' && bridge.cap.status !== 'allowed' && (
@@ -384,7 +459,7 @@ export function CommandBridge(): React.ReactElement {
           <Notice>{t(stoppedBeforeSource ? 'bridgeStoppedBeforeSending' : 'commandBridgeAdmitted')}</Notice>
         )}
         <ErrorLine errorId="bridgeReviewChanged">
-          {bridge.error && !stoppedBeforeSource ? t('bridgeReviewChanged') : undefined}
+          {bridge.error && !quoteFailure && !stoppedBeforeSource ? t('bridgeReviewChanged') : undefined}
         </ErrorLine>
       </form>
       {outlets}

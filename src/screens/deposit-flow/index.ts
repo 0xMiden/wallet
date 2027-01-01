@@ -9,7 +9,7 @@ export {
 } from './DepositAddressView';
 export { DepositQrSheet, type DepositQrSheetProps } from './DepositQrSheet';
 export { OpenWalletSheet, type OpenWalletSheetProps } from './OpenWalletSheet';
-export { DepositRouteSheet, type DepositRouteOption, type DepositRouteSheetProps } from './DepositRouteSheet';
+export { DepositRoutePicker, type DepositRouteOption, type DepositRoutePickerProps } from './DepositRoutePicker';
 export { DepositTokenSheet, type DepositTokenOption, type DepositTokenSheetProps } from './DepositTokenSheet';
 export {
   DepositBadge,

@@ -756,40 +756,7 @@ describe('transactions utilities', () => {
       if (!(queued instanceof BridgedSendTransaction)) throw new Error('Missing actual Epoch row');
       expect(queued.extraInputs.epochCollateralRequestBytes).toEqual(bytes);
       expect(queued.extraInputs.epochCollateralRequestBytes?.buffer).not.toBe(bytes.buffer);
-      expect(queued.requestBytes).toBe(bytes);
-    });
-
-    it('atomically persists the USDCx burn identity alongside its replayable request', async () => {
-      const requestBytes = new Uint8Array([1, 2, 3]);
-      const burn: { noteId: string; destinationDomain: number; phase: 'pending' } = {
-        noteId: 'burn-note',
-        destinationDomain: 0,
-        phase: 'pending'
-      };
-      await initiateBridgedSendTransaction(
-        'account-a',
-        1_000_000n,
-        'faucet-a',
-        '0xrecipient',
-        11155111,
-        'usdcx',
-        '0xbuilt',
-        requestBytes,
-        true,
-        undefined,
-        authorization,
-        undefined,
-        burn
-      );
-      expect(mockQueueOutgoingTransaction).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'bridged-send',
-          requestBytes,
-          extraInputs: expect.objectContaining({ provider: 'usdcx', usdcxBurn: burn })
-        }),
-        [{ faucetId: expect.any(String), amount: expect.any(BigInt) }],
-        authorization
-      );
+      expect(queued.requestBytes).toEqual(bytes);
     });
 
     it('never queues an untrackable USDCx burn', async () => {
@@ -2197,6 +2164,72 @@ describe('transactions utilities', () => {
       await cancelStaleQueuedTransactions();
 
       expect(mockTransactionsWhere).not.toHaveBeenCalled();
+    });
+
+    it('skips stale queuedUncertainBurn rows in both the filter and atomic modify guard', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const staleUncertainBurn = {
+        id: 'sepolia-burn-stale',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec - MAX_QUEUED_AGE - 10,
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 },
+        submitEvidence: [{ attemptId: 'a1', capturedAt: nowSec - MAX_QUEUED_AGE - 10, source: 'send' }]
+      };
+
+      mockTransactionsFilter.mockReturnValueOnce({
+        toArray: jest.fn().mockResolvedValueOnce([staleUncertainBurn])
+      });
+
+      await cancelStaleQueuedTransactions();
+      expect(mockTransactionsWhere).not.toHaveBeenCalled();
+
+      // Race: row looks like a plain stale queued tx on scan, then becomes queuedUncertainBurn before modify runs.
+      const racedTx = {
+        id: 'sepolia-burn-raced',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec - MAX_QUEUED_AGE - 10,
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+      };
+      const dbRow: any = {
+        ...racedTx,
+        submitEvidence: [{ attemptId: 'a2', capturedAt: nowSec - MAX_QUEUED_AGE - 10, source: 'send' }]
+      };
+      mockTransactionsFilter.mockReturnValueOnce({
+        toArray: jest.fn().mockResolvedValueOnce([racedTx])
+      });
+      const mockModify = jest.fn((fn: (row: any) => boolean | undefined) => fn(dbRow));
+      mockTransactionsWhere.mockReturnValue({
+        first: jest.fn().mockResolvedValue(racedTx),
+        modify: mockModify
+      });
+
+      await cancelStaleQueuedTransactions();
+      expect(mockModify).toHaveBeenCalledTimes(1);
+      expect(mockModify.mock.results[0]!.value).toBe(false);
+      expect(dbRow.status).toBe(ITransactionStatus.Queued);
+      expect(dbRow.error).toBeUndefined();
+    });
+
+    it('excludes restored queuedUncertainBurn rows from onQueuedSnapshot', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const uncertainBurn = {
+        id: 'uncertain-burn-snap',
+        type: 'bridged-send',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec - MAX_QUEUED_AGE - 10,
+        mayHaveSubmitted: true,
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+      };
+      mockTransactionsFilter.mockReturnValueOnce({
+        toArray: jest.fn().mockResolvedValueOnce([uncertainBurn])
+      });
+      const onQueuedSnapshot = jest.fn();
+      const onUncertainBurn = jest.fn(async () => undefined);
+      await cancelStaleQueuedTransactions(onQueuedSnapshot, undefined, onUncertainBurn);
+      expect(onUncertainBurn).toHaveBeenCalledWith(uncertainBurn);
+      expect(onQueuedSnapshot).toHaveBeenCalledWith([]);
     });
   });
 

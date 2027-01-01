@@ -17,6 +17,7 @@ import { installGuardianFetchBoundary } from 'lib/miden/guardian/native-http';
 import { initMobileBackHandler } from 'lib/mobile/back-handler';
 import { initBackgroundTimeTracking } from 'lib/mobile/background-time';
 import { initKeyboardInset } from 'lib/mobile/keyboard-inset';
+import { watchLoadScreen } from 'lib/mobile/load-screen';
 import { initTheme } from 'lib/settings/theme';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
@@ -36,6 +37,7 @@ function showError(id: UserErrorId, message: string, error?: unknown) {
     reportUserVisibleError(id, 'startup');
   }
   console.error('Mobile app error:', message, error);
+  document.getElementById('miden-splash')?.remove();
   const container = document.getElementById('root');
   if (container) {
     container.innerHTML = `
@@ -87,13 +89,11 @@ async function initMobile() {
     const root = createRoot(container);
     root.render(<App env={{ windowType: WindowType.FullPage }} />);
 
-    // Remove the static splash placeholder now that React has mounted.
-    // The splash exists in mobile.html so iOS 26+ has something to paint
+    // The load screen exists in mobile.html so iOS 26+ has something to paint
     // before the WASM-bearing module finishes top-level await — see
-    // mobile.html for the full explanation.
-    requestAnimationFrame(() => {
-      document.getElementById('miden-splash')?.remove();
-    });
+    // mobile.html for the full explanation. It stays up until the app has a
+    // screen of its own to show, not only a spinner.
+    watchLoadScreen(container);
 
     console.log('Mobile app: UI rendered');
   } catch (error) {

@@ -1,20 +1,17 @@
-import React, { FC, memo } from 'react';
+import React, { FC, memo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
-import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { SwapOrderType, SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
-import { TokenValue } from 'components/TokenValue';
-import { DetailRow } from 'components/ui/DetailCard';
+import { DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { ErrorDetails } from 'components/ui/ErrorDetails';
+import { HeaderRule } from 'components/ui/HeaderRule';
 import { Notice } from 'components/ui/Notice';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
-import { TokenAmount } from 'components/ui/TokenAmount';
-import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { SwapOrderState, SwapSettlementTransaction } from 'lib/miden/activity';
 import { ISwapSolverPost, ITransactionStatus } from 'lib/miden/db/types';
 import type { PaybackClaimStuckReason } from 'lib/miden/swap/payback-claim';
@@ -22,17 +19,19 @@ import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constan
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { formatErrorReport } from 'lib/ui/error-report';
+import { swapReceiptAmount } from 'screens/swap-flow/amount-display';
+import type { SwapPairBadge } from 'screens/swap-flow/SwapPairHero';
 
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
 import { DetailSection } from './DetailSection';
 import { IHistoryEntry } from './IHistoryEntry';
 import { swapFillProgress } from './swapFillProgress';
+import { SwapActivitySection, SwapHero } from './SwapHero';
 import { deliveredRequestedToken, isPartialSwapFill } from './swapReceipt';
 import { swapSolverPostLabelKey } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
-import TransactionIcon from './TransactionIcon';
-import { ExternalLinkValue, StatusPill } from './TransactionStatus';
+import { ExternalLinkValue, transactionStatusOf } from './TransactionStatus';
 import { formatDate } from './transactionUtils';
 
 interface SwapDetailProps {
@@ -68,6 +67,8 @@ interface SwapDetailProps {
   settledTransactions: SwapSettlementTransaction[];
   reclaimedTransactions: SwapSettlementTransaction[];
   approximateUsdAmount?: string;
+  /** The faucet the network fee was paid in. Absent: the network's native asset. */
+  feeFaucetId?: string;
   fromAccount: React.ReactNode;
   showActions: boolean;
   /**
@@ -196,7 +197,7 @@ export const SwapNoteRow = memo(function SwapNoteRow({
   const receivedAmount =
     transaction?.amount === undefined || deliveredRequested !== true || !requestedScaleIsKnown
       ? undefined
-      : formatAmountDisplay(transaction.amount, { decimals: requestedDecimals, rounding: 'down' });
+      : swapReceiptAmount(transaction.amount, requestedDecimals, 'down');
 
   switch (kind) {
     case 'settled':
@@ -302,6 +303,60 @@ const orderStatusOf = (state: SwapOrderState | null, trackingLoading: boolean, i
   }
 };
 
+/** The states of the swap's own transaction, or of its payout claim, that say more than the order's fill does. */
+const OUTRANKS_ORDER: ReadonlySet<Status> = new Set<Status>([
+  'unconfirmed',
+  'cancelled',
+  'failed',
+  'paybackStuck',
+  'inProgress'
+]);
+
+const pairBadgeOf = (status: Status, live: boolean, arrived: boolean): SwapPairBadge => {
+  if (live) return 'pending';
+  switch (status) {
+    case 'filled':
+      return arrived ? 'success' : 'pending';
+    case 'failed':
+    case 'cancelled':
+      return 'failed';
+    case 'reclaiming':
+      return 'pending';
+    default:
+      return 'unconfirmed';
+  }
+};
+
+interface SwapWording {
+  eyebrow: string;
+  paid: string;
+  received: string;
+  /** The amount received is the one that arrived, not the one the order asked for. */
+  arrived: boolean;
+  estimated: boolean;
+}
+
+/** What the receipt calls both sides. Only an order whose payout this account holds says it paid and received. */
+const swapWordingOf = (status: Status, live: boolean, arrived: boolean): SwapWording => {
+  if (live) {
+    return {
+      eyebrow: 'swapOrder',
+      paid: 'swapPaying',
+      received: 'swapReceivingEstimate',
+      arrived: false,
+      estimated: true
+    };
+  }
+  const filled = status === 'filled';
+  return {
+    eyebrow: filled && arrived ? 'youSwapped' : 'swapOrder',
+    paid: filled && arrived ? 'swapPaid' : 'swapOffered',
+    received: arrived ? 'received' : 'swapRequested',
+    arrived,
+    estimated: false
+  };
+};
+
 export const SwapDetail: FC<SwapDetailProps> = ({
   entry,
   requestedAmount,
@@ -316,6 +371,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   settledTransactions,
   reclaimedTransactions,
   approximateUsdAmount,
+  feeFaucetId,
   fromAccount,
   showActions,
   onOpenPendingNotes,
@@ -339,6 +395,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   rowId
 }) => {
   const { t } = useTranslation();
+  const [moreOpen, setMoreOpen] = useState(false);
   const solverPostKey = swapSolverPostLabelKey(solverPost, Math.floor(Date.now() / 1000), solverRefusalReturnsFunds);
   const nativeFaucetId = useMidenFaucetId();
   const command = useFlowPresentation() === 'command';
@@ -360,11 +417,11 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   const formattedRequested =
     requestedAmount === undefined || !requestedScaleIsKnown
       ? '-'
-      : formatAmountDisplay(requestedAmount, { decimals: requestedDecimals, rounding: 'down' });
+      : swapReceiptAmount(requestedAmount, requestedDecimals, 'down');
   const formattedFilled =
     filledAmount === undefined || !requestedScaleIsKnown
       ? '-'
-      : formatAmountDisplay(filledAmount, { decimals: requestedDecimals, rounding: 'down' });
+      : swapReceiptAmount(filledAmount, requestedDecimals, 'down');
   const requestedSuffix = requestedSymbol ? ` ${requestedSymbol}` : '';
   // The settlement stamp the Activity list reads (`swapSettlementOf`), never the expiry clock, so one order cannot
   // read Pending there and Returning funds here.
@@ -387,60 +444,58 @@ export const SwapDetail: FC<SwapDetailProps> = ({
     paybackVerificationRetryError !== null ||
     paybackStuck !== undefined ||
     paybackVerification !== undefined;
+  const transactionStatus = transactionStatusOf({
+    status: entry.status,
+    isCancelled: entry.isCancelled,
+    isUnconfirmed: entry.isUnconfirmed,
+    paybackClaimStuck: paybackStuck !== undefined
+  });
+  // One status for the page: the order's, unless its transaction or its payout has something to say first.
+  const ownStatus = OUTRANKS_ORDER.has(transactionStatus);
+  const status = ownStatus
+    ? transactionStatus
+    : reclaiming
+      ? 'reclaiming'
+      : orderStatusOf(orderState, trackingLoading, isPartialFill);
+  const live =
+    transactionStatus === 'inProgress' || (!ownStatus && !reclaiming && (orderState === 'active' || trackingLoading));
+  const arrived =
+    !ownStatus &&
+    !reclaiming &&
+    (orderState === 'filled' || orderState === 'reclaimed') &&
+    filledAmount !== 0n &&
+    filledAmount !== undefined &&
+    paybackVerification === undefined &&
+    onOpenPendingNotes === undefined;
+  const wording = swapWordingOf(status, live, arrived);
+  const offeredText = [
+    entry.amount === undefined ? undefined : swapReceiptAmount(entry.amount.toString(), undefined, 'up'),
+    entry.token
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const withSymbol = (amount: string) => (amount === '-' ? requestedSymbol : `${amount}${requestedSuffix}`);
+  const requestedText = withSymbol(formattedRequested);
+  const receivedText = wording.arrived && filledAmount !== undefined ? withSymbol(formattedFilled) : requestedText;
   const consumeTransactions = [...settledTransactions, ...reclaimedTransactions];
   const hasSettlementRows = settledTransactions.length > 0 || reclaimedTransactions.length > 0;
 
   return (
     <div data-testid="swap-order-card" className="flex min-h-0 flex-1 flex-col">
       <div className={command ? 'flex-1 pb-4' : 'flex-1 overflow-y-auto pb-4'}>
-        <section className="flex flex-col items-center pt-4">
-          <div className="[&>div]:rounded-full">
-            <TransactionIcon entry={entry} size="lg" />
-          </div>
+        <SwapHero
+          offerFaucetId={entry.faucetId}
+          requestFaucetId={requestedFaucetId}
+          badge={pairBadgeOf(status, live, arrived)}
+          eyebrow={t(wording.eyebrow)}
+          paid={offeredText}
+          received={wording.arrived ? receivedText : requestedText}
+          caption={wording.estimated ? t('swapEstimatedUntilFilled') : undefined}
+          carryValue={rowId}
+          data-testid="swap-order-hero"
+        />
 
-          {/* Each side (amount, name and its (i)) is one unit, so a hero too wide for the popup wraps
-              between the two sides instead of cutting the amounts or breaking a name. On one line the
-              4xl radius clamps to the pill's half height; on two it keeps the corners clear of the text. */}
-          <div
-            data-testid="swap-order-hero"
-            className="mt-2 flex min-h-14 w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl bg-fill px-4 py-2 font-heading text-2xl font-extrabold text-text-primary-token"
-          >
-            <span className="flex min-w-0 max-w-full items-center gap-2">
-              <TokenAmount amount={entry.amount?.toString()} rounding="up" />
-              {entry.token && <span className="shrink-0 whitespace-nowrap text-muted">{entry.token}</span>}
-              {entry.token && <SwapTokenInfoButton faucetId={entry.faucetId} label={entry.token} />}
-            </span>
-            <span className="flex min-w-0 max-w-full items-center gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-tx-swap text-text-on-accent">
-                <Icon name={IconName.ArrowRight} size="xs" fill="currentColor" />
-              </span>
-              {requestedAmount !== undefined && requestedScaleIsKnown && requestedDecimals !== undefined ? (
-                <TokenAmount amount={requestedAmount} decimals={requestedDecimals} rounding="down" />
-              ) : (
-                formattedRequested
-              )}
-              {requestedSymbol && <span className="shrink-0 whitespace-nowrap text-muted">{requestedSymbol}</span>}
-              {requestedSymbol && <SwapTokenInfoButton faucetId={requestedFaucetId} label={requestedSymbol} />}
-            </span>
-          </div>
-
-          {approximateUsdAmount && <p className="mt-1 text-sm font-medium text-muted">{approximateUsdAmount}</p>}
-
-          <div className="mt-2">
-            <StatusPill
-              status={entry.status}
-              isCancelled={entry.isCancelled}
-              isUnconfirmed={entry.isUnconfirmed}
-              swapSettlement={entry.swapSettlement}
-              paybackClaimStuck={paybackStuck !== undefined}
-              testId="history-status-pill"
-            />
-          </div>
-          {/* A private order shows its lock tag in the hero, as on the progress page. */}
-          {orderType === 'private' && (
-            <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" data-testid="swap-order-private-tag" />
-          )}
-        </section>
+        <HeaderRule className="mt-5" />
 
         <AmountProgress
           className="mt-5"
@@ -456,67 +511,13 @@ export const SwapDetail: FC<SwapDetailProps> = ({
           fillClassName="bg-tx-swap"
           fillTestId="swap-amount-progress-fill"
           labelTestId="swap-order-amount-filled"
-        >
-          <StatusBadge
-            status={reclaiming ? 'reclaiming' : orderStatusOf(orderState, trackingLoading, isPartialFill)}
-            live
-            className="mt-1"
-            data-testid="swap-order-status"
-          />
-        </AmountProgress>
+        />
 
-        {(!reclaiming || hasSettlementRows) && (
-          <section className="mt-6" aria-labelledby="swap-notes-label">
-            <div
-              id="swap-notes-label"
-              className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-muted"
-            >
-              {t('swapActivityTitle')}
-            </div>
-
-            <div className="mt-2 border-y border-rule-default">
-              {settledTransactions.length > 0 && (
-                <div data-testid="swap-settled-notes">
-                  {settledTransactions.map((transaction, index) => (
-                    <SwapNoteRow
-                      key={transaction.id}
-                      number={index + 1}
-                      kind="settled"
-                      transaction={transaction}
-                      requestedDecimals={requestedDecimals}
-                      requestedScaleIsKnown={requestedScaleIsKnown}
-                      requestedSymbol={requestedSymbol}
-                      requestedFaucetId={requestedFaucetId}
-                    />
-                  ))}
-                </div>
-              )}
-              {reclaimedTransactions.length > 0 && (
-                <div data-testid="swap-reclaimed-notes">
-                  {reclaimedTransactions.map(transaction => (
-                    <SwapNoteRow key={transaction.id} kind="reclaimed" transaction={transaction} />
-                  ))}
-                </div>
-              )}
-              {showPendingRow && <SwapNoteRow kind="pending" />}
-              {/* Only claimable while the fill is actually known. With no lineage
-                and no settlement rows - a restored wallet, or consumes that
-                predate settlement tagging - "nothing has been bundled yet" is
-                an assertion the receipt cannot support, and is plainly false
-                for an order that settled before the wallet was restored. The
-                status line above already reads "Not available"; adding a
-                confident denial underneath it is worse than saying nothing. */}
-              {!showPendingRow && !hasSettlementRows && progressKnown && (
-                <p className="py-6 text-center text-sm font-medium text-muted">{t('swapNoBundledNotes')}</p>
-              )}
-            </div>
-          </section>
-        )}
+        <HeaderRule className="mt-5" />
 
         {(entry.status === ITransactionStatus.Failed || entry.status === ITransactionStatus.Unconfirmed) &&
           entry.errorMessage && (
-            <section className="mt-6">
-              <div className="h-1 w-full rounded-full bg-fill" />
+            <section className="pt-4">
               <TransactionFailureCard
                 errorMessage={entry.errorMessage}
                 rawErrorMessage={entry.rawErrorMessage}
@@ -532,43 +533,73 @@ export const SwapDetail: FC<SwapDetailProps> = ({
                   failedAt: entry.timestamp
                 })}
               />
+              <HeaderRule />
             </section>
           )}
 
-        <section className="mt-6 pb-2">
-          <div className="h-1 w-full rounded-full bg-fill" />
-          <DetailSection title={t('transferDetails')}>
-            <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
-            {orderType !== undefined && (
-              <DetailRow label={t('swapOrderType')} data-testid="swap-detail-order-type">
-                <SwapOrderTypeTag orderType={orderType} />
-              </DetailRow>
-            )}
-            {solverPostKey !== undefined && (
-              <DetailRow label={t('swapSolverStatus')} data-testid="swap-detail-solver-post">
-                {t(solverPostKey)}
-              </DetailRow>
-            )}
-            {entry.externalTxId && (
-              <DetailRow label={t('txIdLabel')}>
-                <ExplorerTxValue txId={entry.externalTxId} />
-              </DetailRow>
-            )}
-            {/* The generic detail card renders this for every other type; swap took a
-                specialised branch and so was the one history view that dropped it.
-                `entry.fee` is already resolved by the caller. */}
-            {entry.fee && (
-              <DetailRow label={t('networkFee')}>
-                <TokenValue faucetId={nativeFaucetId ?? undefined}>{entry.fee}</TokenValue>
-              </DetailRow>
-            )}
+        <DetailSection title={t('transferDetails')}>
+          <DetailRow label={t('status')}>
+            <span className="flex" data-testid="history-status-pill">
+              <StatusBadge status={status} size="md" live data-testid="swap-order-status" />
+            </span>
+          </DetailRow>
+          <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
+          {orderType !== undefined && (
+            <DetailRow label={t('swapOrderType')} data-testid="swap-detail-order-type">
+              <SwapOrderTypeTag orderType={orderType} />
+            </DetailRow>
+          )}
+          {solverPostKey !== undefined && (
+            <DetailRow label={t('swapSolverStatus')} data-testid="swap-detail-solver-post">
+              {t(solverPostKey)}
+            </DetailRow>
+          )}
+          {offeredText && (
+            <DetailRow
+              label={t(wording.paid)}
+              token={{ faucetId: entry.faucetId }}
+              sub={approximateUsdAmount}
+              data-testid="swap-detail-paid"
+            >
+              {offeredText}
+              {entry.token && <SwapTokenInfoButton faucetId={entry.faucetId} label={entry.token} />}
+            </DetailRow>
+          )}
+          {receivedText && (
+            <DetailRow
+              label={t(wording.received)}
+              token={{ faucetId: requestedFaucetId }}
+              data-testid="swap-detail-received"
+            >
+              {receivedText}
+              {requestedSymbol && <SwapTokenInfoButton faucetId={requestedFaucetId} label={requestedSymbol} />}
+            </DetailRow>
+          )}
+          {/* `entry.fee` is already resolved by the caller. */}
+          {entry.fee && (
+            <DetailRow label={t('networkFee')} token={{ faucetId: feeFaucetId ?? nativeFaucetId ?? undefined }}>
+              {entry.fee}
+            </DetailRow>
+          )}
+          {entry.externalTxId && (
+            <DetailRow label={t('txIdLabel')}>
+              <ExplorerTxValue txId={entry.externalTxId} />
+            </DetailRow>
+          )}
+          <DetailDisclosure
+            title={t('moreDetails')}
+            summaryPlacement="end"
+            open={moreOpen}
+            onOpenChange={setMoreOpen}
+            data-testid="history-more-details"
+          >
             <DetailRow label={t('from')}>{fromAccount}</DetailRow>
             {/*
-              A swap touches two faucets, so neither can be labelled "Faucet ID" on
-              its own: the offered side is `entry.faucetId` (the order's own field)
-              and the requested side arrives as a prop. Same chip-over-account-explorer
-              treatment as the transaction id above and as every other faucet row.
-            */}
+                A swap touches two faucets, so neither can be labelled "Faucet ID" on
+                its own: the offered side is `entry.faucetId` (the order's own field)
+                and the requested side arrives as a prop. Same chip-over-account-explorer
+                treatment as the transaction id above and as every other faucet row.
+              */}
             {entry.faucetId && (
               <DetailRow label={t('faucetIdOffered')} data-testid="swap-detail-offered-faucet-id">
                 <ExternalLinkValue
@@ -598,8 +629,47 @@ export const SwapDetail: FC<SwapDetailProps> = ({
                 </DetailRow>
               );
             })}
-          </DetailSection>
-        </section>
+          </DetailDisclosure>
+        </DetailSection>
+
+        {(!reclaiming || hasSettlementRows) && (
+          <SwapActivitySection labelId="swap-notes-label">
+            {settledTransactions.length > 0 && (
+              <div data-testid="swap-settled-notes">
+                {settledTransactions.map((transaction, index) => (
+                  <SwapNoteRow
+                    key={transaction.id}
+                    number={index + 1}
+                    kind="settled"
+                    transaction={transaction}
+                    requestedDecimals={requestedDecimals}
+                    requestedScaleIsKnown={requestedScaleIsKnown}
+                    requestedSymbol={requestedSymbol}
+                    requestedFaucetId={requestedFaucetId}
+                  />
+                ))}
+              </div>
+            )}
+            {reclaimedTransactions.length > 0 && (
+              <div data-testid="swap-reclaimed-notes">
+                {reclaimedTransactions.map(transaction => (
+                  <SwapNoteRow key={transaction.id} kind="reclaimed" transaction={transaction} />
+                ))}
+              </div>
+            )}
+            {showPendingRow && <SwapNoteRow kind="pending" />}
+            {/* Only claimable while the fill is actually known. With no lineage
+                and no settlement rows - a restored wallet, or consumes that
+                predate settlement tagging - "nothing has been bundled yet" is
+                an assertion the receipt cannot support, and is plainly false
+                for an order that settled before the wallet was restored. The
+                status line above already reads "Not available"; adding a
+                confident denial underneath it is worse than saying nothing. */}
+            {!showPendingRow && !hasSettlementRows && progressKnown && (
+              <p className="py-6 text-center text-sm font-medium text-muted">{t('swapNoBundledNotes')}</p>
+            )}
+          </SwapActivitySection>
+        )}
       </div>
 
       {/* The receipt is left via the page's own back button, not a dismiss

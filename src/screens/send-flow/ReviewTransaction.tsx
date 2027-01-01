@@ -96,7 +96,14 @@ import { USDCX_DECIMALS } from 'lib/usdcx/constant';
 import { isCurrentUsdcxFeeBudget } from 'lib/usdcx/sponsorship';
 import { useBurnFeeReserve } from 'lib/usdcx/use-burn-fee-reserve';
 import { useBurnMinimum } from 'lib/usdcx/use-burn-minimum';
-import { isUsdcxWithdrawalAvailable, UsdcxBurnError, usdcxBurnAmountIssue } from 'lib/usdcx/withdrawal';
+import {
+  isSepoliaWithdrawal,
+  isUsdcxWithdrawalAvailable,
+  parseUsdcxAmount,
+  UsdcxBurnError,
+  usdcxBurnAmountIssue,
+  usdcxMinimumBurn
+} from 'lib/usdcx/withdrawal';
 import { createLocationState, HistoryAction, navigate, Redirect, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 import { EvmUsdValue } from 'screens/generating-transaction/EvmUsdValue';
@@ -148,15 +155,16 @@ import { SendStepLayout } from './SendStepLayout';
 import { TransferType, TransferTypeDrawer } from './TransferTypeDrawer';
 import { BridgeRoute, UIToken } from './types';
 import { uiTokenFromBalance } from './ui-token';
-import { UsdcxPayoutRows } from './UsdcxPayoutRows';
+import { SepoliaGuardianNotice, UsdcxPayoutRows } from './UsdcxPayoutRows';
 import { useEpochQuote } from './useEpochQuote';
 import { useIsNewRecipient } from './useIsNewRecipient';
 import { nearIntentsErrorCode, useNearIntentsSendQuote } from './useNearIntentsSendQuote';
+import { useSepoliaBurnReview } from './useSepoliaBurnReview';
 
 const ReviewErrorMessage: React.FC<{ message?: string; errorId?: UserErrorId }> = ({ message, errorId }) => {
   useUserVisibleError(message ? errorId : null, 'review');
   return (
-    <p data-testid="review-error" className="text-center text-sm text-negative-ink">
+    <p role="alert" data-testid="review-error" className="text-center text-sm text-negative-ink">
       {message}
     </p>
   );
@@ -360,7 +368,7 @@ export const ReviewTransaction: React.FC = () => {
     };
   }, [publicKey, networkName, rpcUrl, compactKey]);
 
-  const { signTransaction } = useMidenContext();
+  const { signTransaction, locked } = useMidenContext();
 
   // A NEAR Intents network can come from the bridge config, so the id is kept as it is and read on each render.
   const { amount, to, tokenId, network, route, nameParam, commandReviewId } = useMemo<{
@@ -468,6 +476,7 @@ export const ReviewTransaction: React.FC = () => {
     data: balanceData,
     isLoading: balancesLoading,
     readFailed: balanceReadFailed,
+    balanceRefreshFailed,
     balanceReadInFlight,
     mutate: retryBalanceRead
   } = useAllBalances(publicKey, allTokensBaseMetadata);
@@ -514,7 +523,10 @@ export const ReviewTransaction: React.FC = () => {
   const waitingForBurnFeeScale =
     burnBalancesLoading && !nativeScaleKnown && isCurrentUsdcxFeeBudget(measuredBurnFeeBudget);
   useUserVisibleError(isUsdcxBurn && burnFee.status === 'failed' ? 'usdcxBurnFeeUnavailable' : null, 'review');
-  const burnMinimum = useBurnMinimum(isUsdcxBurn && isUsdcxWithdrawalAvailable(token?.id));
+  const nativeBurn = isUsdcxBurn && isUsdcxWithdrawalAvailable(token?.id);
+  const sepoliaBurn = nativeBurn && isSepoliaWithdrawal(bridgeNetworkObj?.chainId);
+  const faucetMinimum = useBurnMinimum(nativeBurn);
+  const burnMinimum = usdcxMinimumBurn(faucetMinimum, nativeBurn ? bridgeNetworkObj?.chainId : undefined);
 
   // A burn keeps its own 6-decimal refusal. Every other review refuses a finer amount
   // before `stringToBigInt` can truncate it into a smaller transfer.
@@ -525,6 +537,7 @@ export const ReviewTransaction: React.FC = () => {
   const amountBaseUnits = useMemo(() => {
     if (!token || !amount || amountExceedsPrecision) return undefined;
     try {
+      if (sepoliaBurn) return parseUsdcxAmount(amount);
       if (isUsdcxBurn) {
         if (!/^\d+(\.\d{1,6})?$/.test(amount)) return undefined;
         return parseUnits(amount, USDCX_DECIMALS);
@@ -533,7 +546,37 @@ export const ReviewTransaction: React.FC = () => {
     } catch {
       return undefined;
     }
-  }, [token, amount, isUsdcxBurn, amountExceedsPrecision]);
+  }, [token, amount, sepoliaBurn, isUsdcxBurn, amountExceedsPrecision]);
+
+  const burnIssue =
+    isUsdcxBurn && token ? usdcxBurnAmountIssue(amountBaseUnits, burnMinimum, bridgeNetworkObj?.chainId) : undefined;
+  const sepolia = useSepoliaBurnReview({
+    enabled:
+      sepoliaBurn &&
+      !!publicKey &&
+      !!token?.scaleIsKnown &&
+      !burnBalancesLoading &&
+      !balanceReadFailed &&
+      !balanceRefreshFailed &&
+      !burnIssue &&
+      burnFeeReady &&
+      !bridgeBlocked &&
+      !tokenHeld &&
+      !locked &&
+      pageActive &&
+      isUsdcxWithdrawalAvailable(token.id, bridgeNetworkObj?.chainId),
+    midenAccount: publicKey ?? '',
+    evmAddress: to,
+    faucetId: tokenId,
+    amount,
+    units: amountBaseUnits,
+    budget: burnNetworkFeeBudget,
+    search
+  });
+  const sepoliaBlocked = sepoliaBurn && !sepolia.operation;
+  const retryBurnBalance =
+    (burnBalancesLoading && balanceReadFailed) ||
+    (sepoliaBurn && (balanceReadFailed || balanceRefreshFailed || sepolia.funding === 'unknown'));
 
   // Forward-quote the EVM output for the Fast (Epoch) route on the chosen chain — drives the
   // "you receive" row.
@@ -837,7 +880,10 @@ export const ReviewTransaction: React.FC = () => {
   const [submitError, setSubmitError] = useState<string | undefined>(undefined);
   const [submitErrorId, setSubmitErrorId] = useState<UserErrorId>();
   const [spendingLimitChallenge, setSpendingLimitChallenge] = useState<
-    Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'> & { reviewedCalendarTarget?: string }
+    Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'> & {
+      reviewedCalendarTarget?: string;
+      operationId?: string;
+    }
   >();
   const handleBack = useCallback(() => {
     if (departedRef.current) return;
@@ -871,7 +917,7 @@ export const ReviewTransaction: React.FC = () => {
     else commandDrafts?.clearDraft('send');
     navigate('/');
   };
-  useSwipeDownToClose(carryRef, handleClose, !command && !isSubmitting);
+  useSwipeDownToClose({ onClose: handleClose, enabled: !isSubmitting, returnsHome: true });
   useMobileBackHandler(() => {
     if (showTransferType || showCalendar || spendingLimitChallenge !== undefined) return false;
     handleBack();
@@ -890,11 +936,12 @@ export const ReviewTransaction: React.FC = () => {
       if (configuration === undefined || !isCurrentSubmission(expectedAttemptId)) return false;
       setSpendingLimitChallenge({
         unpriced: { accountId: publicKey, spends: [...spends], revision: configuration.revision },
-        reviewedCalendarTarget: calendarTarget
+        reviewedCalendarTarget: calendarTarget,
+        operationId: sepolia.operation?.operationId
       });
       return true;
     },
-    [publicKey, readSpendingLimit, isCurrentSubmission, calendarTarget]
+    [publicKey, readSpendingLimit, isCurrentSubmission, calendarTarget, sepolia.operation]
   );
   // The initial USDCx balance can be a placeholder with unverified metadata.
   const scaleIsUnknown = !burnBalancesLoading && token !== undefined && !token.scaleIsKnown;
@@ -1314,6 +1361,9 @@ export const ReviewTransaction: React.FC = () => {
             if (!burnNetworkFeeBudget || !isCurrentUsdcxFeeBudget(burnNetworkFeeBudget)) {
               throw new UsdcxBurnError('usdcxBurnFeeUnavailable');
             }
+            if (sepoliaBurn && (sepoliaBlocked || !sepolia.isCurrent())) {
+              throw new UsdcxBurnError('usdcxPayoutQuoteUnavailable');
+            }
             admission = beginRowAdmission(submitSessionToken, false);
             const txId = await initiateUsdcxBurn({
               senderPublicKey: publicKey,
@@ -1322,7 +1372,10 @@ export const ReviewTransaction: React.FC = () => {
               destinationAddress: to,
               destinationChainId: bridgeNetworkObj.chainId,
               networkFeeBudget: burnNetworkFeeBudget,
-              spendingLimitAuthorization: authorization
+              spendingLimitAuthorization: authorization,
+              ...(sepoliaBurn
+                ? { operation: sepolia.operation, checks: sepolia.checks, signal: submission.signal }
+                : {})
             });
             recordAdmission(txId);
             wakeWorker();
@@ -1411,7 +1464,7 @@ export const ReviewTransaction: React.FC = () => {
         const assessment = spendingLimitAssessmentFromError(error);
         if (assessment !== undefined) {
           transitionSendStepForSession(submitSessionToken, 'back', 'review');
-          setSpendingLimitChallenge({ assessment, spends });
+          setSpendingLimitChallenge({ assessment, spends, operationId: sepolia.operation?.operationId });
           setIsSubmitting(false);
           return;
         }
@@ -1442,6 +1495,15 @@ export const ReviewTransaction: React.FC = () => {
           setIsSubmitting(false);
           return;
         }
+        if (sepoliaBurn) {
+          sepolia.invalidate();
+          if (!(error instanceof UsdcxBurnError) || !isUserErrorId(error.translationKey)) {
+            setSubmitErrorId('bridgeReviewChanged');
+            setSubmitError(t('bridgeReviewChanged'));
+            setIsSubmitting(false);
+            return;
+          }
+        }
         setSubmitErrorId(
           error instanceof EpochReviewChangedError
             ? error.translationKey
@@ -1470,6 +1532,9 @@ export const ReviewTransaction: React.FC = () => {
       beginSubmissionSession,
       bridgeNetworkObj,
       burnNetworkFeeBudget,
+      sepolia,
+      sepoliaBurn,
+      sepoliaBlocked,
       command,
       commandDrafts,
       epochMinimumOutput,
@@ -1518,6 +1583,7 @@ export const ReviewTransaction: React.FC = () => {
   const onSubmit = useCallback(async () => {
     if (
       submittingRef.current ||
+      sepoliaBlocked ||
       currentRowAdmission() ||
       getCompactAdmission() ||
       compactHandoffHeld() ||
@@ -1527,6 +1593,11 @@ export const ReviewTransaction: React.FC = () => {
       recallInvalid ||
       (command && sendAdmission?.status === 'pending')
     ) {
+      recordSendActionWithoutProgress();
+      return;
+    }
+    if (sepoliaBurn && !sepolia.isCurrent()) {
+      sepolia.invalidate();
       recordSendActionWithoutProgress();
       return;
     }
@@ -1549,8 +1620,19 @@ export const ReviewTransaction: React.FC = () => {
     try {
       const assessment = await assessSpendingLimit(publicKey, spends);
       if (!isCurrentSubmission(attemptId)) return;
+      if (sepoliaBurn && !sepolia.isCurrent()) {
+        sepolia.invalidate();
+        recordSendActionWithoutProgress();
+        setIsSubmitting(false);
+        return;
+      }
       if (assessment !== undefined && assessment.breach !== undefined) {
-        setSpendingLimitChallenge({ assessment, spends, reviewedCalendarTarget: calendarTarget });
+        setSpendingLimitChallenge({
+          assessment,
+          spends,
+          reviewedCalendarTarget: calendarTarget,
+          operationId: sepolia.operation?.operationId
+        });
         setIsSubmitting(false);
         return;
       }
@@ -1582,8 +1664,8 @@ export const ReviewTransaction: React.FC = () => {
         return;
       }
       recordSendActionWithoutProgress();
-      setSubmitError(error instanceof Error ? error.message : String(error));
-      setSubmitErrorId('raw_send_submit_failed');
+      setSubmitError(sepoliaBurn ? t('bridgeReviewChanged') : error instanceof Error ? error.message : String(error));
+      setSubmitErrorId(sepoliaBurn ? 'bridgeReviewChanged' : 'raw_send_submit_failed');
       setIsSubmitting(false);
     } finally {
       if (isCurrentSubmission(attemptId)) submittingRef.current = false;
@@ -1604,6 +1686,9 @@ export const ReviewTransaction: React.FC = () => {
     isBridge,
     isSubmitting,
     burnBalancesLoading,
+    sepolia,
+    sepoliaBurn,
+    sepoliaBlocked,
     openUnpricedChallenge,
     publicKey,
     runBridgeSend,
@@ -1616,7 +1701,7 @@ export const ReviewTransaction: React.FC = () => {
   const handleSpendingLimitResult = useCallback(
     (authorization: SpendingLimitAuthorization | undefined) => {
       setSpendingLimitChallenge(undefined);
-      if (authorization !== undefined) {
+      if (authorization !== undefined && spendingLimitChallenge?.operationId === sepolia.operation?.operationId) {
         if (isBridge) {
           void runBridgeSend(authorization);
         } else {
@@ -1624,7 +1709,7 @@ export const ReviewTransaction: React.FC = () => {
         }
       }
     },
-    [isBridge, runBridgeSend, runSameChainSend, spendingLimitChallenge]
+    [isBridge, runBridgeSend, runSameChainSend, spendingLimitChallenge, sepolia.operation]
   );
 
   // The account is the only identity both the `assessment` and `unpriced` challenge shapes carry
@@ -1634,15 +1719,21 @@ export const ReviewTransaction: React.FC = () => {
   useEffect(() => {
     if (spendingLimitChallenge === undefined) return;
     const accountId = spendingLimitChallenge.assessment?.accountId ?? spendingLimitChallenge.unpriced?.accountId;
-    if (accountId !== publicKey) {
+    if (accountId !== publicKey || spendingLimitChallenge.operationId !== sepolia.operation?.operationId) {
       setSpendingLimitChallenge(undefined);
     }
-  }, [publicKey, spendingLimitChallenge]);
+  }, [publicKey, spendingLimitChallenge, sepolia.operation]);
 
   function renderReview(): React.ReactElement {
-    const burnIssue =
-      isUsdcxBurn && token ? usdcxBurnAmountIssue(amountBaseUnits, burnMinimum, bridgeNetworkObj?.chainId) : undefined;
-    const burnValidationError = burnIssue ? t(burnIssue.key, burnIssue.values) : undefined;
+    const burnErrorId =
+      burnIssue?.key ??
+      sepolia.refusal?.key ??
+      (sepolia.funding === 'insufficient'
+        ? 'amountMustBeLessThanBalance'
+        : sepolia.unavailable
+          ? 'usdcxPayoutQuoteUnavailable'
+          : undefined);
+    const burnValidationError = burnErrorId ? t(burnErrorId, burnIssue?.values ?? sepolia.refusal?.values) : undefined;
 
     // Deep-link guards — after all hooks. Address/amount are checkable
     // immediately; token existence and balance only once balances load. A cross-chain
@@ -1679,7 +1770,7 @@ export const ReviewTransaction: React.FC = () => {
             detectAddressChain(to) !== 'ethereum' ||
             !bridgeNetworkObj ||
             !isUsdcxBridgeNetwork(network) ||
-            (!!token && !isUsdcxWithdrawalAvailable(token.id))
+            (!!token && !isUsdcxWithdrawalAvailable(token.id, bridgeNetworkObj.chainId))
           );
         default:
           return detectAddressChain(to) !== 'ethereum' || !bridgeNetworkObj || !isEpochBridgeNetwork(network);
@@ -1699,7 +1790,7 @@ export const ReviewTransaction: React.FC = () => {
       ? 'unknownTokenScale'
       : submitError !== undefined
         ? submitErrorId
-        : (precisionErrorId ?? (recallInvalid ? 'recallTimeInPast' : burnIssue?.key));
+        : (precisionErrorId ?? (recallInvalid ? 'recallTimeInPast' : burnErrorId));
     if (
       command &&
       sendAdmission?.status === 'admitted' &&
@@ -1747,7 +1838,7 @@ export const ReviewTransaction: React.FC = () => {
 
     // Agglayer carries the bridgeable token 1:1, so it receives what was typed; the Fast route
     // forward-quotes the USDC output, rounded down so it never promises more than arrives. Show a
-    // skeleton only while the Fast quote is still loading. A USDCx burn has no quote at all.
+    // skeleton only while the Fast quote is still loading. Circle payout rows own their quote.
     // NEAR Intents shows its dry quote: what the recipient gets, the minimum after slippage and the time estimate.
     const nearIntentsDestination = nearIntentsQuote.pair?.destination;
     const nearIntentsReady = nearIntentsQuote.status === 'ready' ? nearIntentsQuote.quote : undefined;
@@ -1824,6 +1915,7 @@ export const ReviewTransaction: React.FC = () => {
       (command && sendAdmission?.status === 'pending') ||
       scaleIsUnknown ||
       amountExceedsPrecision ||
+      sepoliaBlocked ||
       (isUsdcxBurn && (burnBalancesLoading || !token || !!burnValidationError || !burnFeeReady)) ||
       (isNearIntents && nearIntentsQuote.status !== 'ready') ||
       recallInvalid;
@@ -1878,7 +1970,7 @@ export const ReviewTransaction: React.FC = () => {
           onClose={handleClose}
           footer={
             <div className="flex flex-col gap-2">
-              {burnBalancesLoading && balanceReadFailed && (
+              {retryBurnBalance && (
                 <Notice
                   tone="negative"
                   errorId="tokenDetailBalanceUnavailable"
@@ -1900,6 +1992,22 @@ export const ReviewTransaction: React.FC = () => {
               )}
               {(scaleIsUnknown || submitError || amountExceedsPrecision || burnValidationError || recallInvalid) && (
                 <ReviewErrorMessage message={reviewError} errorId={reviewErrorId} />
+              )}
+              {sepolia.unavailable && (
+                <Button
+                  type="button"
+                  size="sm"
+                  title={t('retry')}
+                  variant={ButtonVariant.Secondary}
+                  onClick={() => {
+                    hapticLight();
+                    setSubmitError(undefined);
+                    setSubmitErrorId(undefined);
+                    sepolia.retry();
+                  }}
+                  disabled={isSubmitting}
+                  data-testid="review-quote-retry"
+                />
               )}
               {/* On mobile a swipe sends, so a stray tap cannot move funds; desktop, extension and Command keep a button. */}
               {isMobile() && !command ? (
@@ -1959,6 +2067,7 @@ export const ReviewTransaction: React.FC = () => {
               {t('sendTokenAvailabilityChecking')}
             </Notice>
           )}
+          {sepoliaBurn && <SepoliaGuardianNotice />}
           {/* The amount is the page's hero, in the same place as on the amount step. */}
           <Hero
             data-testid="review-amount"
@@ -2103,7 +2212,11 @@ export const ReviewTransaction: React.FC = () => {
                       )}
                     </DetailRow>
                     {bridgeNetworkObj && amountBaseUnits !== undefined && (
-                      <UsdcxPayoutRows chainId={bridgeNetworkObj.chainId} />
+                      <UsdcxPayoutRows
+                        chainId={bridgeNetworkObj.chainId}
+                        quote={sepolia.operation?.review.quote}
+                        loading={sepolia.loading}
+                      />
                     )}
                   </>
                 ) : (

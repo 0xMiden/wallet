@@ -287,8 +287,8 @@ it('loads remote game icons via img with anonymous CORS and no-referrer instead 
 
   fireEvent.error(imgs[0]!);
   const remainingImgs = screen.getByTestId('arcade-open-game').querySelectorAll('img');
-  expect(remainingImgs).toHaveLength(2);
-  fireEvent.error(remainingImgs[1]!);
+  expect(remainingImgs).toHaveLength(1);
+  fireEvent.error(remainingImgs[0]!);
   expect(screen.getByTestId('arcade-open-game').querySelectorAll('img')).toHaveLength(0);
   expect(within(screen.getByTestId('arcade-open-game')).getAllByText('A').length).toBeGreaterThanOrEqual(2);
 
@@ -313,9 +313,9 @@ it('loads remote game icons via img with anonymous CORS and no-referrer instead 
   const v2Imgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
     img.getAttribute('src')?.includes('game-v2.png')
   );
-  expect(v2Imgs).toHaveLength(6);
+  expect(v2Imgs).toHaveLength(4);
   const recoveredHeroImgs = Array.from(within(heroContainer).getByTestId('arcade-open-game').querySelectorAll('img'));
-  expect(recoveredHeroImgs).toHaveLength(4);
+  expect(recoveredHeroImgs).toHaveLength(3);
   for (const img of recoveredHeroImgs) {
     expect(img).toHaveAttribute(
       'src',

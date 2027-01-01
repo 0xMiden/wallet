@@ -348,7 +348,7 @@ describe('EncryptedFileFlow focus on entry under the Settings host', () => {
   it('focuses the page title on mobile, where the password field does not autofocus', async () => {
     mockIsMobile = true;
     renderInHost(false);
-    await screen.findByText('encryptedWalletFileDescription');
+    await screen.findByText('encryptedWalletFileConfirmation');
 
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus());
   });

@@ -138,6 +138,8 @@
         align-items: center;
         justify-content: center;
         background-color: #fbfbfb;
+        /* Over the app until lib/mobile/load-screen.ts hands over to its first screen. */
+        z-index: 10001;
       }
 
       /* Dark-mode splash: match --color-app-bg dark value in src/main.css.
@@ -149,23 +151,15 @@
         background-color: #191919;
       }
 
-      .miden-splash-brand {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 44px;
-        width: 100%;
-      }
-
-      .miden-splash-mark {
-        width: min(56vw, 220px);
+      /* The picture of the iOS launch screen (Splash.imageset), at the size and place that screen draws it:
+         1084px wide and 126px above the middle of a 2732px square that fills the window's longer side. The
+         handover then shows no jump. */
+      .miden-splash-art {
+        width: 39.68vmax;
+        max-width: none;
         height: auto;
-      }
-
-      .miden-splash-wordmark {
-        width: min(58vw, 220px);
-        height: auto;
-        object-fit: contain;
+        flex-shrink: 0;
+        transform: translateY(-4.61vmax);
       }
     </style>
     <script>
@@ -191,13 +185,11 @@
   <body>
     <!--
       Splash element lives OUTSIDE #root so it stays paintable while
-      React's createRoot mounts into the empty #root. mobile-app.tsx
-      removes #miden-splash after the React render call returns.
+      React's createRoot mounts into the empty #root.
+      lib/mobile/load-screen.ts takes it down once the app has a screen to show.
     -->
     <div id="miden-splash">
-      <div class="miden-splash-brand" aria-hidden="true">
-        <img class="miden-splash-mark" src="misc/brand/new-bread.svg" alt="" />
-      </div>
+      <img class="miden-splash-art" src="misc/brand/load-screen.webp" alt="" />
     </div>
     <div id="root"></div>
     <script type="module" src="/src/mobile-app.tsx"></script>

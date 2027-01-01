@@ -21,10 +21,10 @@ export const homeReveal = {
 } as const;
 
 /**
- * Plays the reveal on `pieces`, in order. Each piece is hidden until its turn and is left with no
+ * Plays the reveal on `pieces`, in order, `delayMs` from now. Each piece is hidden until its turn and is left with no
  * style of its own afterwards. Returns a function that cancels whatever is still running.
  */
-export function playHomeReveal(pieces: readonly HTMLElement[]): () => void {
+export function playHomeReveal(pieces: readonly HTMLElement[], delayMs = 0): () => void {
   const animations = pieces
     .filter(piece => typeof piece.animate === 'function')
     .map((piece, index) =>
@@ -35,7 +35,7 @@ export function playHomeReveal(pieces: readonly HTMLElement[]): () => void {
         ],
         {
           duration: homeReveal.durationMs,
-          delay: index * homeReveal.staggerMs,
+          delay: delayMs + index * homeReveal.staggerMs,
           easing: homeReveal.easing,
           fill: 'backwards'
         }

@@ -22,6 +22,7 @@ import { formatAmount } from 'lib/shared/format';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
 import {
   bridgeBadgeStatusOf,
+  bridgeOutBadgeStatusOf,
   bridgeInRowDisplay,
   bridgeRowDisplay,
   bridgeStatusOf,
@@ -715,6 +716,36 @@ describe('creditedAmount', () => {
   });
 });
 
+describe('bridgeOutBadgeStatusOf', () => {
+  const completed = { status: ITransactionStatus.Completed };
+
+  it('is in progress from the completed Miden side until the other chain has the money', () => {
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'epoch' })).toBe('inProgress');
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'epoch', bridgeEpochStatus: 'confirmed' })).toBe(
+      'confirmed'
+    );
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'agglayer', bridgeClaimStatus: 'ready' })).toBe(
+      'inProgress'
+    );
+    expect(bridgeOutBadgeStatusOf({ ...completed, bridgeProvider: 'agglayer', bridgeClaimStatus: 'claimed' })).toBe(
+      'confirmed'
+    );
+  });
+
+  it('stays pending while the Miden side runs, and failed when that side failed', () => {
+    expect(bridgeOutBadgeStatusOf({ status: ITransactionStatus.GeneratingTransaction, bridgeProvider: 'epoch' })).toBe(
+      'pending'
+    );
+    expect(
+      bridgeOutBadgeStatusOf({
+        status: ITransactionStatus.Failed,
+        bridgeProvider: 'epoch',
+        bridgeEpochStatus: 'confirmed'
+      })
+    ).toBe('failed');
+  });
+});
+
 describe('bridgeBadgeStatusOf for a USDCx deposit', () => {
   const deposit = (overrides: Partial<IHistoryEntry>) =>
     bridgeEntry({ txType: 'bridged-receive', bridgeInProvider: 'usdcx', ...overrides });
@@ -1198,6 +1229,15 @@ describe('bridgeStatusOf', () => {
     ).toBe(expected);
   });
 
+  it('reads a near-intents send as in progress once its Miden side completed', () => {
+    const entry = bridgeEntry({
+      bridgeProvider: 'near-intents',
+      oneClickTracking: paymentTracking({ direction: 'miden-to-evm', phase: 'processing' })
+    });
+    expect(bridgeBadgeStatusOf({ ...entry, status: ITransactionStatus.Completed })).toBe('inProgress');
+    expect(bridgeBadgeStatusOf({ ...entry, status: ITransactionStatus.GeneratingTransaction })).toBe('pending');
+  });
+
   it('defaults a near-intents outbound row without tracking to pending and keeps own badge', () => {
     const entry = bridgeEntry({ bridgeProvider: 'near-intents' });
     expect(bridgeStatusOf(entry)).toBe('pending');
@@ -1589,6 +1629,22 @@ describe('bridgeInRowDisplay', () => {
       expect(fallback('agglayer', '1.234567')).toBe('1.234567');
     });
   });
+
+  // IETH has no precision of its own, so by its own symbol 0.0254321 would read 0.02, as if a fee was taken.
+  it.each(['bridged-receive', 'consume'] as const)(
+    'credits a Slow ETH deposit at the precision of ETH (%s)',
+    txType => {
+      const entry = bridgeEntry({
+        txType,
+        bridgeInPhase: 'received',
+        token: 'IETH',
+        amount: '0.0254321',
+        bridgeInProvider: 'agglayer',
+        bridgeInSourceSymbol: 'ETH'
+      });
+      expect(bridgeInRowDisplay(UNLOADED, entry).outAmount).toBe('0.025432');
+    }
+  );
 
   // Rows written before the fix carry the allocator's token `name` as a symbol,
   // which for Sepolia USDC is the contract address.

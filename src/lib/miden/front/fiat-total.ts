@@ -1,3 +1,5 @@
+import BigNumber from 'bignumber.js';
+
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { tokenQuote } from 'lib/miden/swap/tokens';
 import type { TokenPrices } from 'lib/prices';
@@ -39,8 +41,9 @@ export function valuedBalanceTotal(
   tokenPrices: TokenPrices,
   skip: (tokenId: string) => boolean = () => false
 ): ValuedBalanceTotal {
-  let totalFiat = 0;
-  let previousFiat = 0;
+  // Decimals, not floats: the total is shown rounded down, and a float sum can land just under a cent.
+  let totalFiat = new BigNumber(0);
+  let previousFiat = new BigNumber(0);
   let holdsAnything = false;
   let valuedAnything = false;
   for (const token of balances) {
@@ -51,8 +54,10 @@ export function valuedBalanceTotal(
     const quote = tokenQuote(tokenPrices, token.tokenId, token.metadata.symbol);
     if (!quote || !Number.isFinite(quote.price) || quote.price <= 0) continue;
     valuedAnything = true;
-    totalFiat += token.balance * quote.price;
-    previousFiat += token.balance * (quote.price - quote.change24h);
+    totalFiat = totalFiat.plus(new BigNumber(token.balance).times(quote.price));
+    previousFiat = previousFiat.plus(
+      new BigNumber(token.balance).times(new BigNumber(quote.price).minus(quote.change24h))
+    );
   }
-  return { totalFiat, previousFiat, holdsAnything, valuedAnything };
+  return { totalFiat: totalFiat.toNumber(), previousFiat: previousFiat.toNumber(), holdsAnything, valuedAnything };
 }

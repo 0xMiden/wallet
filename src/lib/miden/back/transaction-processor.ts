@@ -74,6 +74,15 @@ let isProcessing = false;
 let processingRequested = false;
 let signatureSwitchWake: ReturnType<typeof setTimeout> | undefined;
 
+// A reviewed burn cannot use a different unlock while storage or key retrieval was pending.
+function guardReviewedSigner(beforeSign: () => void): () => void {
+  const owner = withUnlocked(({ vault }) => vault);
+  return () => {
+    if (withUnlocked(({ vault }) => vault) !== owner) throw new Error('Review requires the original wallet session');
+    beforeSign();
+  };
+}
+
 /**
  * Sign callback that runs in the service worker and, off the extension, in the
  * app realm's processing loop (`startTransactionProcessing`), which an unlock
@@ -91,11 +100,18 @@ let signatureSwitchWake: ReturnType<typeof setTimeout> | undefined;
  * wrapper for that check; the gate now lives in `back/store.ts`, where it covers
  * every caller — including the dApp private-data readers.
  */
-export async function swSignCallback(publicKey: string, signingInputs: string): Promise<Uint8Array> {
+export async function swSignCallback(
+  publicKey: string,
+  signingInputs: string,
+  beforeSign?: () => void
+): Promise<Uint8Array> {
+  const check = beforeSign && guardReviewedSigner(beforeSign);
   const { assertWalletStorageAvailable } = await import('../storage-health');
   await assertWalletStorageAvailable();
   return withUnlocked(async ({ vault }) => {
-    const signatureHex = await vault.signTransaction(publicKey, signingInputs);
+    const signatureHex = check
+      ? await vault.signTransaction(publicKey, signingInputs, check)
+      : await vault.signTransaction(publicKey, signingInputs);
     return new Uint8Array(Buffer.from(signatureHex, 'hex'));
   });
 }
@@ -129,10 +145,12 @@ export const vaultGuardianProvider: GuardianAccountProvider = {
       return await vault.getPublicKeyForCommitment(commitment);
     });
   },
-  signWord: async (publicKey, wordHex, transactionId, rotationProposal) => {
+  signWord: async (publicKey, wordHex, transactionId, rotationProposal, beforeSign) => {
+    const check = beforeSign && guardReviewedSigner(beforeSign);
     const { assertWalletStorageAvailable } = await import('../storage-health');
     await assertWalletStorageAvailable();
     return withUnlocked(async ({ vault }) => {
+      if (check) return vault.signWord(publicKey, wordHex, transactionId, rotationProposal, check);
       return await vault.signWord(publicKey, wordHex, transactionId, rotationProposal);
     });
   },

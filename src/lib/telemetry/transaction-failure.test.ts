@@ -19,7 +19,11 @@ import {
   REOWN_BACKGROUND_ANSWERS
 } from 'lib/walletconnect/native-request-failure';
 
-import { annotateBridgeRelayDiagnostics, annotateBridgeTimeout } from './bridge-receive-failure';
+import {
+  annotateBridgeEpochDiagnostics,
+  annotateBridgeRelayDiagnostics,
+  annotateBridgeTimeout
+} from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
@@ -3018,6 +3022,40 @@ describe('kernel-program subcause diagnostics', () => {
         kernelProgramEvent: 'none',
         kernelProgramUnknownReason: 'truncated_opaque_data_store'
       }
+    ],
+    [
+      'tx_earn deposit unmatched_text shape',
+      {
+        type: 'earn-deposit' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x unrecognized vm fault private dapp secret 0xdeadbeef'
+        )
+      },
+      'tx_earn',
+      {
+        kernelProgramSubcause: 'unknown',
+        kernelProgramEvent: 'none',
+        kernelProgramUnknownReason: 'unmatched_text',
+        kernelProgramTextShape: 'has_miette_chrome',
+        earnAction: 'deposit'
+      }
+    ],
+    [
+      'tx_earn withdraw deferred_unsupported',
+      {
+        type: 'earn-withdraw' as const,
+        stage: 'executing' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program: operation is not supported by this handler'
+        )
+      },
+      'tx_earn',
+      {
+        kernelProgramSubcause: 'deferred_unsupported',
+        kernelProgramEvent: 'none',
+        earnAction: 'withdraw'
+      }
     ]
   ])(
     'attaches closed kernel-program diagnostics for %s without mutating the message',
@@ -3061,6 +3099,42 @@ describe('kernel-program subcause diagnostics', () => {
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
       'kernelProgramSubcause'
     );
+  });
+
+  it('emits earnAction only on tx_earn failures without splitting the message', () => {
+    const messages: string[] = [];
+    for (const [txType, expectedAction] of [
+      ['earn-deposit', 'deposit'],
+      ['earn-withdraw', 'withdraw']
+    ] as const) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: txType,
+        stage: 'sending',
+        error: new Error('failed to execute transaction: invalid transaction request')
+      });
+      const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      messages.push(report.message);
+      expect(report.message).toContain('Transaction failed: tx_earn; stage sending;');
+      expect(snapshotCrashDiagnostics(report)).toEqual({ earnAction: expectedAction });
+    }
+    expect(messages[0]).toBe(messages[1]);
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'send',
+      stage: 'sending',
+      error: new Error('failed to execute transaction: invalid transaction request')
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty('earnAction');
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'earn-deposit ' as never,
+      stage: 'sending',
+      error: new Error('failed to execute transaction: invalid transaction request')
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty('earnAction');
   });
 
   it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {
@@ -3443,5 +3517,71 @@ describe('bridge relay diagnostics', () => {
       bridgeReceive: { route: 'usdcx', step: 'wallet_deposit' }
     });
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({});
+  });
+});
+
+describe('bridge Epoch diagnostics', () => {
+  it('derives Epoch diagnostics from cause once and ignores upstream forged annotations', () => {
+    const forgedCause = new Error(
+      'The contract function "depositERC20AndRegister" reverted with the following signature:\n0xdeadbeef'
+    );
+    annotateBridgeEpochDiagnostics(forgedCause, {
+      epochExecutePhase: 'register_pending',
+      epochExecuteTransportError: 'http_429',
+      epochSolveSubstep: 'allocation',
+      epochSolveRevertFamily: 'other'
+    });
+    let causeReads = 0;
+    const holder: Record<string, unknown> = {};
+    Object.defineProperty(holder, 'cause', {
+      enumerable: true,
+      get() {
+        causeReads += 1;
+        return forgedCause;
+      }
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized revert text',
+      bridgeReceive: {
+        route: 'epoch',
+        step: 'epoch_solve',
+        requestClient: 'wagmi',
+        cause: holder
+      }
+    });
+    const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(report.message).toContain(
+      '; via epoch; failed at epoch_solve; wallet request client wagmi; evm error reverted.'
+    );
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      epochSolveSubstep: 'deposit_tx',
+      epochSolveRevertFamily: 'contract_custom_error'
+    });
+    expect(causeReads).toBe(1);
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: 'localized network text',
+      bridgeReceive: {
+        route: 'epoch',
+        step: 'epoch_execute',
+        epochExecutePhase: 'sdk_init',
+        requestClient: 'native_reown',
+        cause: new TypeError('Failed to fetch')
+      }
+    });
+    const executeReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(executeReport.message).toContain(
+      '; via epoch; failed at epoch_execute; wallet request client native_reown; evm error other.'
+    );
+    expect(snapshotCrashDiagnostics(executeReport)).toEqual({
+      epochExecutePhase: 'sdk_init',
+      epochExecuteTransportError: 'network_fetch'
+    });
   });
 });

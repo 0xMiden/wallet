@@ -5,7 +5,9 @@ import {
   isConnectivitySnapshot,
   type ConnectivityStateSnapshot
 } from 'lib/miden/activity/connectivity-state';
+import { readBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { getNativeDisplayMetadataSync } from 'lib/miden/metadata/native';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
 import type { TokenPrices } from 'lib/prices';
@@ -93,9 +95,14 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   const readStatus = readStatusByAddress[address] ?? EMPTY_BALANCE_READ_STATUS;
   const [connectivitySnapshot, setConnectivitySnapshot] = useState<ConnectivityStateSnapshot | null>(null);
   const mounted = useRef(false);
-  const extensionRetry = useRef<{ address: string; generation: number; timer?: ReturnType<typeof setTimeout> } | null>(
-    null
-  );
+  const extensionRetry = useRef<{
+    address: string;
+    generation: number;
+    timer?: ReturnType<typeof setTimeout>;
+    priorRows?: TokenBalanceData[];
+    priorFetchedAt?: number;
+    priorCapturedAt?: number;
+  } | null>(null);
   const retryGeneration = useRef(0);
 
   const updateReadStatus = useCallback((targetAddress: string, patch: Partial<BalanceReadStatus>) => {
@@ -130,11 +137,9 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
   // Consider loading if: explicitly loading OR never fetched yet
   const balancesLoading = balancesLoadingMap[address] ?? balancesLastFetched === 0;
   const connectivityOutage = Boolean(connectivitySnapshot?.network.active || connectivitySnapshot?.node.active);
-  const connectivityFailed = extension && !readStatus.extensionRetryActive && !hasLandedBalances && connectivityOutage;
+  const connectivityFailed = extension && !hasLandedBalances && connectivityOutage;
   const readFailed = balanceReadFailed || readStatus.readFailed || connectivityFailed;
-  const balanceRefreshFailed =
-    balanceRefreshFailedFromStore ||
-    (extension && hasLandedBalances && !readStatus.extensionRetryActive && connectivityOutage);
+  const balanceRefreshFailed = balanceRefreshFailedFromStore || (extension && hasLandedBalances && connectivityOutage);
   const balanceReadInFlight = balanceReadInFlightFromStore || readStatus.balanceReadInFlight;
 
   useEffect(() => {
@@ -146,9 +151,10 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
       if (retry?.address === mountedAddress) {
         clearTimeout(retry.timer);
         extensionRetry.current = null;
+        updateReadStatus(mountedAddress, { balanceReadInFlight: false, extensionRetryActive: false });
       }
     };
-  }, [address]);
+  }, [address, updateReadStatus]);
 
   useEffect(() => {
     if (!extension) return;
@@ -181,11 +187,32 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     if (!hasLandedBalances) return;
     const retry = extensionRetry.current;
     if (retry?.address === address) {
+      const currentRows = balancesMap[address];
+      const currentCapturedAt =
+        currentRows !== undefined
+          ? readBalanceSnapshot(currentRows, {
+              accountId: address,
+              network: getEffectiveNetworkName(),
+              rpcUrl: getEffectiveRpcUrl()
+            })?.capturedAt
+          : undefined;
+      const sameStaleSnapshot =
+        retry.priorCapturedAt !== undefined &&
+        currentCapturedAt !== undefined &&
+        currentCapturedAt <= retry.priorCapturedAt;
+      if (
+        sameStaleSnapshot ||
+        (retry.priorRows !== undefined &&
+          currentRows === retry.priorRows &&
+          balancesLastFetched <= (retry.priorFetchedAt ?? 0))
+      ) {
+        return;
+      }
       clearTimeout(retry.timer);
       extensionRetry.current = null;
     }
     updateReadStatus(address, { readFailed: false, balanceReadInFlight: false, extensionRetryActive: false });
-  }, [address, hasLandedBalances, updateReadStatus]);
+  }, [address, balancesLastFetched, balancesMap, hasLandedBalances, updateReadStatus]);
 
   useEffect(() => {
     if (!extension || !storageUnavailable) return;
@@ -274,7 +301,17 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
     if (extension) {
       if (extensionRetry.current?.address === address) return Promise.resolve();
       const generation = ++retryGeneration.current;
-      extensionRetry.current = { address, generation };
+      const priorRows = useWalletStore.getState().balances[address];
+      const priorFetchedAt = useWalletStore.getState().balancesLastFetched[address] ?? 0;
+      const priorCapturedAt =
+        priorRows !== undefined
+          ? readBalanceSnapshot(priorRows, {
+              accountId: address,
+              network: getEffectiveNetworkName(),
+              rpcUrl: getEffectiveRpcUrl()
+            })?.capturedAt
+          : undefined;
+      extensionRetry.current = { address, generation, priorRows, priorFetchedAt, priorCapturedAt };
       updateReadStatus(address, { readFailed, balanceReadInFlight: true, extensionRetryActive: true });
 
       let request: Promise<unknown>;
@@ -288,7 +325,25 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
         .catch(() => undefined)
         .then(() => {
           if (!mounted.current || extensionRetry.current?.generation !== generation) return;
-          if (useWalletStore.getState().balances[address] !== undefined) {
+          const currentState = useWalletStore.getState();
+          const currentRows = currentState.balances[address];
+          const currentCapturedAt =
+            currentRows !== undefined
+              ? readBalanceSnapshot(currentRows, {
+                  accountId: address,
+                  network: getEffectiveNetworkName(),
+                  rpcUrl: getEffectiveRpcUrl()
+                })?.capturedAt
+              : undefined;
+          const sameStaleSnapshot =
+            priorCapturedAt !== undefined && currentCapturedAt !== undefined && currentCapturedAt <= priorCapturedAt;
+          const freshLanded =
+            currentRows !== undefined &&
+            !sameStaleSnapshot &&
+            (priorRows === undefined ||
+              currentRows !== priorRows ||
+              (currentState.balancesLastFetched[address] ?? 0) > priorFetchedAt);
+          if (freshLanded) {
             extensionRetry.current = null;
             updateReadStatus(address, {
               readFailed: false,
@@ -325,7 +380,7 @@ export function useAllBalances(address: string, tokenMetadatas: Record<string, A
               extensionRetryActive: false
             });
           }, EXTENSION_BALANCE_POLL_INTERVAL);
-          extensionRetry.current = { address, generation, timer };
+          extensionRetry.current = { address, generation, timer, priorRows, priorFetchedAt, priorCapturedAt };
         });
     }
 

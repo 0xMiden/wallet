@@ -635,7 +635,7 @@ describe('DappLauncher header search', () => {
     expect(toggle).toHaveAccessibleName('exploreSearch');
 
     const input = await openSearch();
-    expect(input).toHaveFocus();
+    await waitFor(() => expect(input).toHaveFocus());
     expect(input).toHaveAttribute('inputmode', 'url');
     expect(input).toHaveAttribute('enterkeyhint', 'go');
     expect(toggle).toHaveAttribute('aria-pressed', 'true');

@@ -13,6 +13,7 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import { useRetryableSWR } from 'lib/swr';
+import type { DeadletterNoteReason, UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 export interface DeadletteredNotesNoticeProps {
@@ -34,6 +35,13 @@ const DEADLETTER_REASON_KEYS: Record<NoteDeadletterReasonSummary, string> = {
   rejected: 'deadletteredNotesReasonRejected',
   unavailable: 'deadletteredNotesReasonUnavailable'
 };
+
+function summarizeDeadletterReason(reasons: readonly NoteDeadletterReasonSummary[] | undefined): DeadletterNoteReason {
+  const list = reasons ?? [];
+  const [first] = list;
+  if (first === undefined) return 'unavailable';
+  return list.length > 1 ? 'mixed' : first;
+}
 
 /**
  * The drain surface for the note dead-letter store (#788 follow-up): notes the
@@ -57,10 +65,15 @@ export const DeadletteredNotesNotice: FC<DeadletteredNotesNoticeProps> = ({ clas
 
   const count = data?.count ?? 0;
   const reasons = data?.reasons.map(reason => t(DEADLETTER_REASON_KEYS[reason])).join(', ') ?? '';
-  useUserVisibleError(
-    count === 0 ? null : count === 1 ? 'deadletteredNotesBodyOne' : 'deadletteredNotesBody',
-    'inline'
-  );
+  const errorId = count === 0 ? null : count === 1 ? 'deadletteredNotesBodyOne' : 'deadletteredNotesBody';
+  const errorDiagnostics: UiEvidenceInput | undefined =
+    errorId === null
+      ? undefined
+      : {
+          kind: 'deadletter_notes',
+          deadletterNoteReason: summarizeDeadletterReason(data?.reasons)
+        };
+  useUserVisibleError(errorId, 'inline', undefined, errorDiagnostics);
   const [retrying, setRetrying] = useState(false);
   // Set in the effect BODY, not just cleared in the cleanup: StrictMode invokes
   // setup, cleanup, setup, so an initializer-only `true` is false forever after

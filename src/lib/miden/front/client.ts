@@ -277,7 +277,8 @@ export const [MidenContextProvider, useMidenContext] = constate(() => {
   );
 
   const signTransaction = useCallback(
-    async (publicKey: string, signingInputs: string) => {
+    async (publicKey: string, signingInputs: string, beforeSign?: () => void) => {
+      if (beforeSign) return storeSignTransaction(publicKey, signingInputs, beforeSign);
       return storeSignTransaction(publicKey, signingInputs);
     },
     [storeSignTransaction]

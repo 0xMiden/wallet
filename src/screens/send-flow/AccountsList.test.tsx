@@ -199,8 +199,8 @@ describe('AccountsListDrawer', () => {
       expect(empty).toHaveAttribute('data-icon', 'Users');
       expect(empty).toHaveAttribute('data-surface', 'dashed');
       expect(empty).toHaveAttribute('data-classname', 'face-heading');
-      expect(screen.getByTestId('empty-title')).toHaveTextContent('noOtherAccounts');
-      expect(screen.getByTestId('empty-description')).toHaveTextContent('noOtherAccountsDescription');
+      expect(screen.getByTestId('empty-title')).toHaveTextContent('noContactsYet');
+      expect(screen.getByTestId('empty-description')).toHaveTextContent('noContactsYetHint');
       expect(screen.getByTestId('send-contacts-list')).toContainElement(empty);
       expect(screen.queryByTestId('send-contacts-search')).not.toBeInTheDocument();
       expect(screen.queryAllByTestId(/^send-contact-/)).toHaveLength(0);

@@ -3,7 +3,7 @@ import type { RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import type { WalletAccount } from 'lib/shared/types';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
-import type { DepositRouteOption } from 'screens/deposit-flow/DepositRouteSheet';
+import type { DepositRouteOption } from 'screens/deposit-flow/DepositRoutePicker';
 
 import type { DepositTokenSheetRows, RelayFormReport, RelayOpeningForm } from './deposit-handover';
 
@@ -74,10 +74,10 @@ export interface EvmBridgeDepositScreenProps {
    */
   tokenSheet?: DepositTokenSheetRows;
   onOtherToken?: (id: string) => void;
-  /** A relay source only: routes of the current pair that are not relay routes (NEAR Intents), for the route sheet. */
+  /** A relay source only: routes of the current pair that are not relay routes (NEAR Intents), for the list of routes. */
   otherRoutes?: readonly DepositRouteOption[];
-  /** A pick of one of `otherRoutes` in the route sheet. */
-  onOtherRoute?: (id: string) => void;
+  /** A pick of one of `otherRoutes`, with the relay rows that the list showed for the typed amount. */
+  onOtherRoute?: (id: string, relayRoutes: readonly DepositRouteOption[]) => void;
   /** A relay source only: called with the chain, token, amount and step each time one of them changes. */
   onFormChange?: (form: RelayFormReport) => void;
   /** Optional step-progression reporter shared with the hosting funding flow. */

@@ -194,7 +194,7 @@ export const ActivityGroupList = memo<ActivityGroupListProps>(
       }
       return (
         <div className="flex flex-col pt-4">
-          <EmptyState icon={IconName.ArrowUpDown} title={t('noOperationsFound')} className="w-full" />
+          <EmptyState surface="dashed" icon={IconName.ArrowUpDown} title={t('noOperationsFound')} className="w-full" />
         </div>
       );
     }

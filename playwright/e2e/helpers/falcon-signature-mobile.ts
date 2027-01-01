@@ -128,7 +128,7 @@ async function readRecoveryPhrase(wallet: MobileFalconWallet): Promise<string[]>
     });
   expect(words.length).toBe(12);
   expect(words.every(word => /^[a-z]+$/.test(word))).toBe(true);
-  await tapButtonLabel(wallet, 'Hide Recovery Phrase');
+  await tapButtonLabel(wallet, 'Hide recovery phrase');
   await wallet.navigateHome();
   return words;
 }

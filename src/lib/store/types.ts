@@ -62,6 +62,7 @@ export interface WalletSlice {
   storageFailure?: string;
   seedPhraseStatus?: SeedPhraseStatus;
   status: WalletStatus;
+  unlockId?: string;
   accounts: WalletAccount[];
   currentAccount: WalletAccount | null;
   networks: MidenNetwork[];
@@ -234,7 +235,7 @@ export interface WalletActions {
   verifyStrictActionAuthentication: (credential: string | undefined, purpose: AuthPurpose) => Promise<void>;
 
   // Signing actions
-  signTransaction: (publicKey: string, signingInputs: string) => Promise<Uint8Array>;
+  signTransaction: (publicKey: string, signingInputs: string, beforeSign?: () => void) => Promise<Uint8Array>;
   signWord: (publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true) => Promise<string>;
   signEvm: (accountPublicKey: string, operation: SignEvmOperation) => Promise<`0x${string}`>;
   /** Signs with the account's relay key; the backend builds what it signs (`lib/miden/relay-key/sign-rules.ts`). */

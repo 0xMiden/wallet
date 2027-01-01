@@ -544,3 +544,35 @@ describe('ActivityRow - its tab shown again', () => {
     expect(transitionOf()).toEqual(springs.settle);
   });
 });
+
+describe('ActivityRow in a shared card (appearance="list")', () => {
+  it('sets money out in plain ink and money in green, beside the date', () => {
+    const { rerender } = render(
+      <ActivityRow
+        appearance="list"
+        testId="row"
+        icon={<svg />}
+        title="Sent"
+        timestamp="Dec 16"
+        amount={{ value: '-5', direction: 'negative' }}
+      />
+    );
+    expect(screen.getByTestId('row-amount').firstElementChild).toHaveClass('text-ink');
+    expect(screen.getByTestId('row-time')).toHaveTextContent('Dec 16');
+    expect(screen.queryByTestId('row-status')).not.toBeInTheDocument();
+
+    rerender(
+      <ActivityRow
+        appearance="list"
+        testId="row"
+        icon={<svg />}
+        title="Received"
+        timestamp="Dec 16"
+        status="pending"
+        amount={{ value: '+5', direction: 'positive' }}
+      />
+    );
+    expect(screen.getByTestId('row-amount').firstElementChild).toHaveClass('text-positive-tint-ink');
+    expect(screen.getByTestId('row-status').parentElement).toBe(screen.getByTestId('row-time').parentElement);
+  });
+});

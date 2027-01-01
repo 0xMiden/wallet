@@ -96,11 +96,26 @@ jest.mock('components/Button', () => ({
   ButtonVariant: { Primary: 'Primary', Secondary: 'Secondary' }
 }));
 
+jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({}) }));
+jest.mock('app/templates/HashChip', () => ({
+  __esModule: true,
+  default: ({ hash }: { hash: string }) => <span>{hash}</span>
+}));
+jest.mock('app/templates/history/TransactionStatus', () => ({
+  ExternalLinkValue: ({ displayValue, href }: { displayValue: React.ReactNode; href?: string }) => (
+    <a href={href}>{displayValue}</a>
+  )
+}));
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId?: string }) => <span data-testid="token-logo" data-faucet={faucetId} />
+}));
+
 jest.mock('screens/generating-transaction/components', () => ({
   TransactionHeroIcon: ({ state }: { state: string }) => <div data-testid="hero-state">{state}</div>
 }));
 
 jest.mock('screens/generating-transaction/TransactionSummaryBadge', () => ({
+  earnMarketLabel: (_config: unknown, marketUid: string) => (marketUid.startsWith(':') ? undefined : 'Dummy Lending'),
   // `fillForArrow` surfaced as an attribute: the real badge paints it into an SVG the stub does
   // not draw, and an earn screen handing it the default (the Send blue) is the bug below.
   TransactionSummaryBadge: ({
@@ -131,6 +146,13 @@ jest.mock('screens/generating-transaction/success/TransactionSuccessLayout', () 
       <div data-testid="success-layout">
         <span>{props.headerTitle}</span>
         <h2>{props.title}</h2>
+        {props.summary && (
+          <div data-testid="hero">
+            {props.summary.visual}
+            <span data-testid="hero-amount">{props.summary.amount}</span>
+            <span data-testid="hero-caption">{props.summary.caption}</span>
+          </div>
+        )}
         {props.children}
         <button type="button" onClick={props.primaryAction.onClick}>
           {props.primaryAction.label}
@@ -143,17 +165,14 @@ jest.mock('screens/generating-transaction/success/TransactionSuccessLayout', () 
         <button type="button" aria-label="success-close" onClick={props.onClose} />
       </div>
     );
-  },
-  ReceiptRows: ({ rows }: { rows: { label: React.ReactNode; value: React.ReactNode }[] }) => (
-    <div data-testid="receipt-rows">
-      {rows.map((row, index) => (
-        <div key={index}>
-          {row.label}: {row.value}
-        </div>
-      ))}
-    </div>
-  )
+  }
 }));
+
+/** The labels of the receipt's rows, in order. */
+const rowLabels = () =>
+  screen
+    .getAllByText(/^(status|error|date|earnMarketLabel|earnWithdrawn|route|networkFee|txIdLabel|moreDetails)$/)
+    .map(label => label.textContent);
 
 const makeRow = (extraInputs: IEarnWithdrawExtraInputs, overrides: Partial<ITransaction> = {}): ITransaction => ({
   id: 'withdraw-1',
@@ -240,16 +259,16 @@ describe('EarnWithdrawStatus', () => {
     const row = makeRow(makeInputs({ withdrawIntentNonce: 'owner:1' }));
     mockRowState = { row, loaded: true };
     const view = render(<EarnWithdrawStatus txId="withdraw-1" />);
-    expect(screen.getByText('withdrawalStarted')).toBeInTheDocument();
+    expect(screen.getByText('earnWithdrawing')).toBeInTheDocument();
 
     mockRowState = { row, loaded: true, readFailed: true };
     view.rerender(<EarnWithdrawStatus txId="withdraw-1" />);
     expect(screen.getByText('historyDetailsLoadError')).toBeInTheDocument();
-    expect(screen.queryByText('withdrawalStarted')).not.toBeInTheDocument();
+    expect(screen.queryByText('earnWithdrawing')).not.toBeInTheDocument();
 
     mockRowState = { row, loaded: true };
     view.rerender(<EarnWithdrawStatus txId="withdraw-1" />);
-    expect(screen.getByText('withdrawalStarted')).toBeInTheDocument();
+    expect(screen.getByText('earnWithdrawing')).toBeInTheDocument();
   });
 
   it('shows the processing state before the intent is submitted', () => {
@@ -351,14 +370,15 @@ describe('EarnWithdrawStatus', () => {
     render(<EarnWithdrawStatus txId="withdraw-1" />);
 
     expect(screen.getByTestId('success-layout')).toBeInTheDocument();
-    expect(screen.getByText('withdrawalStarted')).toBeInTheDocument();
+    expect(screen.getByText('earnWithdrawing')).toBeInTheDocument();
     // The status row is a StatusBadge now, so the word is its own element.
     expect(screen.getByTestId('earn-withdraw-status-badge')).toHaveTextContent('earnWithdrawStatusRedeeming');
     expect(mockSuccessProps?.footerDescription).toBe('withdrawalStartedDescription');
-    // The receipt is the earn flow's own: its Done is earn (the layout colours its CTA from
-    // `accent`), and the arrow is the earn slate like the processing state's.
+    // The receipt is the earn flow's own: its Done is earn (the layout colours its CTA from `accent`).
     expect(mockSuccessProps?.accent).toBe('earn');
-    expect(screen.getByTestId('summary-badge')).toHaveAttribute('data-arrow-fill', 'var(--tx-earn)');
+    expect(screen.getByTestId('hero-amount').textContent).toBe('42.25 USDC');
+    expect(screen.getByTestId('hero-caption')).toHaveTextContent('earnFromMarket');
+    expect(screen.getByTestId('token-logo')).toHaveAttribute('data-faucet', 'miden-usdc');
 
     fireEvent.click(screen.getByRole('button', { name: 'done' }));
     fireEvent.click(screen.getByRole('button', { name: 'viewInActivities' }));
@@ -380,12 +400,12 @@ describe('EarnWithdrawStatus', () => {
       loaded: true
     };
     const { unmount } = render(<EarnWithdrawStatus txId="withdraw-1" />);
-    expect(screen.getByTestId('receipt-rows')).toHaveTextContent('route: Base → Miden');
+    expect(screen.getByText('Base → Miden')).toBeInTheDocument();
     unmount();
 
     mockRowState = { row: makeRow(makeInputs({ withdrawIntentNonce: 'owner:1' })), loaded: true };
     render(<EarnWithdrawStatus txId="withdraw-2" />);
-    expect(screen.getByTestId('receipt-rows')).toHaveTextContent('route: Sepolia → Miden');
+    expect(screen.getByText('Sepolia → Miden')).toBeInTheDocument();
   });
 
   it('keeps a saved but unaccepted withdrawal in processing until acceptance arrives', () => {
@@ -407,14 +427,34 @@ describe('EarnWithdrawStatus', () => {
     expect(screen.getByTestId('success-layout')).toBeInTheDocument();
   });
 
+  it("links the settlement transaction to the market chain's explorer and names an unlisted market by its id", () => {
+    mockRowState = {
+      row: makeRow(makeInputs({ phase: 'delivering', marketUid: ':8453:0xasset', evmTxHash: '0xfeed' })),
+      loaded: true
+    };
+    render(<EarnWithdrawStatus txId="withdraw-1" />);
+
+    expect(screen.getByText('0xfeed').closest('a')).toHaveAttribute('href', 'https://basescan.org/tx/0xfeed');
+    expect(screen.getByText(':8453:0xasset')).toBeInTheDocument();
+  });
+
+  it('shows no Market or Route row for a market id that names neither', () => {
+    mockRowState = { row: makeRow(makeInputs({ phase: 'delivering', marketUid: '' })), loaded: true };
+    render(<EarnWithdrawStatus txId="withdraw-1" />);
+
+    expect(rowLabels()).toEqual(['status', 'date']);
+  });
+
   it('shows the delivering status after Epoch settlement', () => {
     mockRowState = { row: makeRow(makeInputs({ phase: 'delivering' })), loaded: true };
     render(<EarnWithdrawStatus txId="withdraw-1" />);
 
     // The status row is a StatusBadge now, so the word is its own element.
     expect(screen.getByTestId('earn-withdraw-status-badge')).toHaveTextContent('earnWithdrawStatusDelivering');
-    // Nothing is credited yet, so the arrow still points at the network.
-    expect(screen.getByTestId('summary-badge').textContent).toBe('42.25 USDC → Miden');
+    // Nothing is credited yet, so it shows what left the market and does not call it withdrawn.
+    expect(screen.getByTestId('hero-amount').textContent).toBe('42.25 USDC');
+    expect(screen.getByRole('heading', { name: 'earnWithdrawing' })).toBeInTheDocument();
+    expect(rowLabels()).not.toContain('earnWithdrawn');
   });
 
   it('shows the received status after the Miden note is consumed', () => {
@@ -423,12 +463,14 @@ describe('EarnWithdrawStatus', () => {
 
     // The status row is a StatusBadge now, so the word is its own element.
     expect(screen.getByTestId('earn-withdraw-status-badge')).toHaveTextContent('received');
+    expect(screen.getByRole('heading', { name: 'youWithdrew' })).toBeInTheDocument();
+    // The money arrived, so nothing is still being bridged.
+    expect(mockSuccessProps?.footerDescription).toBeUndefined();
   });
 
-  // The withdrawn source stays on the left; the arrow points at what the wallet credited, as
-  // Activity shows it, rounded down at the asset's precision. Both remainders sit above half, so
+  // The hero is what the wallet credited, as Activity shows it, and the withdrawn side has its row, rounded down at the asset's precision. Both remainders sit above half, so
   // half-up, round-up and the typed value would each read differently.
-  it('shows the credited amount beside the withdrawn source once received', () => {
+  it('leads with the credited amount once received and keeps the withdrawn side as a row', () => {
     mockNativeMetadata = { symbol: 'MIDEN', decimals: 6 };
     mockRowState = {
       row: makeRow(makeInputs({ phase: 'received', sourceAmount: '42.2599' }), {
@@ -439,16 +481,18 @@ describe('EarnWithdrawStatus', () => {
     };
     render(<EarnWithdrawStatus txId="withdraw-1" />);
 
-    expect(screen.getByTestId('summary-badge').textContent).toBe('42.25 USDC → 250.12 MIDEN');
+    expect(screen.getByTestId('hero-amount').textContent).toBe('250.12 MIDEN');
+    expect(rowLabels()).toEqual(['status', 'date', 'earnMarketLabel', 'earnWithdrawn', 'route']);
+    expect(screen.getByText('42.25 USDC')).toBeInTheDocument();
   });
 
-  it('keeps native delivery on the network until its scale is known', () => {
+  it('keeps the withdrawn side of a native delivery until its scale is known', () => {
     mockRowState = {
       row: makeRow(makeInputs({ phase: 'received' }), { amount: 250_127_456n, faucetId: 'native-faucet' }),
       loaded: true
     };
     render(<EarnWithdrawStatus txId="withdraw-1" />);
-    expect(screen.getByTestId('summary-badge').textContent).toBe('42.25 USDC → Miden');
+    expect(screen.getByTestId('hero-amount').textContent).toBe('42.25 USDC');
   });
 
   it('scales a credited native USDCX delivery with authoritative eight decimals', () => {
@@ -458,10 +502,10 @@ describe('EarnWithdrawStatus', () => {
       loaded: true
     };
     render(<EarnWithdrawStatus txId="withdraw-1" />);
-    expect(screen.getByTestId('summary-badge').textContent).toBe('42.25 USDC → 2.5 USDCX');
+    expect(screen.getByTestId('hero-amount').textContent).toBe('2.5 USDCX');
   });
 
-  // A delivered faucet other than the native one resolves only from the store; without it the arrow stays on Miden.
+  // A delivered faucet other than the native one resolves only from the store; without it the withdrawn side stays.
   it('reads a delivered non-native faucet from the store once received', () => {
     mockAssetsMetadata = { 'miden-usdc': { symbol: 'USDC', name: 'USDC', decimals: 6 } };
     mockRowState = {
@@ -470,11 +514,11 @@ describe('EarnWithdrawStatus', () => {
     };
     render(<EarnWithdrawStatus txId="withdraw-1" />);
 
-    expect(screen.getByTestId('summary-badge').textContent).toBe('42.25 USDC → 250.12 USDC');
+    expect(screen.getByTestId('hero-amount').textContent).toBe('250.12 USDC');
   });
 
   // The row's stored output symbol is the bridged source token, not what arrived, so it names nothing here.
-  it('keeps the arrow on Miden while the delivered faucet scale is unknown', () => {
+  it('keeps the withdrawn side while the delivered faucet scale is unknown', () => {
     mockRowState = {
       row: makeRow(makeInputs({ phase: 'received', outputSymbol: 'USDC' }), {
         amount: 250_123_456n,
@@ -484,7 +528,7 @@ describe('EarnWithdrawStatus', () => {
     };
     render(<EarnWithdrawStatus txId="withdraw-1" />);
 
-    expect(screen.getByTestId('summary-badge').textContent).toBe('42.25 USDC → Miden');
+    expect(screen.getByTestId('hero-amount').textContent).toBe('42.25 USDC');
   });
 });
 

@@ -51,4 +51,9 @@ describe('stage copy resolved through dynamic keys exists in en.json', () => {
       expect(englishKeys[step.labelKey]).not.toBe('');
     }
   );
+
+  it('has copy for the verifying-window failed step label', () => {
+    expect(typeof englishKeys['transactionStepVerifyingWindow']).toBe('string');
+    expect(englishKeys['transactionStepVerifyingWindow']).not.toBe('');
+  });
 });

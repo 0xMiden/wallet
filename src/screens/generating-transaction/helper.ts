@@ -1,5 +1,5 @@
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
-import { getNumberSymbols } from 'lib/i18n/core';
+import { getMessage, getNumberSymbols } from 'lib/i18n/core';
 import { toLocalFormat } from 'lib/i18n/numbers';
 import {
   type IMarketDepositExtraInputs,
@@ -15,6 +15,17 @@ import {
 } from 'lib/miden/db/types';
 import { rotationVerdict } from 'lib/miden/guardian/rotation-verdict';
 import { isPrivateNoteType } from 'lib/miden/helpers';
+import {
+  isExecutionFailureMessage,
+  LOCAL_PROVER_FAILED_ERROR,
+  PROOF_FRESHNESS_UNKNOWN_ERROR,
+  PROVER_PROCEDURE_MISMATCH_ERROR,
+  REMOTE_PROVER_FAILED_ERROR,
+  REMOTE_PROVER_TIMEOUT_ERROR,
+  STALE_PROOF_ERROR,
+  SUBMIT_CROSSING_UNRECORDED_ERROR
+} from 'lib/miden/transaction/constants';
+import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import type { OneClickAsset } from 'lib/one-click/types';
 import { formatNearIntentsAmount } from 'screens/send-flow/near-intents-format';
 
@@ -329,6 +340,20 @@ export const nearIntentsMinimumText = (tracking: IOneClickTrackingData): string 
 export const nearIntentsOutputText = (tracking: IOneClickTrackingData): string | undefined =>
   nearIntentsDeliveredText(tracking) ?? nearIntentsQuotedText(tracking);
 
+/**
+ * The Miden faucet whose logo stands for what a NEAR Intents send delivers, when that is the same coin as the one it
+ * took (USDCX to USDC): logos are keyed by faucet, and a token on another chain has none. Undefined for another coin,
+ * so it is never drawn with the wrong logo. The names come from the 1Click catalog, not from a faucet.
+ */
+export const nearIntentsOutputLogoFaucetId = (tracking: IOneClickTrackingData): string | undefined => {
+  const { originAsset, destinationAsset, faucetId } = tracking;
+  const sameCoin =
+    originAsset.symbol === destinationAsset.symbol ||
+    (originAsset.symbol.toUpperCase() === 'USDCX' && destinationAsset.symbol.toUpperCase() === 'USDC') ||
+    (originAsset.coingeckoId !== undefined && originAsset.coingeckoId === destinationAsset.coingeckoId);
+  return sameCoin ? faucetId : undefined;
+};
+
 /** The name of the destination chain of a NEAR Intents send, from the config stored on the row. */
 export const nearIntentsDestinationName = (tracking: IOneClickTrackingData): string => {
   const blockchain = tracking.destinationAsset.blockchain;
@@ -370,6 +395,49 @@ export const getTransactionStepState = (
     return 'active';
   }
   return 'pending';
+};
+
+const PROVER_FAILURE_MESSAGES: ReadonlySet<string> = new Set([
+  REMOTE_PROVER_FAILED_ERROR,
+  REMOTE_PROVER_TIMEOUT_ERROR,
+  LOCAL_PROVER_FAILED_ERROR,
+  PROVER_PROCEDURE_MISMATCH_ERROR
+]);
+
+const isPreSubmitFeeUnknown = (error: string | undefined, rawError: string | undefined): boolean =>
+  error === getMessage('chainFeeUnknown') ||
+  (rawError !== undefined &&
+    (rawError.includes('ProposalFeeUnknownError') || rawError.includes('IgnoredInputNotesFeeUnknownError')));
+
+/**
+ * Override the proof step label when a failed row stopped before or outside proving so the UI
+ * does not blame proof generation for window-verification, sync, execute, submit, or send failures.
+ */
+export const getFailedStepLabelKey = (
+  stepId: string,
+  stage: ITransactionStage | undefined,
+  error: string | undefined,
+  type?: ITransactionType,
+  rawError?: string
+): string | undefined => {
+  if (stepId !== 'generating-proof') return undefined;
+  if (
+    error === PROOF_FRESHNESS_UNKNOWN_ERROR ||
+    error === STALE_PROOF_ERROR ||
+    isOneClickDeadlineError(error) ||
+    isOneClickDeadlineError(rawError) ||
+    isPreSubmitFeeUnknown(error, rawError)
+  ) {
+    return 'transactionStepVerifyingWindow';
+  }
+  if (error === SUBMIT_CROSSING_UNRECORDED_ERROR) return 'transactionStageSubmitting';
+  if (isExecutionFailureMessage(error)) return 'transactionStageExecuting';
+  if (stage === 'syncing') return 'transactionStageSyncing';
+  if (stage === 'executing') return 'transactionStageExecuting';
+  if (stage === 'sending') {
+    return error !== undefined && PROVER_FAILURE_MESSAGES.has(error) ? undefined : getStageTitleKey('sending', type);
+  }
+  return undefined;
 };
 
 export const getStageTitleKey = (stage?: ITransactionStage, type?: ITransactionType): string => {

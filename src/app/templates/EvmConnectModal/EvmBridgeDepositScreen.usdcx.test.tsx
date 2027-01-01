@@ -2668,7 +2668,7 @@ describe('user-visible USDCx deposit producers', () => {
         finish();
       });
       await flushBridgePromises();
-      expect(screen.getByText('bridgeDepositSubmitted')).toBeInTheDocument();
+      expect(screen.getByTestId('deposit-success-facts')).toBeInTheDocument();
       await act(async () => {
         pressMobileBack();
       });

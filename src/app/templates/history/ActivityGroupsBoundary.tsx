@@ -42,6 +42,7 @@ function GroupsRecovery({ onRetry, onReturnToList }: { onRetry: () => void; onRe
   return (
     <div role="alert" className="flex flex-col items-center gap-2 pt-4">
       <EmptyState
+        surface="dashed"
         icon={IconName.Frown}
         title={t('activityGroupsUnavailable')}
         description={t('activityGroupsUnavailableDescription')}

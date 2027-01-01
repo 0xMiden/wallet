@@ -31,7 +31,11 @@ import {
   transitionSendStep
 } from 'screens/send-flow/send-telemetry';
 
-import { BRIDGE_RELAY_DIAGNOSTIC_KEYS, BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS } from './bridge-receive-failure';
+import {
+  BRIDGE_EPOCH_DIAGNOSTIC_KEYS,
+  BRIDGE_RELAY_DIAGNOSTIC_KEYS,
+  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS
+} from './bridge-receive-failure';
 import {
   annotateClaimElsewhereDiagnostics,
   classifySwapSettleKind,
@@ -42,6 +46,7 @@ import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
 import { annotateCrash } from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
+import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { containsSeedMaterial } from './redact';
 import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diagnostics';
 import { beginFlow, classifyError } from './report-flow';
@@ -3814,6 +3819,58 @@ it('sends only closed kernel-program subcause and event diagnostics through the 
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends closed kernelProgramTextShape and earnAction through Sentry without changing tx_earn grouping or leaking text', async () => {
+  consentOn();
+  const privateHex = '0x' + 'ab'.repeat(32);
+  const privateAddress = 'mtst1qfakeearn000000000000000000';
+  const privateUrl = 'https://example.invalid/earn/12345';
+  const privateAmount = '987654321';
+  const rawError = new Error(
+    `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program: Error: custom fault ${privateHex} ${privateAddress} ${privateAmount} ${privateUrl}`
+  );
+  reportTransactionFailure({
+    type: 'earn-deposit',
+    stage: 'sending',
+    error: rawError
+  });
+  reportTransactionFailure({
+    type: 'earn-withdraw',
+    stage: 'sending',
+    error: rawError
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(first.fingerprint).toEqual(second.fingerprint);
+  expect(objectAt(first, 'exception')).toEqual(objectAt(second, 'exception'));
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text',
+      kernelProgramTextShape: 'has_error_prefix',
+      earnAction: 'deposit'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'unknown',
+      kernelProgramEvent: 'none',
+      kernelProgramUnknownReason: 'unmatched_text',
+      kernelProgramTextShape: 'has_error_prefix',
+      earnAction: 'withdraw'
+    })
+  );
+  for (const needle of [privateHex, privateAddress, privateUrl, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed timeout_silent proof-freshness diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'cd'.repeat(32);
@@ -4413,6 +4470,56 @@ it('sends only closed bridge relay diagnostics in walletDiagnostics without leak
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed Epoch bridge diagnostics in walletDiagnostics without leaking revert details', async () => {
+  consentOn();
+  const fakeAddr = `0x${'a1'.repeat(20)}`;
+  const fakeHash = `0x${'b2'.repeat(32)}`;
+  const fakeSelector = '0x89abcdef';
+  const cause = new Error(
+    `The contract function "depositERC20AndRegister" reverted with the following signature:\n${fakeSelector}\nfrom ${fakeAddr} tx ${fakeHash} amount 1234.5678`
+  );
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: {
+      route: 'epoch',
+      step: 'epoch_execute',
+      epochExecutePhase: 'build_intent',
+      requestClient: 'wagmi',
+      origin: 'deposit_screen',
+      sourceNetwork: 'sepolia',
+      cause
+    },
+    error: `Fast deposit reverted for ${fakeAddr} amount 1234.5678 tx ${fakeHash} selector ${fakeSelector}`
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+  expect(walletDiagnostics).toMatchObject({
+    epochExecutePhase: 'build_intent',
+    epochExecuteTransportError: 'other',
+    epochSolveSubstep: 'deposit_tx',
+    epochSolveRevertFamily: 'contract_custom_error'
+  });
+  const tags = objectAt(event, 'tags');
+  for (const key of BRIDGE_EPOCH_DIAGNOSTIC_KEYS) {
+    expect(tags).not.toHaveProperty(key);
+    expect(tags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+  }
+  const exception = objectAt(event, 'exception');
+  if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+  const value = stringAt(exception.values[0] as Record<string, unknown>, 'value');
+  expect(value).toContain('via epoch; failed at epoch_execute; wallet request client wagmi; evm error reverted.');
+  for (const fragment of [fakeAddr, fakeHash, fakeSelector, '1234.5678', 'depositERC20AndRegister']) {
+    expect(wireText()).not.toContain(fragment);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed bridge_deposit_notice diagnostics in walletDiagnostics without leaking details', async () => {
   consentOn();
   _resetUserVisibleErrorLimitsForTest();
@@ -4632,4 +4739,128 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
   expect(wireText()).not.toContain(noteId);
   expect(wireText()).not.toContain(orderId);
   expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('emits closed proposalCreateApi and proposalCreateFamily diagnostics for custom proposal rejections without leaks', async () => {
+  const cases = [
+    {
+      api: 'pswap_cancel' as const,
+      error: new Error(
+        `validation failed for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+      ),
+      family: 'unmatched'
+    },
+    {
+      api: 'pswap_consume' as const,
+      error: new Error(
+        `failed to build transaction request: ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount}`
+      ),
+      family: 'sdk_request_build'
+    },
+    {
+      api: 'claim_packet_consume' as const,
+      error: new Error(
+        `failed to execute transaction: invalid transaction request: note with details commitment ${POISON.noteId} has already been consumed`
+      ),
+      family: 'request_note_consumed'
+    },
+    {
+      api: 'claim_packet_reclaim' as const,
+      error: Object.assign(
+        new Error('No valid input notes remain to consume; all input notes were already spent or invalid'),
+        { name: 'EmptyIgnoredInputNotesError' }
+      ),
+      family: 'empty_ignored_input_notes'
+    }
+  ];
+
+  for (const item of cases) {
+    observeProposalCreateRejection(item.error, item.api);
+    annotateCrash(item.error, { proposalStep: 'proposal_create' });
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      error: item.error
+    });
+  }
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(cases.length);
+  cases.forEach((item, index) => {
+    const event = events[index];
+    if (!event) throw new Error('Expected Sentry event');
+    expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+      expect.objectContaining({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: item.api,
+        proposalCreateFamily: item.family
+      })
+    );
+  });
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics without changing tags or grouping', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('deadletteredNotesBodyOne', 'inline', {
+    kind: 'deadletter_notes',
+    deadletterNoteReason: 'rejected',
+    noteId: POISON.noteId,
+    address: POISON.addressMainnet,
+    amount: POISON.amount
+  } as never);
+  await flushEgress();
+
+  const rejectedEvents = sentryEvents();
+  expect(rejectedEvents).toHaveLength(1);
+  const rejectedEvent = rejectedEvents[0];
+  if (rejectedEvent === undefined) throw new Error('Expected one Sentry event');
+  const rejectedDiagnostics = objectAt(objectAt(rejectedEvent, 'extra'), 'walletDiagnostics');
+  expect(rejectedDiagnostics).toEqual(
+    expect.objectContaining({
+      userErrorId: 'deadletteredNotesBodyOne',
+      userErrorSurface: 'inline'
+    })
+  );
+  expect(rejectedDiagnostics).not.toHaveProperty('deadletterNoteReason');
+  expect(wireText()).not.toContain(POISON.noteId);
+  expect(wireText()).not.toContain(POISON.addressMainnet);
+  expect(wireText()).not.toContain(POISON.amount);
+  expect(leaksIn(wireText())).toEqual([]);
+
+  for (const [id, surface, payload, expectedReason] of [
+    [
+      'deadletteredNotesBodyOne',
+      'inline',
+      { kind: 'deadletter_notes', deadletterNoteReason: 'malformed' },
+      'malformed'
+    ],
+    ['deadletteredNotesBody', 'inline', { kind: 'deadletter_notes', deadletterNoteReason: 'mixed' }, 'mixed']
+  ] as const) {
+    captured.length = 0;
+    _resetUserVisibleErrorLimitsForTest();
+    reportUserVisibleError(id, surface, payload);
+    await flushEgress();
+
+    const validEvent = sentryEvents()[0];
+    if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+    const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+    expect(validDiagnostics).toMatchObject({
+      userErrorId: id,
+      userErrorSurface: surface,
+      deadletterNoteReason: expectedReason
+    });
+    const validTags = objectAt(validEvent, 'tags');
+    expect(validTags).not.toHaveProperty('deadletterNoteReason');
+    expect(validTags).not.toHaveProperty('deadletter_note_reason');
+    expect(validEvent.fingerprint).toEqual(['WalletUserVisibleError', id, surface]);
+    const exception = objectAt(validEvent, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    expect(stringAt(exception.values[0] as Record<string, unknown>, 'value')).toBe(
+      `User-visible error: ${id}; surface ${surface}`
+    );
+    expect(leaksIn(wireText())).toEqual([]);
+  }
 });

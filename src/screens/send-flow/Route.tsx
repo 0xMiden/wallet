@@ -15,13 +15,14 @@ import { SectionHeader } from 'components/ui/SectionHeader';
 import { SegmentedControl } from 'components/ui/SegmentedControl';
 import { SelectionCheck } from 'components/ui/SelectionCheck';
 import { Skeleton } from 'components/ui/Skeleton';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { nearIntentsEvmChainId } from 'lib/one-click/chains';
 import type { FeatureAvailability } from 'lib/remote-config/availability';
 import { useWalletStore } from 'lib/store';
 import type { FeatureUnavailableFeature } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
+import { USDCX_DECIMALS } from 'lib/usdcx/constant';
 
 import {
   formatNearIntentsAmount,
@@ -328,6 +329,9 @@ const UsdcxRouteOption: React.FC<Pick<RouteOptionsProps, 'route' | 'onRouteChang
   const assetsMetadata = useWalletStore(state => state.assetsMetadata);
   const nativeSymbol = resolveDisplayMetadata(nativeFaucetId ?? undefined, assetsMetadata, nativeFaucetId).symbol;
 
+  const belowMinimum = usdcxPayout?.minimum !== undefined && usdcxPayout.amount < usdcxPayout.minimum;
+  const feeIssue = route === 'usdcx' ? usdcxPayout?.feeIssue : undefined;
+  const measuringFee = feeIssue === 'usdcxBurnFeeMeasuring';
   return (
     <>
       <RouteCard
@@ -351,7 +355,29 @@ const UsdcxRouteOption: React.FC<Pick<RouteOptionsProps, 'route' | 'onRouteChang
           </p>
         }
       />
-      {usdcxPayout && (
+      {route === 'usdcx' && usdcxPayout?.minimum !== undefined && (
+        <Notice
+          variant="inline"
+          tone={belowMinimum ? 'negative' : 'neutral'}
+          errorId={belowMinimum ? 'usdcxBelowMinimumBurn' : null}
+          role={belowMinimum ? 'alert' : 'note'}
+        >
+          {t('usdcxBelowMinimumBurn', {
+            amount: formatAmountDisplay(usdcxPayout.minimum, { decimals: USDCX_DECIMALS, formatting: 'exact' })
+          })}
+        </Notice>
+      )}
+      {feeIssue && (
+        <Notice
+          variant="inline"
+          tone={measuringFee ? 'neutral' : 'negative'}
+          errorId={measuringFee ? null : feeIssue}
+          role={measuringFee ? 'status' : 'alert'}
+        >
+          {t(feeIssue)}
+        </Notice>
+      )}
+      {usdcxPayout && (usdcxPayout.minimum === undefined || route === 'usdcx') && (
         <DetailCard>
           <UsdcxPayoutRows chainId={usdcxPayout.chainId} />
         </DetailCard>

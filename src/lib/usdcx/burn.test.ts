@@ -1,4 +1,4 @@
-import { Note } from '@miden-sdk/miden-sdk/lazy';
+import { Note, RpcClient } from '@miden-sdk/miden-sdk/lazy';
 
 import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
@@ -30,6 +30,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
     build: () => ({ serialize: () => new Uint8Array([1]), expectedOutputOwnNotes: () => mockOwnNotes() })
   };
   return {
+    Endpoint: jest.fn((url: string) => ({ endpoint: url })),
     NoteScript: { burn: () => ({ root: () => 'burn-root' }) },
     RpcClient: jest.fn(() => ({ getAccountProof: mockGetAccountProof, free: mockFree })),
     FeltArray: jest.fn(),
@@ -56,7 +57,12 @@ jest.mock('lib/miden/sdk/helpers', () => ({
   randomFeeSalt: () => ({})
 }));
 jest.mock('lib/miden/transaction/initiate', () => ({ initiateBridgedSendTransaction: jest.fn() }));
-jest.mock('lib/miden-chain/constants', () => ({ getRpcEndpoint: () => 'https://rpc.example' }));
+let mockRpcUrl = 'https://rpc.example';
+jest.mock('lib/miden-chain/constants', () => ({ getRpcEndpoint: () => ({ endpoint: mockRpcUrl }) }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>('lib/miden-chain/effective-endpoints'),
+  getEffectiveRpcUrl: () => mockRpcUrl
+}));
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetId: jest.fn(),
   getNativeAssetIdSync: () => 'mtst1usdcxfaucet',
@@ -117,6 +123,53 @@ describe('readUsdcxMinimumBurn', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('rejects with signal.reason before allocating an RpcClient when already aborted', async () => {
+    const controller = new AbortController();
+    const reason = new Error('pre-aborted');
+    controller.abort(reason);
+    await expect(readUsdcxMinimumBurn({ signal: controller.signal })).rejects.toBe(reason);
+    expect(RpcClient).not.toHaveBeenCalled();
+    expect(mockGetAccountProof).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('skips retry and propagates signal.reason when aborted on failure', async () => {
+    const controller = new AbortController();
+    const reason = new Error('abort after first failure');
+    mockGetAccountProof.mockImplementationOnce(async () => {
+      controller.abort(reason);
+      throw new Error('node down');
+    });
+    await expect(readUsdcxMinimumBurn({ signal: controller.signal })).rejects.toBe(reason);
+    // Flush the 4-microtask rejection unwind so a broken waiters guard would have triggered retry.
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(RpcClient).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('aborts a pending read immediately without retrying or allocating a second RpcClient', async () => {
+    const controller = new AbortController();
+    const reason = new Error('abort in flight');
+    let rejectProof!: (err: unknown) => void;
+    mockGetAccountProof.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectProof = reject;
+        })
+    );
+    const pending = readUsdcxMinimumBurn({ signal: controller.signal });
+    await Promise.resolve();
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    rejectProof(new Error('late failure'));
+    // Flush the 4-microtask rejection unwind so a broken waiters guard would have triggered retry.
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(RpcClient).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+    expect(console.warn).not.toHaveBeenCalled();
   });
 });
 
@@ -312,5 +365,159 @@ describe('initiateUsdcxBurn', () => {
       'pre-dispatch abort'
     );
     expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates concurrent readUsdcxMinimumBurn calls into one RPC proof read', async () => {
+    let resolveProof!: (value: ReturnType<typeof proof>) => void;
+    mockGetAccountProof.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveProof = resolve;
+        })
+    );
+    const first = readUsdcxMinimumBurn({ requireProof: true });
+    const second = readUsdcxMinimumBurn({ requireProof: true });
+    await Promise.resolve();
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+    resolveProof(proof(3_000_000n));
+    await expect(Promise.all([first, second])).resolves.toEqual([3_000_000n, 3_000_000n]);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+  });
+
+  it('keys concurrent readUsdcxMinimumBurn deduplication by effective RPC URL', async () => {
+    const resolvers: Array<(value: ReturnType<typeof proof>) => void> = [];
+    mockGetAccountProof.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolvers.push(resolve);
+        })
+    );
+    try {
+      mockRpcUrl = 'https://rpc-a.example';
+      const first = readUsdcxMinimumBurn({ requireProof: true });
+      mockRpcUrl = 'https://rpc-b.example';
+      const second = readUsdcxMinimumBurn({ requireProof: true });
+      await Promise.resolve();
+      expect(mockGetAccountProof).toHaveBeenCalledTimes(2);
+      resolvers[0]!(proof(3_000_000n));
+      resolvers[1]!(proof(4_000_000n));
+      await expect(Promise.all([first, second])).resolves.toEqual([3_000_000n, 4_000_000n]);
+    } finally {
+      mockRpcUrl = 'https://rpc.example';
+    }
+  });
+
+  it('keeps retrying against the captured RPC URL even if the effective URL switches mid-read', async () => {
+    const { Endpoint } = jest.requireMock<{ Endpoint: jest.Mock }>('@miden-sdk/miden-sdk/lazy');
+    Endpoint.mockClear();
+    try {
+      mockRpcUrl = 'https://rpc-a.example';
+      mockGetAccountProof
+        .mockImplementationOnce(async () => {
+          mockRpcUrl = 'https://rpc-b.example';
+          throw new Error('transient failure');
+        })
+        .mockResolvedValueOnce(proof(5_000_000n));
+      await expect(readUsdcxMinimumBurn({ requireProof: true })).resolves.toBe(5_000_000n);
+      expect(Endpoint.mock.calls).toEqual([['https://rpc-a.example'], ['https://rpc-a.example']]);
+    } finally {
+      mockRpcUrl = 'https://rpc.example';
+    }
+  });
+
+  it('coalesces a new waiter onto the unsettled RpcClient read after the prior waiter aborts', async () => {
+    let resolveProof!: (value: ReturnType<typeof proof>) => void;
+    mockGetAccountProof.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveProof = resolve;
+        })
+    );
+    const controller = new AbortController();
+    const reason = new Error('first caller left');
+    const first = readUsdcxMinimumBurn({ requireProof: true, signal: controller.signal });
+    await Promise.resolve();
+    controller.abort(reason);
+    await expect(first).rejects.toBe(reason);
+    const second = readUsdcxMinimumBurn({ requireProof: true });
+    resolveProof(proof(6_000_000n));
+    await expect(second).resolves.toBe(6_000_000n);
+    expect(RpcClient).toHaveBeenCalledTimes(1);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a fresh read instead of reusing a rejected entry after terminal rejection', async () => {
+    let rejectAttempt0!: (err: unknown) => void;
+    let rejectAttempt1!: (err: unknown) => void;
+    let resolveAttempt1Started!: () => void;
+    const attempt1Started = new Promise<void>(resolve => {
+      resolveAttempt1Started = resolve;
+    });
+    mockGetAccountProof
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectAttempt0 = reject;
+          })
+      )
+      .mockImplementationOnce(() => {
+        resolveAttempt1Started();
+        return new Promise((_resolve, reject) => {
+          rejectAttempt1 = reject;
+        });
+      })
+      .mockResolvedValueOnce(proof(7_000_000n));
+    let second!: Promise<bigint>;
+    const first = readUsdcxMinimumBurn({ requireProof: true }).catch((err: unknown) => {
+      // Immediately start a new read from the rejection handler with no timer or tick delay.
+      second = readUsdcxMinimumBurn({ requireProof: true });
+      return err;
+    });
+    await Promise.resolve();
+    rejectAttempt0(new Error('attempt 0 failed'));
+    await attempt1Started;
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(2);
+    rejectAttempt1(new Error('attempt 1 failed'));
+    expect(await first).toMatchObject({ message: 'usdcxBurnMinimumUnavailable' });
+    await expect(second).resolves.toBe(7_000_000n);
+    expect(mockGetAccountProof).toHaveBeenCalledTimes(3);
+  });
+
+  it('frees the AccountProof on success, slot-read throw, and late settlement after timeout', async () => {
+    const okFree = jest.fn();
+    mockGetAccountProof.mockResolvedValueOnce({ ...proof(3_000_000n), free: okFree });
+    await expect(readUsdcxMinimumBurn({ requireProof: true })).resolves.toBe(3_000_000n);
+    expect(okFree).toHaveBeenCalledTimes(1);
+
+    const throwFree = jest.fn();
+    mockGetAccountProof.mockResolvedValueOnce({
+      getStorageSlotValue: () => {
+        throw new Error('slot error');
+      },
+      free: throwFree
+    });
+    await expect(readUsdcxMinimumBurn({ requireProof: true })).rejects.toThrow('usdcxBurnMinimumUnavailable');
+    expect(throwFree).toHaveBeenCalledTimes(1);
+
+    jest.useFakeTimers();
+    try {
+      let resolveLate!: (value: unknown) => void;
+      const lateFree = jest.fn();
+      mockGetAccountProof.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveLate = resolve;
+          })
+      );
+      mockGetAccountProof.mockRejectedValueOnce(new Error('retry failed'));
+      const outcome = readUsdcxMinimumBurn();
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(outcome).resolves.toBe(1_000_000n);
+      resolveLate({ ...proof(9_000_000n), free: lateFree });
+      await Promise.resolve();
+      expect(lateFree).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

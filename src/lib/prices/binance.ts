@@ -1,5 +1,6 @@
 import axios from 'axios';
 
+import { holdingValue } from './amount';
 import { fixedQuote } from './fixed';
 import type { PriceKind, PriceProvider } from './source';
 import { hasUnquotedDefaultPrice } from './unquoted-default';
@@ -322,7 +323,7 @@ export function listedFiatValue(
 ): number | undefined {
   const price = listedPrice(prices, symbol);
   if (!scaleIsKnown || !(price > 0) || !Number.isFinite(balance) || balance < 0) return undefined;
-  const value = balance * price;
+  const value = holdingValue(balance, price);
   return Number.isFinite(value) ? value : undefined;
 }
 

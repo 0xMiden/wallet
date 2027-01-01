@@ -1,8 +1,48 @@
 # Changelog
 
-## 1.19.10 (TBD)
+## 1.19.11 (TBD)
 
 - [FIX][all] The EVM relay now pays the network fee to recover a deposit-address deposit that Epoch did not bridge: "Retry bridge", "Withdraw deposit" and "Disable withdrawal" no longer fail because the deposit address has no token for a relay fee. The failed deposit page opens the recovery, and each relay failure has its own message.
+- [FIX][all] Observe closed-enum `proposalCreateApi` and `proposalCreateFamily` diagnostics for rejections inside `proposeCheckedCustomRequest` (adding `pswap_cancel`, `pswap_consume`, `claim_packet_consume`, `claim_packet_reclaim`, and `empty_ignored_input_notes`) without changing error handling, message grouping, or sending raw error text, identifiers, addresses, amounts, or URLs.
+
+- [FIX][all] Attach a closed-enum `deadletterNoteReason` diagnostic (`transport`, `malformed`, `rejected`, `unavailable`, or `mixed`) inside `extra.walletDiagnostics` on `deadletteredNotesBodyOne` and `deadletteredNotesBody` inline notices without changing tags, grouping, or sending note bytes, note identifiers, attempt counts, failure timestamps, or raw error text.
+- [FIX][all] Classify unmatched `DeferredError::Unsupported` (`deferred_unsupported`) and `PackageDebugInfoError` (`package_debug_info`) kernel-program failures, handle `miette` continuation prefixes, emit closed `kernelProgramTextShape` on `unmatched_text` exits, and attach closed `earnAction` (`deposit` or `withdraw`) on `tx_earn` failure reports without changing message grouping or sending raw error text or identifiers.
+
+- [FIX][all] Attach closed-enum diagnostics (`epochExecutePhase`, `epochExecuteTransportError`, `epochSolveSubstep`, `epochSolveRevertFamily`) and `requestClient` on `epoch_execute` (for non-relay connections) plus `epochSolveSubstep` and `epochSolveRevertFamily` on `epoch_solve` inbound Fast bridge failure reports without sending raw error text, revert data, selectors, addresses, hashes, amounts, URLs, or identifiers.
+- [FIX][all] Circle withdrawals from Miden Testnet to Ethereum Sepolia require at least 3 USDCx. Review shows the estimated Circle fee and recipient amount and requires fresh approval if the terms change or expire. On iOS and Android, the wallet warns before confirmation that native plugin-backed Guardian keys cannot sign these withdrawals at any amount. Software keys remain supported.
+- [FEAT][all] Add a round Bread button, its logo in a thin coloured ring, beside the bottom navigation: a hold turns the screen to glass with Send, Receive, Swap, Deposit and Withdraw as large names, and the one picked flies into its tab.
+- [FEAT][all] Tap the Bread button to open Bread helps, a card that grows out of the button and takes a request by message, or by voice on iPhone: it answers questions about your activity and opens Send, Swap or Earn already filled in.
+- [FEAT][all] Smooth out Activity: rows fade as a filter changes, an empty filter or search says what it looked for, the search button opens into the field (on Explore and Markets too), and on mobile a transaction opens out of its row and closes with a swipe down.
+- [FEAT][mobile] Swipe any page down to close it: the page follows your finger as a card, with the page you return to already in place behind it.
+- [FIX][all] Show the empty state for an Activity filter or search with no results, instead of a spinner that never ends.
+- [CHANGE][all] Stand Deposit and Withdraw on Home, Share and Deposit on Receive, and the balance card on a thin solid edge, and flatten the Red Packets tile.
+- [CHANGE][all] Give the bottom navigation's selected tab and the Bread button a soft, rounded finish.
+- [CHANGE][mobile] Show new Bread artwork on the load screen.
+- [CHANGE][mobile,desktop] Put the Bread app icon on a warm off-white background.
+- [CHANGE][all] Give the Bread button and the Bread helps logo the app icon's warm off-white background.
+- [FEAT][mobile] Open the wallet in one motion: the load screen art settles over the passcode, and the filled dots join and open into the balance card.
+- [FEAT][mobile] Swipe down on the Deposit page to close it and return Home.
+- [CHANGE][all] Center the Deposit amount with Send's rolling digits, and choose the route in place: every route shows what arrives and how long it takes, one that cannot take the amount is greyed out, and the refund address is open text that shows the whole address.
+- [FIX][all] Make screens match: one filter row on Markets, Alerts and Red Packets, plain Markets rows with full token names, dashed empty states, dark token headings, round network tags, grey weekdays in Activity, uncut letters in pills, and Deposit as the one name for bridging in.
+- [CHANGE][all] Write titles, rows and buttons in sentence case, show locked badges in a neutral tag, and ask for the passcode in the unlock sheet when exporting the wallet file.
+- [FEAT][all] Redesign the token page: the logo, name and price centred over a chart coloured by its direction, hold the chart to read a moment's price, what you hold in boxes under it, then recent activity in one card with each row's own date, with the token's details folded at the bottom and Send and Receive pinned.
+- [FIX][all] Round the dollar value of what you hold down everywhere, so Home, Markets, Send, Swap and the token page show the same figure and never more than you have.
+- [FEAT][all] Add motion to finished transactions, dismissed Home cards, loading buttons, the watchlist star and the price chart's time ranges.
+- [CHANGE][mobile] Refresh Home with the iPhone's own spinner as you pull down, in dark mode too, and stop a swipe on the Accounts sheet from pulling Home behind it.
+- [CHANGE][all] Show a bridge out of Miden the same way on its success and Activity pages, on every route (Fast, Slow, Circle and NEAR Intents): the token over the amount that arrives, with what you sent under it when a fee was taken, one list of rows with the technical ones folded, and "In progress" in Activity until the other chain has the money.
+- [CHANGE][all] Show a swap the same way on its success and Activity pages: the two tokens over both amounts on one line, then the fill, one status and the same rows, with the technical ones folded under More details.
+- [CHANGE][all] Show a received transfer the same way on its success and Activity pages: the same rows in the same order, with the technical ones folded under More details. The token or icon on every success and transaction page sits a little higher.
+- [CHANGE][all] Show the new Guardian picture on a Guardian switch: its success page, its transaction page and its Activity row.
+- [CHANGE][all] Title the transaction page of a device key change, a security settings change and an app's transaction by what happened, and give a send that is running, failed or cancelled the same header as a completed one.
+- [CHANGE][all] Show an Earn deposit and withdrawal the same way on their success and Activity pages: the token over the amount and its market, saying "You're earning on" only once the market confirms a deposit and "You withdrew" only once the money arrives, then the same rows, with the technical ones folded under More details.
+- [CHANGE][all] Show a deposit to an address the same way on its success and Activity pages: the token over the amount that arrived, with what you sent and from where under it, and the technical rows folded under More details.
+- [CHANGE][all] Show a deposit from a connected wallet the same way on its success and Activity pages, on every route: the token over the amount that arrives, with what you sent under it when a fee was taken, one list of rows with the technical ones folded, and the progress steps of a Circle deposit below them.
+- [CHANGE][all] Size the Swap token buttons as Deposit's and list its tokens with the ones you hold first, then A to Z, and stop the Swap and Send token lists from sliding sideways.
+
+## 1.19.10 (2026-12-31)
+
+- [FIX][all] Tighten `DELEGATED_PROVE_TIMEOUT_MS` from 120s to 30s so stalled remote proves fall back locally before the 48s mainnet proof window closes, give chain-tip freshness checks a 4s per-attempt RPC timeout inside a 9s bound with a 250ms retry backoff so transient node hiccups retry on a fresh `RpcClient`, stop classifying `OneClickDeadlineError` as a prover failure, and show accurate failed step labels when a transaction stops during window verification, syncing, executing, or sending.
+- [FIX][mobile] Replace the `scale-[100]` background `<img>` inside Explore `AppIcon` tiles with a cached `1x1` center-pixel canvas color sampler so WebKit no longer promotes rows, cards, and frosted bars into oversized compositing layers (`500+ MB` on Mainnet Explore) that trigger iOS WKWebView termination when switching between Home and Explore.
 - [FIX][extension] Attach a closed-enum `offscreenGuardianSubmitGateReason` diagnostic on offscreen `guardianPipeline` `submit_gate_refused` failures without changing submit-gate behavior, error messages, or sending raw error text or identifiers.
 
 ## 1.19.9 (2026-12-30)

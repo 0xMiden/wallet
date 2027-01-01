@@ -87,6 +87,8 @@ jest.mock('react-i18next', () => ({
 }));
 
 jest.mock('lib/animation', () => ({
+  durations: { fast: 0, normal: 0 },
+  easings: {},
   installSheetKeyframes: () => {},
   sheetMotionVars: {},
   useSprings: () => ({ overlay: {}, modal: {}, sheetPresent: {}, reduceMotion: false }),

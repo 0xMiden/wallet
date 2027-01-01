@@ -109,6 +109,7 @@ it.each([
   'sdk_request_build',
   'vault_shortfall',
   'request_note_consumed',
+  'empty_ignored_input_notes',
   'unmatched',
   'unreadable'
 ])('accepts the closed wire category %s', family => {
@@ -240,8 +241,14 @@ it('accepts all closed proposalCreateApi values and maps custom proposal types s
     'recallable_send',
     'claim_packet_send',
     'swap',
+    'pswap_cancel',
+    'pswap_consume',
+    'claim_packet_consume',
+    'claim_packet_reclaim',
     'custom_proposal'
   ]);
+  const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
+  expect([...PROPOSAL_CREATE_APIS, ...PROPOSAL_CREATE_WIRE_FAMILIES].filter(v => sensitive.test(v))).toEqual([]);
   for (const api of PROPOSAL_CREATE_APIS) {
     expect(
       validateProposalCreateDiagnostics({ proposalCreateApi: api, proposalCreateFamily: 'vault_shortfall' })
@@ -249,7 +256,25 @@ it('accepts all closed proposalCreateApi values and maps custom proposal types s
       proposalCreateApi: api,
       proposalCreateFamily: 'vault_shortfall'
     });
+    expect(
+      validateProposalCreateDiagnostics({
+        proposalCreateApi: api,
+        proposalCreateFamily: 'empty_ignored_input_notes'
+      })
+    ).toEqual({
+      proposalCreateApi: api,
+      proposalCreateFamily: 'empty_ignored_input_notes'
+    });
   }
+  const emptyIgnored = Object.assign(
+    new Error('No valid input notes remain to consume; all input notes were already spent or invalid'),
+    { name: 'EmptyIgnoredInputNotesError' }
+  );
+  observeProposalCreateRejection(emptyIgnored, 'claim_packet_reclaim');
+  expect(snapshotProposalCreateDiagnostics(emptyIgnored)).toEqual({
+    proposalCreateApi: 'claim_packet_reclaim',
+    proposalCreateFamily: 'empty_ignored_input_notes'
+  });
   expect(proposalCreateApiOfType('recallable_send')).toBe('recallable_send');
   expect(proposalCreateApiOfType('claim_packet_send')).toBe('claim_packet_send');
   expect(proposalCreateApiOfType(' swap ')).toBe('swap');

@@ -3,6 +3,7 @@ import {
   type KernelProgramDiagnostics,
   type KernelProgramEvent,
   type KernelProgramSubcause,
+  type KernelProgramTextShape,
   type KernelProgramUnknownReason
 } from 'lib/telemetry/kernel-program-diagnostics';
 
@@ -13,7 +14,8 @@ const EVENT_SLUG_BY_NAME = new Map<string, KernelProgramEvent>(Object.entries(PR
 const KERNEL_TEXT_LIMIT = 8192;
 const KERNEL_PROGRAM_MARKER = /failed to execute transaction kernel program/g;
 const ANSI_CSI = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;]{0,32}m`, 'g');
-const LINE_OR_MIETTE_PREFIX = '(?:^|[\\r\\n]\\s{0,32}(?:[x×|╰├`─▶>-]{1,4}\\s{0,8})?|:\\s{1,8})';
+const LINE_OR_MIETTE_PREFIX =
+  '(?:^(?:Error:\\s{0,8})?|[\\r\\n]\\s{0,32}(?:(?:[x\\u00d7|\\u2502\\u2570\\u2514\\u251c`\\u2500\\u25b6>-]{1,4}|Error:)\\s{0,8})?|:\\s{1,8})';
 const EVENT_ERROR_PATTERN = new RegExp(
   `${LINE_OR_MIETTE_PREFIX}error during processing of event(?:\\s+'([^'\\n]{1,160})'(?:\\s+\\(ID:\\s*\\d{1,20}\\))?|\\s+with ID:\\s*\\d{1,20})?`
 );
@@ -92,6 +94,7 @@ const NON_EVENT_SUBCAUSE_TEXT: ReadonlyArray<readonly [KernelProgramSubcause, Re
     'deferred_error',
     /invalid or unknown deferred tag|referenced digest is not present in deferred state|conflicting node definition for digest|payload is not valid for the given tag|equality assertion failed|deferred insertion requires \d+ elements|invalid deferred root transition|deferred DAG is missing a node|node failed precompile validation|deferred assertion failed|invalid or non-canonical precompile witness structure/
   ],
+  ['deferred_unsupported', /operation is not supported by this handler/],
   ['stack_depth_limit', /operand stack depth \d+ exceeds the maximum of/],
   ['trace_len_limit', /trace length exceeded the maximum of/],
   ['prover_memory_limit', /estimated prover memory of \d+ bytes exceeds the budget of/],
@@ -118,7 +121,11 @@ const NON_EVENT_SUBCAUSE_TEXT: ReadonlyArray<readonly [KernelProgramSubcause, Re
   ['procedure_not_found', /procedure with root digest [^\n]{0,160} could not be found/],
   ['stark_proving_error', /failed to generate STARK proof:/],
   ['host_error', /attempted to add event handler for/],
-  ['vm_internal', /failed to execute the (?:program|operation) for internal reason:/]
+  ['vm_internal', /failed to execute the (?:program|operation) for internal reason:/],
+  [
+    'package_debug_info',
+    /package debug sections are present but are not trusted|package contains multiple '[^'\n]{0,64}' debug sections|failed to decode '[^'\n]{0,64}' debug section:|'[^'\n]{0,64}' debug section has trailing bytes|invalid package debug info(?: value)?:|invalid optional field discriminant for [^\n]{0,120}:/
+  ]
 ];
 
 type OpaqueKind = 'data_store' | 'storage' | 'rpc';
@@ -171,6 +178,19 @@ function unknownReasonFor(
     return 'empty_after_marker';
   }
   return 'unmatched_text';
+}
+
+const EVENT_PHRASE_PATTERN = /error during processing of event/i;
+const MIETTE_CHROME_PATTERN = /[\u00d7\u2502\u2570\u2514\u251c\u2500\u25b6]|`->|\|->|(?:^|[\r\n])\s{0,32}(?:x|\|)\s/;
+const ERROR_PREFIX_PATTERN = /(?:^|[\r\n])[:\s]{0,32}(?:Error|Caused by):/i;
+const DEBUG_STRUCT_PATTERN = /\b[A-Z][A-Za-z0-9_]{0,63}\s*\{/;
+
+function textShapeFor(kernelParts: readonly string[]): KernelProgramTextShape {
+  if (kernelParts.some(part => EVENT_PHRASE_PATTERN.test(part))) return 'has_event_phrase';
+  if (kernelParts.some(part => MIETTE_CHROME_PATTERN.test(part))) return 'has_miette_chrome';
+  if (kernelParts.some(part => ERROR_PREFIX_PATTERN.test(part))) return 'has_error_prefix';
+  if (kernelParts.some(part => DEBUG_STRUCT_PATTERN.test(part))) return 'has_debug_struct';
+  return 'plain_other';
 }
 
 /**
@@ -233,10 +253,12 @@ export function classifyKernelProgramDiagnostics(error: unknown): KernelProgramD
       }
     }
 
+    const kernelProgramUnknownReason = unknownReasonFor(parts, marker.part, kernelParts);
     return {
       kernelProgramSubcause: 'unknown',
       kernelProgramEvent: 'none',
-      kernelProgramUnknownReason: unknownReasonFor(parts, marker.part, kernelParts)
+      kernelProgramUnknownReason,
+      ...(kernelProgramUnknownReason === 'unmatched_text' ? { kernelProgramTextShape: textShapeFor(kernelParts) } : {})
     };
   } catch {
     return undefined;

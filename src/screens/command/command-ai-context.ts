@@ -11,6 +11,11 @@ import type { TokenPrices } from 'lib/prices';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectEarnVaultCatalog, selectEarnVaults, selectMidenUsdcFaucetId } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
+import { getBridgeNetworkByChainId } from 'screens/send-flow/bridge-networks';
+
+/** A market is `LENDER_KEY:chainId:underlying`. */
+const marketNetwork = (marketUid: string): string | undefined =>
+  getBridgeNetworkByChainId(Number(marketUid.split(':')[1]))?.name;
 
 export function useCommandAiWalletData(
   scope: AccountScope,
@@ -73,12 +78,14 @@ export function useCommandAiWalletData(
             id: v.listing.id,
             name: v.listing.name,
             symbol: v.underlying.symbol,
+            network: marketNetwork(v.listing.marketUid),
             ...(earnCollateralId ? { collateralFaucetId: earnCollateralId } : {})
           }))
         : selectEarnVaults(bridgeConfig).map(v => ({
             id: v.id,
             name: v.name,
             symbol: 'USDCx',
+            network: marketNetwork(v.marketUid),
             ...(earnCollateralId ? { collateralFaucetId: earnCollateralId } : {})
           }));
 
@@ -113,6 +120,7 @@ export function useCommandAiWalletData(
           id: mapped.id,
           name: mapped.name ?? mapped.protocol,
           symbol: mapped.asset,
+          network: mapped.network,
           withdrawable: mapped.withdrawable,
           decimals: mapped.decimals
         }));

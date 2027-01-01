@@ -461,7 +461,20 @@ describe('RouteOptions', () => {
     expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxCircleWithdrawalNotice');
   });
 
-  // Circle took 2.5635 USDC from a Sepolia payout, so no fee bound or payout is promised on any chain.
+  it('only announces the Sepolia minimum and fee issues when the Circle withdrawal is selected', () => {
+    const target = { chainId: 11155111, amount: 2_830_000n, minimum: 3_000_000n };
+    const props = { usdcxAvailable: true, onRouteChange: jest.fn(), fastQuoteLoading: false, usdcxPayout: target };
+    const view = render(<RouteOptions {...props} route="usdcx" slowStatus="allowed" {...UP} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('usdcxBelowMinimumBurn|3');
+    const measured = { ...target, amount: 3_000_000n, feeIssue: 'insufficientFeeAsset' as const };
+    view.rerender(<RouteOptions {...props} usdcxPayout={measured} route="usdcx" slowStatus="allowed" {...UP} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('insufficientFeeAsset');
+    view.rerender(<RouteOptions {...props} usdcxPayout={measured} route="near-intents" slowStatus="allowed" {...UP} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('usdcx-payout-fee')).not.toBeInTheDocument();
+  });
+
+  // Route has no validated estimate yet. The Sepolia payout is quoted on review.
   it.each([
     [11155111, 10_000_000n],
     [5042002, 1_000_001n],

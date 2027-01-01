@@ -759,10 +759,36 @@ body[data-home-band][data-hide-home-actions]::before {
   background-color: var(--color-app-bg);
 }
 
+/* A page swiped down (lib/mobile/swipe-down-card) is a card over the page it returns to, so the tab bar that page
+ * has is under it from the first pixel, whatever the card itself holds hidden. When that page is Home, so are its
+ * top bar and the band above it (the rule after Home's own band). */
+body[data-page-card] [data-tabbar-footer='true'] {
+  opacity: 1;
+  visibility: visible;
+  transition: none;
+}
+body[data-page-card-home] [data-home-actions='true'] {
+  display: block;
+}
+
 /* Home's top action bar band continues up through the status-bar safe area,
  * which body paints above #root. TabLayout sets the attribute while Home is
  * the active tab on mobile and its layer is fully on screen. */
 body[data-home-band]::before {
+  content: '';
+  position: fixed;
+  z-index: 0;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: env(safe-area-inset-top);
+  background-color: var(--ds-action-bar);
+  pointer-events: none;
+}
+
+/* The same band under a card that returns to Home. It is a rule of its own because the sidebar's cached first paint
+ * mirrors the one above by its exact selector, and it names both attributes to outrank the hidden-actions colour. */
+body[data-page-card][data-page-card-home]::before {
   content: '';
   position: fixed;
   z-index: 0;
@@ -944,7 +970,10 @@ body[data-home-band]::before {
       rgba(255, 255, 255, 0) 45%,
       rgba(0, 0, 0, 0.18) 100%
     );
-    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 26px rgba(63, 63, 63, 0.2);
+    --ds-shadow-balance: 0 12px 26px rgba(63, 63, 63, 0.2);
+    /* The balance card's outline and the ledge it stands on, the Unlock button's shape. Black over the card, so both
+     * are a darker shade of whichever colour is picked. */
+    --ds-shadow-balance-ledge: inset 0 -3.5px 0 rgba(0, 0, 0, 0.28), inset 0 0 0 1.5px rgba(0, 0, 0, 0.12);
     /* The balance card's etched finish: hairline diagonals 3px apart, faded out from the upper right,
      * and one soft band of light across them, like an etched metal card. Same on both themes. */
     --surface-balance-etch: repeating-linear-gradient(
@@ -1004,6 +1033,7 @@ body[data-home-band]::before {
     --ds-fill: #f3f0ec;
     --ds-fill-pressed: #e9e5e0;
     --ds-action-bar: #f9f9f9;
+    --ds-metric: #f7f7f7;
     --ds-hairline: rgba(63, 63, 63, 0.1);
     --ds-ink: #3f3f3f;
     /* The header back arrow: a step softer than `ink`. */
@@ -1017,12 +1047,28 @@ body[data-home-band]::before {
     /* A raised, clicky bubble (tab bars' active pill): white, a hairline ring so it holds on white,
      * and a soft drop. Pressed sinks it: a tighter, lighter shadow. */
     --ds-raised: #ffffff;
+    /* The Bread button's face: the app icon's background. Dark keeps the raised face. */
+    --ds-bread-face: #fefbf6;
     --ds-well: #ebe6e0;
     --ds-lens-raised: #ffffff;
     --ds-lens-muted: #5a5652;
     --ds-shadow-raised: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.08);
     --ds-shadow-raised-pressed: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 1px rgba(0, 0, 0, 0.05);
-    /* A glossy key (Home's Deposit and Withdraw): a bright top lip, a grey ring for its outline and a
+    /* A soft button (the bottom bar's selected tab and the plus, which float over the page): a white key with rounded
+     * sides. No outline: the rim greys as it curves away, most along the bottom, over a drop that falls down and a
+     * little to the right. Pressed, the drop goes and the light turns over. */
+    --ds-soft-face: radial-gradient(120% 95% at 50% 32%, rgba(63, 63, 63, 0) 62%, rgba(63, 63, 63, 0.045) 100%);
+    --ds-shadow-soft:
+      inset 0 0 5px rgba(63, 63, 63, 0.13), inset 0 -4px 7px -2px rgba(63, 63, 63, 0.15), 0 0 1px rgba(63, 63, 63, 0.16),
+      0 1px 2px rgba(63, 63, 63, 0.07), 2px 8px 12px rgba(63, 63, 63, 0.11);
+    --ds-shadow-soft-pressed:
+      inset 0 0 3px rgba(63, 63, 63, 0.18), inset 0 2px 5px rgba(63, 63, 63, 0.12), 0 1px 1px rgba(63, 63, 63, 0.08);
+    /* A white key on a ledge (Home's Deposit and Withdraw, Receive's actions): the Unlock button's shape in greys, an outline, the 2px
+     * ledge it stands on and a drop. Pressed, it moves down onto the ledge. */
+    --ds-ledge-edge: #e2e2e2;
+    --ds-shadow-ledge: 0 2px 0 #cbcbcb, 0 8px 14px rgba(63, 63, 63, 0.13);
+    --ds-shadow-ledge-pressed: 0 0 0 #cbcbcb, 0 3px 6px rgba(63, 63, 63, 0.1);
+    /* A glossy key (the Arcade): a bright top lip, a grey ring for its outline and a
      * soft drop. Pressed, the drop tightens as the key shrinks a little. */
     --ds-shadow-chunky:
       inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
@@ -1199,7 +1245,9 @@ body[data-home-band]::before {
       rgba(0, 0, 0, 0.18) 100%
     );
     /* No drop on the dark page: only the top highlight carries the light. */
-    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --ds-shadow-balance: 0 8px 14px rgba(0, 0, 0, 0.35);
+    /* Lit instead of shaded, like the ledge under Deposit and Withdraw. */
+    --ds-shadow-balance-ledge: inset 0 -3.5px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1.5px rgba(255, 255, 255, 0.1);
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 
@@ -1215,16 +1263,28 @@ body[data-home-band]::before {
     --ds-fill: #262422;
     --ds-fill-pressed: #33302d;
     --ds-action-bar: #1e1e1e;
+    --ds-metric: #262422;
     --ds-hairline: rgba(255, 255, 255, 0.09);
     /* A drop shadow barely reads on #191919, so dark raises the bubble with the lighter fill, a
      * lit top edge and a faint ring. */
     --ds-raised: #262422;
+    --ds-bread-face: #262422;
     --ds-well: #11100f;
     --ds-lens-raised: #2c2926;
     --ds-lens-muted: #a8a29c;
     --ds-shadow-raised:
       inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
     --ds-shadow-raised-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    /* Dark lights the soft button's top edge and shades its bottom one, over a black drop. */
+    --ds-soft-face: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 60%);
+    --ds-shadow-soft:
+      inset 0 1px 1px rgba(255, 255, 255, 0.12), inset 0 -4px 7px -2px rgba(0, 0, 0, 0.35),
+      0 0 0 1px rgba(255, 255, 255, 0.05), 2px 8px 12px rgba(0, 0, 0, 0.4);
+    --ds-shadow-soft-pressed: inset 0 2px 5px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    /* A darker ledge would vanish into the dark page, so here it is the lightest part of the key. */
+    --ds-ledge-edge: #3b3835;
+    --ds-shadow-ledge: 0 2px 0 #4a4642, 0 8px 14px rgba(0, 0, 0, 0.4);
+    --ds-shadow-ledge-pressed: 0 0 0 #4a4642, 0 3px 6px rgba(0, 0, 0, 0.3);
     /* Dark keeps the chunky key's shape: a faint ring and a near-black edge under it. */
     --ds-shadow-chunky: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
     --ds-shadow-chunky-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1.5px rgba(255, 255, 255, 0.1);

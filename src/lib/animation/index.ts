@@ -11,6 +11,9 @@ export {
   pageSlideParallax,
   pageSlideCovered,
   pageSlideDim,
+  pageCardDim,
+  pageCardRadiusPx,
+  pageCardShadow,
   pageStepTransition,
   pageStepOffset,
   pageStepPresentOffset,
@@ -36,6 +39,7 @@ export {
   type ExploreMotion
 } from './explore';
 export { homeReveal, playHomeReveal } from './home-reveal';
+export { joinDots, playPasscodeEntrance, startWalletOpening, type WalletOpening } from './wallet-opening';
 export { playBreadWait, type BreadWaitLayer } from './bread-wait';
 export { copyMotion, COPY_FEEDBACK_MS, type CopyMotion, type CopySwapMotion } from './copy';
 export { installSheetKeyframes, sheetKeyframesCss, sheetMotion, sheetMotionVars, type SheetCurve } from './sheet';
@@ -46,6 +50,9 @@ export {
   isPrimaryPress,
   playKeyframes,
   playSpring,
+  releaseEffect,
+  releaseEffectWhenDone,
+  scaleKeyframe,
   springKeyframes,
   useCompositorPress,
   type CompositorPressHandlers,

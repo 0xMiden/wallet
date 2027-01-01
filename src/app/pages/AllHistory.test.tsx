@@ -91,6 +91,8 @@ jest.mock('components/ui/TabHeader', () => ({
       open: boolean;
       value: string;
       onChange: (value: string) => void;
+      onToggle: () => void;
+      toggleLabel: string;
       onEscape?: () => void;
       placeholder: string;
     };
@@ -114,6 +116,9 @@ jest.mock('components/ui/TabHeader', () => ({
         />
       ) : (
         <h1 tabIndex={focusTitleOnMount ? -1 : undefined}>{title}</h1>
+      )}
+      {search && (
+        <button type="button" aria-label={search.toggleLabel} aria-pressed={search.open} onClick={search.onToggle} />
       )}
       <div data-testid="tab-header-actions">{actions}</div>
     </header>

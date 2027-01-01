@@ -19,6 +19,7 @@ import { AssetListItem, AssetListItemSkeleton } from './AssetListItem';
 import { Avatar } from './Avatar';
 import { BalanceCard } from './BalanceCard';
 import { BottomNav } from './BottomNav';
+import { BreadMark, BreadRing } from './BreadMark';
 import { BubblePointer } from './BubblePointer';
 import { Button, ButtonVariant } from './Button';
 import { CandlestickChart } from './CandlestickChart';
@@ -36,6 +37,8 @@ import { EmptyState } from './EmptyState';
 import { ErrorDetails } from './ErrorDetails';
 import { ErrorLine } from './ErrorLine';
 import { FactRow, IconCircle } from './FactRow';
+import { FloatingActionMenu } from './FloatingActionMenu';
+import { CardStage, carrySource, GrowingCard } from './GrowingCard';
 import { HeaderRule } from './HeaderRule';
 import { Hero } from './Hero';
 import { IconButton } from './IconButton';
@@ -47,12 +50,14 @@ import { MarketsLensRail } from './MarketsLensRail';
 import { MetricCard } from './MetricCard';
 import { Notice } from './Notice';
 import { OrderBook } from './OrderBook';
+import { PairAmounts } from './PairAmounts';
 import { Pill } from './Pill';
 import { Popover } from './Popover';
 import { PositionHealthBar } from './PositionHealthBar';
 import { ProgressMeter } from './ProgressMeter';
 import { PromptCard } from './PromptCard';
 import { PromptCarousel } from './PromptCarousel';
+import { PullToRefresh } from './PullToRefresh';
 import { SearchInput } from './SearchInput';
 import { SectionHeader } from './SectionHeader';
 import { SeedPhraseGrid } from './SeedPhraseGrid';
@@ -111,6 +116,7 @@ describe('components/ui barrel', () => {
     CopyLabel,
     ProgressMeter,
     PromptCard,
+    PullToRefresh,
     PromptCarousel,
     AssetListItem,
     AssetListItemSkeleton,
@@ -119,6 +125,8 @@ describe('components/ui barrel', () => {
     MarketsLensRail,
     SelectionCheck,
     BottomNav,
+    BreadMark,
+    BreadRing,
     BubblePointer,
     HeaderRule,
     TabHeader,
@@ -144,8 +152,12 @@ describe('components/ui barrel', () => {
     ListGroup,
     ListRow,
     Notice,
+    PairAmounts,
     SectionHeader,
     FactRow,
+    FloatingActionMenu,
+    CardStage,
+    GrowingCard,
     IconCircle,
     Card,
     CardButton,
@@ -173,7 +185,7 @@ describe('components/ui barrel', () => {
   // Runtime values the barrel forwards that are NOT components. `ButtonVariant` is a real `enum`,
   // so it is an object on the module - it belongs in the key set but would fail the renderable
   // check below.
-  const EXPECTED_NON_COMPONENT_VALUES = { ButtonVariant } as const;
+  const EXPECTED_NON_COMPONENT_VALUES = { ButtonVariant, carrySource } as const;
 
   it('re-exports every component under its own name, tied to the source module', () => {
     (Object.keys(EXPECTED_COMPONENTS) as Array<keyof typeof EXPECTED_COMPONENTS>).forEach(name => {

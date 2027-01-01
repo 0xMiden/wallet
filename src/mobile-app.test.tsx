@@ -10,7 +10,7 @@
  * `.catch`). We therefore drive it by (re)loading the module under a fresh
  * registry with every collaborator mocked, then assert on the observable
  * effects: the mock calls, the console output produced by the internal
- * `showError`, the rendered root, and the splash removal.
+ * `showError`, the rendered root, and the load screen handover.
  */
 import React from 'react';
 
@@ -29,6 +29,7 @@ const mockInitTheme = jest.fn();
 const mockInstallGuardianFetchBoundary = jest.fn();
 const mockInitMobileBackHandler = jest.fn<Promise<void>, []>();
 const mockInitKeyboardInset = jest.fn<Promise<void>, []>();
+const mockWatchLoadScreen = jest.fn();
 const mockAdapterInit = jest.fn<Promise<void>, []>();
 const mockGetMobileIntercomAdapter = jest.fn(() => ({ init: mockAdapterInit }));
 const mockRender = jest.fn();
@@ -59,6 +60,9 @@ jest.mock('lib/mobile/back-handler', () => ({
 }));
 jest.mock('lib/mobile/keyboard-inset', () => ({
   initKeyboardInset: (...args: unknown[]) => mockInitKeyboardInset(...(args as []))
+}));
+jest.mock('lib/mobile/load-screen', () => ({
+  watchLoadScreen: (...args: unknown[]) => mockWatchLoadScreen(...args)
 }));
 jest.mock('lib/settings/theme', () => ({
   initTheme: (...args: unknown[]) => mockInitTheme(...(args as []))
@@ -93,19 +97,11 @@ beforeEach(() => {
 
   errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
   logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
-
-  // Deterministic rAF: run the scheduled callback synchronously so the splash
-  // removal happens within the flushed chain.
-  jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
-    cb(0);
-    return 0;
-  });
 });
 
 afterEach(() => {
   errorSpy.mockRestore();
   logSpy.mockRestore();
-  (globalThis.requestAnimationFrame as unknown as jest.SpyInstance).mockRestore?.();
   document.body.innerHTML = '';
 });
 
@@ -162,26 +158,10 @@ describe('mobile-app entry point — successful bootstrap', () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it('removes the splash placeholder once React has mounted (splash present)', async () => {
-    const splash = document.createElement('div');
-    splash.id = 'miden-splash';
-    document.body.appendChild(splash);
-
+  it('hands the load screen to the watcher once React has rendered', async () => {
     await loadModule();
-
-    expect(globalThis.requestAnimationFrame).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('miden-splash')).toBeNull();
-  });
-
-  it('no-ops the splash removal when no placeholder exists', async () => {
-    // No #miden-splash in the DOM — the optional-chaining branch must not throw.
-    expect(document.getElementById('miden-splash')).toBeNull();
-
-    await loadModule();
-
-    expect(globalThis.requestAnimationFrame).toHaveBeenCalledTimes(1);
-    expect(mockRender).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('miden-splash')).toBeNull();
+    expect(mockWatchLoadScreen).toHaveBeenCalledTimes(1);
+    expect(mockWatchLoadScreen).toHaveBeenCalledWith(document.getElementById('root'));
   });
 });
 

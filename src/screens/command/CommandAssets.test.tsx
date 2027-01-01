@@ -62,7 +62,8 @@ it('uses the wallet number formatter for grouped token quantities and fiat', () 
     <CommandAssets assets={[{ ...asset, balance: 1234.567, balanceBaseUnits: '1234567000' }]} prices={{}} current />
   );
   expect(screen.getByText('1,234.56 COIN')).toBeInTheDocument();
-  expect(screen.getByText('123.46 USD')).toBeInTheDocument();
+  // 123.4567, rounded down like every value of something held.
+  expect(screen.getByText('123.45 USD')).toBeInTheDocument();
 });
 
 it('uses base units instead of a rounded balance for the available quantity, but keeps fiat estimated', () => {

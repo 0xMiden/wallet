@@ -21,7 +21,7 @@ import type { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { ERC20_APPROVE_ABI } from 'lib/usdcx/constant';
 import { readEvmErc20Allowance, waitForEvmReceipt } from 'lib/walletconnect/receipt';
-import type { DepositRouteOption } from 'screens/deposit-flow/DepositRouteSheet';
+import type { DepositRouteOption } from 'screens/deposit-flow/DepositRoutePicker';
 import { WalletType } from 'screens/onboarding/types';
 
 import { legacyBridgeReceiveFixture } from './bridge-receive-test-fixture';
@@ -272,6 +272,11 @@ const mockEpochState: MockEpochState = {
   poll: jest.fn(),
   reset: jest.fn()
 };
+/** What the Epoch route would deliver while it is not chosen, for the list of routes only. */
+const mockPreviewEpoch = jest.fn();
+jest.mock('lib/epoch/send-preview', () => ({
+  previewRelaySendQuote: (params: { tokenInAmount: string }) => mockPreviewEpoch(params)
+}));
 jest.mock('lib/epoch', () => ({
   MIDEN_DESTINATION_CHAIN_ID: 1,
   evmToMidenMinTokenOut:
@@ -327,8 +332,9 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 let mockBackHandler: () => boolean = () => false;
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
-  useMobileBackHandler: (handler: () => boolean) => {
-    mockBackHandler = handler;
+  // The page's own handler; the list of routes registers in the overlay tier.
+  useMobileBackHandler: (handler: () => boolean, _deps: unknown[], options?: { overlay?: boolean }) => {
+    if (!options?.overlay) mockBackHandler = handler;
   }
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
@@ -659,6 +665,7 @@ beforeEach(() => {
   answerBalance(FUNDED);
   jest.mocked(initiateBridgedReceiveTransaction).mockResolvedValue('bridge-tx');
   jest.mocked(readEvmErc20Allowance).mockResolvedValue(0n);
+  mockPreviewEpoch.mockReset().mockResolvedValue(1_400_000n);
   jest.mocked(waitForEvmReceipt).mockResolvedValue(undefined);
   relayAnswers(async () => MINED);
   const get = Repo.transactions.get.bind(Repo.transactions);
@@ -670,6 +677,9 @@ beforeEach(() => {
   });
   restoreLookup = () => lookup.mockRestore();
 });
+// jsdom has no scrollIntoView, which the network pills call to keep the chosen one on screen.
+Element.prototype.scrollIntoView = jest.fn();
+
 afterEach(() => {
   restoreLookup();
   cleanup();
@@ -1191,14 +1201,16 @@ describe('EvmBridgeDepositScreen from a relay source: the start of the bridge', 
     expect(mockEpochState.executeEVMToMiden).not.toHaveBeenCalled();
   });
 
-  it('shows the error of the quote when the Epoch fee takes the whole amount', async () => {
+  it('says that the route cannot take the amount when the Epoch fee takes the whole amount', async () => {
     await renderRelay();
     await pickUsdc();
     quoteWith(2n * USDC_DEPOSIT);
     await typeAmount('1.505');
 
-    // The allocator refuses a forward quote that gives nothing: the screen shows its error, and no fee.
-    expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent(NO_QUOTE);
+    // The allocator refuses a forward quote that gives nothing: the screen points to another route, with no fee.
+    expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent(
+      'depositFlowRouteUnavailableChoose {"route":"depositFlowRouteEpoch"}'
+    );
     expect(screen.getByTestId('deposit-receipt-fee')).toHaveTextContent('–');
     expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
   });
@@ -1885,7 +1897,8 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
 
       await typeAmount('1.5');
       await waitFor(() => expect(readCompactLockConfig).toHaveBeenCalledTimes(1));
-      await waitFor(() => expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1));
+      // One estimate for the chosen route, and one for Agglayer in the list of routes.
+      await waitFor(() => expect(mockEstimateRelayFee).toHaveBeenCalledTimes(2));
 
       await typeAmount('');
       fireEvent.click(screen.getByTestId('deposit-token-selector'));
@@ -1894,7 +1907,7 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
 
       expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent(NO_FEE_YET);
       expect(readCompactLockConfig).toHaveBeenCalledTimes(1);
-      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
+      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(2);
     });
 
     it('keeps the estimate across leaveAddressStep without flapping useEpochLockConfig and resets on handleDepositAgain', async () => {
@@ -1982,7 +1995,8 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('0.0002 USDC');
       // Only the remounted Review EpochWithdrawalGate reads lock settings once more; useEpochLockConfig itself did not flap.
       expect(readCompactLockConfig).toHaveBeenCalledTimes(beforeBack + 1);
-      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
+      // The chosen route and the Agglayer row, once each.
+      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -2038,16 +2052,40 @@ describe('EvmBridgeDepositScreen from a relay source: sheets', () => {
     expect(screen.queryByText('depositFlowConnectWalletInstead')).not.toBeInTheDocument();
   });
 
-  it('tags Agglayer as most received and Epoch as fastest', async () => {
+  it('lists what every route gives, most first, and prices the ones that are not chosen', async () => {
     await renderRelay();
     await pickUsdc();
     await typeAmount('1.505');
     fireEvent.click(screen.getByTestId('deposit-route-change'));
 
-    expect(screen.getByTestId('deposit-route-agglayer-best')).toHaveTextContent('depositFlowMostReceived');
-    expect(screen.queryByTestId('deposit-route-agglayer-fastest')).not.toBeInTheDocument();
-    expect(screen.getByTestId('deposit-route-epoch-fastest')).toHaveTextContent('depositFlowFastest');
-    expect(screen.getByTestId('deposit-route-epoch')).toHaveAttribute('aria-pressed', 'true');
+    const rows = screen.getAllByRole('radio').map(option => option.getAttribute('data-testid'));
+    expect(rows).toEqual(['deposit-route-agglayer', 'deposit-route-epoch']);
+    expect(screen.getByTestId('deposit-route-agglayer')).toHaveTextContent('1.5');
+    expect(screen.getByTestId('deposit-route-epoch')).toHaveAttribute('aria-checked', 'true');
+    // The chosen route has its own quote.
+    expect(mockPreviewEpoch).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('deposit-route-agglayer'));
+    await settle();
+    fireEvent.click(screen.getByTestId('deposit-route-change'));
+    expect(mockPreviewEpoch).toHaveBeenCalledWith(expect.objectContaining({ evmTokenAddress: USDC }));
+    expect(screen.getByTestId('deposit-route-epoch')).toHaveTextContent('1.4');
+  });
+
+  it('greys out the Epoch route when its solver refuses the amount', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockPreviewEpoch.mockRejectedValue(new Error(NO_QUOTE));
+    await renderRelay();
+    await pickUsdc();
+    fireEvent.click(screen.getByTestId('deposit-route-change'));
+    fireEvent.click(screen.getByTestId('deposit-route-agglayer'));
+    await typeAmount('1.505');
+    fireEvent.click(screen.getByTestId('deposit-route-change'));
+
+    expect(screen.getByTestId('deposit-route-epoch')).toBeDisabled();
+    expect(screen.getByTestId('deposit-route-epoch')).toHaveTextContent('depositFlowRouteUnavailable');
+    // The chosen route is not held by it.
+    expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
   });
 });
 
@@ -2058,9 +2096,6 @@ describe('EvmBridgeDepositScreen from a relay source: hand-over with NEAR Intent
     name: 'depositFlowNearRoute',
     arrivesIn: 'depositFlowNearArrives',
     received: { amount: '1.4' },
-    fee: { kind: 'none' },
-    best: false,
-    fastest: false,
     selected: false
   };
 
@@ -2145,7 +2180,7 @@ describe('EvmBridgeDepositScreen from a relay source: hand-over with NEAR Intent
     expect(onOtherToken).toHaveBeenCalledWith(NEAR_ROW);
   });
 
-  it('lists the routes of another flow in the route sheet and hands a pick of one to it', async () => {
+  it('lists the routes of another flow in the list of routes and hands a pick of one to it', async () => {
     const onOtherRoute = jest.fn();
     render(
       <EvmBridgeDepositScreen
@@ -2165,10 +2200,11 @@ describe('EvmBridgeDepositScreen from a relay source: hand-over with NEAR Intent
     fireEvent.click(screen.getByTestId('deposit-route-change'));
 
     expect(screen.getByTestId('deposit-route-near-intents')).toHaveTextContent('depositFlowNearRoute');
-    expect(screen.getByTestId('deposit-route-agglayer-best')).toBeInTheDocument();
-    expect(screen.getByTestId('deposit-route-epoch-fastest')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('deposit-route-near-intents'));
-    expect(onOtherRoute).toHaveBeenCalledWith('near-intents');
+    expect(onOtherRoute).toHaveBeenCalledWith('near-intents', [
+      expect.objectContaining({ id: 'agglayer' }),
+      expect.objectContaining({ id: 'epoch', selected: true })
+    ]);
   });
 });
 

@@ -87,6 +87,7 @@ const Key: React.FC<KeyProps> = ({ label, testId, className, disabled, onPress, 
     <motion.button
       type="button"
       aria-label={label}
+      data-passcode-key=""
       className={className}
       disabled={disabled}
       whileTap={press.whileTap}

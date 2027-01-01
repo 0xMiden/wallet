@@ -1561,6 +1561,72 @@ describe('extension balance read failures and retries', () => {
     expect(currentView?.balanceRefreshFailed).toBe(false);
   });
 
+  it('keeps connectivity-derived balanceRefreshFailed true during an extension retry over fresh landed rows', async () => {
+    const { tagBalanceSnapshot } =
+      jest.requireActual<typeof import('lib/miden/balance-snapshot')>('lib/miden/balance-snapshot');
+    const { getEffectiveNetworkName, getEffectiveRpcUrl } = jest.requireActual<
+      typeof import('lib/miden-chain/effective-endpoints')
+    >('lib/miden-chain/effective-endpoints');
+    const now = Date.now();
+    const landedRows = [
+      {
+        tokenId: 'token',
+        tokenSlug: 'TOK',
+        metadata: { name: 'Token', symbol: 'TOK', decimals: 8 },
+        balance: 3,
+        fiatPrice: 1,
+        change24h: 0
+      }
+    ];
+    tagBalanceSnapshot(
+      landedRows,
+      {
+        network: getEffectiveNetworkName(),
+        effectiveNetwork: getEffectiveNetworkName(),
+        rpcUrl: getEffectiveRpcUrl(),
+        accountNonce: '1',
+        capturedAt: now
+      },
+      address
+    );
+    useWalletStore.setState({
+      hasCompletedInitialSync: true,
+      isSyncing: false,
+      balancesLoading: { [address]: false },
+      balancesLastFetched: { [address]: now },
+      balances: { [address]: landedRows }
+    });
+    let resolveSync!: (value: { type: WalletMessageType }) => void;
+    requestSpy.mockImplementationOnce(() => new Promise(resolve => (resolveSync = resolve)));
+    jest.mocked(fetchFromStorage).mockResolvedValueOnce(connectivitySnapshot({ node: true }));
+    await mount();
+
+    expect(currentView?.readFailed).toBe(false);
+    expect(currentView?.balanceRefreshFailed).toBe(true);
+
+    let retryPromise!: Promise<unknown>;
+    await act(async () => {
+      retryPromise = currentView!.mutate();
+      await Promise.resolve();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+    expect(currentView?.balanceRefreshFailed).toBe(true);
+
+    await act(async () => {
+      resolveSync({ type: WalletMessageType.SyncResponse });
+      await retryPromise;
+    });
+    // Still stale and outage still active during the 3s poll window.
+    expect(currentView?.balanceReadInFlight).toBe(true);
+    expect(currentView?.balanceRefreshFailed).toBe(true);
+
+    const onChange = jest.mocked(onStorageChanged).mock.calls[0]?.[1] as ((value: unknown) => void) | undefined;
+    await act(async () => {
+      onChange?.(connectivitySnapshot());
+    });
+    expect(currentView?.balanceRefreshFailed).toBe(false);
+  });
+
   it('pauses extension mutate and timeout reads while storage is unavailable and resumes on recovery', async () => {
     useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false, storageUnavailable: true });
     try {
@@ -1717,5 +1783,122 @@ describe('extension balance read failures and retries', () => {
       clearTimeoutSpy.mockRestore();
       useWalletStore.setState({ storageUnavailable: undefined });
     }
+  });
+
+  it('keeps balanceReadInFlight true on extension mutate when only stale landed rows exist until fresh data lands', async () => {
+    const { tagBalanceSnapshot } =
+      jest.requireActual<typeof import('lib/miden/balance-snapshot')>('lib/miden/balance-snapshot');
+    const { getEffectiveNetworkName, getEffectiveRpcUrl } = jest.requireActual<
+      typeof import('lib/miden-chain/effective-endpoints')
+    >('lib/miden-chain/effective-endpoints');
+    const makeRows = (capturedAt: number) => {
+      const rows = [
+        {
+          tokenId: 'token',
+          tokenSlug: 'TOK',
+          metadata: { name: 'Token', symbol: 'TOK', decimals: 8 },
+          balance: 3,
+          fiatPrice: 1,
+          change24h: 0
+        }
+      ];
+      tagBalanceSnapshot(
+        rows,
+        {
+          network: getEffectiveNetworkName(),
+          effectiveNetwork: getEffectiveNetworkName(),
+          rpcUrl: getEffectiveRpcUrl(),
+          accountNonce: '1',
+          capturedAt
+        },
+        address
+      );
+      return rows;
+    };
+    const priorFetchedAt = Date.now();
+    const staleRows = makeRows(priorFetchedAt);
+    useWalletStore.setState({
+      hasCompletedInitialSync: true,
+      isSyncing: false,
+      balancesLoading: { [address]: false },
+      balancesLastFetched: { [address]: priorFetchedAt },
+      balances: { [address]: staleRows }
+    });
+    requestSpy.mockResolvedValueOnce({ type: WalletMessageType.SyncResponse } as any);
+    await mount();
+    await act(async () => {
+      await currentView!.mutate();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
+    // An unrelated account update replaces the balances map while this address still holds staleRows.
+    await act(async () => {
+      useWalletStore.setState({
+        balances: { [address]: staleRows, 'other-account': staleRows }
+      });
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
+    // Re-landing a new array with a bumped balancesLastFetched but the same capturedAt must stay in flight.
+    await act(async () => {
+      useWalletStore.setState({
+        balancesLastFetched: { [address]: priorFetchedAt + 500 },
+        balances: { [address]: makeRows(priorFetchedAt) }
+      });
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
+    await act(async () => {
+      useWalletStore.setState({
+        balancesLastFetched: { [address]: priorFetchedAt + 1_000 },
+        balances: { [address]: makeRows(priorFetchedAt + 1_000) }
+      });
+    });
+    expect(currentView?.balanceReadInFlight).toBe(false);
+  });
+
+  it('clears balanceReadInFlight and extensionRetryActive when switching accounts during a pending extension retry', async () => {
+    const addrA = 'extension-retry-account-a';
+    const addrB = 'extension-retry-account-b';
+    let resolveSync!: (value: { type: WalletMessageType }) => void;
+    requestSpy.mockImplementationOnce(() => new Promise(resolve => (resolveSync = resolve)));
+    useWalletStore.setState({ hasCompletedInitialSync: true, isSyncing: false });
+    jest.mocked(fetchFromStorage).mockResolvedValue(connectivitySnapshot({ node: true }));
+
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    const Consumer = ({ target }: { target: string }) => {
+      currentView = useAllBalances(target, {});
+      return <div />;
+    };
+    await act(async () => {
+      testRoot!.render(<Consumer target={addrA} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(currentView?.readFailed).toBe(true);
+
+    let retryPromise!: Promise<unknown>;
+    await act(async () => {
+      retryPromise = currentView!.mutate();
+      await Promise.resolve();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(true);
+
+    await act(async () => {
+      testRoot!.render(<Consumer target={addrB} />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveSync({ type: WalletMessageType.SyncResponse });
+      await retryPromise;
+    });
+    await act(async () => {
+      testRoot!.render(<Consumer target={addrA} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(currentView?.balanceReadInFlight).toBe(false);
+    expect(currentView?.readFailed).toBe(true);
   });
 });

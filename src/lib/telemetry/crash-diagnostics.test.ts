@@ -4,7 +4,11 @@ import { STRUCTURAL_GUARDIAN_TYPES } from 'lib/miden/db/types';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType } from 'lib/shared/types';
 
-import { annotateBridgeRelayDiagnostics, annotateBridgeTimeout } from './bridge-receive-failure';
+import {
+  annotateBridgeEpochDiagnostics,
+  annotateBridgeRelayDiagnostics,
+  annotateBridgeTimeout
+} from './bridge-receive-failure';
 import {
   COMPLETION_GUARDS,
   COMPLETION_STEPS,
@@ -1363,7 +1367,9 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     hotKeyKeystoreTransient: 'true',
     kernelProgramSubcause: 'divide_by_zero',
     kernelProgramEvent: 'none',
-    kernelProgramUnknownReason: 'unmatched_text'
+    kernelProgramUnknownReason: 'unmatched_text',
+    kernelProgramTextShape: 'plain_other',
+    earnAction: 'deposit'
   });
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
@@ -1389,6 +1395,19 @@ it('keeps kernel-program diagnostics strictly on the root error', () => {
   expect(snapshotCrashDiagnostics(unknownRoot)).toEqual(unknownDiag);
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: unknownRoot }))).not.toHaveProperty(
     'kernelProgramUnknownReason'
+  );
+
+  const shapeRoot = new Error('kernel unmatched shape');
+  const shapeDiag = {
+    kernelProgramSubcause: 'unknown',
+    kernelProgramEvent: 'none',
+    kernelProgramUnknownReason: 'unmatched_text',
+    kernelProgramTextShape: 'has_debug_struct'
+  } as const;
+  annotateKernelProgram(shapeRoot, shapeDiag);
+  expect(snapshotCrashDiagnostics(shapeRoot)).toEqual(shapeDiag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: shapeRoot }))).not.toHaveProperty(
+    'kernelProgramTextShape'
   );
 });
 
@@ -1512,6 +1531,30 @@ it('keeps bridge relay diagnostics root-only, clears invalid updates, and ignore
 
   annotateBridgeRelayDiagnostics(root, diag);
   annotateBridgeRelayDiagnostics(root, undefined);
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  const forged = new Error('forged');
+  annotateCrash(forged, diag);
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps bridge Epoch diagnostics root-only, clears invalid updates, and ignores forged annotateCrash fields', () => {
+  const diag = {
+    epochExecutePhase: 'sdk_init',
+    epochExecuteTransportError: 'network_fetch',
+    epochSolveSubstep: 'deposit_tx',
+    epochSolveRevertFamily: 'contract_custom_error'
+  } as const;
+  const root = new Error('epoch failed');
+  annotateBridgeEpochDiagnostics(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).toEqual({});
+
+  annotateBridgeEpochDiagnostics(root, { epochExecutePhase: 'invalid' });
+  expect(snapshotCrashDiagnostics(root)).toEqual({});
+
+  annotateBridgeEpochDiagnostics(root, diag);
+  annotateBridgeEpochDiagnostics(root, undefined);
   expect(snapshotCrashDiagnostics(root)).toEqual({});
 
   const forged = new Error('forged');

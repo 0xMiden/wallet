@@ -1,29 +1,29 @@
 import React, { FC, useEffect, useRef } from 'react';
 
-import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 
 import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
+import HashChip from 'app/templates/HashChip';
 import { AmountProgress } from 'app/templates/history/AmountProgress';
 import { DetailSection } from 'app/templates/history/DetailSection';
 import { SwapNoteRow } from 'app/templates/history/SwapDetail';
+import { SwapActivitySection, SwapHero } from 'app/templates/history/SwapHero';
 import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
+import { formatDate } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { SwapOrderTypeTag, swapOrderTypeOf } from 'components/SwapOrderTypeTag';
 import { DetailRow } from 'components/ui/DetailCard';
+import { HeaderRule } from 'components/ui/HeaderRule';
 import { StatusBadge } from 'components/ui/StatusBadge';
-import { TokenAmount } from 'components/ui/TokenAmount';
-import { getDateFnsLocale } from 'lib/i18n';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { navigate } from 'lib/woozie';
-import { truncateHash } from 'utils/string';
 
 import { TransactionSuccessProps, useReceiptFeeText } from './TransactionSuccessLayout';
-import { SwapPairHero, useSwapSides } from '../../swap-flow/SwapPairHero';
+import { useSwapSides } from '../../swap-flow/SwapPairHero';
 
 /**
  * A swap's receipt: the pair as the hero, what was offered and roughly what comes back, then a
@@ -42,9 +42,7 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   }, []);
 
   const {
-    offered,
     offeredLabel,
-    offeredAmount,
     offeredText,
     offeredReturnText,
     nativeFaucetId,
@@ -54,10 +52,7 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
     requestedLabel
   } = useSwapSides(transaction);
 
-  const placedAt =
-    transaction?.initiatedAt !== undefined
-      ? format(transaction.initiatedAt * 1000, 'MMM d, yyyy, h:mm a', { locale: getDateFnsLocale() })
-      : undefined;
+  const placedAt = transaction?.initiatedAt !== undefined ? formatDate(transaction.initiatedAt) : undefined;
 
   return (
     <div className="face-heading flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
@@ -85,67 +80,42 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
           </div>
         }
       >
-        <section className="flex w-full flex-col items-center pt-6 text-center">
-          {/* Drawn where the Generating page drew it, so the pair holds still as the receipt takes over. */}
-          {/* In a 72px band, the height of the send and receive receipts' single token, so the pair sits on the same
-              line and the heading below starts where theirs does. */}
-          <div className="flex h-18 items-center">
-            <SwapPairHero offerFaucetId={transaction?.faucetId} requestFaucetId={requestedFaucetId} badge="success" />
-          </div>
-          <div className="tx-stage-rise flex w-full flex-col items-center">
-            <h2
-              ref={titleRef}
-              tabIndex={-1}
-              className="mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted outline-none"
-            >
-              {t('swapOrderCreatedHeadline')}
-            </h2>
-            {offeredAmount !== undefined && offered.decimals !== undefined ? (
-              <p className="text-hero-value leading-tight text-ink">
-                <TokenAmount amount={offeredAmount} decimals={offered.decimals} symbol={offeredLabel} rounding="up" />
-              </p>
-            ) : (
-              <p className="text-hero-value leading-tight text-ink">{offeredLabel}</p>
-            )}
-            {requestedText && (
-              <p className="mt-1 text-body-sm font-bold text-muted">{t('swapForAbout', { amount: requestedText })}</p>
-            )}
-          </div>
-        </section>
+        {/* Drawn where the Generating page drew the pair, so it holds still as the receipt takes over. */}
+        <SwapHero
+          offerFaucetId={transaction?.faucetId}
+          requestFaucetId={requestedFaucetId}
+          badge="success"
+          eyebrow={t('swapOrderCreatedHeadline')}
+          paid={offeredText ?? offeredLabel}
+          received={requestedText}
+          caption={requestedText && t('swapEstimatedUntilFilled')}
+          headingRef={titleRef}
+          textClassName="tx-stage-rise"
+        />
+
+        <HeaderRule className="mt-5 w-full" />
 
         {/* The order's fill bar, as its Activity page draws it: nothing has filled yet when this receipt shows. */}
         {requestedTotalText !== undefined && (
-          <AmountProgress
-            className="mt-5 w-full"
-            percentage={0}
-            aboveZero={false}
-            label={t('swapAmountProgress', {
-              filled: '0',
-              total: requestedTotalText,
-              symbol: requestedLabel ? ` ${requestedLabel}` : ''
-            })}
-            percentageText={t('swapProgressPercent', { percentage: '0' })}
-            labelId="swap-success-progress-label"
-            fillClassName="bg-tx-swap"
-            fillTestId="swap-success-progress-fill"
-            labelTestId="swap-success-amount-filled"
-          />
+          <>
+            <AmountProgress
+              className="mt-5 w-full"
+              percentage={0}
+              aboveZero={false}
+              label={t('swapAmountProgress', {
+                filled: '0',
+                total: requestedTotalText,
+                symbol: requestedLabel ? ` ${requestedLabel}` : ''
+              })}
+              percentageText={t('swapProgressPercent', { percentage: '0' })}
+              labelId="swap-success-progress-label"
+              fillClassName="bg-tx-swap"
+              fillTestId="swap-success-progress-fill"
+              labelTestId="swap-success-amount-filled"
+            />
+            <HeaderRule className="mt-5 w-full" />
+          </>
         )}
-
-        {/* The order's Swap activity, as its Activity page lists it: one open fill while the DEX matches it. */}
-        <section className="mt-6 w-full" aria-labelledby="swap-success-activity-label">
-          <div
-            id="swap-success-activity-label"
-            className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-muted"
-          >
-            {t('swapActivityTitle')}
-          </div>
-          <div className="mt-2 border-y border-rule-default">
-            <SwapNoteRow kind="pending" />
-          </div>
-        </section>
-
-        <div className="mt-5 h-1 w-full rounded-full bg-fill" aria-hidden="true" />
 
         <div className="w-full">
           <DetailSection title={t('transferDetails')}>
@@ -184,7 +154,7 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
                 data-testid="swap-success-transaction-id"
               >
                 <ExternalLinkValue
-                  displayValue={<span className="tabular-nums">{truncateHash(txHash, 6, 4)}</span>}
+                  displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
                   href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
                   onClick={onViewExplorer}
                   ariaLabel={t('viewOnMidenscan')}
@@ -202,6 +172,11 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
             </span>
           </p>
         )}
+
+        {/* The order's fills, as its Activity page lists them: one open fill while the DEX matches it. */}
+        <SwapActivitySection labelId="swap-success-activity-label">
+          <SwapNoteRow kind="pending" />
+        </SwapActivitySection>
       </FlowLayout>
     </div>
   );

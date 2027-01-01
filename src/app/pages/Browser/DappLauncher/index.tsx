@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
-import { TabHeaderAction, TabRootHeader } from 'components/ui';
+import { TabRootHeader } from 'components/ui';
 import type { SegmentedControlItem } from 'components/ui/SegmentedControl';
 import { exploreSectionVariant, useExploreMotion } from 'lib/animation';
 import {
@@ -242,20 +242,14 @@ export const DappLauncher: FC<DappLauncherProps> = ({ onOpen, requestedFilter, o
           value: query,
           onChange: changeQuery,
           placeholder: t('searchDapps'),
+          onToggle: toggleSearch,
+          toggleLabel: t('exploreSearch'),
+          toggleTestId: 'explore-search-toggle',
           onSubmit: submitSearch,
           onEscape: closeSearch,
           inputMode: 'url',
           'data-testid': 'dapp-hero-search'
         }}
-        actions={
-          <TabHeaderAction
-            label={t('exploreSearch')}
-            icon={IconName.Search}
-            active={searchOpen}
-            onClick={toggleSearch}
-            data-testid="explore-search-toggle"
-          />
-        }
         filter={{
           items: categories,
           value: filter,

@@ -43,7 +43,7 @@ export const TransactionFailureCard: FC<{
     <DetailSection showTitle title={isUnconfirmed ? t('notConfirmed') : isCancelled ? t('cancelled') : t('error')}>
       {/* One child, not two: `DetailCard` draws a hairline between every child it's given
           (`divide-y`), and the message + the disclosure toggle are one body, not two rows. */}
-      <div className="px-4 py-3">
+      <div className="pb-3">
         {isUnconfirmed ? (
           <p data-testid="history-unconfirmed-hint" className="text-sm text-muted wrap-break-word">
             {t(hintKey)}
@@ -51,10 +51,7 @@ export const TransactionFailureCard: FC<{
         ) : (
           <p
             data-testid="history-failure-reason"
-            className={clsx(
-              'text-sm font-medium wrap-break-word select-text',
-              isCancelled ? 'text-muted' : 'text-negative-ink'
-            )}
+            className={clsx('text-sm font-medium wrap-break-word select-text', isCancelled ? 'text-muted' : 'text-ink')}
           >
             {errorMessage}
           </p>

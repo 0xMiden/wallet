@@ -1,5 +1,8 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex } from '@noble/hashes/utils';
 import { v4 as uuid } from 'uuid';
 import { isHash, parseUnits, type Hash } from 'viem';
+import { sepolia } from 'viem/chains';
 
 import { reviewedEpochMinimum } from 'lib/epoch/bridge';
 import { EpochReviewChangedError } from 'lib/epoch/review-error';
@@ -8,7 +11,10 @@ import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectAgglayerRecoveryConfig } from 'lib/remote-config/values';
+import { isCurrentUsdcxFeeBudget } from 'lib/usdcx/sponsorship';
+import { isSepoliaRoute, validateUsdcxWithdrawal } from 'lib/usdcx/withdrawal';
 
 import { walletBridgeProvider } from './core/provider';
 import { quoteAmounts } from './core/quote';
@@ -21,6 +27,8 @@ import { parseSourceTransaction, replacementReason, type SourceTransaction } fro
 export interface BridgeOperationInput {
   operationId: string;
   review: ReviewedTransfer;
+  /** New native Sepolia burns only. The original review remains unchanged for passive operation lookup. */
+  sepoliaBurn?: { unlockId: string; noteId: string; requestHash: string; expiresAt: number };
 }
 export interface BridgeSourceAttempt {
   phase: 'running' | 'known' | 'uncertain' | 'stopped-before-source';
@@ -198,6 +206,66 @@ export function assertBridgeOperationCurrent(row: ITransaction, operation: Bridg
   assertReviewedBridge(operation.review, operation.review, Date.now());
 }
 
+export const bridgeRequestHash = (bytes: Uint8Array): string => bytesToHex(sha256(bytes));
+
+/** Identify even an old unsigned row without an operation. Never infer Sepolia from a Circle domain. */
+export function isSepoliaBurn(row: ITransaction): boolean {
+  if (row.type !== 'bridged-send' || row.extraInputs?.provider !== 'usdcx') return false;
+  const operation = bridgeOperationOf(row);
+  if (operation?.sepoliaBurn) return true;
+  if (row.extraInputs.destinationNetwork !== sepolia.id) return false;
+  // A configured developer network can also pay out on Sepolia. Only exempt a matching source,
+  // never an unknown legacy source or a Testnet review after a network change.
+  const source = row.extraInputs.usdcxBurn?.sourceNetwork;
+  return (
+    (source !== 'devnet' && source !== 'localnet') ||
+    source !== getEffectiveNetworkName() ||
+    row.badgeNetwork === 'testnet' ||
+    operation?.walletScope?.network === 'testnet' ||
+    operation?.review.route?.recovery?.network === 'testnet'
+  );
+}
+
+/** Synchronous, active use only. No RPC, lock acquisition or extension of the two quote deadlines. */
+export function assertSepoliaBurnCurrent(row: ITransaction): void {
+  if (!isSepoliaBurn(row)) return;
+  const operation = bridgeOperationOf(row);
+  const binding = operation?.sepoliaBurn;
+  const burn = row.extraInputs?.usdcxBurn;
+  const config = getBridgeConfigSnapshot();
+  if (
+    !operation ||
+    !binding ||
+    !isSepoliaRoute(operation.review.route) ||
+    !operation.operationId.trim() ||
+    !operation.revision ||
+    burn?.sourceNetwork !== 'testnet' ||
+    burn.destinationDomain !== 0 ||
+    !isCurrentUsdcxFeeBudget(burn.networkFeeBudget) ||
+    !row.faucetId ||
+    !row.amount ||
+    !row.requestBytes?.length ||
+    !binding.unlockId ||
+    !binding.noteId ||
+    binding.noteId !== burn.noteId ||
+    row.approvedOutputNoteIds?.length !== 1 ||
+    row.approvedOutputNoteIds[0] !== binding.noteId ||
+    bridgeRequestHash(row.requestBytes) !== binding.requestHash ||
+    !Number.isFinite(binding.expiresAt) ||
+    binding.expiresAt <= Date.now() ||
+    config.status !== 'ready'
+  )
+    throw new Error('Circle withdrawal requires a new review');
+  const { recovery } = operation.review.route;
+  if (
+    configKey([config.network, config.config, config.derived]) !==
+    configKey([recovery.network, recovery.config, recovery.derived])
+  )
+    throw new Error('Circle withdrawal route changed');
+  validateUsdcxWithdrawal(row.faucetId, sepolia.id, row.amount);
+  assertBridgeOperationCurrent(row, operation);
+}
+
 // shortcut: scans every row kind for historical aliases; add an operation-id index if large histories slow admission.
 async function operationRows(operationId: string): Promise<ITransaction[]> {
   return Repo.transactions
@@ -272,6 +340,7 @@ export async function prepareBridgeOperation(
     operationId: input.operationId,
     revision: uuid(),
     walletScope: { ...capturedScope },
+    ...(input.sepoliaBurn && { sepoliaBurn: { ...input.sepoliaBurn } }),
     review: structuredClone(input.review)
   };
 }

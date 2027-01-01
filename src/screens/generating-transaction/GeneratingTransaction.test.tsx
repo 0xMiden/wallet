@@ -6,13 +6,20 @@ import { act } from 'react-dom/test-utils';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { ITransactionStatus } from 'lib/miden/db/types';
 import {
+  CLAIM_VAULT_SHORTFALL_ERROR,
+  PROOF_FRESHNESS_UNKNOWN_ERROR,
   REMOTE_PROVER_FAILED_ERROR,
+  STALE_PROOF_ERROR,
   TRANSACTION_INTERRUPTED_ON_STARTUP,
   TRANSACTION_NEVER_COMMITTED_ERROR,
-  TRANSACTION_STUCK_ERROR
+  TRANSACTION_STUCK_ERROR,
+  TRANSACTION_VAULT_SHORTFALL_ERROR,
+  USER_CANCELLED_TRANSACTION_REASON
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { hapticError, hapticSuccess } from 'lib/mobile/haptics';
+import { ONE_CLICK_EXPIRED_ERROR } from 'lib/one-click/deadline';
 import { WalletStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
@@ -26,6 +33,12 @@ jest.mock('lib/telemetry/user-visible-error', () => ({
 }));
 
 let mockFeeCopy = 'worker-fee-copy';
+jest.mock('lib/mobile/haptics', () => ({
+  ...jest.requireActual('lib/mobile/haptics'),
+  hapticSuccess: jest.fn(),
+  hapticError: jest.fn()
+}));
+
 jest.mock('lib/i18n', () => ({
   ...jest.requireActual('lib/i18n'),
   getMessage: (key: string) => (key === 'insufficientFeeAsset' ? mockFeeCopy : key)
@@ -1924,6 +1937,121 @@ describe('GeneratingTransaction stage + state rendering', () => {
     act(() => root.unmount());
   });
 
+  it.each([
+    [
+      'PROOF_FRESHNESS_UNKNOWN_ERROR',
+      true,
+      'proving',
+      'send',
+      PROOF_FRESHNESS_UNKNOWN_ERROR,
+      undefined,
+      'transactionStepVerifyingWindow'
+    ],
+    ['STALE_PROOF_ERROR', true, 'proving', 'send', STALE_PROOF_ERROR, undefined, 'transactionStepVerifyingWindow'],
+    ['syncing stage on standard flow', false, 'syncing', 'send', 'node error', undefined, 'transactionStageSyncing'],
+    ['executing stage', true, 'executing', 'send', 'kernel error', undefined, 'transactionStageExecuting'],
+    [
+      'sending stage non-prover failure on standard flow',
+      false,
+      'sending',
+      'send',
+      'network error',
+      undefined,
+      'transactionStageSending'
+    ],
+    [
+      'offscreen sending stage vault shortfall',
+      false,
+      'sending',
+      'send',
+      TRANSACTION_VAULT_SHORTFALL_ERROR,
+      undefined,
+      'transactionStageExecuting'
+    ],
+    [
+      'sending stage consume non-prover failure',
+      false,
+      'sending',
+      'consume',
+      'network error',
+      undefined,
+      'transactionStageClaiming'
+    ],
+    [
+      'proving stage OneClickDeadlineError in rawError',
+      true,
+      'proving',
+      'send',
+      'quote expired',
+      `OneClickDeadlineError: ${ONE_CLICK_EXPIRED_ERROR}`,
+      'transactionStepVerifyingWindow'
+    ],
+    [
+      'proving stage vault shortfall',
+      true,
+      'proving',
+      'send',
+      TRANSACTION_VAULT_SHORTFALL_ERROR,
+      undefined,
+      'transactionStageExecuting'
+    ],
+    [
+      'proving stage claim vault shortfall',
+      true,
+      'proving',
+      'consume',
+      CLAIM_VAULT_SHORTFALL_ERROR,
+      undefined,
+      'transactionStageExecuting'
+    ],
+    [
+      'sending stage remote prover failure keeps default',
+      false,
+      'sending',
+      'send',
+      REMOTE_PROVER_FAILED_ERROR,
+      undefined,
+      'transactionStepProofGenerated'
+    ],
+    [
+      'real prover failure keeps default',
+      true,
+      'proving',
+      'send',
+      REMOTE_PROVER_FAILED_ERROR,
+      undefined,
+      'transactionStepProofGenerated'
+    ]
+  ] as const)(
+    'labels failed generating-proof step accurately for %s',
+    async (_label, isGuardian, stage, activeType, error, rawError, expectedKey) => {
+      const { container, root } = await renderInto(
+        <GeneratingTransaction
+          onDoneClick={() => {}}
+          transactionComplete={true}
+          hasErrors={true}
+          isGuardian={isGuardian}
+          activeStage={stage}
+          activeType={activeType}
+          activeTransaction={
+            makeTx({
+              type: activeType,
+              status: ITransactionStatus.Failed,
+              stage,
+              error,
+              rawError,
+              stageTimestamps: { 'creating-proposal': 1, executing: 2, proving: 3 }
+            }) as never
+          }
+        />
+      );
+      const stepEl = container.querySelector('[data-transaction-step="generating-proof"]');
+      expect(stepEl?.getAttribute('data-state')).toBe('failed');
+      expect(stepEl?.textContent).toContain(expectedKey);
+      act(() => root.unmount());
+    }
+  );
+
   const stepsCardFor = async (activeType: 'earn-deposit' | 'send') => {
     const { container, root } = await renderInto(
       <GeneratingTransaction
@@ -2562,6 +2690,32 @@ describe('user-visible transaction errors', () => {
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['success', ITransactionStatus.Completed, hapticSuccess, hapticError],
+    ['failure', ITransactionStatus.Failed, hapticError, hapticSuccess]
+  ])('taps once for a %s the user watched settle', async (_outcome, status, fired, silent) => {
+    jest.mocked(hapticSuccess).mockClear();
+    jest.mocked(hapticError).mockClear();
+    mockRowState = { row: makeTx({ id: `watched-${status}` }), loaded: true };
+    await renderPage();
+    expect(fired).not.toHaveBeenCalled();
+    mockRowState = { row: makeTx({ id: `watched-${status}`, status }), loaded: true };
+    await renderPage();
+    await renderPage();
+    expect(fired).toHaveBeenCalledTimes(1);
+    expect(silent).not.toHaveBeenCalled();
+  });
+
+  it('does not tap for a transaction opened after it settled', async () => {
+    jest.mocked(hapticSuccess).mockClear();
+    jest.mocked(hapticError).mockClear();
+    mockRowState = { row: undefined, loaded: false };
+    await renderPage();
+    mockRowState = { row: makeTx({ id: 'opened-later', status: ITransactionStatus.Completed }), loaded: true };
+    await renderPage();
+    expect(hapticSuccess).not.toHaveBeenCalled();
+  });
+
   it('reports neither a failure nor a refusal for a refused row it shows as not confirmed (#2060)', async () => {
     await renderPage();
     mockRowState = {
@@ -2575,7 +2729,7 @@ describe('user-visible transaction errors', () => {
       loaded: true
     };
     await renderPage();
-    expect(container.querySelector('h2')?.textContent).toBe('notConfirmed');
+    expect(container.querySelector('h2 > :last-child')?.textContent).toBe('notConfirmed');
     act(() => jest.advanceTimersByTime(2000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
@@ -2587,7 +2741,7 @@ describe('user-visible transaction errors', () => {
       loaded: true
     };
     await renderPage();
-    expect(container.querySelector('h2')?.textContent).toBe('notConfirmed');
+    expect(container.querySelector('h2 > :last-child')?.textContent).toBe('notConfirmed');
     act(() => jest.advanceTimersByTime(2000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
@@ -2611,7 +2765,7 @@ describe('user-visible transaction errors', () => {
       loaded: true
     };
     await renderPage();
-    expect(container.querySelector('h2')?.textContent).toBe('transactionFailed');
+    expect(container.querySelector('h2 > :last-child')?.textContent).toBe('transactionFailed');
     act(() => jest.advanceTimersByTime(2000));
     expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual(
       expect.arrayContaining([
@@ -2996,5 +3150,119 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
       mockWalletStoreState.accounts = prevAccounts;
       jest.useRealTimers();
     }
+  });
+
+  it('hides Retry and renders withdrawalRecoveryUnavailable for a definitively unretryable Sepolia burn', async () => {
+    const renderPage = async () => {
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(<GeneratingTransactionPage txId="tx-1" />);
+      });
+      return { container, root };
+    };
+    const sepoliaBase = {
+      type: 'bridged-send',
+      accountId: 'acc-1',
+      status: ITransactionStatus.Failed,
+      stage: 'sending',
+      initiatedAt: 0,
+      processingStartedAt: 1_700_000_000,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    };
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        submitEvidence: [{ ...checkableEntry, preSubmitEnd: true }]
+      }),
+      loaded: true
+    };
+    const unretryable = await renderPage();
+    expect(
+      Array.from(unretryable.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeUndefined();
+    expect(unretryable.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')?.textContent).toBe(
+      'withdrawalRecoveryUnavailable'
+    );
+    act(() => unretryable.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        submitEvidence: [checkableEntry]
+      }),
+      loaded: true
+    };
+    const uncertain = await renderPage();
+    expect(
+      Array.from(uncertain.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeDefined();
+    expect(uncertain.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => uncertain.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        restoredFromBackup: true
+      }),
+      loaded: true
+    };
+    const restored = await renderPage();
+    expect(restored.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => restored.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        neverCommittedAt: 1_700_000_010,
+        error: TRANSACTION_NEVER_COMMITTED_ERROR
+      }),
+      loaded: true
+    };
+    const neverCommitted = await renderPage();
+    expect(
+      Array.from(neverCommitted.container.querySelectorAll('button')).find(button =>
+        button.textContent?.includes('retry')
+      )
+    ).toBeUndefined();
+    expect(neverCommitted.container.textContent).not.toContain(TRANSACTION_NEVER_COMMITTED_ERROR);
+    expect(neverCommitted.container.textContent).toContain('Start a new withdrawal');
+    expect(neverCommitted.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => neverCommitted.root.unmount());
+
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        preSubmitStop: true,
+        error: 'GUARDIAN HTTP error 503: Service Unavailable',
+        submitEvidence: [{ ...checkableEntry, preSubmitEnd: true }]
+      }),
+      loaded: true
+    };
+    const stoppedGuardian503 = await renderPage();
+    expect(stoppedGuardian503.container.textContent).not.toContain('submissionUnanswered');
+    expect(
+      stoppedGuardian503.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')?.textContent
+    ).toBe('withdrawalRecoveryUnavailable');
+    act(() => stoppedGuardian503.root.unmount());
+
+    isRequeueableTransactionMock.mockReturnValue(false);
+    mockRowState = {
+      row: makeTx({
+        ...sepoliaBase,
+        stage: 'queued',
+        processingStartedAt: undefined,
+        error: USER_CANCELLED_TRANSACTION_REASON
+      }),
+      loaded: true
+    };
+    const cancelled = await renderPage();
+    expect(
+      Array.from(cancelled.container.querySelectorAll('button')).find(button => button.textContent?.includes('retry'))
+    ).toBeUndefined();
+    expect(cancelled.container.querySelector('[data-testid="withdrawal-recovery-unavailable"]')).toBeNull();
+    act(() => cancelled.root.unmount());
   });
 });

@@ -355,14 +355,15 @@ export interface OffscreenSubmitGateRequest {
   target: typeof SW_TARGET;
   type: typeof OFFSCREEN_SUBMIT_GATE;
   op_id: string;
-  action?: 'enter' | 'retract';
+  /** A reviewed withdrawal rechecks its existing crossing without stamping another one. */
+  action?: 'enter' | 'retract' | 'recheck';
   evidence?: SubmitEvidenceFields;
 }
 
 /** SW → offscreen submit gate answer: submit only on `ok: true`. */
 export type OffscreenSubmitGateResponse =
   | { ok: true }
-  | { ok: false; error: string; reason?: OffscreenGuardianSubmitGateFailureReason };
+  | { ok: false; error: string; errorBeforeSubmit?: boolean; reason?: OffscreenGuardianSubmitGateFailureReason };
 
 /**
  * offscreen → SW execution-start signal (issue #260 flip-prep #3). Posted from
@@ -539,7 +540,8 @@ export type GuardianPipelineArgs = [
   chainAnchorB64: string | null,
   oneClickDeadline: string | null,
   oneClickRequired: boolean | null,
-  testAuthorizationKind?: 'send' | 'consume' | null
+  testAuthorizationKind?: 'send' | 'consume' | null,
+  sepoliaExpiresAt?: number
 ];
 
 /** Inverse of {@link encodeArg}. */

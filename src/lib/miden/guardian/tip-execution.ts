@@ -6,6 +6,10 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
+import {
+  EMPTY_IGNORED_INPUT_NOTES_MESSAGE,
+  EMPTY_IGNORED_INPUT_NOTES_NAME
+} from 'lib/miden/sdk/proposal-create-error-family';
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { isWasmTrap, readWasmHandle } from 'lib/miden/sdk/wasm-handle';
 import { isSummaryFeeUnknownAtDecode } from 'lib/miden-chain/fee-at-decode';
@@ -37,8 +41,8 @@ export class EmptyIgnoredInputNotesError extends Error {
   readonly errorBeforeSubmit = true;
 
   constructor() {
-    super('No valid input notes remain to consume; all input notes were already spent or invalid');
-    this.name = 'EmptyIgnoredInputNotesError';
+    super(EMPTY_IGNORED_INPUT_NOTES_MESSAGE);
+    this.name = EMPTY_IGNORED_INPUT_NOTES_NAME;
   }
 }
 

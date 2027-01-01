@@ -283,28 +283,6 @@
     "message": "Генерация адреса для пополнения счета",
     "englishSource": "Generating deposit address"
   },
-  "nearIntentsSendSentDescription": {
-    "message": "Средства отправляются в NEAR Intents. Доставка в $network$ продолжается. Отслеживайте её статус в разделе «Активность».",
-    "englishSource": "The funds are sent to NEAR Intents. The delivery to $network$ continues. Follow its status in Activity.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendDeliveredDescription": {
-    "message": "NEAR Intents осуществил платеж в сети $network$.",
-    "englishSource": "NEAR Intents delivered the payment on $network$.",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
-  "nearIntentsSendExpectedAmount": {
-    "message": "Получатель получает (оценка)",
-    "englishSource": "Recipient gets (estimate)"
-  },
   "nearIntentsSendDeliveryStatus": {
     "message": "Статус доставки",
     "englishSource": "Delivery status"
@@ -349,15 +327,6 @@
     "message": "Получатель получил",
     "englishSource": "Recipient got"
   },
-  "nearIntentsViewOnExplorer": {
-    "message": "Просмотреть в браузере $network$",
-    "englishSource": "View on the $network$ explorer",
-    "placeholders": {
-      "network": {
-        "content": "$1"
-      }
-    }
-  },
   "bridgeRouteUnavailableBody": {
     "message": "Этот маршрут недоступен для данного перевода. Вы можете продолжить, выбрав другой доступный маршрут. С этого экрана не было отправлено ни одной транзакции.",
     "englishSource": "This route is unavailable for this transfer. You can continue with another available route. No transaction has been submitted from this screen."
@@ -394,6 +363,10 @@
   "usdcxBurnOnly": {
     "message": "Только сжигание",
     "englishSource": "Burn only"
+  },
+  "usdcxSepoliaGuardianNotice": {
+    "message": "Если ключ Guardian защищён iOS или Android, вывести средства в сеть Sepolia через Circle нельзя независимо от суммы. Программные ключи поддерживаются.",
+    "englishSource": "If iOS or Android protects your Guardian key, you can’t use Circle to withdraw any amount to Sepolia. Software keys are supported."
   },
   "usdcxCircleWithdrawalNotice": {
     "message": "Burn confirmed means USDCx was burned on Miden. Confirmed means Circle reports the withdrawal as confirmed. The note that burns the USDCx and the destination address are public. A published note cannot be reclaimed.",
@@ -841,15 +814,6 @@
       }
     }
   },
-  "tokenDetailChange24h": {
-    "message": "$change$",
-    "englishSource": "$change$%",
-    "placeholders": {
-      "change": {
-        "content": "$1"
-      }
-    }
-  },
   "seeAll": {
     "message": "Показать всё",
     "englishSource": "See all"
@@ -877,6 +841,43 @@
         "content": "$2"
       }
     }
+  },
+  "tokenDetailValue": {
+    "message": "Стоимость",
+    "englishSource": "Value"
+  },
+  "tokenDetailAvailableValue": {
+    "message": "≈ $value$ USD доступно",
+    "englishSource": "≈ $value$ USD available",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "tokenDetailPriceChart": {
+    "message": "График цены",
+    "englishSource": "Price chart"
+  },
+  "tokenDetailRangeHour": {
+    "message": "За час",
+    "englishSource": "Past hour"
+  },
+  "tokenDetailRangeDay": {
+    "message": "За день",
+    "englishSource": "Past day"
+  },
+  "tokenDetailRangeWeek": {
+    "message": "За неделю",
+    "englishSource": "Past week"
+  },
+  "tokenDetailRangeMonth": {
+    "message": "За месяц",
+    "englishSource": "Past month"
+  },
+  "tokenDetailRangeYear": {
+    "message": "С начала года",
+    "englishSource": "Year to date"
   },
   "tokenDetailBalanceUpdating": {
     "message": "Обновление баланса",
@@ -1093,15 +1094,15 @@
   },
   "earnMetricTotalEarned": {
     "message": "Общая сумма заработка",
-    "englishSource": "Total Earned"
+    "englishSource": "Total earned"
   },
   "earnMetricDailyAvg": {
     "message": "Среднесуточное значение",
-    "englishSource": "Daily Avg"
+    "englishSource": "Daily avg"
   },
   "earnMetricTimeActive": {
     "message": "Время активности",
-    "englishSource": "Time Active"
+    "englishSource": "Time active"
   },
   "earnMetricStarted": {
     "message": "Началось",
@@ -1149,7 +1150,7 @@
   },
   "earnWithdrawAmount": {
     "message": "Сумма вывода",
-    "englishSource": "Withdraw Amount"
+    "englishSource": "Withdraw amount"
   },
   "earnWithdrawalLabel": {
     "message": "Вывод средств",
@@ -1225,7 +1226,7 @@
   },
   "earnDepositAmountTitle": {
     "message": "Сумма депозита",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnOpenPosition": {
     "message": "Открыть позицию",
@@ -1355,11 +1356,11 @@
   },
   "earnTotalDeposited": {
     "message": "Общая сумма вкладов",
-    "englishSource": "Total Deposited"
+    "englishSource": "Total deposited"
   },
   "earnEstimatedRewards": {
     "message": "Предполагаемые вознаграждения",
-    "englishSource": "Estimated Rewards"
+    "englishSource": "Estimated rewards"
   },
   "earnPositionsTitle": {
     "message": "Мои позиции",
@@ -1404,11 +1405,11 @@
   },
   "earnDepositAmountLabel": {
     "message": "Сумма депозита",
-    "englishSource": "Deposit Amount"
+    "englishSource": "Deposit amount"
   },
   "earnSeeAll": {
     "message": "Показать всё",
-    "englishSource": "See All"
+    "englishSource": "See all"
   },
   "earnNoActivePositionsTitle": {
     "message": "Нет открытых позиций",
@@ -1418,9 +1419,13 @@
     "message": "Пополните хранилище ниже, чтобы начать получать вознаграждения.",
     "englishSource": "Deposit into a vault below to start earning rewards."
   },
+  "earnPositionsEmptyBody": {
+    "message": "Пополните хранилище, чтобы начать получать вознаграждения.",
+    "englishSource": "Deposit into a vault to start earning rewards."
+  },
   "earnVaultsTitle": {
     "message": "Доступные хранилища",
-    "englishSource": "Available Vaults"
+    "englishSource": "Available vaults"
   },
   "earnApyLabel": {
     "message": "APY",
@@ -1455,7 +1460,7 @@
   },
   "earnCurrentPositionsTitle": {
     "message": "Текущие позиции",
-    "englishSource": "Current Positions"
+    "englishSource": "Current positions"
   },
   "advanced": {
     "message": "Для опытных пользователей",
@@ -1471,7 +1476,7 @@
   },
   "createAccount": {
     "message": "Создать аккаунт",
-    "englishSource": "Create Account"
+    "englishSource": "Create account"
   },
   "me": {
     "message": "Я",
@@ -1597,7 +1602,7 @@
   },
   "badgeFirstDeposit": {
     "message": "Первое пополнение",
-    "englishSource": "First Deposit"
+    "englishSource": "First deposit"
   },
   "badgeFirstDepositDescription": {
     "message": "Добавьте средства и дождитесь, когда их можно будет потратить.",
@@ -1605,7 +1610,7 @@
   },
   "badgeFirstReceive": {
     "message": "Первое получение",
-    "englishSource": "First Receive"
+    "englishSource": "First receive"
   },
   "badgeFirstReceiveDescription": {
     "message": "Примите и заберите перевод на этот аккаунт.",
@@ -1613,7 +1618,7 @@
   },
   "badgeFirstSend": {
     "message": "Первая отправка",
-    "englishSource": "First Send"
+    "englishSource": "First send"
   },
   "badgeFirstSendDescription": {
     "message": "Подтвердите исходящий перевод Miden.",
@@ -1621,7 +1626,7 @@
   },
   "badgeFirstSwap": {
     "message": "Первый обмен",
-    "englishSource": "First Swap"
+    "englishSource": "First swap"
   },
   "badgeFirstSwapDescription": {
     "message": "Завершите обмен и получите доступные для траты средства.",
@@ -1629,7 +1634,7 @@
   },
   "badgeRecoveryChecked": {
     "message": "Восстановление проверено",
-    "englishSource": "Recovery Checked"
+    "englishSource": "Recovery checked"
   },
   "badgeRecoveryCheckedDescription": {
     "message": "Проверьте резервную копию для восстановления этого аккаунта.",
@@ -1637,7 +1642,7 @@
   },
   "badgeMiniappExplorer": {
     "message": "Исследователь мини-приложений",
-    "englishSource": "Miniapp Explorer"
+    "englishSource": "Miniapp explorer"
   },
   "badgeMiniappExplorerDescription": {
     "message": "Завершите действие в поддерживаемом мини-приложении.",
@@ -1675,11 +1680,11 @@
   },
   "cardColor": {
     "message": "Цвет карты",
-    "englishSource": "Card Color"
+    "englishSource": "Card color"
   },
   "cardDesign": {
     "message": "Дизайн карты",
-    "englishSource": "Card Design"
+    "englishSource": "Card design"
   },
   "cardDesignBlank": {
     "message": "Без узора",
@@ -2030,7 +2035,7 @@
   },
   "resetExtension": {
     "message": "Сброс расширения",
-    "englishSource": "Reset Extension"
+    "englishSource": "Reset extension"
   },
   "resetExtensionConfirmation": {
     "message": "Вы уверены, что хотите сбросить настройки «Bread»?\nВ результате все ваши данные будут удалены.",
@@ -2058,7 +2063,7 @@
   },
   "editAccountName": {
     "message": "Изменить название учетной записи",
-    "englishSource": "Edit Account Name"
+    "englishSource": "Edit account name"
   },
   "delegate": {
     "message": "Делегат",
@@ -2102,11 +2107,11 @@
   },
   "fastTransaction": {
     "message": "Скорость транзакций",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "generatingTransaction": {
     "message": "Создание транзакции",
-    "englishSource": "Generating Transaction"
+    "englishSource": "Generating transaction"
   },
   "generatingTransactionDescription": {
     "message": "Это может занять некоторое время в зависимости от загруженности сети. Вы можете закрыть это окно — мы уведомим вас, когда процесс завершится.",
@@ -2118,11 +2123,11 @@
   },
   "transactionTitleSend": {
     "message": "Отправка платежа",
-    "englishSource": "Sending Payment"
+    "englishSource": "Sending payment"
   },
   "transactionTitleSwap": {
     "message": "Генерация свопа",
-    "englishSource": "Generating Swap"
+    "englishSource": "Generating swap"
   },
   "transactionStepGuardianApproved": {
     "message": "Guardian утверждено",
@@ -2135,6 +2140,10 @@
   "transactionStepProofGenerated": {
     "message": "Доказательство сгенерировано",
     "englishSource": "Proof generated"
+  },
+  "transactionStepVerifyingWindow": {
+    "message": "Окно проверки сети",
+    "englishSource": "Verifying network window"
   },
   "transactionStepSubmitting": {
     "message": "Отправка",
@@ -2357,9 +2366,139 @@
     "message": "Вы отправили",
     "englishSource": "You sent"
   },
+  "youReplacedYour": {
+    "message": "Вы заменили",
+    "englishSource": "You replaced your"
+  },
+  "youAddedA": {
+    "message": "Вы добавили",
+    "englishSource": "You added a"
+  },
+  "youRemovedA": {
+    "message": "Вы удалили",
+    "englishSource": "You removed a"
+  },
+  "youUpdatedYour": {
+    "message": "Вы обновили",
+    "englishSource": "You updated your"
+  },
+  "youApprovedAn": {
+    "message": "Вы одобрили",
+    "englishSource": "You approved an"
+  },
+  "deviceKey": {
+    "message": "Ключ устройства",
+    "englishSource": "Device key"
+  },
+  "securitySettings": {
+    "message": "Настройки безопасности",
+    "englishSource": "Security settings"
+  },
+  "appTransaction": {
+    "message": "Транзакция приложения",
+    "englishSource": "App transaction"
+  },
+  "sendInProgress": {
+    "message": "Отправка",
+    "englishSource": "Sending"
+  },
+  "sendFailed": {
+    "message": "Не удалось отправить",
+    "englishSource": "Send failed"
+  },
+  "yourFundsHaveNotMoved": {
+    "message": "Ваши средства не перемещены",
+    "englishSource": "Your funds have not moved"
+  },
   "youBridged": {
     "message": "Вы перевели через мост",
     "englishSource": "You bridged"
+  },
+  "youreEarningOn": {
+    "message": "Вы зарабатываете на",
+    "englishSource": "You're earning on"
+  },
+  "youDeposited": {
+    "message": "Вы внесли",
+    "englishSource": "You deposited"
+  },
+  "depositYouSentFrom": {
+    "message": "Вы отправили <b>$amount$</b> из сети $network$",
+    "englishSource": "You sent <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "bridging": {
+    "message": "Перевод через мост",
+    "englishSource": "Bridging"
+  },
+  "bridgeYouSentTo": {
+    "message": "Вы отправили <b>$amount$</b> в $network$",
+    "englishSource": "You sent <b>$amount$</b> to $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "amountSent": {
+    "message": "Отправленная сумма",
+    "englishSource": "Amount sent"
+  },
+  "depositSendFrom": {
+    "message": "Отправьте <b>$amount$</b> из сети $network$",
+    "englishSource": "Send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "earnInMarket": {
+    "message": "в $market$",
+    "englishSource": "in $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "youWithdrew": {
+    "message": "Вы вывели",
+    "englishSource": "You withdrew"
+  },
+  "earnWithdrawing": {
+    "message": "Выполняется вывод",
+    "englishSource": "Withdrawing"
+  },
+  "earnFromMarket": {
+    "message": "из $market$",
+    "englishSource": "from $market$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      }
+    }
+  },
+  "earnWithdrawn": {
+    "message": "Выведено",
+    "englishSource": "Withdrawn"
+  },
+  "earnDepositTransaction": {
+    "message": "Транзакция депозита",
+    "englishSource": "Deposit transaction"
   },
   "bridgedToNetwork": {
     "message": "в $network$",
@@ -2385,7 +2524,7 @@
   },
   "privateKey": {
     "message": "Личный ключ",
-    "englishSource": "Private Key"
+    "englishSource": "Private key"
   },
   "mnemonic": {
     "message": "Мнемоника",
@@ -2505,11 +2644,11 @@
   },
   "revealPrivateKey": {
     "message": "Показать закрытый ключ",
-    "englishSource": "Reveal Private Key"
+    "englishSource": "Reveal private key"
   },
   "advancedSettings": {
     "message": "Расширенные настройки",
-    "englishSource": "Advanced Settings"
+    "englishSource": "Advanced settings"
   },
   "resync": {
     "message": "Повторная синхронизация",
@@ -2549,11 +2688,11 @@
   },
   "privacyPolicy": {
     "message": "Политика конфиденциальности",
-    "englishSource": "Privacy Policy"
+    "englishSource": "Privacy policy"
   },
   "termsOfService": {
     "message": "Условия предоставления услуг",
-    "englishSource": "Terms of Service"
+    "englishSource": "Terms of service"
   },
   "support": {
     "message": "Поддержка",
@@ -2565,11 +2704,11 @@
   },
   "termsOfUse": {
     "message": "Условия использования",
-    "englishSource": "Terms of Use"
+    "englishSource": "Terms of use"
   },
   "recoveryPhrase": {
     "message": "Фраза для восстановления",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "viewThisInPrivatePlace": {
     "message": "Посмотрите это в уединении",
@@ -2589,11 +2728,11 @@
   },
   "hideRecoveryPhrase": {
     "message": "Скрыть фразу для восстановления",
-    "englishSource": "Hide Recovery Phrase"
+    "englishSource": "Hide recovery phrase"
   },
   "dAppsInteraction": {
     "message": "Взаимодействие с DApps",
-    "englishSource": "DApps Interaction"
+    "englishSource": "DApps interaction"
   },
   "none": {
     "message": "Нет",
@@ -2668,7 +2807,7 @@
   },
   "termsOfUsage": {
     "message": "Условия использования",
-    "englishSource": "Terms of Usage"
+    "englishSource": "Terms of usage"
   },
   "file": {
     "message": "Файл",
@@ -2676,7 +2815,7 @@
   },
   "filePassword": {
     "message": "Пароль файла",
-    "englishSource": "File Password"
+    "englishSource": "File password"
   },
   "create": {
     "message": "Создать",
@@ -2706,6 +2845,35 @@
     "message": "В настоящее время у вас нет никаких транзакций.",
     "englishSource": "You don't currently have any transactions."
   },
+  "activityEmptyPending": {
+    "message": "Ничего не ожидает обработки",
+    "englishSource": "Nothing pending"
+  },
+  "activityEmptyTransfer": {
+    "message": "Переводов пока нет",
+    "englishSource": "No transfers yet"
+  },
+  "activityEmptySwap": {
+    "message": "Обменов пока нет",
+    "englishSource": "No swaps yet"
+  },
+  "activityEmptyEarn": {
+    "message": "В Earn пока ничего нет",
+    "englishSource": "Nothing in Earn yet"
+  },
+  "activityEmptyOthers": {
+    "message": "Здесь пока ничего нет",
+    "englishSource": "Nothing here yet"
+  },
+  "activityEmptySearch": {
+    "message": "Ничего не найдено по запросу «$query$»",
+    "englishSource": "Nothing matches \"$query$\"",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
   "remove": {
     "message": "Удалить",
     "englishSource": "Remove"
@@ -2720,7 +2888,7 @@
   },
   "seedPhrase": {
     "message": "Фраза восстановления",
-    "englishSource": "Recovery Phrase"
+    "englishSource": "Recovery phrase"
   },
   "keepSeedPhraseSecret": {
     "message": "Держи это в секрете.",
@@ -2835,7 +3003,7 @@
   },
   "delegateProofSettings": {
     "message": "Генерация доказательств делегата",
-    "englishSource": "Delegate Proof Generation"
+    "englishSource": "Delegate proof generation"
   },
   "delegateProofSettingsDescription": {
     "message": "Включено по умолчанию. Когда функция включена, кошелек отправляет детали транзакций на удалённый сервис для генерации доказательств. Когда функция выключена, кошелек подтверждает транзакции локально на вашем устройстве, за исключением выводов через мост и депозитов в программе «Earn», для которых по-прежнему используется этот удалённый сервис. Если сервис недоступен, доступно локальное подтверждение.",
@@ -2930,7 +3098,7 @@
   },
   "addressBook": {
     "message": "Адресная книга",
-    "englishSource": "Address Book"
+    "englishSource": "Address book"
   },
   "paste": {
     "message": "Вставить",
@@ -2974,7 +3142,7 @@
   },
   "selectAmount": {
     "message": "Выберите сумму",
-    "englishSource": "Select Amount"
+    "englishSource": "Select amount"
   },
   "enterAmount": {
     "message": "Введите сумму",
@@ -3020,7 +3188,7 @@
   },
   "reviewDetails": {
     "message": "Подробности обзора",
-    "englishSource": "Review Details"
+    "englishSource": "Review details"
   },
   "swap": {
     "message": "Обмен",
@@ -3036,19 +3204,19 @@
   },
   "reviewSwap": {
     "message": "Обмен отзывами",
-    "englishSource": "Review Swap"
+    "englishSource": "Review swap"
   },
   "youPay": {
     "message": "Вы платите",
-    "englishSource": "You Pay"
+    "englishSource": "You pay"
   },
   "youReceive": {
     "message": "Вы получаете",
-    "englishSource": "You Receive"
+    "englishSource": "You receive"
   },
   "youSend": {
     "message": "Вы отправляете",
-    "englishSource": "You Send"
+    "englishSource": "You send"
   },
   "youAreSending": {
     "message": "Вы отправляете",
@@ -3283,7 +3451,7 @@
   },
   "expirationDate": {
     "message": "Срок годности",
-    "englishSource": "Expiration Date"
+    "englishSource": "Expiration date"
   },
   "recallEstimated": {
     "message": "Ориентировочная оценка",
@@ -3334,7 +3502,7 @@
   },
   "addContact": {
     "message": "Добавить контакт",
-    "englishSource": "Add Contact"
+    "englishSource": "Add contact"
   },
   "contactNamePlaceholder": {
     "message": "Кто это?",
@@ -3367,7 +3535,7 @@
   },
   "currentContacts": {
     "message": "Текущие контакты",
-    "englishSource": "Current Contacts"
+    "englishSource": "Current contacts"
   },
   "searchContacts": {
     "message": "Поиск",
@@ -4052,7 +4220,7 @@
   },
   "selectTheDefaultTransactionType": {
     "message": "Выберите тип транзакции по умолчанию",
-    "englishSource": "Select the Default Transaction Type"
+    "englishSource": "Select the default transaction type"
   },
   "popular": {
     "message": "Популярные",
@@ -4448,7 +4616,7 @@
   },
   "additionalDownloads": {
     "message": "Дополнительные файлы для скачивания",
-    "englishSource": "Additional Downloads"
+    "englishSource": "Additional downloads"
   },
   "600megabytes": {
     "message": "более 600 мегабайт",
@@ -4456,7 +4624,7 @@
   },
   "transactionSpeed": {
     "message": "Скорость транзакций",
-    "englishSource": "Transaction Speed"
+    "englishSource": "Transaction speed"
   },
   "transactionSpeedMins": {
     "message": "1–10 минут",
@@ -4464,7 +4632,7 @@
   },
   "maximumPrivacy": {
     "message": "Максимальная конфиденциальность",
-    "englishSource": "Maximum Privacy"
+    "englishSource": "Maximum privacy"
   },
   "vpnLevelPrivacy": {
     "message": "Конфиденциальность на уровне VPN",
@@ -4484,11 +4652,11 @@
   },
   "delegateTransactions": {
     "message": "Делегировать\nТранзакции",
-    "englishSource": "Delegate\nTransactions"
+    "englishSource": "Delegate\ntransactions"
   },
   "generateTransactionsLocally": {
     "message": "Генерировать транзакции\nЛокально",
-    "englishSource": "Generate Transactions\nLocally"
+    "englishSource": "Generate transactions\nlocally"
   },
   "resetRequired": {
     "message": "Требуется сброс настроек кошелька",
@@ -4520,7 +4688,7 @@
   },
   "biometricUnlockRequired": {
     "message": "Требуется биометрическая разблокировка",
-    "englishSource": "Biometric Unlock Required"
+    "englishSource": "Biometric unlock required"
   },
   "biometricUnlockRequiredDescription": {
     "message": "Этот кошелек использует исключительно биометрическую аутентификацию. Для разблокировки используйте Face ID, Touch ID или пароль вашего устройства. Чтобы получить доступ к кошельку на другом устройстве, используйте свою 12-словесную фразу восстановления.",
@@ -4528,7 +4696,7 @@
   },
   "resetWallet": {
     "message": "Сбросить настройки кошелька",
-    "englishSource": "Reset Wallet"
+    "englishSource": "Reset wallet"
   },
   "signOut": {
     "message": "Выйти",
@@ -4540,7 +4708,7 @@
   },
   "encryptedWalletFile": {
     "message": "Зашифрованный файл кошелька",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "guardianBadge": {
     "message": "Guardian",
@@ -4548,7 +4716,7 @@
   },
   "guardianSettings": {
     "message": "Guardian Настройки",
-    "englishSource": "Guardian Settings"
+    "englishSource": "Guardian settings"
   },
   "currentLabel": {
     "message": "Текущий",
@@ -4556,7 +4724,7 @@
   },
   "newGuardianEndpoint": {
     "message": "Новый конечный пункт Guardian",
-    "englishSource": "New Guardian Endpoint"
+    "englishSource": "New Guardian endpoint"
   },
   "guardianEndpointUnchanged": {
     "message": "Это и есть ваш текущий «Guardian».",
@@ -4624,7 +4792,7 @@
   },
   "signatureSchemeChecking": {
     "message": "Проверка ключей вашего кошелька…",
-    "englishSource": "Checking your Wallet keys…"
+    "englishSource": "Checking your wallet keys…"
   },
   "signatureSchemeGuardianRequired": {
     "message": "Переключение на том же адресе доступно для соответствующих требованиям счетов Guardian.",
@@ -5211,15 +5379,19 @@
   },
   "encryptedWalletFileDescription": {
     "message": "Введите пароль, чтобы получить доступ к зашифрованному файлу кошелька.",
-    "englishSource": "Enter your password to access your Encrypted Wallet File."
+    "englishSource": "Enter your password to access your encrypted wallet file."
   },
   "encryptedWalletFileDescriptionHardware": {
     "message": "Разблокируйте устройство с помощью пароля, чтобы получить доступ к зашифрованному файлу кошелька.",
-    "englishSource": "Unlock with your passcode to access your Encrypted Wallet File."
+    "englishSource": "Unlock with your passcode to access your encrypted wallet file."
+  },
+  "encryptedWalletFilePasscodeNeeded": {
+    "message": "Для продолжения понадобится ваш код-пароль.",
+    "englishSource": "You will need your passcode to continue."
   },
   "encryptedWalletFileConfirmation": {
     "message": "Я не буду никому предоставлять доступ к своему зашифрованному файлу кошелька, в том числе и компании Bread.",
-    "englishSource": "I will not share my Encrypted Wallet File with anyone, including Bread."
+    "englishSource": "I will not share my encrypted wallet file with anyone, including Bread."
   },
   "encryptedWalletFileGuardianTitle": {
     "message": "Состояние счета $accountNames$ находится в этом файле",
@@ -5232,7 +5404,7 @@
   },
   "encryptedWalletFileGuardianDesc": {
     "message": "Файл содержит вашу фразу восстановления и состояние счёта, которое в ином случае хранит для вас оператор Guardian, поэтому любой, у кого есть этот файл и его пароль, может прочитать и то, и другое. Он не содержит повседневного ключа: после восстановления кошелек заменяет его через вашего оператора Guardian, либо вы можете использовать сохраненную пару повседневных ключей (Настройки → Ключи → Показать закрытый ключ). Файл представляет собой моментальный снимок: после отправки или получения средств сохраните новый файл, поскольку старый файл не сможет восстановить данные, появившиеся после его создания.",
-    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal Private Key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
+    "englishSource": "The file holds your recovery phrase and the account state your Guardian operator otherwise keeps for you, so anyone with the file and its password can read both. It holds no everyday key: after restoring, the wallet replaces it through your Guardian operator, or you can use a saved everyday key pair (Settings → Keys → Reveal private key). The file is a snapshot: after you send or receive, save a new one, because an older file cannot restore what happened after it."
   },
   "hotKeyRotationImportBusy": {
     "message": "В настоящее время происходит ротация. Дождитесь её завершения, а затем попробуйте ещё раз.",
@@ -5253,7 +5425,7 @@
   },
   "encryptedWalletFileExcludedDesc": {
     "message": "Guardian Учётные записи, импортированные с помощью закрытых ключей, не могут быть восстановлены из файла кошелька, а кошелек, восстановленный из этого файла, не может их добавить. Они восстанавливаются как отдельный кошелек, настроенный с помощью функции «Импорт закрытых ключей» и их ключей Miden everyday и EVM. Храните эти ключи в безопасности: отобразите их в «Настройки» → «Ключи» → «Показать закрытый ключ», выбрав соответствующую учётную запись.",
-    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal Private Key with that account selected."
+    "englishSource": "Guardian accounts imported with private keys cannot be restored from a wallet file, and a wallet restored from this file cannot add them. They are restored as a separate wallet, set up with Import private keys and their Miden everyday and EVM private keys. Keep those keys safe: reveal them in Settings → Keys → Reveal private key with that account selected."
   },
   "enterPasswordToEncrypt": {
     "message": "Введите пароль для шифрования файла кошелька.",
@@ -5320,8 +5492,8 @@
     "englishSource": "New recipient"
   },
   "networkFee": {
-    "message": "Network Fee",
-    "englishSource": "Network Fee"
+    "message": "Network fee",
+    "englishSource": "Network fee"
   },
   "sendFee": {
     "message": "Комиссия",
@@ -5381,7 +5553,7 @@
   },
   "encryptedWalletFileExportFailedTitle": {
     "message": "Ошибка экспорта",
-    "englishSource": "Export Failed"
+    "englishSource": "Export failed"
   },
   "encryptedWalletFileExportFailedDesc": {
     "message": "Файл вашего кошелька не удалось создать, поэтому ничего не было сохранено. Пожалуйста, попробуйте экспортировать ещё раз.",
@@ -5398,7 +5570,7 @@
   },
   "encryptedWalletFileNotSavedTitle": {
     "message": "Ещё не сохранено",
-    "englishSource": "Not Saved Yet"
+    "englishSource": "Not saved yet"
   },
   "encryptedWalletFileNotSavedDesc": {
     "message": "Файл вашего кошелька готов, но вы закрыли окно выбора места сохранения, не указав, где его сохранить.",
@@ -5406,11 +5578,11 @@
   },
   "encryptedWalletFileSaveAgain": {
     "message": "Выберите, где сохранить",
-    "englishSource": "Choose Where to Save"
+    "englishSource": "Choose where to save"
   },
   "encryptedWalletFileExportedTitle1": {
     "message": "Зашифрованный файл кошелька",
-    "englishSource": "Encrypted Wallet File"
+    "englishSource": "Encrypted wallet file"
   },
   "encryptedWalletFileExportedTitle2": {
     "message": "Экспортировано!",
@@ -5430,11 +5602,11 @@
   },
   "saveEncryptedWalletFile": {
     "message": "Сохранить зашифрованный файл кошелька",
-    "englishSource": "Save Encrypted Wallet File"
+    "englishSource": "Save encrypted wallet file"
   },
   "permissionLabel": {
     "message": "Разрешения на доступ к личным данным",
-    "englishSource": "Private Data Permission"
+    "englishSource": "Private data permission"
   },
   "confirmPrivateDataPermissionDescription": {
     "message": "Это предоставляет сайту постоянный доступ к данным вашего аккаунта без повторного запроса. Вы можете отозвать это разрешение в любое время в разделе «Настройки» → «Авторизованные DApps».",
@@ -5462,11 +5634,11 @@
   },
   "privateDataAccessAuto": {
     "message": "Доступ к личным данным: автоматический",
-    "englishSource": "Private Data Access: Automatic"
+    "englishSource": "Private data access: Automatic"
   },
   "privateDataAccessUponRequest": {
     "message": "Доступ к личным данным: по запросу",
-    "englishSource": "Private Data Access: Upon Request"
+    "englishSource": "Private data access: Upon request"
   },
   "accessWillBeGranted": {
     "message": "Будет предоставлен доступ к следующим данным",
@@ -5478,11 +5650,11 @@
   },
   "transactionCompleted": {
     "message": "Сделка завершена",
-    "englishSource": "Transaction Completed"
+    "englishSource": "Transaction completed"
   },
   "transactionFailed": {
     "message": "Ошибка при выполнении операции",
-    "englishSource": "Transaction Failed"
+    "englishSource": "Transaction failed"
   },
   "doNotCloseWindowNavigateHome": {
     "message": "Не закрывайте это окно до тех пор, пока транзакция не будет сгенерирована",
@@ -5510,7 +5682,7 @@
   },
   "paymentSent": {
     "message": "Платеж отправлен!",
-    "englishSource": "Payment Sent!"
+    "englishSource": "Payment sent!"
   },
   "bridgeWithdrawalSuccessful": {
     "message": "Вывод средств выполнен успешно",
@@ -5528,21 +5700,13 @@
     "message": "Через Agglayer",
     "englishSource": "Via Agglayer"
   },
-  "bridgeRouteViaOneClick": {
-    "message": "Через 1Click",
-    "englishSource": "Via 1Click"
-  },
-  "bridgeSpeedFast": {
-    "message": "Быстро",
-    "englishSource": "Fast"
-  },
-  "bridgeSpeedSlow": {
-    "message": "Медленно",
-    "englishSource": "Slow"
+  "bridgeRouteViaCircle": {
+    "message": "Через Circle",
+    "englishSource": "Via Circle"
   },
   "swapOrderCreated": {
     "message": "Заявка на своп создана!",
-    "englishSource": "Swap Order Created!"
+    "englishSource": "Swap order created!"
   },
   "swapReviewHeadline": {
     "message": "Обменять $offer$ примерно на $request$",
@@ -5558,7 +5722,7 @@
   },
   "swapReviewHeadlinePrivate": {
     "message": "Обменять $offer$ примерно на $request$ приватно",
-    "englishSource": "Swap Privately $offer$ for about $request$",
+    "englishSource": "Swap privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -5588,14 +5752,29 @@
     "message": "Ордер на обмен создан",
     "englishSource": "Swap order created"
   },
-  "swapForAbout": {
-    "message": "примерно за $amount$",
-    "englishSource": "for about $amount$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
+  "youSwapped": {
+    "message": "Вы обменяли",
+    "englishSource": "You swapped"
+  },
+  "swapOrder": {
+    "message": "Ордер на обмен",
+    "englishSource": "Swap order"
+  },
+  "swapPaid": {
+    "message": "Оплачено",
+    "englishSource": "Paid"
+  },
+  "swapOffered": {
+    "message": "Предложено",
+    "englishSource": "Offered"
+  },
+  "swapRequested": {
+    "message": "Запрошено",
+    "englishSource": "Requested"
+  },
+  "swapEstimatedUntilFilled": {
+    "message": "Оценка до исполнения ордера",
+    "englishSource": "Estimated until it fills"
   },
   "swapStatusFilling": {
     "message": "Исполняется",
@@ -5613,17 +5792,13 @@
     "message": "Обычно исполняется примерно за 30 секунд.",
     "englishSource": "It usually fills in about 30 seconds."
   },
-  "youreEarning": {
-    "message": "Вы зарабатываете!",
-    "englishSource": "You're Earning!"
-  },
   "viewInActivities": {
     "message": "Просмотр в разделе «Деятельность»",
     "englishSource": "View in Activities"
   },
   "viewDetails": {
     "message": "Посмотреть подробности",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "chooseRecoveryMethod": {
     "message": "Настроить восстановление учетной записи",
@@ -5809,7 +5984,7 @@
   },
   "inProgress": {
     "message": "В процессе выполнения",
-    "englishSource": "In Progress"
+    "englishSource": "In progress"
   },
   "you": {
     "message": "Вы",
@@ -5825,7 +6000,7 @@
   },
   "downloadPrivateNoteData": {
     "message": "Скачать данные о частных пользователях «Note»",
-    "englishSource": "Download Private Note Data"
+    "englishSource": "Download private note data"
   },
   "failedToParseSigningPayload": {
     "message": "Не удалось проанализировать данные подписи",
@@ -6010,11 +6185,11 @@
   },
   "signArbitraryPayload": {
     "message": "Подписать произвольный полезный груз?",
-    "englishSource": "Sign the Arbitrary payload?"
+    "englishSource": "Sign the arbitrary payload?"
   },
   "signBlindCommitment": {
     "message": "Подписать обязательство «Blind»?",
-    "englishSource": "Sign the Blind commitment?"
+    "englishSource": "Sign the blind commitment?"
   },
   "signMessageTitle": {
     "message": "Запрос на подпись сообщения",
@@ -6047,7 +6222,7 @@
   },
   "requestPrivateNotes": {
     "message": "Запросить частный Notes",
-    "englishSource": "Request Private Notes"
+    "englishSource": "Request private notes"
   },
   "requestsPrivateNotes": {
     "message": "Запросы отправляйте по адресу notes",
@@ -6055,7 +6230,7 @@
   },
   "confirmSignature": {
     "message": "Подтвердить подпись",
-    "englishSource": "Confirm Signature"
+    "englishSource": "Confirm signature"
   },
   "requestsYourSignature": {
     "message": "Просит вас поставить подпись",
@@ -6081,7 +6256,7 @@
   },
   "requestAssets": {
     "message": "Запросить ресурсы",
-    "englishSource": "Request Assets"
+    "englishSource": "Request assets"
   },
   "requestsAssets": {
     "message": "Запрашивает ресурсы",
@@ -6089,7 +6264,7 @@
   },
   "requestImportPrivateNote": {
     "message": "Запрос на импорт частного файла Note",
-    "englishSource": "Request Import Private Note"
+    "englishSource": "Request import private note"
   },
   "importPrivateNote": {
     "message": "Импорт частного файла note",
@@ -6097,7 +6272,7 @@
   },
   "requestConsumableNotes": {
     "message": "Запрос расходных материалов Notes",
-    "englishSource": "Request Consumable Notes"
+    "englishSource": "Request consumable notes"
   },
   "requestsConsumableNotes": {
     "message": "Запросить расходные материалы notes",
@@ -6197,7 +6372,7 @@
   },
   "sendPayment": {
     "message": "Отправить оплату",
-    "englishSource": "Send Payment"
+    "englishSource": "Send payment"
   },
   "pendingAssetsCount": {
     "message": "активы",
@@ -6216,16 +6391,16 @@
     "englishSource": "Get tokens"
   },
   "midenFaucet": {
-    "message": "Miden Faucet",
-    "englishSource": "Miden Faucet"
+    "message": "Miden faucet",
+    "englishSource": "Miden faucet"
   },
   "accountPublicKey": {
     "message": "Открытый ключ учетной записи",
-    "englishSource": "Account Public Key"
+    "englishSource": "Account public key"
   },
   "editMidenFaucetId": {
     "message": "Редактировать идентификатор Miden Faucet",
-    "englishSource": "Edit Miden Faucet ID"
+    "englishSource": "Edit Miden faucet ID"
   },
   "faucetId": {
     "message": "Faucet ИД",
@@ -6233,11 +6408,11 @@
   },
   "faucetIdOffered": {
     "message": "Предлагаемый Faucet ИД",
-    "englishSource": "Offered Faucet ID"
+    "englishSource": "Offered faucet ID"
   },
   "faucetIdRequested": {
     "message": "Запрашиваемый Faucet ИД",
-    "englishSource": "Requested Faucet ID"
+    "englishSource": "Requested faucet ID"
   },
   "faucetIds": {
     "message": "Faucet IDs",
@@ -6245,7 +6420,7 @@
   },
   "setNewFaucetId": {
     "message": "Установить новый идентификатор «Faucet»",
-    "englishSource": "Set new Faucet ID"
+    "englishSource": "Set new faucet ID"
   },
   "setNewFaucetIdDescription": {
     "message": "Введите идентификатор «miden» faucet",
@@ -6253,15 +6428,15 @@
   },
   "addAccount": {
     "message": "Добавить аккаунт",
-    "englishSource": "Add Account"
+    "englishSource": "Add account"
   },
   "addAccountComingSoon": {
     "message": "Добавить аккаунт (скоро будет доступно)",
-    "englishSource": "Add Account (Coming Soon)"
+    "englishSource": "Add account (coming soon)"
   },
   "faucetIdUpdated": {
     "message": "Faucet Идентификатор обновлен",
-    "englishSource": "Faucet ID Updated"
+    "englishSource": "Faucet ID updated"
   },
   "connectivityNetworkTitle": {
     "message": "Похоже, вы не в сети",
@@ -6403,7 +6578,7 @@
   },
   "dappBrowser": {
     "message": "Браузер DApp",
-    "englishSource": "DApp Browser"
+    "englishSource": "DApp browser"
   },
   "go": {
     "message": "Вперед",
@@ -6717,11 +6892,11 @@
   },
   "continueWithPassword": {
     "message": "Продолжить с вводом пароля",
-    "englishSource": "Continue with Password"
+    "englishSource": "Continue with password"
   },
   "tryBiometricAgain": {
     "message": "Попробуйте повторить биометрическую аутентификацию",
-    "englishSource": "Try Biometric Again"
+    "englishSource": "Try biometric again"
   },
   "fingerprint": {
     "message": "Отпечаток пальца",
@@ -6789,7 +6964,7 @@
   },
   "hapticFeedback": {
     "message": "Тактильная обратная связь",
-    "englishSource": "Haptic Feedback"
+    "englishSource": "Haptic feedback"
   },
   "noteReceivedTitle": {
     "message": "У вас входящий перевод",
@@ -6842,7 +7017,7 @@
   },
   "faucetRequest": {
     "message": "Faucet Запрос",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "activityGroupsUnavailable": {
     "message": "Groups could not be displayed",
@@ -6853,8 +7028,8 @@
     "englishSource": "Try again or return to List to view your activity."
   },
   "activityReturnToList": {
-    "message": "Return to List",
-    "englishSource": "Return to List"
+    "message": "Return to list",
+    "englishSource": "Return to list"
   },
   "activity": {
     "message": "Деятельность",
@@ -6870,7 +7045,7 @@
   },
   "permissionUponRequest": {
     "message": "По запросу",
-    "englishSource": "Upon Request"
+    "englishSource": "Upon request"
   },
   "permissionAutomatic": {
     "message": "Автоматический",
@@ -6894,7 +7069,7 @@
   },
   "transferDetails": {
     "message": "Детали перевода",
-    "englishSource": "Transfer Details"
+    "englishSource": "Transfer details"
   },
   "advancedDetails": {
     "message": "Подробная информация",
@@ -6918,7 +7093,7 @@
   },
   "enterAddress": {
     "message": "Введите адрес",
-    "englishSource": "Enter Address"
+    "englishSource": "Enter address"
   },
   "testnet": {
     "message": "Тестовая сеть",
@@ -6932,10 +7107,6 @@
     "message": "Неверная сумма",
     "englishSource": "Invalid amount"
   },
-  "tokenPrice": {
-    "message": "Цена токена",
-    "englishSource": "Token price"
-  },
   "tokenInfo": {
     "message": "Информация о токене",
     "englishSource": "Token info"
@@ -6943,10 +7114,6 @@
   "tokenDetailPnlTitle": {
     "message": "Прибыль и убыток",
     "englishSource": "Profit and loss"
-  },
-  "tokenDetailPnlUnrealized": {
-    "message": "Нереализованный",
-    "englishSource": "Unrealized"
   },
   "tokenDetailPnlCost": {
     "message": "Стоимость по прибытии",
@@ -6956,20 +7123,8 @@
     "message": "Среднее значение по прибытии",
     "englishSource": "Average value at arrival"
   },
-  "tokenDetailPnlAverageCostValue": {
-    "message": "$amount$ за $symbol$",
-    "englishSource": "$amount$ per $symbol$",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      },
-      "symbol": {
-        "content": "$2"
-      }
-    }
-  },
   "tokenDetailPnlPercent": {
-    "message": "$percent$",
+    "message": "$percent$%",
     "englishSource": "$percent$%",
     "placeholders": {
       "percent": {
@@ -7048,7 +7203,7 @@
   },
   "orderTracking": {
     "message": "Отслеживание заказа",
-    "englishSource": "Order Tracking"
+    "englishSource": "Order tracking"
   },
   "orderStatus": {
     "message": "Статус",
@@ -7318,7 +7473,7 @@
   },
   "faucetRequestTitle": {
     "message": "Faucet Запрос",
-    "englishSource": "Faucet Request"
+    "englishSource": "Faucet request"
   },
   "share": {
     "message": "Поделиться",
@@ -7444,7 +7599,7 @@
   },
   "confirmDeposit": {
     "message": "Подтвердить депозит",
-    "englishSource": "Confirm Deposit"
+    "englishSource": "Confirm deposit"
   },
   "bridgeDepositProcessing": {
     "message": "Подтверждение депозита через мост",
@@ -7516,10 +7671,6 @@
       }
     }
   },
-  "bridgeDepositSubmitted": {
-    "message": "Мост запущен!",
-    "englishSource": "Bridge initiated!"
-  },
   "bridgeDepositDeliveryDescription": {
     "message": "Исходная транзакция подтверждена. Ваши средства появятся в Miden после завершения доставки через мост.",
     "englishSource": "The source transaction is confirmed. Your funds will appear on Miden when bridge delivery completes."
@@ -7561,7 +7712,7 @@
   },
   "claimAsset": {
     "message": "Получить актив",
-    "englishSource": "Claim Asset"
+    "englishSource": "Claim asset"
   },
   "claimAssetSubmitted": {
     "message": "Заявка подана — средства находятся на подключенном кошельке EVM.",
@@ -7738,6 +7889,10 @@
       }
     }
   },
+  "usdcxEstimatedCircleFee": {
+    "message": "Ориентировочная комиссия Circle",
+    "englishSource": "Estimated Circle fee"
+  },
   "usdcxCircleFee": {
     "message": "Комиссия Circle",
     "englishSource": "Circle fee"
@@ -7840,7 +7995,7 @@
   },
   "receivingTx": {
     "message": "Прием Tx",
-    "englishSource": "Receiving Tx"
+    "englishSource": "Receiving tx"
   },
   "preparing": {
     "message": "Подготовка к подключению…",
@@ -7915,14 +8070,6 @@
     "message": "Владелец позиции",
     "englishSource": "Position owner"
   },
-  "earnDepositDetailsTitle": {
-    "message": "Реквизиты счета",
-    "englishSource": "Deposit details"
-  },
-  "earnWithdrawDetailsTitle": {
-    "message": "Детали вывода средств",
-    "englishSource": "Withdrawal details"
-  },
   "depositIntentLabel": {
     "message": "Намерение о внесении депозита",
     "englishSource": "Deposit intent"
@@ -7951,17 +8098,13 @@
     "message": "Доставка",
     "englishSource": "Delivering"
   },
-  "withdrawalStarted": {
-    "message": "Вывод средств начат!",
-    "englishSource": "Withdrawal Started!"
-  },
   "withdrawalStartedDescription": {
     "message": "Ваши средства переносятся обратно в Miden. Отслеживайте процесс перевода в разделе «Активность».",
     "englishSource": "Your funds are being bridged back to Miden. Track delivery in Activity."
   },
   "withdrawalProcessing": {
     "message": "Обработка вывода средств",
-    "englishSource": "Processing Withdrawal"
+    "englishSource": "Processing withdrawal"
   },
   "withdrawalProcessingDescription": {
     "message": "Подписка и отправка заявки на вывод средств без комиссии в Epoch. Обычно это занимает несколько секунд.",
@@ -7969,19 +8112,19 @@
   },
   "withdrawalFailed": {
     "message": "Снятие средств не удалось",
-    "englishSource": "Withdrawal Failed"
+    "englishSource": "Withdrawal failed"
   },
   "transactionComplete": {
     "message": "Сделка завершена!",
-    "englishSource": "Transaction Complete!"
+    "englishSource": "Transaction complete!"
   },
   "totalPaid": {
     "message": "Общая сумма к оплате",
-    "englishSource": "Total Paid"
+    "englishSource": "Total paid"
   },
   "totalConsumed": {
     "message": "Всего принято",
-    "englishSource": "Total Accepted"
+    "englishSource": "Total accepted"
   },
   "notesConsumed": {
     "message": "ID переводов",
@@ -7993,7 +8136,7 @@
   },
   "noteTypeLabel": {
     "message": "Note Тип",
-    "englishSource": "Note Type"
+    "englishSource": "Note type"
   },
   "sourceTx": {
     "message": "Идентификатор транзакции",
@@ -8001,7 +8144,7 @@
   },
   "developerSettingsTitle": {
     "message": "Настройки для разработчиков",
-    "englishSource": "Developer Settings"
+    "englishSource": "Developer settings"
   },
   "developerSettingsWarningTitle": {
     "message": "Для опытных пользователей",
@@ -8072,8 +8215,12 @@
     "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
-    "message": "Стоимость токенов без кавычек — 1 доллар (только в тестовых сетях)",
-    "englishSource": "Value unquoted tokens at $1 (test networks only)"
+    "message": "Оценивать токены без котировки в 1 $",
+    "englishSource": "Value unquoted tokens at $1"
+  },
+  "devNominalUnquotedPriceHint": {
+    "message": "Только тестовые сети",
+    "englishSource": "Test networks only"
   },
   "devEndpointChecking": {
     "message": "Проверка…",
@@ -8324,7 +8471,7 @@
   },
   "activityAcceptTransfer": {
     "message": "Принять перевод",
-    "englishSource": "Accept Transfer"
+    "englishSource": "Accept transfer"
   },
   "activityDateUnavailable": {
     "message": "Дата отсутствует",
@@ -8368,7 +8515,7 @@
   },
   "acceptAll": {
     "message": "Принять всё",
-    "englishSource": "Accept All"
+    "englishSource": "Accept all"
   },
   "networkNoticeBody": {
     "message": "Эта среда предназначена для тестирования. Всё, что у вас здесь находится, представляет собой тестовые токены, не имеющие денежной стоимости.",
@@ -8647,7 +8794,7 @@
   },
   "pendingNotesPromptAction": {
     "message": "Смотреть сейчас",
-    "englishSource": "See Now"
+    "englishSource": "See now"
   },
   "updateNotificationTitle": {
     "message": "Update available",
@@ -8927,7 +9074,7 @@
   },
   "earnTitle": {
     "message": "Ваш доход",
-    "englishSource": "Your Earnings"
+    "englishSource": "Your earnings"
   },
   "moreInfoAbout": {
     "message": "Подробнее о $label$",
@@ -9206,6 +9353,10 @@
     "message": "Первое подтверждение выполнено. Ваш кошелек попросит вас подтвердить ещё раз — оставьте этот экран открытым.",
     "englishSource": "The first confirmation is done. Your wallet will ask you to confirm again - keep this screen open."
   },
+  "moreDetails": {
+    "message": "Подробнее",
+    "englishSource": "More details"
+  },
   "advancedOptions": {
     "message": "Дополнительные параметры",
     "englishSource": "Advanced options"
@@ -9376,7 +9527,7 @@
   },
   "bridgeRankBestPrice": {
     "message": "Лучшая цена",
-    "englishSource": "Best Price"
+    "englishSource": "Best price"
   },
   "bridgeRankBestValue": {
     "message": "Наилучшая стоимость",
@@ -9799,10 +9950,6 @@
     "message": "Комиссия за снятие средств",
     "englishSource": "Withdrawal fee"
   },
-  "oneClickDepositInstructions": {
-    "message": "Инструкции по депозиту",
-    "englishSource": "Deposit instructions"
-  },
   "oneClickManualDepositNotice": {
     "message": "Отправьте точно указанную ниже сумму через выбранную сеть. Обмен начнется только после того, как перевод поступит на адрес пополнения.",
     "englishSource": "Send the exact amount below from the selected network. The swap starts only after the transfer reaches the deposit address."
@@ -9906,10 +10053,6 @@
   "oneClickDeliveryStatus": {
     "message": "Доставка кошелька",
     "englishSource": "Wallet delivery"
-  },
-  "oneClickStatusDelivered": {
-    "message": "Получено в кошельке",
-    "englishSource": "Received in wallet"
   },
   "oneClickDeliveryArriving": {
     "message": "Поступление в кошелек Miden",
@@ -10016,6 +10159,15 @@
   "nearIntentsRefundAddress": {
     "message": "Адрес для возврата средств",
     "englishSource": "Refund address"
+  },
+  "depositFlowRefundPlaceholder": {
+    "message": "Адрес возврата $chain$",
+    "englishSource": "$chain$ refund address",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
   },
   "nearIntentsRefundPlaceholder": {
     "message": "Ваш адрес $chain$",
@@ -10426,6 +10578,89 @@
     "message": "Игры, которые стоит попробовать",
     "englishSource": "Games to try"
   },
+  "quickActions": {
+    "message": "Быстрые действия",
+    "englishSource": "Quick actions"
+  },
+  "helperName": {
+    "message": "Bread поможет",
+    "englishSource": "Bread helps"
+  },
+  "helperHeading": {
+    "message": "Что вы хотите сделать со своими деньгами?",
+    "englishSource": "What do you want to do with your money?"
+  },
+  "helperHint": {
+    "message": "Спрашивайте как угодно.",
+    "englishSource": "Ask any way you like."
+  },
+  "helperPlaceholder": {
+    "message": "Сообщение для Bread",
+    "englishSource": "Message Bread"
+  },
+  "helperSpeak": {
+    "message": "Говорить",
+    "englishSource": "Speak"
+  },
+  "helperListening": {
+    "message": "Слушаю…",
+    "englishSource": "Listening…"
+  },
+  "helperStopListening": {
+    "message": "Перестать слушать",
+    "englishSource": "Stop listening"
+  },
+  "helperMicDenied": {
+    "message": "Разрешите микрофон и распознавание речи в Настройках, чтобы говорить с Bread.",
+    "englishSource": "Allow the microphone and speech recognition in Settings to talk to Bread."
+  },
+  "helperMicFailed": {
+    "message": "Не расслышал. Повторите или напишите.",
+    "englishSource": "I didn’t catch that. Try again, or type it."
+  },
+  "helperUnavailable": {
+    "message": "Сейчас не могу ответить. Попробуйте чуть позже.",
+    "englishSource": "I can’t answer right now. Try again in a moment."
+  },
+  "helperUnclear": {
+    "message": "Не понял. Скажите иначе.",
+    "englishSource": "I didn’t get that. Try saying it another way."
+  },
+  "helperSuggestSwap": {
+    "message": "Обменять $amount$ $from$ на $to$",
+    "englishSource": "Swap $amount$ $from$ to $to$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "from": {
+        "content": "$2"
+      },
+      "to": {
+        "content": "$3"
+      }
+    }
+  },
+  "helperSuggestWeek": {
+    "message": "Как изменились мои деньги за неделю?",
+    "englishSource": "How did my money do this week?"
+  },
+  "helperSuggestSent": {
+    "message": "Сколько я отправил в этом месяце?",
+    "englishSource": "How much did I send this month?"
+  },
+  "helperStepsHeading": {
+    "message": "Вот план. Откройте каждый шаг.",
+    "englishSource": "Here’s the plan. Open each step."
+  },
+  "helperRecipientHint": {
+    "message": "Введите имя или вставьте адрес.",
+    "englishSource": "Type a name or paste an address."
+  },
+  "quickActionsHoldHint": {
+    "message": "Удерживайте, чтобы открыть быстрые действия",
+    "englishSource": "Hold for quick actions"
+  },
   "arcadeQuickActions": {
     "message": "Сокращения в Arcade",
     "englishSource": "Arcade shortcuts"
@@ -10677,19 +10912,19 @@
   },
   "epochAwaitingReturn": {
     "message": "В ожидании возврата",
-    "englishSource": "Awaiting Return"
+    "englishSource": "Awaiting return"
   },
   "epochReadyToClaim": {
     "message": "Готовы к получению",
-    "englishSource": "Ready to Claim"
+    "englishSource": "Ready to claim"
   },
   "epochReturningFunds": {
     "message": "Возврат средств",
-    "englishSource": "Returning Funds"
+    "englishSource": "Returning funds"
   },
   "epochFundsReturned": {
     "message": "Возвращённые средства",
-    "englishSource": "Funds Returned"
+    "englishSource": "Funds returned"
   },
   "epochReturnWaiting": {
     "message": "Ваши средства остаются на Miden. Вы сможете получить их после блока $block$.",
@@ -11891,10 +12126,6 @@
     "message": "Пополненный минус полученный",
     "englishSource": "Funded minus received"
   },
-  "depositFlowChange": {
-    "message": "Изменение",
-    "englishSource": "Change"
-  },
   "depositFlowArrivesIn": {
     "message": "Поступает в",
     "englishSource": "Arrives in"
@@ -12061,36 +12292,6 @@
   "depositFlowChooseRoute": {
     "message": "Выберите маршрут",
     "englishSource": "Choose a route"
-  },
-  "depositFlowRouteFee": {
-    "message": "Комиссия $fee$",
-    "englishSource": "$fee$ fee",
-    "placeholders": {
-      "fee": {
-        "content": "$1"
-      }
-    }
-  },
-  "depositFlowNoFee": {
-    "message": "Без комиссии",
-    "englishSource": "No fee"
-  },
-  "depositFlowMostReceived": {
-    "message": "Наиболее популярные",
-    "englishSource": "Most received"
-  },
-  "depositFlowFastest": {
-    "message": "Самый быстрый",
-    "englishSource": "Fastest"
-  },
-  "depositFlowRouteLess": {
-    "message": "$amount$ меньше",
-    "englishSource": "$amount$ less",
-    "placeholders": {
-      "amount": {
-        "content": "$1"
-      }
-    }
   },
   "depositFlowPendingReceived": {
     "message": "Депозит получен. Нажмите, чтобы завершить.",
@@ -12444,7 +12645,7 @@
   },
   "transactionTitleRegisterName": {
     "message": "Регистрация названия",
-    "englishSource": "Registering Name"
+    "englishSource": "Registering name"
   },
   "historyRegisteredName": {
     "message": "Зарегистрировано на сайте $name$",
@@ -12700,7 +12901,7 @@
     "englishSource": "Agglayer"
   },
   "depositFlowRouteEpoch": {
-    "message": "Эпоха",
+    "message": "Epoch",
     "englishSource": "Epoch"
   },
   "depositFlowRouteCircle": {
@@ -12763,6 +12964,36 @@
   "depositFlowArrivesEpoch": {
     "message": "Около 2 минут",
     "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircle": {
+    "message": "Около 2 минут",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowArrivesCircleArc": {
+    "message": "Около 1 минуты",
+    "englishSource": "About 1 minute"
+  },
+  "depositFlowRouteUnavailable": {
+    "message": "Недоступно для этой суммы",
+    "englishSource": "Not available for this amount"
+  },
+  "depositFlowRouteUnavailableChoose": {
+    "message": "Маршрут $route$ недоступен для этой суммы. Выберите другой маршрут.",
+    "englishSource": "$route$ isn't available for this amount. Choose another route.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteUnavailableAmount": {
+    "message": "Маршрут $route$ недоступен для этой суммы. Попробуйте указать другую сумму.",
+    "englishSource": "$route$ isn't available for this amount. Try a different amount.",
+    "placeholders": {
+      "route": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowStartFailedTitle": {
     "message": "Мост не запустился",
@@ -12868,7 +13099,7 @@
   },
   "perpsOnboardingContinue": {
     "message": "Начать торговлю",
-    "englishSource": "Start Trading"
+    "englishSource": "Start trading"
   },
   "perpsCloseOnlyTitle": {
     "message": "Режим Только Закрытие",
@@ -12880,11 +13111,11 @@
   },
   "perpsTotalEquity": {
     "message": "Общий капитал",
-    "englishSource": "Total Equity"
+    "englishSource": "Total equity"
   },
   "perpsMarginUsed": {
     "message": "Занятая маржа",
-    "englishSource": "Margin Used"
+    "englishSource": "Margin used"
   },
   "perpsWithdrawable": {
     "message": "Доступно к выводу",
@@ -12908,15 +13139,15 @@
   },
   "perpsOpenPositions": {
     "message": "Открытые позиции",
-    "englishSource": "Open Positions"
+    "englishSource": "Open positions"
   },
   "perpsOpenOrders": {
     "message": "Активные ордера",
-    "englishSource": "Open Orders"
+    "englishSource": "Open orders"
   },
   "perpsOpenOrdersCount": {
     "message": "$count$ активн. ордеров",
-    "englishSource": "$count$ Open Orders",
+    "englishSource": "$count$ open orders",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -12937,7 +13168,7 @@
   },
   "perpsReduceOnlyTag": {
     "message": "Только уменьш.",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsMarkets": {
     "message": "Рынки",
@@ -12994,7 +13225,7 @@
   },
   "perpsSettingsTitle": {
     "message": "Настройки Perps",
-    "englishSource": "Perps Settings"
+    "englishSource": "Perps settings"
   },
   "perpsSettingsButton": {
     "message": "Настройки Perps",
@@ -13002,7 +13233,7 @@
   },
   "perpsProModeLabel": {
     "message": "Про-режим",
-    "englishSource": "Pro Mode"
+    "englishSource": "Pro mode"
   },
   "perpsProModeDescription": {
     "message": "Свечи, стакан L2, лимит/стоп-ордера и параметры TIF.",
@@ -13010,11 +13241,11 @@
   },
   "perpsSlippageLabel": {
     "message": "Макс. проскальзывание",
-    "englishSource": "Default Max Slippage"
+    "englishSource": "Default max slippage"
   },
   "perpsBuilderFeeLabel": {
     "message": "Комиссия кошелька",
-    "englishSource": "Wallet Builder Fee"
+    "englishSource": "Wallet builder fee"
   },
   "perpsBuilderFeeValue": {
     "message": "$bps$ bps",
@@ -13027,7 +13258,7 @@
   },
   "perpsRecoveryLinkTitle": {
     "message": "Поиск адресов",
-    "englishSource": "Address Recovery"
+    "englishSource": "Address recovery"
   },
   "perpsRecoveryLinkSubtitle": {
     "message": "Сканировать детерминированные адреса на наличие средств.",
@@ -13035,7 +13266,7 @@
   },
   "perpsTradingAddressTitle": {
     "message": "Торговые адреса",
-    "englishSource": "Trading Addresses"
+    "englishSource": "Trading addresses"
   },
   "perpsSwitchAddressLabel": {
     "message": "Сменить торговый адрес",
@@ -13043,7 +13274,7 @@
   },
   "perpsDefaultAddressName": {
     "message": "Торговый адрес #$num$",
-    "englishSource": "Trading Address #$num$",
+    "englishSource": "Trading address #$num$",
     "placeholders": {
       "num": {
         "content": "$1"
@@ -13072,7 +13303,7 @@
   },
   "perpsCreateAddress": {
     "message": "Создать новый адрес",
-    "englishSource": "Create New Address"
+    "englishSource": "Create new address"
   },
   "perpsCreateAddressCapReached": {
     "message": "Уже 5 пустых адресов подряд. Пополните один перед созданием нового.",
@@ -13080,7 +13311,7 @@
   },
   "perpsCreateWarningTitle": {
     "message": "Комиссия активации HyperCore 1,00 $",
-    "englishSource": "HyperCore $1.00 Activation Fee"
+    "englishSource": "HyperCore $1.00 activation fee"
   },
   "perpsCreateWarningBody": {
     "message": "Новый адрес изолирует сделки в сети, но HyperCore взимает разово 1,00 $ USDC при первом депозите. У активных адресов комиссия 0 $.",
@@ -13177,7 +13408,7 @@
   },
   "perps24hChange": {
     "message": "Изм. 24ч",
-    "englishSource": "24h Change"
+    "englishSource": "24h change"
   },
   "perpsFundingRate": {
     "message": "Фандинг / ч",
@@ -13185,7 +13416,7 @@
   },
   "perpsOpenInterest": {
     "message": "Откр. интерес",
-    "englishSource": "Open Interest"
+    "englishSource": "Open interest"
   },
   "perpsChartTab": {
     "message": "График",
@@ -13193,7 +13424,7 @@
   },
   "perpsOrderBookTab": {
     "message": "Стакан L2",
-    "englishSource": "Order Book"
+    "englishSource": "Order book"
   },
   "perpsPriceColumn": {
     "message": "Цена",
@@ -13284,11 +13515,11 @@
   },
   "perpsOrderTypeStopMarket": {
     "message": "Стоп-Рын",
-    "englishSource": "Stop Mkt"
+    "englishSource": "Stop mkt"
   },
   "perpsOrderTypeStopLimit": {
     "message": "Стоп-Лим",
-    "englishSource": "Stop Lmt"
+    "englishSource": "Stop lmt"
   },
   "perpsMarginCross": {
     "message": "Кросс",
@@ -13345,15 +13576,15 @@
   },
   "perpsReduceOnlyLabel": {
     "message": "Только уменьшение",
-    "englishSource": "Reduce-Only"
+    "englishSource": "Reduce-only"
   },
   "perpsTpLabel": {
     "message": "Take Profit (опц.)",
-    "englishSource": "Take Profit (optional)"
+    "englishSource": "Take profit (optional)"
   },
   "perpsSlLabel": {
     "message": "Stop Loss (опц.)",
-    "englishSource": "Stop Loss (optional)"
+    "englishSource": "Stop loss (optional)"
   },
   "perpsPricePlaceholder": {
     "message": "0.00",
@@ -13485,11 +13716,11 @@
   },
   "perpsSwipeLong": {
     "message": "Свайп для Лонга",
-    "englishSource": "Swipe to Long"
+    "englishSource": "Swipe to long"
   },
   "perpsSwipeShort": {
     "message": "Свайп для Шорта",
-    "englishSource": "Swipe to Short"
+    "englishSource": "Swipe to short"
   },
   "perpsSwipeSubmitting": {
     "message": "Отправка ордера…",
@@ -13505,7 +13736,7 @@
   },
   "perpsQuickFundTitle": {
     "message": "Пополнить адрес",
-    "englishSource": "Fund Trading Address"
+    "englishSource": "Fund trading address"
   },
   "perpsFundingRailNear": {
     "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
@@ -13596,7 +13827,7 @@
   },
   "perpsClosePositionCta": {
     "message": "Закрыть",
-    "englishSource": "Close Position"
+    "englishSource": "Close position"
   },
   "perpsReversePositionCta": {
     "message": "Развернуть",
@@ -13645,7 +13876,7 @@
   },
   "perpsMarginDrawerTitle": {
     "message": "Маржа ($coin$)",
-    "englishSource": "Adjust Margin ($coin$)",
+    "englishSource": "Adjust margin ($coin$)",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13666,11 +13897,11 @@
   },
   "perpsMarginConfirmCta": {
     "message": "Обновить маржу",
-    "englishSource": "Update Margin"
+    "englishSource": "Update margin"
   },
   "perpsReverseDrawerTitle": {
     "message": "Развернуть $coin$",
-    "englishSource": "Reverse $coin$ Position",
+    "englishSource": "Reverse $coin$ position",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -13717,7 +13948,7 @@
   },
   "perpsShareModalTitle": {
     "message": "Карточка PnL",
-    "englishSource": "Share Position PnL"
+    "englishSource": "Share position PnL"
   },
   "perpsShareShowDollarLabel": {
     "message": "Показать сумму PnL в $",
@@ -13729,7 +13960,7 @@
   },
   "perpsShareCopyCta": {
     "message": "Копировать",
-    "englishSource": "Copy Image"
+    "englishSource": "Copy image"
   },
   "perpsShareCopied": {
     "message": "Скопировано",
@@ -13749,7 +13980,7 @@
   },
   "perpsDepositConfirmCta": {
     "message": "Отправить депозит",
-    "englishSource": "Submit Deposit"
+    "englishSource": "Submit deposit"
   },
   "perpsDepositSubmitted": {
     "message": "Депозит отправлен",
@@ -13826,7 +14057,7 @@
   },
   "perpsHistoryTitle": {
     "message": "История Perps",
-    "englishSource": "Perps History"
+    "englishSource": "Perps history"
   },
   "perpsHistoryTabFills": {
     "message": "Сделки",
@@ -13868,7 +14099,7 @@
   },
   "perpsRecoveryTitle": {
     "message": "Восстановление адресов",
-    "englishSource": "Trading Address Recovery"
+    "englishSource": "Trading address recovery"
   },
   "perpsRecoveryDescription": {
     "message": "Сканирует детерминированные адреса с порогом пропуска 5 на балансы HyperCore.",
@@ -13876,7 +14107,7 @@
   },
   "perpsRecoveryRunScan": {
     "message": "Запустить скан",
-    "englishSource": "Run Gap-Limit Scan"
+    "englishSource": "Run gap-limit scan"
   },
   "perpsRecoveryScanNext": {
     "message": "След. 10 адресов",
@@ -14133,7 +14364,7 @@
   },
   "predictionsCloseOnlyBadge": {
     "message": "Только закрытие",
-    "englishSource": "Close-Only"
+    "englishSource": "Close-only"
   },
   "predictionsCloseOnlyBannerBody": {
     "message": "Новые депозиты и покупки недоступны в вашем регионе. Продажа и вывод USDC работают.",
@@ -14292,7 +14523,7 @@
   },
   "predictionsFundingRailCctp": {
     "message": "Мост USDC Arbitrum",
-    "englishSource": "Arbitrum USDC Bridge"
+    "englishSource": "Arbitrum USDC bridge"
   },
   "predictionsFundingRailLabel": {
     "message": "Способ перевода",
@@ -15263,7 +15494,7 @@
   },
   "perpsOpenOrdersCountOne": {
     "message": "1 открытый ордер",
-    "englishSource": "1 Open Order"
+    "englishSource": "1 open order"
   },
   "marketsSearchAllVenues": {
     "message": "Искать на всех рынках ($count$)",
@@ -15297,7 +15528,7 @@
   },
   "redPacketsClaimCta": {
     "message": "Получить по ссылке",
-    "englishSource": "Claim Link"
+    "englishSource": "Claim link"
   },
   "redPacketsClaimFailed": {
     "message": "Не удалось получить красный конверт",
@@ -15329,7 +15560,7 @@
   },
   "redPacketsCreateSubmit": {
     "message": "Создать и поделиться конвертом",
-    "englishSource": "Create & Share Red Packet"
+    "englishSource": "Create & share Red Packet"
   },
   "redPacketsCreateTitle": {
     "message": "Новый красный конверт",
@@ -15339,9 +15570,17 @@
     "message": "Пока нет полученных красных конвертов",
     "englishSource": "No claimed Red Packets yet"
   },
+  "redPacketsEmptyReceivedHint": {
+    "message": "Полученные конверты появятся здесь.",
+    "englishSource": "Packets you claim will show up here."
+  },
   "redPacketsEmptySent": {
     "message": "Пока нет отправленных красных конвертов",
     "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsEmptySentHint": {
+    "message": "Отправленные конверты появятся здесь.",
+    "englishSource": "Packets you send will show up here."
   },
   "redPacketsErrorAllClaimed": {
     "message": "Все подарки из этого красного конверта уже получены.",
@@ -15519,7 +15758,7 @@
   },
   "redPacketsReclaimLockedUntil": {
     "message": "Заблокировано до блока #$block$ (~$duration$)",
-    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "englishSource": "Locked until block #$block$ (~$duration$)",
     "placeholders": {
       "block": {
         "content": "$1"
@@ -15547,7 +15786,7 @@
   },
   "redPacketsSealedGiftFallback": {
     "message": "Запечатанный подарок Miden",
-    "englishSource": "Sealed Miden Gift"
+    "englishSource": "Sealed Miden gift"
   },
   "redPacketsSealedOnboardingHint": {
     "message": "Создайте или импортируйте кошелёк, чтобы открыть подарок — он ждёт вас здесь.",
@@ -15599,7 +15838,7 @@
   },
   "redPacketsSendIMessageLink": {
     "message": "Отправить ссылку в Сообщениях",
-    "englishSource": "Send Link in Messages"
+    "englishSource": "Send link in Messages"
   },
   "redPacketsIMessageCardReady": {
     "message": "Карточка готова. Откройте беседу в Сообщениях, нажмите +, затем Bread Red Packet. Выберите подарок, чтобы добавить его в черновик.",
@@ -15619,7 +15858,7 @@
   },
   "redPacketsShareCopy": {
     "message": "Копировать ссылку",
-    "englishSource": "Copy Link"
+    "englishSource": "Copy link"
   },
   "redPacketsShareFailed": {
     "message": "Не удалось открыть способ отправки",
@@ -15639,7 +15878,7 @@
   },
   "redPacketsShareQr": {
     "message": "QR-код",
-    "englishSource": "QR Code"
+    "englishSource": "QR code"
   },
   "redPacketsShareSignal": {
     "message": "Signal",
@@ -15679,11 +15918,11 @@
   },
   "redPacketsSplitEqual": {
     "message": "Поровну",
-    "englishSource": "Equal Split"
+    "englishSource": "Equal split"
   },
   "redPacketsSplitLucky": {
     "message": "Случайный выбор",
-    "englishSource": "Lucky Random"
+    "englishSource": "Lucky random"
   },
   "redPacketsSplitModeLabel": {
     "message": "Распределение суммы",
@@ -15699,7 +15938,7 @@
   },
   "redPacketsTapToUnwrap": {
     "message": "Нажмите, чтобы открыть конверт",
-    "englishSource": "Tap to Unwrap Envelope"
+    "englishSource": "Tap to unwrap envelope"
   },
   "redPacketsTitle": {
     "message": "Красные конверты",
@@ -15715,7 +15954,7 @@
   },
   "redPacketsUnwrappedBadge": {
     "message": "Конверт открыт",
-    "englishSource": "Envelope Unwrapped"
+    "englishSource": "Envelope unwrapped"
   },
   "alertsActionAddMargin": {
     "message": "Добавить маржу",
@@ -15723,7 +15962,7 @@
   },
   "alertsActionReview": {
     "message": "Посмотреть подробности",
-    "englishSource": "View Details"
+    "englishSource": "View details"
   },
   "alertsActionTrade": {
     "message": "Торговать",
@@ -15731,15 +15970,15 @@
   },
   "alertsActionViewMarket": {
     "message": "Открыть рынок",
-    "englishSource": "View Market"
+    "englishSource": "View market"
   },
   "alertsAddRuleCta": {
     "message": "Добавить оповещение",
-    "englishSource": "Add Alert"
+    "englishSource": "Add alert"
   },
   "alertsBellMutedAria": {
     "message": "Оповещения (без звука)",
-    "englishSource": "Alerts (Muted)"
+    "englishSource": "Alerts (muted)"
   },
   "alertsBellUnreadAria": {
     "message": "Оповещения (непрочитанных: $count$)",
@@ -15752,7 +15991,7 @@
   },
   "alertsBridgeSettlementRuleTitle": {
     "message": "Обновление статуса расчёта через мост",
-    "englishSource": "Bridge Settlement Update"
+    "englishSource": "Bridge settlement update"
   },
   "alertsBurnerWatchDesc": {
     "message": "Следите за открытыми позициями по перпам и прогнозам, даже когда приложение закрыто.",
@@ -15760,11 +15999,11 @@
   },
   "alertsBurnerWatchTitle": {
     "message": "Отслеживать торговые счета",
-    "englishSource": "Watch Trading Accounts"
+    "englishSource": "Watch trading accounts"
   },
   "alertsCategoriesSectionTitle": {
     "message": "Категории оповещений",
-    "englishSource": "Alert Categories"
+    "englishSource": "Alert categories"
   },
   "alertsCategoryPerps": {
     "message": "Перпы",
@@ -15792,19 +16031,19 @@
   },
   "alertsCreateCta": {
     "message": "Создать оповещение",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCreateRuleCta": {
     "message": "Создать оповещение",
-    "englishSource": "Create Alert"
+    "englishSource": "Create alert"
   },
   "alertsCrossMarginCloseCta": {
     "message": "Сократить или закрыть позицию",
-    "englishSource": "Reduce or Close Position"
+    "englishSource": "Reduce or close position"
   },
   "alertsCrossMarginDepositCta": {
     "message": "Внести обеспечение",
-    "englishSource": "Deposit Collateral"
+    "englishSource": "Deposit collateral"
   },
   "alertsCrossMarginRescueBody": {
     "message": "Позиция $coin$-USD использует кросс-маржу. Обеспечение счёта распределяется между позициями. Внесите обеспечение или сократите позицию.",
@@ -15817,11 +16056,11 @@
   },
   "alertsCrossMarginRescueNoticeTitle": {
     "message": "Защита кросс-маржи",
-    "englishSource": "Cross-Margin Protection"
+    "englishSource": "Cross-margin protection"
   },
   "alertsCrossMarginRescueTitle": {
     "message": "Пополните маржу для $coin$-USD",
-    "englishSource": "$coin$-USD Margin Rescue",
+    "englishSource": "$coin$-USD margin rescue",
     "placeholders": {
       "coin": {
         "content": "$1"
@@ -15830,7 +16069,7 @@
   },
   "alertsCrossMarginTpSlCta": {
     "message": "Изменить Take Profit / Stop Loss",
-    "englishSource": "Edit Take Profit / Stop Loss"
+    "englishSource": "Edit take profit / stop loss"
   },
   "alertsCurrentOddsLabel": {
     "message": "Текущая вероятность для «$side$»",
@@ -15896,7 +16135,7 @@
   },
   "alertsEnableOsNotifications": {
     "message": "Включить уведомления",
-    "englishSource": "Enable Notifications"
+    "englishSource": "Enable notifications"
   },
   "alertsExistingForTarget": {
     "message": "Оповещения по этому активу",
@@ -15924,7 +16163,7 @@
   },
   "alertsFocusMuteLabel": {
     "message": "Режим «Фокус»",
-    "englishSource": "Focus Mute"
+    "englishSource": "Focus mute"
   },
   "alertsFocusMutedBannerBody": {
     "message": "Звуки и баннеры оповещений отключены.",
@@ -15932,7 +16171,7 @@
   },
   "alertsFocusMutedBannerTitle": {
     "message": "Режим «Фокус» включён",
-    "englishSource": "Focus Mute active"
+    "englishSource": "Focus mute active"
   },
   "alertsFocusOff": {
     "message": "Выкл.",
@@ -15981,7 +16220,7 @@
   },
   "alertsMasterToggleTitle": {
     "message": "Включить оповещения",
-    "englishSource": "Enable Alerts"
+    "englishSource": "Enable alerts"
   },
   "alertsMismatchBody": {
     "message": "Это уведомление сработало для аккаунта $account$. Переключите аккаунт, чтобы увидеть подробности.",
@@ -16003,11 +16242,11 @@
   },
   "alertsModePctMove": {
     "message": "Изменение за 24 ч (%)",
-    "englishSource": "24h % Move"
+    "englishSource": "24h % move"
   },
   "alertsModePriceTarget": {
     "message": "Целевая цена",
-    "englishSource": "Price Target"
+    "englishSource": "Price target"
   },
   "alertsNoteTagWakeupDesc": {
     "message": "Приватные сигналы для проверки входящих Note (14-битный префикс).",
@@ -16015,11 +16254,11 @@
   },
   "alertsNoteTagWakeupTitle": {
     "message": "Push-сигнал для проверки Note",
-    "englishSource": "Note Wakeup Push"
+    "englishSource": "Note wakeup push"
   },
   "alertsNoteWakeupRuleTitle": {
     "message": "Сигнал о входящей Note",
-    "englishSource": "Incoming Note Wakeup"
+    "englishSource": "Incoming note wakeup"
   },
   "alertsOsPermissionLabel": {
     "message": "Системное разрешение",
@@ -16090,7 +16329,7 @@
   },
   "alertsPermissionDeniedTitle": {
     "message": "Системные уведомления заблокированы",
-    "englishSource": "OS Notifications Blocked"
+    "englishSource": "OS notifications blocked"
   },
   "alertsPermissionPrimerBody": {
     "message": "Разрешите системные уведомления, чтобы получать оповещения Bread, когда приложение свёрнуто или экран заблокирован.",
@@ -16106,7 +16345,7 @@
   },
   "alertsPerpsFillsRuleTitle": {
     "message": "Исполненные ордера по перпам",
-    "englishSource": "Perps Order Fills"
+    "englishSource": "Perps order fills"
   },
   "alertsPickAssetEmpty": {
     "message": "Подходящих токенов или рынков нет.",
@@ -16118,19 +16357,19 @@
   },
   "alertsPickAssetTitle": {
     "message": "Выбрать актив",
-    "englishSource": "Choose Asset"
+    "englishSource": "Choose asset"
   },
   "alertsPredictionFillsRuleTitle": {
     "message": "Исполненные ордера по прогнозам",
-    "englishSource": "Prediction Order Fills"
+    "englishSource": "Prediction order fills"
   },
   "alertsPredictionSettlementRuleTitle": {
     "message": "Расчёты по прогнозам",
-    "englishSource": "Prediction Settlements"
+    "englishSource": "Prediction settlements"
   },
   "alertsPreviewLockscreenBadge": {
     "message": "Предпросмотр на экране блокировки",
-    "englishSource": "Lockscreen Preview"
+    "englishSource": "Lockscreen preview"
   },
   "alertsPreviewRedactedBody": {
     "message": "Откройте Bread, чтобы просмотреть подробности в приватном режиме.",
@@ -16166,7 +16405,7 @@
   },
   "alertsPrivacyRichTitle": {
     "message": "Подробный предпросмотр",
-    "englishSource": "Rich Preview"
+    "englishSource": "Rich preview"
   },
   "alertsPrivacySectionSubtitle": {
     "message": "Настройте вид оповещений на заблокированном устройстве",
@@ -16174,7 +16413,7 @@
   },
   "alertsPrivacySectionTitle": {
     "message": "Приватность на экране блокировки",
-    "englishSource": "Lockscreen Privacy"
+    "englishSource": "Lockscreen privacy"
   },
   "alertsQuickTitleOdds": {
     "message": "Оповестить, когда «$side$» достигнет цели",
@@ -16187,7 +16426,7 @@
   },
   "alertsQuickTitlePrice": {
     "message": "Ценовое оповещение для $asset$",
-    "englishSource": "$asset$ Price Alert",
+    "englishSource": "$asset$ price alert",
     "placeholders": {
       "asset": {
         "content": "$1"
@@ -16200,7 +16439,7 @@
   },
   "alertsQuietAllowUrgentTitle": {
     "message": "Разрешить срочные оповещения",
-    "englishSource": "Allow Urgent Alerts"
+    "englishSource": "Allow urgent alerts"
   },
   "alertsQuietEndLabel": {
     "message": "Конец",
@@ -16208,7 +16447,7 @@
   },
   "alertsQuietHoursSectionTitle": {
     "message": "Тихие часы",
-    "englishSource": "Quiet Hours"
+    "englishSource": "Quiet hours"
   },
   "alertsQuietHoursToggleDesc": {
     "message": "Отключать звук несрочных оповещений по расписанию.",
@@ -16216,7 +16455,7 @@
   },
   "alertsQuietHoursToggleTitle": {
     "message": "Включить тихие часы",
-    "englishSource": "Enable Quiet Hours"
+    "englishSource": "Enable quiet hours"
   },
   "alertsQuietStartLabel": {
     "message": "Начало",
@@ -16232,7 +16471,7 @@
   },
   "alertsRemotePushSectionTitle": {
     "message": "Фоновая служба доставки push-уведомлений",
-    "englishSource": "Background Push Relay"
+    "englishSource": "Background push relay"
   },
   "alertsRemotePushToggleDesc": {
     "message": "Синхронизируйте ценовые правила и получайте push-сигналы для проверки со сквозным шифрованием.",
@@ -16240,7 +16479,7 @@
   },
   "alertsRemotePushToggleTitle": {
     "message": "Включить push-уведомления со сквозным шифрованием",
-    "englishSource": "Enable E2EE Push Notifications"
+    "englishSource": "Enable E2EE push notifications"
   },
   "alertsRemotePushUnavailableDesc": {
     "message": "В этой сборке служба доставки push-уведомлений не настроена. Локальные оповещения продолжают работать.",
@@ -16252,7 +16491,7 @@
   },
   "alertsRepeatLabel": {
     "message": "Повторять оповещение",
-    "englishSource": "Repeat Alert"
+    "englishSource": "Repeat alert"
   },
   "alertsResumeAlerts": {
     "message": "Возобновить",
@@ -16272,7 +16511,7 @@
   },
   "alertsRuleSavedTitle": {
     "message": "Оповещение создано",
-    "englishSource": "Alert Created"
+    "englishSource": "Alert created"
   },
   "alertsRulesEmptyDesc": {
     "message": "Установите цель для любого токена, рынка перпов или исхода прогноза.",
@@ -16288,7 +16527,7 @@
   },
   "alertsSendTestCta": {
     "message": "Отправить тестовое уведомление",
-    "englishSource": "Send Test Notification"
+    "englishSource": "Send test notification"
   },
   "alertsSettingsTitle": {
     "message": "Уведомления",
@@ -16328,7 +16567,7 @@
   },
   "alertsSwitchAccount": {
     "message": "Сменить аккаунт",
-    "englishSource": "Switch Account"
+    "englishSource": "Switch account"
   },
   "alertsTabInbox": {
     "message": "Входящие",
@@ -16464,7 +16703,7 @@
   },
   "alertsClearConfirmCta": {
     "message": "Очистить входящие",
-    "englishSource": "Clear Inbox"
+    "englishSource": "Clear inbox"
   },
   "alertsClearConfirmTitle": {
     "message": "Очистить все оповещения?",
@@ -16676,7 +16915,7 @@
   },
   "alertsEnginePredictionsBatchFillTitle": {
     "message": "Исполнено ордеров по прогнозам: $count$",
-    "englishSource": "$count$ Prediction orders filled",
+    "englishSource": "$count$ prediction orders filled",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -16842,7 +17081,7 @@
   },
   "alertsSaveChangesCta": {
     "message": "Сохранить изменения",
-    "englishSource": "Save Changes"
+    "englishSource": "Save changes"
   },
   "alertsTestPushAccepted": {
     "message": "Служба push-уведомлений приняла тестовое оповещение.",
@@ -17150,7 +17389,7 @@
   },
   "rewardsQuestCtaBridge": {
     "message": "Внести / Мост",
-    "englishSource": "Deposit / Bridge"
+    "englishSource": "Deposit / bridge"
   },
   "rewardsQuestCtaEarn": {
     "message": "Открыть Earn",
@@ -17158,11 +17397,11 @@
   },
   "rewardsQuestCtaExplore": {
     "message": "К наградам",
-    "englishSource": "View Rewards"
+    "englishSource": "View rewards"
   },
   "rewardsQuestCtaName": {
     "message": "Получить имя",
-    "englishSource": "Claim Name"
+    "englishSource": "Claim name"
   },
   "rewardsQuestCtaPerps": {
     "message": "Торговля Perps",
@@ -17507,7 +17746,7 @@
   },
   "rewardsRecapTitle": {
     "message": "Итоги сезона $number$",
-    "englishSource": "Season $number$ Recap",
+    "englishSource": "Season $number$ recap",
     "placeholders": {
       "number": {
         "content": "$1"
@@ -17963,7 +18202,7 @@
   },
   "rewardsTierUpTitle": {
     "message": "Открыт уровень «$tier$»",
-    "englishSource": "$tier$ Tier Unlocked",
+    "englishSource": "$tier$ tier unlocked",
     "placeholders": {
       "tier": {
         "content": "$1"
@@ -18078,7 +18317,7 @@
   },
   "marketDepositSuccessTitle": {
     "message": "Депозит выполнен!",
-    "englishSource": "Deposit Complete!"
+    "englishSource": "Deposit complete!"
   },
   "marketDepositAvailableDescription": {
     "message": "Ваши средства теперь доступны на Hyperliquid.",
@@ -18086,7 +18325,7 @@
   },
   "marketDepositFailedTitle": {
     "message": "Ошибка депозита",
-    "englishSource": "Deposit Failed"
+    "englishSource": "Deposit failed"
   },
   "marketDepositStartNew": {
     "message": "Начать новый депозит",
@@ -18367,11 +18606,11 @@
   },
   "shieldBurnAndRetire": {
     "message": "Вывести и архивировать",
-    "englishSource": "Burn & Retire"
+    "englishSource": "Burn & retire"
   },
   "shieldBurnSweepButton": {
     "message": "Вывести всё",
-    "englishSource": "Burn & Sweep"
+    "englishSource": "Burn & sweep"
   },
   "shieldBurnSweepSubtitle": {
     "message": "Верните активы $site$ ($address$) в приватный Miden",
@@ -18387,7 +18626,7 @@
   },
   "shieldBurnSweepTitle": {
     "message": "Возврат в Miden",
-    "englishSource": "Burn & Sweep to Miden"
+    "englishSource": "Burn & sweep to Miden"
   },
   "shieldBurnerActive": {
     "message": "Активен",
@@ -18395,7 +18634,7 @@
   },
   "shieldBurnerAddressLabel": {
     "message": "EVM-адрес",
-    "englishSource": "EVM Address"
+    "englishSource": "EVM address"
   },
   "shieldBurnerEpochLabel": {
     "message": "Слот идентичности",
@@ -18521,7 +18760,7 @@
   },
   "shieldFundFirstButton": {
     "message": "Сначала пополнить",
-    "englishSource": "Fund First"
+    "englishSource": "Fund first"
   },
   "shieldFundGaslessNote": {
     "message": "Безгазовый релей включён: комиссии EVM списываются в USDC без необходимости в нативном ETH.",
@@ -18541,7 +18780,7 @@
   },
   "shieldFundSubmit": {
     "message": "Пополнить burner",
-    "englishSource": "Fund Burner"
+    "englishSource": "Fund burner"
   },
   "shieldFundSubmitted": {
     "message": "Пополнение отправлено в Miden Transit",
@@ -18597,7 +18836,7 @@
   },
   "shieldModeOneShot": {
     "message": "Одноразовый",
-    "englishSource": "One-Shot"
+    "englishSource": "One-shot"
   },
   "shieldModeSticky": {
     "message": "Постоянный",
@@ -18668,7 +18907,7 @@
   },
   "shieldRecoveryScanButton": {
     "message": "Сканировать",
-    "englishSource": "Scan Recovery"
+    "englishSource": "Scan recovery"
   },
   "shieldRecoveryScanFailed": {
     "message": "Не удалось просканировать слоты. Проверьте RPC-подключение и повторите попытку.",
@@ -18676,7 +18915,7 @@
   },
   "shieldRecoveryScanMore": {
     "message": "Сканировать следующие $count$",
-    "englishSource": "Scan Next $count$",
+    "englishSource": "Scan next $count$",
     "placeholders": {
       "count": {
         "content": "$1"
@@ -18713,7 +18952,7 @@
   },
   "shieldRevokeAndFund": {
     "message": "Отозвать и пополнить",
-    "englishSource": "Revoke & Fund"
+    "englishSource": "Revoke & fund"
   },
   "shieldRotateButton": {
     "message": "Сменить",
@@ -18773,7 +19012,7 @@
   },
   "shieldSweepAndRotate": {
     "message": "Вывести и сменить",
-    "englishSource": "Sweep & Rotate"
+    "englishSource": "Sweep & rotate"
   },
   "shieldSweepIlliquidBlocked": {
     "message": "Переведите NFT/LP-активы или подтвердите архивирование перед закрытием.",
@@ -18842,7 +19081,7 @@
   },
   "shieldZonePublicLabel": {
     "message": "Публичный burner",
-    "englishSource": "Public Burner"
+    "englishSource": "Public burner"
   },
   "shieldZonePublicShort": {
     "message": "Публичн.",

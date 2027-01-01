@@ -11,6 +11,7 @@ import {
 import { isGuardianRequestTimeout } from 'lib/miden/guardian/serialize';
 import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
+import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import { isVaultShortfallMessage, VAULT_SHORTFALL_CODE } from 'lib/telemetry/vault-shortfall-diagnostics';
@@ -308,6 +309,10 @@ export const TRANSACTION_RETRY_UNSAFE_ERROR =
  */
 export const TRANSACTION_NEVER_COMMITTED_ERROR =
   'The network confirmed this transaction never went through, so nothing moved. It is safe to retry.';
+
+/** Never-committed copy for a Sepolia burn, which cannot be retried without a fresh review. */
+export const SEPOLIA_NEVER_COMMITTED_ERROR =
+  'The network confirmed this withdrawal never went through, so nothing moved. Start a new withdrawal if you still want to send it.';
 
 /**
  * Retry could not ask the node whether a note the row's saved request creates is already on chain, so it replays
@@ -795,6 +800,16 @@ export function isNodeOutage(error: unknown): boolean {
   return NODE_NOT_CONNECTED.test(transport) || isLikelyNetworkError(transport);
 }
 
+export const EXECUTION_FAILURE_MESSAGES: ReadonlySet<string> = new Set([
+  TRANSACTION_VAULT_SHORTFALL_ERROR,
+  CLAIM_VAULT_SHORTFALL_ERROR,
+  TRANSACTION_FEE_CONVERSION_INFO_MISSING_ERROR,
+  TRANSACTION_FEE_COMMITMENT_MISMATCH_ERROR
+]);
+
+export const isExecutionFailureMessage = (message: string | undefined): boolean =>
+  message !== undefined && EXECUTION_FAILURE_MESSAGES.has(message);
+
 /**
  * The copy for a kernel failure this module reads by its code or text, or undefined for any other text. A Failed row
  * and the dApp consent sheet's failed dry run both read it, so the sheet never shows a hashed code the row would
@@ -873,6 +888,9 @@ function classifyTransactionError(
   }
   if (isProofFreshnessUnknownError(error)) {
     return PROOF_FRESHNESS_UNKNOWN_ERROR;
+  }
+  if (isOneClickDeadlineError(error) || someInCauseChain(error, isOneClickDeadlineError)) {
+    return raw;
   }
   // A deterministic native-prover procedure-set mismatch (version/artifact skew)
   // keeps its real cause instead of being flattened into a transient remote

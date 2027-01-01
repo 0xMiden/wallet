@@ -10,7 +10,10 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { TransactionSuccess } from './TransactionSuccess';
 
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key })
+  useTranslation: () => ({ t: (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key }),
+  Trans: ({ i18nKey, values }: { i18nKey: string; values?: Record<string, string> }) => (
+    <>{[i18nKey, ...Object.values(values ?? {})].join('_')}</>
+  )
 }));
 
 jest.mock('components/Button', () => ({
@@ -167,8 +170,8 @@ describe('TransactionSuccess', () => {
   it('renders the bare success screen with no receipt rows when no transaction data', async () => {
     const { container, root } = await renderInto(<TransactionSuccess onDoneClick={() => {}} />);
 
-    // No transaction → generic title (send-typed transactions get "Payment Sent!").
-    expect(container.textContent).toContain('Transaction Complete!');
+    // No transaction -> generic title (send-typed transactions get "Payment sent!").
+    expect(container.textContent).toContain('Transaction complete!');
     // No amount, no destination, no txHash → no receipt rows, no amount block.
     expect(container.textContent).not.toContain('Total Paid');
     expect(container.textContent).not.toContain('Transaction ID');
@@ -440,6 +443,43 @@ describe('TransactionSuccess', () => {
     }
   });
 
+  it('reads the state of a Fast bridge from its row: You bridged only once it arrived', async () => {
+    mockState.assetsMetadata = { 'faucet-1': { symbol: 'USDCX', decimals: 6 } };
+    const row = (epochStatus: string) =>
+      baseTransaction({
+        type: 'bridged-send',
+        status: 2,
+        amount: 10n,
+        faucetId: 'faucet-1',
+        extraInputs: {
+          provider: 'epoch',
+          destinationAddress: '0x1111111111111111111111111111111111111111',
+          destinationNetwork: 11155111,
+          outputAmount: '9.95',
+          outputSymbol: 'USDC',
+          epochStatus
+        }
+      });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={row('pending')} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('bridging9.95 USDC');
+      expect(container.textContent).toContain('bridgeYouSentTo_10 USDCX_Sepolia');
+      expect(container.textContent).toContain('inProgress');
+      expect(container.textContent).toContain('bridgeTrackedInActivity');
+      expect(container.textContent).not.toContain('destinationNetwork');
+      await act(async () => {
+        root.render(<TransactionSuccess transaction={row('confirmed')} onDoneClick={() => {}} />);
+      });
+      expect(container.textContent).toContain('youBridged9.95 USDC');
+      expect(container.textContent).toContain('confirmed');
+      expect(container.textContent).not.toContain('bridgeTrackedInActivity');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it('labels a USDCx receipt as pending until the faucet confirms consumption', async () => {
     const transaction = baseTransaction({
       type: 'bridged-send',
@@ -457,8 +497,9 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('usdcxBurnPending');
-      expect(container.textContent).toContain('usdcxCircleWithdrawalNotice');
-      expect(container.textContent).not.toContain('Payment Sent!');
+      // The review explains the public burn; the receipt says who follows it, in view above its buttons.
+      expect(container.textContent).toContain('bridgeTrackedInActivity');
+      expect(container.textContent).not.toContain('Payment sent!');
       transaction.extraInputs.usdcxBurn.phase = 'confirmed';
       await act(async () => {
         root.render(<TransactionSuccess transaction={transaction} onDoneClick={() => {}} />);
@@ -537,7 +578,7 @@ describe('TransactionSuccess', () => {
     }
   });
 
-  it('routes SendSuccess and BridgeSuccess tx links through onViewExplorer, omits /account/bridge, and keeps consume noteIds', async () => {
+  it('routes SendSuccess and BridgeSuccess tx links through onViewExplorer, omits /account/bridge, and leaves consume noteIds to Activity', async () => {
     mockState.assetsMetadata = { 'faucet-1': { symbol: 'TST', decimals: 6 } };
     const onViewExplorer = jest.fn();
     const consumeTx = baseTransaction({
@@ -559,7 +600,7 @@ describe('TransactionSuccess', () => {
     try {
       expect(container.textContent).toContain('youReceived');
       expect(container.querySelector('a[href*="/account/bridge"]')).toBeNull();
-      expect(container.textContent).toContain('Transfer IDs');
+      expect(container.textContent).not.toContain('Transfer IDs');
       const btn = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
       expect(btn).not.toBeNull();
       btn.click();
@@ -593,15 +634,9 @@ describe('TransactionSuccess', () => {
       expect(btn).not.toBeNull();
       btn.click();
       expect(onBridgeExplorer).toHaveBeenCalledTimes(1);
-      const destBtn = bridgeView.container.querySelector(
-        'button[aria-label="viewOnBlockExplorer"]'
-      ) as HTMLButtonElement;
-      expect(destBtn).not.toBeNull();
-      destBtn.click();
-      expect(mockOpenExternalUrl).toHaveBeenCalledWith(
-        expect.objectContaining({
-          url: expect.stringContaining('0x1111111111111111111111111111111111111111')
-        })
+      expect(bridgeView.container.querySelector('a[aria-label="viewOnBlockExplorer"]')).toHaveAttribute(
+        'href',
+        expect.stringContaining('0x1111111111111111111111111111111111111111')
       );
     } finally {
       act(() => bridgeView.root.unmount());
@@ -668,7 +703,7 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('5 AAA, 3 BBB');
-      expect(container.textContent).toContain('Total Accepted');
+      expect(container.textContent).toContain('Total accepted');
       expect(container.textContent).not.toContain('youReceived');
       expect(container.textContent).not.toContain('$10');
       expect(container.querySelector('[data-testid="token-usd-value"]')).toBeNull();
@@ -693,8 +728,7 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).toContain('to');
     // Bridge sends carry a Route row: speed and provider.
     expect(container.textContent).toContain('route');
-    expect(container.textContent).toContain('Fast');
-    expect(container.textContent).toContain('Via Epoch');
+    expect(container.textContent).toContain('fast · bridgeRouteViaEpoch');
     act(() => root.unmount());
   });
 
@@ -734,35 +768,36 @@ describe('TransactionSuccess', () => {
       );
 
     it.each(['bridged-send', 'send'])(
-      'says the funds are sent and Activity follows the delivery, with the estimate and minimum, for a %s row',
+      'says it is bridging and Activity follows the delivery, with what arrives, what was sent and the minimum, for a %s row',
       async shape => {
         const { container, root } = await renderInto(
           <TransactionSuccess transaction={rowOf(shape, oneClick('processing'))} onDoneClick={() => {}} />
         );
 
-        expect(container.textContent).toContain('Payment Sent!');
-        expect(container.textContent).toContain('nearIntentsSendSentDescription');
+        expect(container.textContent).toContain('bridging19.65 USDC');
+        expect(container.textContent).not.toContain('youBridged');
+        expect(container.textContent).toContain('bridgeTrackedInActivity');
         // The sent side comes from the row quote: the wallet has no metadata for the faucet here.
-        expect(container.textContent).toContain('0.000962 ETH');
+        expect(container.textContent).toMatch(/bridgeYouSentTo_0\.00096\d* ETH_Solana/);
         expect(container.textContent).not.toContain('Unknown');
         expect(container.textContent).toContain('SoLaNaRecipient');
         expect(container.textContent).not.toContain('mm1depositaddress');
         expect(container.textContent).toContain('Solana');
-        expect(container.textContent).toContain('nearIntentsSendExpectedAmount');
-        expect(container.textContent).toContain('≈ 19.65 USDC');
+        expect(container.textContent).toContain('19.65 USDC');
+        expect(container.textContent).toContain('inProgress');
+        // ETH left and USDC arrives: the sent token's logo never stands for the other coin in a row.
+        expect(container.querySelectorAll('[data-testid="receipt-token-logo"]')).toHaveLength(1);
         expect(container.textContent).toContain('oneClickMinimumReceived');
         expect(container.textContent).toContain('19.4 USDC');
         expect(container.textContent).not.toContain('nearIntentsYouReceived');
         expect(container.textContent).not.toContain('nearIntentsDestinationTransaction');
-        expect(container.textContent).not.toContain('Fast');
-        expect(ctaTitles(container)).toEqual(['viewInActivities', 'done']);
-        expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
+        expect(container.textContent).not.toContain('fast');
+        expect(ctaTitles(container)).toEqual(['done', 'viewInActivities']);
         act(() => root.unmount());
       }
     );
 
-    it('shows the amount received and the destination transaction once 1Click reports them', async () => {
-      mockOpenExternalUrl.mockClear();
+    it('leads with the amount received once 1Click reports it, and leaves the destination transaction to Activity', async () => {
       const tracking = oneClick('delivered', {
         statusResponse: {
           swapDetails: {
@@ -775,16 +810,11 @@ describe('TransactionSuccess', () => {
         <TransactionSuccess transaction={rowOf('bridged-send', tracking)} onDoneClick={() => {}} />
       );
 
-      expect(container.textContent).toContain('nearIntentsSendDeliveredDescription');
-      expect(container.textContent).toContain('nearIntentsYouReceived');
-      expect(container.textContent).toContain('19.7 USDC');
-      expect(container.textContent).not.toContain('nearIntentsSendExpectedAmount');
-      const link = container.querySelector('button[aria-label="nearIntentsViewOnExplorer"]');
-      expect(link).not.toBeNull();
-      act(() => {
-        link?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      });
-      expect(mockOpenExternalUrl).toHaveBeenCalledWith({ url: 'https://solscan.io/tx/5x', title: 'Solana' });
+      expect(container.textContent).toContain('youBridged19.7 USDC');
+      expect(container.textContent).not.toContain('bridgeTrackedInActivity');
+      expect(container.textContent).not.toContain('nearIntentsDestinationTransaction');
+      expect(container.textContent).toContain('confirmed');
+      expect(container.textContent).not.toContain('oneClickMinimumReceived');
       act(() => root.unmount());
     });
 
@@ -802,7 +832,26 @@ describe('TransactionSuccess', () => {
 
       expect(container.textContent).toContain(title);
       expect(container.textContent).toContain(text);
-      expect(container.textContent).not.toContain('Payment Sent!');
+      expect(container.textContent).toContain('Not enough liquidity');
+      // What was sent, and nothing about what would have arrived.
+      expect(container.textContent).toMatch(/0\.00096\d* ETH/);
+      expect(container.textContent).not.toContain('19.65 USDC');
+      expect(container.textContent).not.toContain('youBridged');
+      expect(container.textContent).not.toContain('oneClickMinimumReceived');
+      expect(container.textContent).toContain(phase === 'expired' ? 'statusExpired' : 'failed');
+      act(() => root.unmount());
+    });
+
+    it('draws the USDCX logo beside the USDC that arrives', async () => {
+      const tracking = oneClick('processing', {
+        faucetId: '0xusdcx',
+        originAsset: { assetId: 'miden-usdcx', blockchain: 'miden', symbol: 'USDCX', decimals: 6 }
+      });
+      const { container, root } = await renderInto(
+        <TransactionSuccess transaction={rowOf('bridged-send', tracking)} onDoneClick={() => {}} />
+      );
+
+      expect(container.querySelector('[data-faucet-id="0xusdcx"]')).not.toBeNull();
       act(() => root.unmount());
     });
   });
@@ -817,12 +866,11 @@ describe('TransactionSuccess', () => {
         onDoneClick={() => {}}
       />
     );
-    expect(container.textContent).toContain('Slow');
-    expect(container.textContent).toContain('Via Agglayer');
+    expect(container.textContent).toContain('slow · bridgeRouteViaAgglayer');
     act(() => root.unmount());
   });
 
-  it('renders a Fast Via 1Click route row with destinationAddress for a near-intents bridged send', async () => {
+  it('names the NEAR Intents route, with destinationAddress, for a near-intents bridged send', async () => {
     const { container, root } = await renderInto(
       <TransactionSuccess
         transaction={baseTransaction({
@@ -840,11 +888,10 @@ describe('TransactionSuccess', () => {
       />
     );
     expect(container.textContent).toContain('route');
-    expect(container.textContent).toContain('Fast');
-    expect(container.textContent).toContain('Via 1Click');
-    expect(container.textContent).toContain('So1anaRecipient11111111111111111111111111111');
+    expect(container.textContent).toContain('bridgeRouteNearIntents');
+    expect(container.textContent).toContain('toSo1anaR...1111');
     expect(container.textContent).not.toContain('mtst1depositaddr');
-    expect(container.textContent).not.toContain('Via Agglayer');
+    expect(container.textContent).not.toContain('bridgeRouteViaAgglayer');
     act(() => root.unmount());
   });
 
@@ -869,7 +916,7 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).toContain('guardian(https://guardian-testnet.openzeppelin.com)');
     expect(container.textContent).toContain('guardian(https://guardian-testnet.kodax.com)');
     // NOT the generic SendSuccess fallback.
-    expect(container.textContent).not.toContain('Transaction Complete!');
+    expect(container.textContent).not.toContain('Transaction complete!');
 
     act(() => root.unmount());
   });
@@ -954,7 +1001,7 @@ describe('TransactionSuccess', () => {
     const { container, root } = await renderInto(
       <TransactionSuccess transaction={baseTransaction({ amount: 3n })} onDoneClick={() => {}} />
     );
-    expect(container.textContent).toContain('Payment Sent!');
+    expect(container.textContent).toContain('Payment sent!');
     expect(container.textContent).not.toContain('3');
     expect(container.textContent).not.toContain('Total Paid');
     act(() => root.unmount());
@@ -970,7 +1017,7 @@ describe('TransactionSuccess', () => {
     // The quantity is withheld entirely — not relabelled. Asserting the absence
     // of "9 MIDEN" alone would still pass if the receipt printed "9 Unknown",
     // which is the same invented number under a different name.
-    expect(container.textContent).toContain('Payment Sent!');
+    expect(container.textContent).toContain('Payment sent!');
     expect(container.textContent).not.toContain('9');
     act(() => root.unmount());
   });
@@ -1009,7 +1056,7 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).toContain('alice.miden');
     expect(container.textContent).toContain('20 USDCX');
     expect(container.textContent).toContain('Transaction ID');
-    expect(container.textContent).not.toContain('Payment Sent!');
+    expect(container.textContent).not.toContain('Payment sent!');
 
     const viewStatus = Array.from(container.querySelectorAll('[data-testid="done-button"]')).find(
       button => button.getAttribute('data-title') === 'midenNameViewStatus'
@@ -1127,7 +1174,7 @@ describe('TransactionSuccess', () => {
         />
       );
 
-      expect(container.textContent).toContain('Deposit Complete!');
+      expect(container.textContent).toContain('Deposit complete!');
       expect(container.textContent).toContain('Your funds are now available on Hyperliquid.');
       expect(container.textContent).toContain('50 USDCx');
       expect(container.textContent).toContain(venue === 'perps' ? 'Perps' : 'Predictions');
