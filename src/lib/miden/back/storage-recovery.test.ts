@@ -11,6 +11,7 @@ import { WalletSigner } from '../guardian/signer';
 import * as Repo from '../repo';
 import type { SdkRecoveryStore } from '../sdk/store-name';
 import { assessSpendingLimit } from '../spending-limits/policy';
+import { relayNoteIdsOf, relayRecipientOf } from '../transaction/helper';
 import { orderFromSavedRequest } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
 import { NoteTypeEnum } from '../types';
@@ -115,6 +116,8 @@ jest.mock('../repo', () => {
   return {
     checkRecoveryStoreCompatibility: jest.fn(),
     deserializeRecoveryTransfers: jest.fn(),
+    hasActiveDelegatedDelivery: actual.hasActiveDelegatedDelivery,
+    hasActiveNoteDelivery: actual.hasActiveNoteDelivery,
     hasDifferentRecoveryIdentity: actual.hasDifferentRecoveryIdentity,
     isUnresolvedRecoveryCrossing: actual.isUnresolvedRecoveryCrossing,
     restoreRecoveryTransfers: jest.fn(),
@@ -3496,6 +3499,23 @@ describe('storage recovery capacity fitting', () => {
         solverPost: { state: 'pending', failures: 0, nextAttemptAt: now + 10 }
       }
     };
+    const activeSingleSend: ITransaction = {
+      id: 'active-single-send',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 115,
+      completedAt: now - 95,
+      spentUsd: 5_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 'a'.repeat(50_000),
+      noteDelivery: 'pending',
+      outputNoteIds: ['0xsingle'],
+      secondaryAccountId: 'recipient-single',
+      transactionId: '0xtx-single',
+      faucetId: '0xfaucet1',
+      finalAccountCommitment: '0xcommit1'
+    };
     const activeSend: ITransaction = {
       id: 'active-send',
       type: 'send',
@@ -3505,12 +3525,35 @@ describe('storage recovery capacity fitting', () => {
       completedAt: now - 90,
       spentUsd: 5_000_000n,
       displayIcon: 'SEND',
+      displayMessage: 'b'.repeat(50_000),
       noteDelivery: 'pending',
-      relayNoteIds: ['0xnote1'],
+      relayNoteIds: ['0xnote1', '0xnote2'],
+      relayRecipientId: 'recipient-multi',
+      relayAckedNoteIds: ['0xnote1'],
+      relayDeadNoteIds: ['0xdead'],
+      relayAttempts: 3,
+      nextRelayAt: now + 60,
+      relayOutageDeferred: true,
+      relayVerifyPushes: 1,
       secondaryAccountId: 'recipient-1',
       transactionId: '0xtx1',
       faucetId: '0xfaucet1',
       finalAccountCommitment: '0xcommit1'
+    };
+    const activeExecute: ITransaction = {
+      id: 'active-execute',
+      type: 'execute',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 105,
+      completedAt: now - 85,
+      spentUsd: 5_000_000n,
+      displayIcon: 'DEFAULT',
+      displayMessage: 'c'.repeat(50_000),
+      noteDelivery: 'undelivered',
+      relayNoteIds: ['0xexec-note'],
+      relayRecipientId: 'recipient-exec',
+      delegatedNoteFileBytes: Uint8Array.of(1, 2, 3)
     };
     const bloatedSpend: ITransaction = {
       id: 'bloated-spend',
@@ -3521,13 +3564,16 @@ describe('storage recovery capacity fitting', () => {
       completedAt: now - 50,
       spentUsd: 20_000_000n,
       displayIcon: 'SEND',
-      displayMessage: 'b'.repeat(maxBytes + 1024)
+      displayMessage: 'd'.repeat(50_000)
     };
     const input: RecoveryData = {
       ...retained,
+      notes: ['n'.repeat(maxBytes - 10_000)],
       transfers: {
         [smallSwap.id]: codec.serializeRecoveryTransfer(smallSwap),
+        [activeSingleSend.id]: codec.serializeRecoveryTransfer(activeSingleSend),
         [activeSend.id]: codec.serializeRecoveryTransfer(activeSend),
+        [activeExecute.id]: codec.serializeRecoveryTransfer(activeExecute),
         [bloatedSpend.id]: codec.serializeRecoveryTransfer(bloatedSpend)
       }
     };
@@ -3541,13 +3587,35 @@ describe('storage recovery capacity fitting', () => {
     expect(decodedSwap?.extraInputs?.orderId).toBe('order-1');
     expect(decodedSwap?.extraInputs?.expiresAt).toBe(now + 3600);
     expect(decodedSwap?.noteType).toBe(NoteTypeEnum.Private);
-    const decodedSend = decoded.find(r => r.id === activeSend.id);
-    expect(decodedSend?.noteDelivery).toBe('pending');
-    expect(decodedSend?.relayNoteIds).toEqual(['0xnote1']);
-    expect(decodedSend?.secondaryAccountId).toBe('recipient-1');
-    expect(decodedSend?.transactionId).toBe('0xtx1');
-    expect(decodedSend?.faucetId).toBe('0xfaucet1');
-    expect(decodedSend?.finalAccountCommitment).toBe('0xcommit1');
+    const decodedSingle = decoded.find(r => r.id === activeSingleSend.id)!;
+    expect(decodedSingle.noteDelivery).toBe('pending');
+    expect(decodedSingle.outputNoteIds).toEqual(['0xsingle']);
+    expect(relayNoteIdsOf(decodedSingle)).toEqual(['0xsingle']);
+    expect(relayRecipientOf(decodedSingle)).toBe('recipient-single');
+    expect(decodedSingle.transactionId).toBe('0xtx-single');
+    expect(decodedSingle.faucetId).toBe('0xfaucet1');
+    expect(decodedSingle.finalAccountCommitment).toBe('0xcommit1');
+    const decodedSend = decoded.find(r => r.id === activeSend.id)!;
+    expect(decodedSend.noteDelivery).toBe('pending');
+    expect(decodedSend.relayNoteIds).toEqual(['0xnote1', '0xnote2']);
+    expect(decodedSend.relayRecipientId).toBe('recipient-multi');
+    expect(relayNoteIdsOf(decodedSend)).toEqual(['0xnote1', '0xnote2']);
+    expect(relayRecipientOf(decodedSend)).toBe('recipient-multi');
+    expect(decodedSend.relayAckedNoteIds).toEqual(['0xnote1']);
+    expect(decodedSend.relayDeadNoteIds).toEqual(['0xdead']);
+    expect(decodedSend.relayAttempts).toBe(3);
+    expect(decodedSend.nextRelayAt).toBe(now + 60);
+    expect(decodedSend.relayOutageDeferred).toBe(true);
+    expect(decodedSend.relayVerifyPushes).toBe(1);
+    expect(decodedSend.secondaryAccountId).toBe('recipient-1');
+    expect(decodedSend.transactionId).toBe('0xtx1');
+    expect(decodedSend.faucetId).toBe('0xfaucet1');
+    expect(decodedSend.finalAccountCommitment).toBe('0xcommit1');
+    const decodedExec = decoded.find(r => r.id === activeExecute.id)!;
+    expect(decodedExec.noteDelivery).toBe('undelivered');
+    expect(relayNoteIdsOf(decodedExec)).toEqual(['0xexec-note']);
+    expect(relayRecipientOf(decodedExec)).toBe('recipient-exec');
+    expect(decodedExec.delegatedNoteFileBytes).toBeUndefined();
     const decodedBloated = decoded.find(r => r.id === bloatedSpend.id);
     expect(decodedBloated?.displayMessage).toBeUndefined();
   });
@@ -3858,5 +3926,330 @@ describe('storage recovery capacity fitting', () => {
     expect(captureSaved).toBeDefined();
     expect(captureSaved!.transfers[staleOld.id]).toBeUndefined();
     expect(captureSaved!.transfers.corrupt).toBe('{not-valid-json');
+  });
+
+  it('Pass 3a preserves swap outputNoteIds, recovered swap recovery, and ISwapExtraInputs fields while dropping recovery on non-recovered swaps', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const recovery = {
+      version: 6,
+      network: 'mainnet',
+      operators: ['op-1'],
+      nonce: 1,
+      inputNotes: [],
+      outputNotes: [],
+      completeness: 'decoded' as const,
+      reclaimed: false
+    };
+    const recoveredSwap: ITransaction = {
+      id: 'recovered-swap',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 120,
+      completedAt: now - 100,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SWAP',
+      displayMessage: 'r'.repeat(50_000),
+      recovered: true,
+      recovery,
+      outputNoteIds: ['0xorder-note'],
+      extraInputs: {
+        orderId: 'ord-rec',
+        requestedFaucetId: '0xreq',
+        requestedAmount: 50n,
+        autoConsume: false,
+        slippageBps: 100,
+        expirySeconds: 3600,
+        balanceScope: 'mainnet',
+        recoveredTip: { noteId: '0xtip', depth: 2, remainingOffered: 10n },
+        recoveredCheckpoint: { noteId: '0xckpt', depth: 2 },
+        paybackVerification: { failedNotes: { '0xpb': { attempts: 1, nextAttemptAtMs: now * 1000 } } }
+      }
+    };
+    const liveSwap: ITransaction = {
+      id: 'live-swap',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 110,
+      completedAt: now - 90,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SWAP',
+      displayMessage: 'l'.repeat(50_000),
+      recovery,
+      outputNoteIds: ['0xlive-order'],
+      extraInputs: {
+        orderId: 'ord-live',
+        requestedFaucetId: '0xreq',
+        requestedAmount: 25n,
+        autoConsume: false,
+        slippageBps: 50
+      }
+    };
+    const bloatedSpend: ITransaction = {
+      id: 'bloated-for-swap-test',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 's'.repeat(50_000)
+    };
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 10_000)],
+      transfers: {
+        [recoveredSwap.id]: codec.serializeRecoveryTransfer(recoveredSwap),
+        [liveSwap.id]: codec.serializeRecoveryTransfer(liveSwap),
+        [bloatedSpend.id]: codec.serializeRecoveryTransfer(bloatedSpend)
+      }
+    };
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    const decodedRecoveredSwap = decoded.find(r => r.id === recoveredSwap.id);
+    expect(decodedRecoveredSwap?.outputNoteIds).toEqual(['0xorder-note']);
+    expect(decodedRecoveredSwap?.recovery).toEqual(recovery);
+    expect(decodedRecoveredSwap?.extraInputs?.autoConsume).toBe(false);
+    expect(decodedRecoveredSwap?.extraInputs?.slippageBps).toBe(100);
+    expect(decodedRecoveredSwap?.extraInputs?.expirySeconds).toBe(3600);
+    expect(decodedRecoveredSwap?.extraInputs?.balanceScope).toBe('mainnet');
+    expect(decodedRecoveredSwap?.extraInputs?.recoveredTip).toEqual({
+      noteId: '0xtip',
+      depth: 2,
+      remainingOffered: 10n
+    });
+    expect(decodedRecoveredSwap?.extraInputs?.recoveredCheckpoint).toEqual({ noteId: '0xckpt', depth: 2 });
+    expect(decodedRecoveredSwap?.extraInputs?.paybackVerification).toEqual({
+      failedNotes: { '0xpb': { attempts: 1, nextAttemptAtMs: now * 1000 } }
+    });
+    const decodedLiveSwap = decoded.find(r => r.id === liveSwap.id);
+    expect(decodedLiveSwap?.outputNoteIds).toEqual(['0xlive-order']);
+    expect(decodedLiveSwap?.extraInputs?.autoConsume).toBe(false);
+    expect(decodedLiveSwap?.extraInputs?.slippageBps).toBe(50);
+    expect(decodedLiveSwap?.recovery).toBeUndefined();
+  });
+
+  it('Pass 3a does not resurrect delegatedNoteFileBytes on settled legacy relayed sends and drops stopped or restored delivery fields', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const settledLegacy: ITransaction = {
+      id: 'settled-legacy',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 100,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      noteDelivery: 'relayed',
+      outputNoteIds: ['0x1'],
+      relayAckedNoteIds: ['0x1'],
+      relayVerifyPushes: 2,
+      delegatedNoteFileBytes: new Uint8Array(100).fill(7),
+      displayMessage: 'm'.repeat(100_000)
+    };
+    const stoppedSend: ITransaction = {
+      id: 'stopped-send',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 90,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      relayRetriesStopped: true,
+      outputNoteIds: ['0x2'],
+      displayMessage: 's'.repeat(100_000)
+    };
+    const rawLegacy = JSON.stringify({
+      ...JSON.parse(codec.serializeRecoveryTransfer(settledLegacy)),
+      delegatedNoteFileBytes: u8ToB64(new Uint8Array(100).fill(7))
+    });
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 50_000)],
+      transfers: {
+        [settledLegacy.id]: rawLegacy,
+        [stoppedSend.id]: codec.serializeRecoveryTransfer(stoppedSend)
+      }
+    };
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    expect(decoded.find(r => r.id === settledLegacy.id)?.delegatedNoteFileBytes).toBeUndefined();
+    expect(decoded.find(r => r.id === stoppedSend.id)?.noteDelivery).toBeUndefined();
+  });
+
+  it('defers active delegated send eviction past Pass 3a and Pass 3b-1 and strips delegated bytes before evicting older order-note swaps', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const smallDelegated = new Uint8Array(1024).fill(4);
+    const bigDelegated = new Uint8Array(300_000).fill(6);
+    const unpricedDelegated: ITransaction = {
+      id: 'unpriced-delegated',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 200,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      outputNoteIds: ['0xu1'],
+      secondaryAccountId: 'rec-u1',
+      delegatedNoteFileBytes: smallDelegated
+    };
+    const bloatedProtected: ITransaction = {
+      id: 'bloated-protected',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 'b'.repeat(maxBytes + 1024)
+    };
+    const inputA: RecoveryData = {
+      ...retained,
+      transfers: {
+        [unpricedDelegated.id]: codec.serializeRecoveryTransfer(unpricedDelegated),
+        [bloatedProtected.id]: codec.serializeRecoveryTransfer(bloatedProtected)
+      }
+    };
+    const fittedA = fitRecoveryDataToBudget(inputA, 'mainnet');
+    expect(byteSize(fittedA)).toBeLessThanOrEqual(maxBytes);
+    expect(fittedA.transfers['unpriced-delegated']).toBeDefined();
+    const decodedA = codec.deserializeRecoveryTransfers(fittedA.transfers, () => true);
+    expect(decodedA.find(r => r.id === 'unpriced-delegated')?.delegatedNoteFileBytes).toEqual(smallDelegated);
+
+    // 36h-old active delegated send survives Step 2a, drops delegated bytes in Pass 3b-1 before shell eviction,
+    // and keeps older order-note swap alive when stripping delegated bytes resolves the overflow.
+    const agedDelegated: ITransaction = {
+      id: 'aged-delegated',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 36 * 3600,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      outputNoteIds: ['0xa1'],
+      secondaryAccountId: 'rec-a1',
+      delegatedNoteFileBytes: bigDelegated
+    };
+    const oldOrderSwap: ITransaction = {
+      id: 'old-order-swap',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 200_000,
+      displayIcon: 'SWAP',
+      extraInputs: { orderNoteBytes: new Uint8Array(128).fill(8), orderId: 'old-ord', expiresAt: now + 3600 }
+    };
+    const inputB: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 100_000)],
+      transfers: {
+        [agedDelegated.id]: codec.serializeRecoveryTransfer(agedDelegated),
+        [oldOrderSwap.id]: codec.serializeRecoveryTransfer(oldOrderSwap)
+      }
+    };
+    expect(byteSize(inputB)).toBeGreaterThan(maxBytes);
+    const fittedB = fitRecoveryDataToBudget(inputB, 'mainnet');
+    expect(byteSize(fittedB)).toBeLessThanOrEqual(maxBytes);
+    expect(fittedB.transfers['aged-delegated']).toBeDefined();
+    expect(fittedB.transfers['old-order-swap']).toBeDefined();
+    const decodedB = codec.deserializeRecoveryTransfers(fittedB.transfers, () => true);
+    expect(decodedB.find(r => r.id === 'aged-delegated')?.delegatedNoteFileBytes).toBeUndefined();
+    expect(decodedB.find(r => r.id === 'old-order-swap')?.extraInputs?.orderNoteBytes).toEqual(
+      new Uint8Array(128).fill(8)
+    );
+  });
+
+  it('evictDroppable subtracts live post-Pass-3a byte lengths instead of recomputing snapshot size per evicted order-note swap', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const orderNoteBytes = new Uint8Array(2048).fill(9);
+    const mkBloatedOldSwap = (id: string, initiatedAt: number): ITransaction => ({
+      id,
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt,
+      displayIcon: 'SWAP',
+      displayMessage: 'm'.repeat(300_000),
+      extraInputs: { orderNoteBytes, orderId: id, expiresAt: now + 3600 }
+    });
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 5_000)],
+      transfers: Object.fromEntries(
+        [0, 1, 2, 3, 4].map(i => {
+          const row = mkBloatedOldSwap(`old-swap-${i}`, now - 200_000 - i * 10);
+          return [row.id, codec.serializeRecoveryTransfer(row)];
+        })
+      )
+    };
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+    const stringifySpy = jest.spyOn(JSON, 'stringify');
+    try {
+      const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+      expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+      const snapshotCalls = stringifySpy.mock.calls.filter(
+        ([arg]) => arg && typeof arg === 'object' && 'version' in arg
+      );
+      // Initial + after Step 1 + after Pass 3a + at most 1 Step 2b final recheck (not 1 per evicted row).
+      expect(snapshotCalls.length).toBeLessThanOrEqual(4);
+    } finally {
+      stringifySpy.mockRestore();
+    }
+  });
+
+  it('refuses stale-crossing refresh when journal walletStoreGeneration is undefined or empty against a defined storedGeneration', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const staleRow: ITransaction = {
+      id: 'r-undef-gen',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now - 200_000,
+      amount: 100n,
+      attemptId: 'att-1',
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true,
+      displayMessage: 'g'.repeat(maxBytes + 1024)
+    };
+    for (const walletStoreGeneration of [undefined, '']) {
+      mockBulkGetTransactions.mockClear();
+      const prev: RecoveryData = {
+        ...retained,
+        walletStoreGeneration,
+        transfers: { [staleRow.id]: codec.serializeRecoveryTransfer(staleRow) }
+      };
+      const newRow: ITransaction = {
+        id: 'tx-gen-check',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Unconfirmed,
+        initiatedAt: now,
+        displayIcon: 'SEND',
+        mayHaveSubmitted: true
+      };
+      jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('gen-other');
+      mockGetTransaction.mockImplementation(async (id: string) =>
+        id === newRow.id
+          ? newRow
+          : id === staleRow.id
+            ? { ...staleRow, status: ITransactionStatus.Completed, completedAt: now - 10 }
+            : undefined
+      );
+      let saved: RecoveryData | undefined;
+      mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+        saved = await update(prev);
+      });
+      await retainWalletTransfer(newRow.id);
+      expect(mockBulkGetTransactions).not.toHaveBeenCalled();
+      expect(JSON.parse(saved!.transfers[staleRow.id]!).status).toBe(ITransactionStatus.Unconfirmed);
+    }
   });
 });

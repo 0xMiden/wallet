@@ -1470,15 +1470,19 @@ const hasRequeueableRequestBytes = (row: ITransaction): boolean => {
   }
 };
 
+export const hasActiveNoteDelivery = (row: ITransaction): boolean =>
+  row.restoredFromBackup !== true &&
+  row.noteDelivery !== undefined &&
+  row.noteDelivery !== 'confirmed' &&
+  row.relayRetriesStopped !== true &&
+  !(row.noteDelivery === 'relayed' && allOwedAcked(row) && verifyPushesDone(row));
+
+export const hasActiveDelegatedDelivery = (row: ITransaction): boolean =>
+  row.type === 'send' && hasActiveNoteDelivery(row);
+
 export function serializeRecoveryTransfer(row: ITransaction): string {
   const retainRequestBytes = isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row);
-  const retainDelegatedDelivery =
-    row.type === 'send' &&
-    row.restoredFromBackup !== true &&
-    row.noteDelivery !== undefined &&
-    row.noteDelivery !== 'confirmed' &&
-    row.relayRetriesStopped !== true &&
-    !(row.noteDelivery === 'relayed' && allOwedAcked(row) && verifyPushesDone(row));
+  const retainDelegatedDelivery = hasActiveDelegatedDelivery(row);
   const {
     dappOrigins: _origins,
     resultBytes: _result,
