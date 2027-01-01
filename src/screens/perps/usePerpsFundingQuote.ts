@@ -2,6 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PerpsFundingAdapter, PerpsFundingQuote } from 'lib/perps/funding/adapter';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import {
+  classifyPerpsFundingQuoteFailure,
+  type PerpsFundingQuoteFailure,
+  type PerpsFundingQuoteProducer,
+  type UiEvidenceInput
+} from 'lib/telemetry/ui-producer-diagnostics';
 import { isRecord } from 'lib/update/guards';
 
 function stableJsonStringify(value: unknown): string {
@@ -46,11 +52,13 @@ export interface UsePerpsFundingQuoteParams {
   snapshot: BridgeConfigSnapshot;
   fetchQuote: (trimmedAmountUsd: string) => Promise<PerpsFundingQuote>;
   quoteErrorMessage: string;
+  producer?: PerpsFundingQuoteProducer;
 }
 
 export interface PerpsFundingQuoteError {
   errorId: 'perpsFundingQuoteFailed';
   message: string;
+  diagnostics?: UiEvidenceInput;
 }
 
 export interface UsePerpsFundingQuoteResult {
@@ -69,6 +77,7 @@ interface KeyedQuoteState {
 interface KeyedQuoteErrorState {
   key: string;
   message: string;
+  failure: PerpsFundingQuoteFailure;
 }
 
 /**
@@ -84,7 +93,8 @@ export function usePerpsFundingQuote({
   slippageBps,
   snapshot,
   fetchQuote,
-  quoteErrorMessage
+  quoteErrorMessage,
+  producer
 }: UsePerpsFundingQuoteParams): UsePerpsFundingQuoteResult {
   const [quoteState, setQuoteState] = useState<KeyedQuoteState | null>(null);
   const [errorState, setErrorState] = useState<KeyedQuoteErrorState | null>(null);
@@ -146,12 +156,13 @@ export function usePerpsFundingQuote({
           setErrorState(prev => (prev ? null : prev));
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!cancelled) {
           setQuoteState(null);
           setErrorState({
             key: activeKey,
-            message: latestRef.current.quoteErrorMessage
+            message: latestRef.current.quoteErrorMessage,
+            failure: classifyPerpsFundingQuoteFailure(error)
           });
         }
       });
@@ -164,7 +175,19 @@ export function usePerpsFundingQuote({
   const quote = requestKey !== null && quoteState?.key === requestKey ? quoteState.quote : null;
   const error: PerpsFundingQuoteError | null =
     requestKey !== null && errorState?.key === requestKey
-      ? { errorId: 'perpsFundingQuoteFailed', message: errorState.message }
+      ? {
+          errorId: 'perpsFundingQuoteFailed',
+          message: errorState.message,
+          ...(producer
+            ? {
+                diagnostics: {
+                  kind: 'perps_funding_quote',
+                  perpsFundingQuoteProducer: producer,
+                  perpsFundingQuoteFailure: errorState.failure
+                }
+              }
+            : {})
+        }
       : null;
 
   const quotePending = requestKey !== null && quote === null && error === null;

@@ -4080,7 +4080,12 @@ describe('user-visible bridge deposit producers', () => {
     fireEvent.click(screen.getByTestId('bridge-deposit-review-confirm'));
     await flushBridgePromises();
     expect(screen.getByText('private row 42 https://synthetic.invalid/0xabc')).toBeInTheDocument();
-    await expectErrorAfterDwell('raw_bridge_deposit_submit_failed', 'review');
+    await expectErrorAfterDwell('raw_bridge_deposit_submit_failed', 'review', {
+      kind: 'bridge_deposit_submit',
+      bridgeDepositSubmitProducer: 'handle_confirm_catch',
+      bridgeSourceRoute: 'unrecorded',
+      uiFailureKind: 'validation'
+    });
   });
 
   const typeEthAmount = async () => {

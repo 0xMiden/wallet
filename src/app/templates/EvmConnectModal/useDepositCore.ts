@@ -16,7 +16,12 @@ import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { selectNativeEthFaucet } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
-import { markReownAbsenceReason, walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import {
+  markReownAbsenceReason,
+  readRecordedBridgeSourceRoute,
+  walletRaised
+} from 'lib/telemetry/bridge-receive-failure';
+import { classifyUiFailure } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { CIRCLE_USDC_DECIMALS, CIRCLE_USDC_SYMBOL, USDCX_DECIMALS } from 'lib/usdcx/constant';
 import { getChain } from 'lib/walletconnect/config';
@@ -743,7 +748,17 @@ export function useDepositCore(props: EvmBridgeDepositScreenProps) {
       return { kind: 'started', txId };
     } catch (err) {
       console.error('[EvmBridgeDepositScreen] bridge row creation failed', err);
-      const failure: DepositError = { text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' };
+      const failure: DepositError = {
+        text: errorMessage(err),
+        id: 'raw_bridge_deposit_submit_failed',
+        diagnostics: {
+          kind: 'bridge_deposit_submit',
+          bridgeDepositSubmitProducer: 'handle_confirm_catch',
+          bridgeSourceRoute:
+            route === 'usdcx' ? (readRecordedBridgeSourceRoute(usdcxSource?.route) ?? 'unrecorded') : 'unrecorded',
+          uiFailureKind: classifyUiFailure(err)
+        }
+      };
       confirming.current = false;
       releaseDepositAttempt();
       if (!mountedRef.current) return { kind: 'failed', error: failure };
