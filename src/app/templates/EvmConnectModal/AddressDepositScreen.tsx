@@ -20,11 +20,13 @@ import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { openWalletPayment } from 'lib/mobile/wallet-payments';
 import { isExtension } from 'lib/platform';
-import type {
-  BridgeDepositNoticeReason,
-  BridgeDepositNoticeRoute,
-  BridgeDepositNoticeStep,
-  UiEvidenceInput
+import { readRecordedBridgeSourceRoute } from 'lib/telemetry/bridge-receive-failure';
+import {
+  classifyUiFailure,
+  type BridgeDepositNoticeReason,
+  type BridgeDepositNoticeRoute,
+  type BridgeDepositNoticeStep,
+  type UiEvidenceInput
 } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
@@ -640,7 +642,19 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
         console.error('[EvmBridgeDepositScreen] the pending deposit start failed', err);
         startedIds.current.delete(deposit.id);
         setStartPhase('idle');
-        setRelayStartError({ text: errorMessage(err), id: 'raw_bridge_deposit_submit_failed' });
+        setRelayStartError({
+          text: errorMessage(err),
+          id: 'raw_bridge_deposit_submit_failed',
+          diagnostics: {
+            kind: 'bridge_deposit_submit',
+            bridgeDepositSubmitProducer: 'relay_start_catch',
+            bridgeSourceRoute:
+              relayRouteOf(deposit) === 'usdcx'
+                ? (readRecordedBridgeSourceRoute(usdcxSource?.route) ?? 'unrecorded')
+                : 'unrecorded',
+            uiFailureKind: classifyUiFailure(err)
+          }
+        });
         return;
       }
       // Another page or mount started this deposit, or the user removed it: nothing starts here.
@@ -659,10 +673,22 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
       setRelayStartError(
         result?.kind === 'failed'
           ? result.error
-          : { text: t('depositFlowStartFailedBody'), id: 'raw_bridge_deposit_submit_failed' }
+          : {
+              text: t('depositFlowStartFailedBody'),
+              id: 'raw_bridge_deposit_submit_failed',
+              diagnostics: {
+                kind: 'bridge_deposit_submit',
+                bridgeDepositSubmitProducer: 'relay_start_fallback',
+                bridgeSourceRoute:
+                  relayRouteOf(deposit) === 'usdcx'
+                    ? (readRecordedBridgeSourceRoute(usdcxSource?.route) ?? 'unrecorded')
+                    : 'unrecorded',
+                uiFailureKind: 'unavailable'
+              }
+            }
       );
     },
-    [handleConfirm, onExit, setBridgeTxId, setRelayStep, t]
+    [handleConfirm, onExit, setBridgeTxId, setRelayStep, t, usdcxSource?.route]
   );
 
   // The exact relay fee of a pending deposit whose funds are at the address (`priceRelayArrival`, `deduct` gas mode).
@@ -963,7 +989,9 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
       return failed(
         relayStartError.text,
         relayStartError.id,
-        relayStartError.id === 'raw_bridge_deposit_failed' ? relayStartError.diagnostics : undefined
+        relayStartError.id === 'raw_bridge_deposit_failed' || relayStartError.id === 'raw_bridge_deposit_submit_failed'
+          ? relayStartError.diagnostics
+          : undefined
       );
     }
     if (startUnderWay(startPhase)) return { kind: 'starting' };

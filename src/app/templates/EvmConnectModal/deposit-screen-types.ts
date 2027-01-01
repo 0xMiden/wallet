@@ -2,6 +2,7 @@ import type { FundFlowTelemetry, ReportDeposit } from 'app/hooks/useFundTelemetr
 import type { RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import type { WalletAccount } from 'lib/shared/types';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import type { DepositRouteOption } from 'screens/deposit-flow/DepositRoutePicker';
 
@@ -12,6 +13,7 @@ export type SlowBridgeStatus = 'idle' | 'signing' | 'submitted' | 'failed';
 export interface DepositError {
   text: string;
   id: UserErrorId;
+  diagnostics?: UiEvidenceInput;
 }
 
 /**

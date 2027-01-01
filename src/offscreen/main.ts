@@ -156,6 +156,7 @@ import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { isKernelProgramOffscreenMethod } from 'lib/telemetry/kernel-program-diagnostics';
+import { classifyTimeoutOrigin } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
   annotateOffscreenGuardian,
   buildOffscreenGuardianDiagnostics,
@@ -2539,6 +2540,10 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
             buildOffscreenGuardianDiagnostics(unwrapBeforeSubmitPrimitive(err), 'unobserved', 'unavailable'))
           : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
+      errorTimeoutOrigin:
+        errorName === undefined || !isOffscreenReconstructedErrorName(errorName)
+          ? classifyTimeoutOrigin(err)
+          : undefined,
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock
       // recovery (issue #775). Without it the SW rebuilds a bare `Error` and

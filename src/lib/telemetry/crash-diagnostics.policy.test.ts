@@ -20,6 +20,7 @@ import {
   BRIDGE_RECEIVE_REQUEST_CLIENTS,
   BRIDGE_RELAY_ERRORS,
   BRIDGE_SOURCE_NETWORKS,
+  BRIDGE_SOURCE_ROUTES,
   EPOCH_EXECUTE_PHASES,
   EPOCH_EXECUTE_TRANSPORT_ERRORS,
   EPOCH_SOLVE_REVERT_FAMILIES,
@@ -85,6 +86,15 @@ import {
   KERNEL_PROGRAM_TEXT_SHAPES,
   KERNEL_PROGRAM_UNKNOWN_REASONS
 } from './kernel-program-diagnostics';
+import {
+  OFFSCREEN_DEADLINE_KILLERS,
+  OFFSCREEN_DEADLINE_OWNERS,
+  OFFSCREEN_DEADLINE_TIMERS,
+  OFFSCREEN_TRANSPORT_CALL_SITES,
+  OFFSCREEN_TRANSPORT_ERROR_KINDS,
+  OFFSCREEN_TRANSPORT_MESSAGE_SHAPES,
+  TIMEOUT_ORIGINS
+} from './offscreen-deadline-diagnostics';
 import {
   OFFSCREEN_GUARDIAN_ERROR_CLASSES,
   OFFSCREEN_GUARDIAN_PASSES,
@@ -183,7 +193,15 @@ import {
   BRIDGE_DEPOSIT_NOTICE_STEPS,
   BRIDGE_DEPOSIT_NOTICE_ROUTES,
   BRIDGE_DEPOSIT_NOTICE_REASONS,
-  DEADLETTER_NOTE_REASONS
+  BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
+  DAPP_APPROVAL_REQUEST_TYPES,
+  DEADLETTER_NOTE_REASONS,
+  MIDEN_NAME_REGISTRATION_FAILURES,
+  MIDEN_NAME_REGISTRATION_PRODUCERS,
+  PERPS_FUNDING_QUOTE_FAILURES,
+  PERPS_FUNDING_QUOTE_PRODUCERS,
+  PREDICTIONS_ERROR_CODES,
+  PREDICTIONS_WITHDRAW_PRODUCERS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -395,7 +413,16 @@ it.each([
   ['bridgeDepositNoticeStep', BRIDGE_DEPOSIT_NOTICE_STEPS],
   ['bridgeDepositNoticeRoute', BRIDGE_DEPOSIT_NOTICE_ROUTES],
   ['bridgeDepositNoticeReason', BRIDGE_DEPOSIT_NOTICE_REASONS],
-  ['deadletterNoteReason', DEADLETTER_NOTE_REASONS]
+  ['deadletterNoteReason', DEADLETTER_NOTE_REASONS],
+  ['midenNameRegistrationProducer', MIDEN_NAME_REGISTRATION_PRODUCERS],
+  ['midenNameRegistrationFailure', MIDEN_NAME_REGISTRATION_FAILURES],
+  ['predictionsWithdrawProducer', PREDICTIONS_WITHDRAW_PRODUCERS],
+  ['predictionsErrorCode', PREDICTIONS_ERROR_CODES],
+  ['perpsFundingQuoteProducer', PERPS_FUNDING_QUOTE_PRODUCERS],
+  ['perpsFundingQuoteFailure', PERPS_FUNDING_QUOTE_FAILURES],
+  ['bridgeDepositSubmitProducer', BRIDGE_DEPOSIT_SUBMIT_PRODUCERS],
+  ['bridgeSourceRoute', BRIDGE_SOURCE_ROUTES],
+  ['dappApprovalRequestType', DAPP_APPROVAL_REQUEST_TYPES]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -502,6 +529,15 @@ it('sends the closed submit report under names and values the default scrub leav
     'bridgeDepositNoticeRoute',
     'bridgeDepositNoticeReason',
     'deadletterNoteReason',
+    'midenNameRegistrationProducer',
+    'midenNameRegistrationFailure',
+    'predictionsWithdrawProducer',
+    'predictionsErrorCode',
+    'perpsFundingQuoteProducer',
+    'perpsFundingQuoteFailure',
+    'bridgeDepositSubmitProducer',
+    'bridgeSourceRoute',
+    'dappApprovalRequestType',
     'epochExecutePhase',
     'epochExecuteTransportError',
     'epochSolveSubstep',
@@ -559,6 +595,15 @@ it('sends the closed submit report under names and values the default scrub leav
     ...BRIDGE_DEPOSIT_NOTICE_ROUTES,
     ...BRIDGE_DEPOSIT_NOTICE_REASONS,
     ...DEADLETTER_NOTE_REASONS,
+    ...MIDEN_NAME_REGISTRATION_PRODUCERS,
+    ...MIDEN_NAME_REGISTRATION_FAILURES,
+    ...PREDICTIONS_WITHDRAW_PRODUCERS,
+    ...PREDICTIONS_ERROR_CODES,
+    ...PERPS_FUNDING_QUOTE_PRODUCERS,
+    ...PERPS_FUNDING_QUOTE_FAILURES,
+    ...BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
+    ...BRIDGE_SOURCE_ROUTES,
+    ...DAPP_APPROVAL_REQUEST_TYPES,
     ...EPOCH_EXECUTE_PHASES,
     ...EPOCH_EXECUTE_TRANSPORT_ERRORS,
     ...EPOCH_SOLVE_SUBSTEPS,
@@ -654,6 +699,13 @@ it.each<[string, readonly string[]]>([
   ['offscreenGuardianErrorClass', OFFSCREEN_GUARDIAN_ERROR_CLASSES],
   ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS],
   ['offscreenGuardianSubmitGateReason', OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS],
+  ['offscreenDeadlineOwner', OFFSCREEN_DEADLINE_OWNERS],
+  ['offscreenDeadlineKiller', OFFSCREEN_DEADLINE_KILLERS],
+  ['offscreenDeadlineTimer', OFFSCREEN_DEADLINE_TIMERS],
+  ['timeoutOrigin', TIMEOUT_ORIGINS],
+  ['offscreenTransportCallSite', OFFSCREEN_TRANSPORT_CALL_SITES],
+  ['offscreenTransportErrorKind', OFFSCREEN_TRANSPORT_ERROR_KINDS],
+  ['offscreenTransportMessageShape', OFFSCREEN_TRANSPORT_MESSAGE_SHAPES],
   ['signingTimeoutSource', SIGNING_TIMEOUT_SOURCES],
   ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
@@ -678,6 +730,13 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
     'offscreenGuardianSubmitGateReason',
+    'offscreenDeadlineOwner',
+    'offscreenDeadlineKiller',
+    'offscreenDeadlineTimer',
+    'timeoutOrigin',
+    'offscreenTransportCallSite',
+    'offscreenTransportErrorKind',
+    'offscreenTransportMessageShape',
     'signingTimeoutSource',
     'signingStepWaitBucket',
     'proposalCreateApi',
@@ -698,6 +757,13 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...OFFSCREEN_GUARDIAN_ERROR_CLASSES,
     ...OFFSCREEN_GUARDIAN_SIGN_REASONS,
     ...OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS,
+    ...OFFSCREEN_DEADLINE_OWNERS,
+    ...OFFSCREEN_DEADLINE_KILLERS,
+    ...OFFSCREEN_DEADLINE_TIMERS,
+    ...TIMEOUT_ORIGINS,
+    ...OFFSCREEN_TRANSPORT_CALL_SITES,
+    ...OFFSCREEN_TRANSPORT_ERROR_KINDS,
+    ...OFFSCREEN_TRANSPORT_MESSAGE_SHAPES,
     ...SIGNING_TIMEOUT_SOURCES,
     ...SIGNING_STEP_WAIT_BUCKETS
   ];
