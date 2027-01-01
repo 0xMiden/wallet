@@ -47,7 +47,9 @@ import { ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
 import { claimNoteKeys } from '../guardian/claims-elsewhere';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { canonicalWalletAccountId, sameWalletAccountId } from '../sdk/helpers';
+import { retireWasmClientForUnheldTrap } from '../sdk/miden-client';
 import { normalizeHex, privateOutputNoteIdsOf } from '../sdk/submit-evidence';
+import { isWasmTrap } from '../sdk/wasm-handle';
 import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 export { judgeSubmitEvidence } from './reconcile-judge';
@@ -522,7 +524,7 @@ async function writeLanding(
  * and the entries' evidence (the seen fields aside), so a late stamp voids it. Sentry records the definitive failure;
  * no product event or notice is raised for a verdict that can arrive long after.
  */
-const HEX_NOTE_KEY = /^[0-9a-f]+$/;
+const HEX_NOTE_KEY = /^[0-9a-f]{64}$/;
 
 const spentElsewhereNoteKeysOf = (row: Pick<ITransaction, 'noteIds' | 'noteId'>): string[] | undefined => {
   if (row.noteIds !== undefined) {
@@ -572,8 +574,9 @@ export async function flushSpentElsewhereReports(
     let key: string;
     try {
       key = canonicalWalletAccountId(accountId);
-    } catch {
-      return Promise.resolve(undefined);
+    } catch (error) {
+      if (isWasmTrap(error)) retireWasmClientForUnheldTrap(error);
+      return Promise.resolve('skip');
     }
     const existing = readsByAccount.get(key);
     if (existing !== undefined) return existing;

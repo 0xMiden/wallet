@@ -9,8 +9,9 @@ import type { ITransaction } from '../db/types';
 import { findOwnSignerCommitment, getSignerCommitmentsFromAccount, resolveGuardianEndpoint } from '../guardian/account';
 import { readGuardianAuthFacts, withGuardianAuthFacts } from '../guardian/auth-facts';
 import { canonicalWalletAccountId, sameWalletAccountId } from '../sdk/helpers';
-import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
+import { assertWasmHoldCurrent, retireWasmClientForUnheldTrap, withWasmClientLock } from '../sdk/miden-client';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, wasmClientGeneration } from '../sdk/wasm-client-poison';
+import { isWasmTrap } from '../sdk/wasm-handle';
 
 // Cache MultisigService instances to avoid re-initialization on every sync cycle.
 // `hotPublicKey` is recorded alongside so rotations are detected on next access:
@@ -30,6 +31,9 @@ import { WASM_LOCK_SYNC_WATCHDOG_MS, wasmClientGeneration } from '../sdk/wasm-cl
 // composite for one account share one init and one cached service.
 type CacheEntry = { service: MultisigService; hotPublicKey: string; generation: number };
 const guardianServiceCache = new Map<string, CacheEntry>();
+// Coalesces concurrent diagnostic history reads per exact cached service object so cache clears,
+// rotations, and client generation changes isolate naturally without mutating MultisigService.
+const inflightClaimedNotesByEntry = new WeakMap<CacheEntry, Promise<ReadonlySet<string> | undefined>>();
 
 // In-flight MultisigService.init promises, keyed like the cache. The
 // guardian sync runs every 3s and does not await previous ticks; without this,
@@ -362,8 +366,10 @@ export type ClaimedNotesReadResult = ReadonlySet<string> | 'skip' | undefined;
 /**
  * Reads the account's recent canonical claimed notes from an already-cached Guardian service for
  * post-verdict diagnostics. Never initializes a cold service, takes a WASM lock, or touches
- * guardianServiceInflight. Returns 'skip' when the account is non-Guardian, its type cannot be
- * confirmed, hotPublicKey is missing, or no matching cached service is available. Reserves
+ * guardianServiceInflight. Coalesces concurrent reads per exact cached service entry across passes.
+ * Returns 'skip' when the account is non-Guardian, its type cannot be confirmed, its identifier
+ * cannot be normalized, hotPublicKey is missing, or no matching cached service is available; retires
+ * the realm client before returning 'skip' if canonicalization throws a WASM trap. Reserves
  * undefined ('read_failed') for attempted notesClaimedByAccount() failures or undefined results.
  */
 export const guardianClaimedNotesReader =
@@ -384,14 +390,25 @@ export const guardianClaimedNotesReader =
         return 'skip';
       }
       cached = entry;
-    } catch {
+    } catch (error) {
+      if (isWasmTrap(error)) retireWasmClientForUnheldTrap(error);
       return 'skip';
     }
-    try {
-      return await cached.service.notesClaimedByAccount();
-    } catch {
-      return undefined;
-    }
+    const existing = inflightClaimedNotesByEntry.get(cached);
+    if (existing !== undefined) return await existing;
+    const entry = cached;
+    const pending = (async () => {
+      try {
+        return await entry.service.notesClaimedByAccount();
+      } catch {
+        return undefined;
+      }
+    })();
+    inflightClaimedNotesByEntry.set(entry, pending);
+    void pending.finally(() => {
+      if (inflightClaimedNotesByEntry.get(entry) === pending) inflightClaimedNotesByEntry.delete(entry);
+    });
+    return await pending;
   };
 
 /**
