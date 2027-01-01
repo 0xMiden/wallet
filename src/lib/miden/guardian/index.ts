@@ -54,9 +54,12 @@ import {
   type ProposalCreateApi
 } from 'lib/telemetry/proposal-create-diagnostics';
 import {
+  annotateChainSyncTimeout,
   annotateSigningTimeout,
   classifySigningTimeoutSource,
-  signingStepWaitBucketOf
+  isChainSyncTimeoutError,
+  signingStepWaitBucketOf,
+  type ChainSyncTimeoutOwner
 } from 'lib/telemetry/signing-timeout-diagnostics';
 import type { AccountCommitmentRelation } from 'lib/telemetry/state-conflict-diagnostics';
 import { isVaultShortfallErrorValue, type VaultShortfallNoteCount } from 'lib/telemetry/vault-shortfall-diagnostics';
@@ -142,7 +145,7 @@ import {
   rethrowTrapOrKill,
   someInCauseChain
 } from '../sdk/sdk-error-code';
-import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
+import { syncAndRecordFeeFaucet, type FeeFaucetSyncPhase } from '../sdk/sync-and-record-fee-faucet';
 import { observeVaultShortfallInHold } from '../sdk/vault-shortfall-observer';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, isWasmClientPoisonedError, wasmClientGeneration } from '../sdk/wasm-client-poison';
 import { monotonicNowMs } from '../sync-backoff';
@@ -2596,6 +2599,12 @@ export class MultisigService {
                 if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
                 const failed = new ProposalChainSyncError(error);
                 annotateCrash(failed, { proposalStep: 'chain_sync' });
+                if (isChainSyncTimeoutError(error)) {
+                  annotateChainSyncTimeout(failed, {
+                    chainSyncTimeoutOwner:
+                      methodName === 'getOnChainCommitment' ? 'adopt_commitment_read' : 'adopt_sync_chain'
+                  });
+                }
                 throw failed;
               } finally {
                 if (activeAdoptSyncs.get(target) === activeAtCall) {
@@ -3220,11 +3229,15 @@ export class MultisigService {
       assertWasmHoldCurrent(hold, `${label}: before the chain sync`);
       assertNotAbandoned('during the client build');
       if (phase) phase.syncing = true;
+      let syncPhase: FeeFaucetSyncPhase | undefined;
       try {
         await syncAndRecordFeeFaucet(
           client,
           () => client.syncChain(),
-          () => assertWasmHoldCurrent(hold, `${label}: chain sync`)
+          () => assertWasmHoldCurrent(hold, `${label}: chain sync`),
+          phase => {
+            syncPhase = phase;
+          }
         );
       } catch (error) {
         // A caught trap is retired in its own hold and rethrown raw: neither it nor a killed pipeline is the
@@ -3236,6 +3249,15 @@ export class MultisigService {
         if (isPipelineKillLink(error)) throw error;
         const failed = new ProposalChainSyncError(error);
         annotateCrash(failed, { proposalStep: 'chain_sync' });
+        const chainSyncTimeoutOwner: ChainSyncTimeoutOwner | undefined =
+          syncPhase === 'sync_chain'
+            ? 'proposal_sync_chain'
+            : syncPhase === 'fee_faucet_read'
+              ? 'proposal_fee_faucet_read'
+              : undefined;
+        if (chainSyncTimeoutOwner !== undefined && isChainSyncTimeoutError(error)) {
+          annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner });
+        }
         throw failed;
       } finally {
         if (phase) phase.syncing = false;
@@ -3280,6 +3302,9 @@ export class MultisigService {
             if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
             const failed = new ProposalChainSyncError(error);
             annotateCrash(failed, { proposalStep: 'chain_sync' });
+            if (isChainSyncTimeoutError(error)) {
+              annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner: 'switch_guardian_sync_state' });
+            }
             throw failed;
           } finally {
             phase.syncing = false;
