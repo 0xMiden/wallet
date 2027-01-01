@@ -6961,6 +6961,7 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
       errorName: 'ProofFreshnessUnknownError',
       errorProofFreshnessUnknown: {
         ...validTimeoutAfterUnknown,
+        proofFreshnessFirstErrorClass: 'timeout',
         proofFreshnessTimeoutPath: 'timer_fired'
       }
     }));
@@ -6970,6 +6971,24 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     await flush();
     fireReady();
     expect(snapshotProofFreshnessUnknown(await badTimeoutAfterP)).toBeUndefined();
+
+    const { proofFreshnessFirstErrorClass: _omitFirstClass, ...validTimeoutAfterTimer } = {
+      ...validTimeoutAfterUnknown,
+      proofFreshnessTimeoutPath: 'timer_fired'
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: validTimeoutAfterTimer
+    }));
+    const timeoutAfterTimerP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await timeoutAfterTimerP)).toEqual(validTimeoutAfterTimer);
 
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
       ok: false,

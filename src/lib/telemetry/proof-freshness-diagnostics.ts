@@ -35,8 +35,6 @@ const RETRY_REJECTED_TIMEOUT_PATH = 'retry_rejected_past_bound' as const;
 const TIMEOUT_AFTER_ERROR_ATTEMPT_1_PATHS = [SILENT_TIMEOUT_PATHS[0], ...ATTEMPT_1_ONLY_TIMEOUT_PATHS] as const;
 export type ProofFreshnessAttempt1TimeoutPath = (typeof TIMEOUT_AFTER_ERROR_ATTEMPT_1_PATHS)[number];
 
-const TIMEOUT_AFTER_ERROR_ATTEMPT_2_PATHS = [...SILENT_TIMEOUT_PATHS, RETRY_REJECTED_TIMEOUT_PATH] as const;
-
 export const PROOF_FRESHNESS_TIMEOUT_PATHS = [
   ...SILENT_TIMEOUT_PATHS,
   ...ATTEMPT_1_ONLY_TIMEOUT_PATHS,
@@ -143,25 +141,30 @@ export const validateProofFreshnessUnknownDiagnostics = (
       });
     }
     if (reason === 'timeout_after_error' && attempts === '2') {
-      const safe = closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
+      const timeoutPath = ownDiagnosticData(value, 'proofFreshnessTimeoutPath');
+      if (timeoutPath === RETRY_REJECTED_TIMEOUT_PATH) {
+        return closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
+          ...BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS,
+          proofFreshnessReason: ['timeout_after_error'],
+          proofFreshnessAttempts: ['2'],
+          proofFreshnessErrorClass: PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
+          proofFreshnessFirstErrorClass: PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
+          proofFreshnessTimeoutPath: [RETRY_REJECTED_TIMEOUT_PATH],
+          proofFreshnessElapsedBucket: PROOF_FRESHNESS_ELAPSED_BUCKETS,
+          proofFreshnessReexecution: PROOF_FRESHNESS_REEXECUTIONS,
+          ...(hasUnsettledTipReads ? { proofFreshnessUnsettledTipReads: PROOF_FRESHNESS_UNSETTLED_TIP_READS } : {})
+        });
+      }
+      return closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
         ...BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS,
         proofFreshnessReason: ['timeout_after_error'],
         proofFreshnessAttempts: ['2'],
         proofFreshnessErrorClass: PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
-        proofFreshnessFirstErrorClass: PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
-        proofFreshnessTimeoutPath: TIMEOUT_AFTER_ERROR_ATTEMPT_2_PATHS,
+        proofFreshnessTimeoutPath: SILENT_TIMEOUT_PATHS,
         proofFreshnessElapsedBucket: PROOF_FRESHNESS_ELAPSED_BUCKETS,
         proofFreshnessReexecution: PROOF_FRESHNESS_REEXECUTIONS,
         ...(hasUnsettledTipReads ? { proofFreshnessUnsettledTipReads: PROOF_FRESHNESS_UNSETTLED_TIP_READS } : {})
       });
-      if (!safe) return undefined;
-      if (
-        safe.proofFreshnessTimeoutPath !== 'retry_rejected_past_bound' &&
-        safe.proofFreshnessFirstErrorClass !== safe.proofFreshnessErrorClass
-      ) {
-        return undefined;
-      }
-      return safe;
     }
     return undefined;
   } catch {

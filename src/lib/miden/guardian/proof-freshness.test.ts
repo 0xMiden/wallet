@@ -392,7 +392,6 @@ describe('withFreshProof', () => {
         proofFreshnessPhase: 'before_gate',
         proofFreshnessAttempts: '2',
         proofFreshnessErrorClass: 'other',
-        proofFreshnessFirstErrorClass: 'other',
         proofFreshnessTimeoutPath: 'late_resolve',
         proofFreshnessElapsedBucket: '3_to_5s',
         proofFreshnessReexecution: '0'
@@ -1307,7 +1306,6 @@ describe('withFreshProof', () => {
         proofFreshnessPhase: 'before_gate',
         proofFreshnessAttempts: '2',
         proofFreshnessErrorClass: 'timeout',
-        proofFreshnessFirstErrorClass: 'timeout',
         proofFreshnessTimeoutPath: 'timer_fired',
         proofFreshnessElapsedBucket: '5_to_15s',
         proofFreshnessReexecution: '0'

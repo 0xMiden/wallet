@@ -217,13 +217,17 @@ describe('proof-freshness-diagnostics', () => {
       proofFreshnessUnsettledTipReads: '2'
     };
     const timeoutAfter2Timer = {
-      ...timeoutAfter2Retry,
-      proofFreshnessFirstErrorClass: 'timeout',
-      proofFreshnessTimeoutPath: 'timer_fired'
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'timeout',
+      proofFreshnessTimeoutPath: 'timer_fired',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '2'
     };
     const timeoutAfter2LateResolve = {
-      ...timeoutAfter2Retry,
-      proofFreshnessFirstErrorClass: 'timeout',
+      ...timeoutAfter2Timer,
       proofFreshnessTimeoutPath: 'late_resolve',
       proofFreshnessElapsedBucket: '3_to_5s'
     };
@@ -287,13 +291,13 @@ describe('proof-freshness-diagnostics', () => {
     expect(
       validateProofFreshnessUnknownDiagnostics({
         ...timeoutAfter2Timer,
-        proofFreshnessFirstErrorClass: 'network'
+        proofFreshnessFirstErrorClass: 'timeout'
       })
     ).toBeUndefined();
     expect(
       validateProofFreshnessUnknownDiagnostics({
         ...timeoutAfter2LateResolve,
-        proofFreshnessFirstErrorClass: 'grpc'
+        proofFreshnessFirstErrorClass: 'timeout'
       })
     ).toBeUndefined();
     const { proofFreshnessFirstErrorClass: _omitFirst, ...timeoutAfter2MissingFirst } = timeoutAfter2Retry;
@@ -304,6 +308,12 @@ describe('proof-freshness-diagnostics', () => {
       get: () => 'timeout_after_error'
     });
     expect(validateProofFreshnessUnknownDiagnostics(withReasonGetter)).toBeUndefined();
+    const withTimeoutPathGetter = { ...timeoutAfter2Retry };
+    Object.defineProperty(withTimeoutPathGetter, 'proofFreshnessTimeoutPath', {
+      enumerable: true,
+      get: () => 'retry_rejected_past_bound'
+    });
+    expect(validateProofFreshnessUnknownDiagnostics(withTimeoutPathGetter)).toBeUndefined();
     expect(
       validateProofFreshnessUnknownDiagnostics({
         ...timeoutAfter2Retry,
