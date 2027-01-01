@@ -4,6 +4,7 @@ import {
   PROOF_FRESHNESS_ATTEMPTS,
   PROOF_FRESHNESS_ELAPSED_BUCKETS,
   PROOF_FRESHNESS_ERROR_CLASSES,
+  PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
   PROOF_FRESHNESS_PHASES,
   PROOF_FRESHNESS_REASONS,
   PROOF_FRESHNESS_REEXECUTIONS,
@@ -33,7 +34,22 @@ describe('proof-freshness-diagnostics', () => {
       'wasm_trap',
       'other'
     ]);
-    expect(PROOF_FRESHNESS_TIMEOUT_PATHS).toEqual(['timer_fired', 'late_resolve']);
+    expect(PROOF_FRESHNESS_FIRST_ERROR_CLASSES).toEqual([
+      'unsettled_read_cap',
+      'timeout',
+      'network',
+      'grpc',
+      'wasm_trap',
+      'other'
+    ]);
+    expect(PROOF_FRESHNESS_TIMEOUT_PATHS).toEqual([
+      'timer_fired',
+      'late_resolve',
+      'rejected_past_bound',
+      'remaining_below_retry_delay',
+      'retry_delay_expired',
+      'retry_rejected_past_bound'
+    ]);
     expect(PROOF_FRESHNESS_ELAPSED_BUCKETS).toEqual(['3_to_5s', '5_to_15s', 'over_15s']);
     expect(PROOF_FRESHNESS_REEXECUTIONS).toEqual(['0', '1', '2']);
     expect(PROOF_FRESHNESS_UNSETTLED_TIP_READS).toEqual(['0', '1', '2', '3']);
@@ -48,6 +64,7 @@ describe('proof-freshness-diagnostics', () => {
       'proofFreshnessPhase',
       'proofFreshnessAttempts',
       'proofFreshnessErrorClass',
+      'proofFreshnessFirstErrorClass',
       'proofFreshnessTimeoutPath',
       'proofFreshnessElapsedBucket',
       'proofFreshnessReexecution',
@@ -60,6 +77,7 @@ describe('proof-freshness-diagnostics', () => {
       ...PROOF_FRESHNESS_PHASES,
       ...PROOF_FRESHNESS_ATTEMPTS,
       ...PROOF_FRESHNESS_ERROR_CLASSES,
+      ...PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
       ...PROOF_FRESHNESS_TIMEOUT_PATHS,
       ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
       ...PROOF_FRESHNESS_REEXECUTIONS,
@@ -158,6 +176,140 @@ describe('proof-freshness-diagnostics', () => {
         proofFreshnessAttempts: '2'
       })
     ).toEqual({ ...rejected, proofFreshnessReason: 'timeout_after_error', proofFreshnessAttempts: '2' });
+
+    // timeout_after_error detail shapes for attempts 1 and 2.
+    const timeoutAfter1 = {
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'network',
+      proofFreshnessTimeoutPath: 'remaining_below_retry_delay',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '1'
+    };
+    const timeoutAfter1Timer = {
+      ...timeoutAfter1,
+      proofFreshnessTimeoutPath: 'timer_fired'
+    };
+    const timeoutAfter1Expired = {
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'after_gate',
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'timeout',
+      proofFreshnessTimeoutPath: 'retry_delay_expired',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '1'
+    };
+    const timeoutAfter1Rejected = {
+      ...timeoutAfter1Expired,
+      proofFreshnessTimeoutPath: 'rejected_past_bound'
+    };
+    const timeoutAfter2Retry = {
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'timeout',
+      proofFreshnessFirstErrorClass: 'network',
+      proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '2'
+    };
+    const timeoutAfter2Timer = {
+      ...timeoutAfter2Retry,
+      proofFreshnessFirstErrorClass: 'timeout',
+      proofFreshnessTimeoutPath: 'timer_fired'
+    };
+    const timeoutAfter2LateResolve = {
+      ...timeoutAfter2Retry,
+      proofFreshnessFirstErrorClass: 'timeout',
+      proofFreshnessTimeoutPath: 'late_resolve',
+      proofFreshnessElapsedBucket: '3_to_5s'
+    };
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter1)).toEqual(timeoutAfter1);
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter1Timer)).toEqual(timeoutAfter1Timer);
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter1Expired)).toEqual(timeoutAfter1Expired);
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter1Rejected)).toEqual(timeoutAfter1Rejected);
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter2Retry)).toEqual(timeoutAfter2Retry);
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter2Timer)).toEqual(timeoutAfter2Timer);
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter2LateResolve)).toEqual(timeoutAfter2LateResolve);
+
+    // Invalid timeout_after_error / silent cross-combinations rejected.
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...silentWithDetails,
+        proofFreshnessTimeoutPath: 'rejected_past_bound'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...silentWithDetails,
+        proofFreshnessFirstErrorClass: 'network'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter1,
+        proofFreshnessTimeoutPath: 'late_resolve'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter1,
+        proofFreshnessTimeoutPath: 'retry_rejected_past_bound'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter1,
+        proofFreshnessFirstErrorClass: 'network'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter1,
+        proofFreshnessErrorClass: 'none'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter2Retry,
+        proofFreshnessTimeoutPath: 'remaining_below_retry_delay'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter2Retry,
+        proofFreshnessFirstErrorClass: 'none'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter2Timer,
+        proofFreshnessFirstErrorClass: 'network'
+      })
+    ).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter2LateResolve,
+        proofFreshnessFirstErrorClass: 'grpc'
+      })
+    ).toBeUndefined();
+    const { proofFreshnessFirstErrorClass: _omitFirst, ...timeoutAfter2MissingFirst } = timeoutAfter2Retry;
+    expect(validateProofFreshnessUnknownDiagnostics(timeoutAfter2MissingFirst)).toBeUndefined();
+    const withReasonGetter = { ...timeoutAfter2Retry };
+    Object.defineProperty(withReasonGetter, 'proofFreshnessReason', {
+      enumerable: true,
+      get: () => 'timeout_after_error'
+    });
+    expect(validateProofFreshnessUnknownDiagnostics(withReasonGetter)).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...timeoutAfter2Retry,
+        proofFreshnessUnsettledTipReads: undefined
+      })
+    ).toBeUndefined();
 
     // Unknown values, missing keys, extra keys, symbol keys, arrays, accessors rejected.
     expect(validateProofFreshnessUnknownDiagnostics(null)).toBeUndefined();

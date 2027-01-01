@@ -1596,6 +1596,25 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
     error: silentError
   });
 
+  const timeoutAfterError = new Error(`Could not establish proof freshness within 9000 ms: ${rawTipSecret} ${ADDRESS}`);
+  annotateProofFreshnessUnknown(timeoutAfterError, {
+    proofFreshnessReason: 'timeout_after_error',
+    proofFreshnessPhase: 'before_gate',
+    proofFreshnessAttempts: '2',
+    proofFreshnessErrorClass: 'timeout',
+    proofFreshnessFirstErrorClass: 'network',
+    proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '0',
+    proofFreshnessUnsettledTipReads: '1'
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'sending',
+    reason: 'proof_freshness_unknown',
+    error: timeoutAfterError
+  });
+
   const staleError = new Error(`stale proof ${rawTipSecret} ${ADDRESS}`);
   annotateStaleProof(staleError, {
     staleProofReason: 'retract_failed',
@@ -1612,7 +1631,7 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
   });
 
   await flushMicrotasks();
-  expect(captured).toHaveLength(3);
+  expect(captured).toHaveLength(4);
 
   const unknownEvent: Record<string, unknown> = {
     exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
@@ -1664,8 +1683,36 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
   expect(silentWire).not.toContain(ADDRESS);
   expect(silentWire).not.toContain('forged-');
 
-  const staleEvent: Record<string, unknown> = {
+  const timeoutAfterEvent: Record<string, unknown> = {
     exception: { values: [{ type: (captured[2] as Error).name, value: (captured[2] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        proofFreshnessFirstErrorClass: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(timeoutAfterEvent, { originalException: captured[2] });
+  expect(timeoutAfterEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'timeout',
+      proofFreshnessFirstErrorClass: 'network',
+      proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '1'
+    })
+  });
+  const timeoutAfterWire = JSON.stringify(timeoutAfterEvent);
+  expect(timeoutAfterWire).not.toContain(rawTipSecret);
+  expect(timeoutAfterWire).not.toContain(ADDRESS);
+  expect(timeoutAfterWire).not.toContain('forged-');
+
+  const staleEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[3] as Error).name, value: (captured[3] as Error).message }] },
     extra: {
       walletDiagnostics: {
         staleProofReason: `forged-${rawTipSecret}`,
@@ -1673,7 +1720,7 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
       }
     }
   };
-  scrubEvent(staleEvent, { originalException: captured[2] });
+  scrubEvent(staleEvent, { originalException: captured[3] });
   expect(staleEvent.extra).toEqual({
     walletDiagnostics: expect.objectContaining({
       staleProofReason: 'retract_failed',

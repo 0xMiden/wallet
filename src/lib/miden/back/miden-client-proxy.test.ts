@@ -6929,6 +6929,48 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     fireReady();
     expect(snapshotProofFreshnessUnknown(await badSilentUnknownP)).toBeUndefined();
 
+    const validTimeoutAfterUnknown = {
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'timeout',
+      proofFreshnessFirstErrorClass: 'network',
+      proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '1'
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: validTimeoutAfterUnknown
+    }));
+    const timeoutAfterP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await timeoutAfterP)).toEqual(validTimeoutAfterUnknown);
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: {
+        ...validTimeoutAfterUnknown,
+        proofFreshnessTimeoutPath: 'timer_fired'
+      }
+    }));
+    const badTimeoutAfterP = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await badTimeoutAfterP)).toBeUndefined();
+
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
       ok: false,
       op_id: env.op_id,

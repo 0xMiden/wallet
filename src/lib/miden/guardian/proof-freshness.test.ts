@@ -230,10 +230,14 @@ describe('withFreshProof', () => {
     expect((error as Error).cause).toBe(priorFailure);
     expect(hasErrorBeforeSubmit(error)).toBe(true);
     expect(readTip).toHaveBeenCalledTimes(1);
-    expect(snapshotProofFreshnessUnknown(error)).toMatchObject({
+    expect(snapshotProofFreshnessUnknown(error)).toEqual({
       proofFreshnessReason: 'timeout_after_error',
       proofFreshnessPhase: 'before_gate',
-      proofFreshnessAttempts: '1'
+      proofFreshnessAttempts: '1',
+      proofFreshnessErrorClass: 'network',
+      proofFreshnessTimeoutPath: 'remaining_below_retry_delay',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0'
     });
     expect(jest.getTimerCount()).toBe(0);
     expect(executions).toEqual([false]);
@@ -281,7 +285,10 @@ describe('withFreshProof', () => {
         proofFreshnessReason: 'timeout_after_error',
         proofFreshnessPhase: 'before_gate',
         proofFreshnessAttempts: '1',
-        proofFreshnessErrorClass: 'network'
+        proofFreshnessErrorClass: 'network',
+        proofFreshnessTimeoutPath: 'retry_delay_expired',
+        proofFreshnessElapsedBucket: '5_to_15s',
+        proofFreshnessReexecution: '0'
       });
       expect(jest.getTimerCount()).toBe(0);
     } finally {
@@ -380,10 +387,15 @@ describe('withFreshProof', () => {
       expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
       expect((error as Error).message).toContain(`${CHAIN_TIP_READ_TIMEOUT_MS} ms`);
       expect((error as Error).cause).toBe(priorFailure);
-      expect(snapshotProofFreshnessUnknown(error)).toMatchObject({
+      expect(snapshotProofFreshnessUnknown(error)).toEqual({
         proofFreshnessReason: 'timeout_after_error',
         proofFreshnessPhase: 'before_gate',
-        proofFreshnessAttempts: '2'
+        proofFreshnessAttempts: '2',
+        proofFreshnessErrorClass: 'other',
+        proofFreshnessFirstErrorClass: 'other',
+        proofFreshnessTimeoutPath: 'late_resolve',
+        proofFreshnessElapsedBucket: '3_to_5s',
+        proofFreshnessReexecution: '0'
       });
       expect(hasErrorBeforeSubmit(error)).toBe(true);
       expect(executions).toEqual([false]);
@@ -1260,7 +1272,10 @@ describe('withFreshProof', () => {
           proofFreshnessReason: 'timeout_after_error',
           proofFreshnessPhase: 'before_gate',
           proofFreshnessAttempts: '1',
-          proofFreshnessErrorClass: 'network'
+          proofFreshnessErrorClass: 'network',
+          proofFreshnessTimeoutPath: 'rejected_past_bound',
+          proofFreshnessElapsedBucket: '5_to_15s',
+          proofFreshnessReexecution: '0'
         });
       } finally {
         spy.mockRestore();
@@ -1291,8 +1306,154 @@ describe('withFreshProof', () => {
         proofFreshnessReason: 'timeout_after_error',
         proofFreshnessPhase: 'before_gate',
         proofFreshnessAttempts: '2',
-        proofFreshnessErrorClass: 'timeout'
+        proofFreshnessErrorClass: 'timeout',
+        proofFreshnessFirstErrorClass: 'timeout',
+        proofFreshnessTimeoutPath: 'timer_fired',
+        proofFreshnessElapsedBucket: '5_to_15s',
+        proofFreshnessReexecution: '0'
       });
+    });
+
+    it('annotates timeout_after_error with firstErrorClass, path, elapsed bucket, reexecution, and unsettled reads without leaking secrets', async () => {
+      jest.useFakeTimers();
+      let now = 1_000;
+      const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+      const fakeId = 'req-9876543210';
+      const fakeHex = '0x' + 'ab'.repeat(32);
+      const fakeAddress = 'mtst1qsecretaddr000000000000000';
+      const fakeAmount = '123456.789';
+      try {
+        // 1. retry_rejected_past_bound after distinct attempt 1 (network) and attempt 2 (timeout) errors on reexecution 1, after_gate.
+        let execs = 0;
+        let tipCalls = 0;
+        const firstErr = new TypeError(`Failed to fetch ${fakeId} ${fakeHex} ${fakeAddress} amount=${fakeAmount}`);
+        const secondErr = Object.assign(
+          new Error(`RPC "chain tip" timed out after 4000ms ${fakeId} ${fakeHex} ${fakeAddress} amount=${fakeAmount}`),
+          { name: 'RpcTimeoutError' }
+        );
+        const retryBoundPending = withFreshProof({
+          executeAndProve: async () => {
+            execs += 1;
+            return { expirationBlock: execs === 1 ? STALE : FRESH };
+          },
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: () => {
+            tipCalls += 1;
+            if (tipCalls === 1) return Promise.resolve(TIP);
+            if (tipCalls === 2) return Promise.resolve(TIP);
+            if (tipCalls === 3) return Promise.reject(firstErr);
+            now += CHAIN_TIP_READ_TIMEOUT_MS + 7_000;
+            return Promise.reject(secondErr);
+          },
+          getUnsettledTipReads: () => 2,
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+          submitGate: { commit: async () => {}, retract: async () => {} }
+        });
+        const retryBoundCaught = retryBoundPending.catch((err: unknown) => err);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        now += CHAIN_TIP_RETRY_DELAY_MS;
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_RETRY_DELAY_MS);
+        const retryBoundError = await retryBoundCaught;
+        const retryBoundDiag = snapshotProofFreshnessUnknown(retryBoundError);
+        expect(retryBoundDiag).toEqual({
+          proofFreshnessReason: 'timeout_after_error',
+          proofFreshnessPhase: 'after_gate',
+          proofFreshnessAttempts: '2',
+          proofFreshnessErrorClass: 'timeout',
+          proofFreshnessFirstErrorClass: 'network',
+          proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+          proofFreshnessElapsedBucket: 'over_15s',
+          proofFreshnessReexecution: '1',
+          proofFreshnessUnsettledTipReads: '2'
+        });
+        const retryBoundSerialized = JSON.stringify(retryBoundDiag);
+        for (const secret of [fakeId, fakeHex, fakeAddress, fakeAmount]) {
+          expect(retryBoundSerialized).not.toContain(secret);
+        }
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it('annotates timer_fired during retry delay with attempts=1 and no firstErrorClass', async () => {
+      jest.useFakeTimers();
+      let now = 1_000;
+      const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+      let rejectFirst!: (reason: unknown) => void;
+      try {
+        const pending = withFreshProof({
+          executeAndProve: async () => ({ expirationBlock: FRESH }),
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: () =>
+            new Promise<number>((_resolve, reject) => {
+              rejectFirst = reject;
+            }),
+          getUnsettledTipReads: () => 3,
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+        });
+        const caught = pending.catch((err: unknown) => err);
+        await Promise.resolve();
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS - 100);
+        now = 1_000 + CHAIN_TIP_READ_TIMEOUT_MS - 300;
+        rejectFirst(new Error('grpc-status 503 transient'));
+        await Promise.resolve();
+        await Promise.resolve();
+        now = 1_000 + CHAIN_TIP_READ_TIMEOUT_MS + 5;
+        await jest.advanceTimersByTimeAsync(100);
+        const error = await caught;
+        expect(snapshotProofFreshnessUnknown(error)).toEqual({
+          proofFreshnessReason: 'timeout_after_error',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '1',
+          proofFreshnessErrorClass: 'grpc',
+          proofFreshnessTimeoutPath: 'timer_fired',
+          proofFreshnessElapsedBucket: '5_to_15s',
+          proofFreshnessReexecution: '0',
+          proofFreshnessUnsettledTipReads: '3'
+        });
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it('annotates remaining_below_retry_delay with unsettledTipReads', async () => {
+      jest.useFakeTimers();
+      let now = 1_000;
+      const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+      const fakeHex = '0x' + 'cd'.repeat(32);
+      try {
+        const pending = withFreshProof({
+          executeAndProve: async () => ({ expirationBlock: FRESH }),
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: async () => {
+            now += CHAIN_TIP_READ_TIMEOUT_MS - CHAIN_TIP_RETRY_DELAY_MS;
+            throw new TypeError(`Load failed ${fakeHex}`);
+          },
+          getUnsettledTipReads: () => 0,
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+        });
+        const error = await pending.catch((err: unknown) => err);
+        const diag = snapshotProofFreshnessUnknown(error);
+        expect(diag).toEqual({
+          proofFreshnessReason: 'timeout_after_error',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '1',
+          proofFreshnessErrorClass: 'network',
+          proofFreshnessTimeoutPath: 'remaining_below_retry_delay',
+          proofFreshnessElapsedBucket: '5_to_15s',
+          proofFreshnessReexecution: '0',
+          proofFreshnessUnsettledTipReads: '0'
+        });
+        expect(JSON.stringify(diag)).not.toContain(fakeHex);
+      } finally {
+        nowSpy.mockRestore();
+      }
     });
 
     it('does not retry readTip or emit warnings after the bound timer settles', async () => {

@@ -895,6 +895,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofFreshnessPhase',
     'proofFreshnessAttempts',
     'proofFreshnessErrorClass',
+    'proofFreshnessFirstErrorClass',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',

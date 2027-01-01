@@ -1,4 +1,4 @@
-import { closedDiagnosticPair, rootDiagnosticStore } from './closed-root-diagnostics';
+import { closedDiagnosticPair, ownDiagnosticData, rootDiagnosticStore } from './closed-root-diagnostics';
 
 export const PROOF_FRESHNESS_REASONS = ['timeout_silent', 'timeout_after_error', 'rejected'] as const;
 export type ProofFreshnessReason = (typeof PROOF_FRESHNESS_REASONS)[number];
@@ -20,8 +20,37 @@ export const PROOF_FRESHNESS_ERROR_CLASSES = [
 ] as const;
 export type ProofFreshnessErrorClass = (typeof PROOF_FRESHNESS_ERROR_CLASSES)[number];
 
-export const PROOF_FRESHNESS_TIMEOUT_PATHS = ['timer_fired', 'late_resolve'] as const;
+export const PROOF_FRESHNESS_FIRST_ERROR_CLASSES = [
+  'unsettled_read_cap',
+  'timeout',
+  'network',
+  'grpc',
+  'wasm_trap',
+  'other'
+] as const;
+export type ProofFreshnessFirstErrorClass = (typeof PROOF_FRESHNESS_FIRST_ERROR_CLASSES)[number];
+
+export const PROOF_FRESHNESS_TIMEOUT_PATHS = [
+  'timer_fired',
+  'late_resolve',
+  'rejected_past_bound',
+  'remaining_below_retry_delay',
+  'retry_delay_expired',
+  'retry_rejected_past_bound'
+] as const;
 export type ProofFreshnessTimeoutPath = (typeof PROOF_FRESHNESS_TIMEOUT_PATHS)[number];
+
+const SILENT_TIMEOUT_PATHS = ['timer_fired', 'late_resolve'] as const;
+export type ProofFreshnessSilentTimeoutPath = (typeof SILENT_TIMEOUT_PATHS)[number];
+
+const TIMEOUT_AFTER_ERROR_ATTEMPT_1_PATHS = [
+  'timer_fired',
+  'rejected_past_bound',
+  'remaining_below_retry_delay',
+  'retry_delay_expired'
+] as const;
+
+const TIMEOUT_AFTER_ERROR_ATTEMPT_2_PATHS = ['timer_fired', 'late_resolve', 'retry_rejected_past_bound'] as const;
 
 export const PROOF_FRESHNESS_ELAPSED_BUCKETS = ['3_to_5s', '5_to_15s', 'over_15s'] as const;
 export type ProofFreshnessElapsedBucket = (typeof PROOF_FRESHNESS_ELAPSED_BUCKETS)[number];
@@ -37,6 +66,7 @@ export interface ProofFreshnessUnknownDiagnostics {
   proofFreshnessPhase: ProofFreshnessPhase;
   proofFreshnessAttempts: ProofFreshnessAttempts;
   proofFreshnessErrorClass: ProofFreshnessErrorClass;
+  proofFreshnessFirstErrorClass?: ProofFreshnessFirstErrorClass;
   proofFreshnessTimeoutPath?: ProofFreshnessTimeoutPath;
   proofFreshnessElapsedBucket?: ProofFreshnessElapsedBucket;
   proofFreshnessReexecution?: ProofFreshnessReexecution;
@@ -69,7 +99,8 @@ const BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS = {
   proofFreshnessErrorClass: PROOF_FRESHNESS_ERROR_CLASSES
 };
 
-const SILENT_TIMEOUT_DETAIL_KEYS = [
+const TIMEOUT_DETAIL_KEYS = [
+  'proofFreshnessFirstErrorClass',
   'proofFreshnessTimeoutPath',
   'proofFreshnessElapsedBucket',
   'proofFreshnessReexecution',
@@ -81,8 +112,8 @@ export const validateProofFreshnessUnknownDiagnostics = (
 ): ProofFreshnessUnknownDiagnostics | undefined => {
   try {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
-    const hasSilentDetails = SILENT_TIMEOUT_DETAIL_KEYS.some(key => Object.prototype.hasOwnProperty.call(value, key));
-    if (!hasSilentDetails) {
+    const hasTimeoutDetails = TIMEOUT_DETAIL_KEYS.some(key => Object.prototype.hasOwnProperty.call(value, key));
+    if (!hasTimeoutDetails) {
       const safe = closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS);
       if (!safe) return undefined;
       if ((safe.proofFreshnessReason === 'timeout_silent') !== (safe.proofFreshnessErrorClass === 'none')) {
@@ -92,17 +123,55 @@ export const validateProofFreshnessUnknownDiagnostics = (
       if (safe.proofFreshnessReason === 'rejected' && safe.proofFreshnessAttempts !== '2') return undefined;
       return safe;
     }
+    const reason = ownDiagnosticData(value, 'proofFreshnessReason');
+    const attempts = ownDiagnosticData(value, 'proofFreshnessAttempts');
     const hasUnsettledTipReads = Object.prototype.hasOwnProperty.call(value, 'proofFreshnessUnsettledTipReads');
-    return closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
-      ...BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS,
-      proofFreshnessReason: ['timeout_silent'],
-      proofFreshnessAttempts: ['1'],
-      proofFreshnessErrorClass: ['none'],
-      proofFreshnessTimeoutPath: PROOF_FRESHNESS_TIMEOUT_PATHS,
-      proofFreshnessElapsedBucket: PROOF_FRESHNESS_ELAPSED_BUCKETS,
-      proofFreshnessReexecution: PROOF_FRESHNESS_REEXECUTIONS,
-      ...(hasUnsettledTipReads ? { proofFreshnessUnsettledTipReads: PROOF_FRESHNESS_UNSETTLED_TIP_READS } : {})
-    });
+    if (reason === 'timeout_silent') {
+      return closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
+        ...BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS,
+        proofFreshnessReason: ['timeout_silent'],
+        proofFreshnessAttempts: ['1'],
+        proofFreshnessErrorClass: ['none'],
+        proofFreshnessTimeoutPath: SILENT_TIMEOUT_PATHS,
+        proofFreshnessElapsedBucket: PROOF_FRESHNESS_ELAPSED_BUCKETS,
+        proofFreshnessReexecution: PROOF_FRESHNESS_REEXECUTIONS,
+        ...(hasUnsettledTipReads ? { proofFreshnessUnsettledTipReads: PROOF_FRESHNESS_UNSETTLED_TIP_READS } : {})
+      });
+    }
+    if (reason === 'timeout_after_error' && attempts === '1') {
+      return closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
+        ...BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS,
+        proofFreshnessReason: ['timeout_after_error'],
+        proofFreshnessAttempts: ['1'],
+        proofFreshnessErrorClass: PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
+        proofFreshnessTimeoutPath: TIMEOUT_AFTER_ERROR_ATTEMPT_1_PATHS,
+        proofFreshnessElapsedBucket: PROOF_FRESHNESS_ELAPSED_BUCKETS,
+        proofFreshnessReexecution: PROOF_FRESHNESS_REEXECUTIONS,
+        ...(hasUnsettledTipReads ? { proofFreshnessUnsettledTipReads: PROOF_FRESHNESS_UNSETTLED_TIP_READS } : {})
+      });
+    }
+    if (reason === 'timeout_after_error' && attempts === '2') {
+      const safe = closedDiagnosticPair<ProofFreshnessUnknownDiagnostics>(value, {
+        ...BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS,
+        proofFreshnessReason: ['timeout_after_error'],
+        proofFreshnessAttempts: ['2'],
+        proofFreshnessErrorClass: PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
+        proofFreshnessFirstErrorClass: PROOF_FRESHNESS_FIRST_ERROR_CLASSES,
+        proofFreshnessTimeoutPath: TIMEOUT_AFTER_ERROR_ATTEMPT_2_PATHS,
+        proofFreshnessElapsedBucket: PROOF_FRESHNESS_ELAPSED_BUCKETS,
+        proofFreshnessReexecution: PROOF_FRESHNESS_REEXECUTIONS,
+        ...(hasUnsettledTipReads ? { proofFreshnessUnsettledTipReads: PROOF_FRESHNESS_UNSETTLED_TIP_READS } : {})
+      });
+      if (!safe) return undefined;
+      if (
+        safe.proofFreshnessTimeoutPath !== 'retry_rejected_past_bound' &&
+        safe.proofFreshnessFirstErrorClass !== safe.proofFreshnessErrorClass
+      ) {
+        return undefined;
+      }
+      return safe;
+    }
+    return undefined;
   } catch {
     return undefined;
   }

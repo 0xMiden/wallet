@@ -4029,6 +4029,58 @@ it('sends only closed timeout_silent proof-freshness diagnostics through the Sen
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed timeout_after_error proof-freshness diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateId = 'req-123456789';
+  const privateHex = '0x' + 'ef'.repeat(32);
+  const privateAddress = 'mtst1qprivateafter0000000000000';
+  const privateAmount = '42000.55';
+  const { annotateProofFreshnessUnknown } = await import('./proof-freshness-diagnostics');
+  const error = new Error(
+    `Could not establish proof freshness within 9000 ms: ${privateId} ${privateHex} ${privateAddress} ${privateAmount}`
+  );
+  annotateProofFreshnessUnknown(error, {
+    proofFreshnessReason: 'timeout_after_error',
+    proofFreshnessPhase: 'before_gate',
+    proofFreshnessAttempts: '2',
+    proofFreshnessErrorClass: 'timeout',
+    proofFreshnessFirstErrorClass: 'network',
+    proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+    proofFreshnessElapsedBucket: '5_to_15s',
+    proofFreshnessReexecution: '0',
+    proofFreshnessUnsettledTipReads: '1'
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'sending',
+    reason: 'proof_freshness_unknown',
+    error
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proofFreshnessReason: 'timeout_after_error',
+      proofFreshnessPhase: 'before_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'timeout',
+      proofFreshnessFirstErrorClass: 'network',
+      proofFreshnessTimeoutPath: 'retry_rejected_past_bound',
+      proofFreshnessElapsedBucket: '5_to_15s',
+      proofFreshnessReexecution: '0',
+      proofFreshnessUnsettledTipReads: '1'
+    })
+  );
+  for (const needle of [privateId, privateHex, privateAddress, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed queued-expired backpressure, head-of-line, and loop-idle diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'bc'.repeat(32);

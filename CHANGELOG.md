@@ -2,6 +2,7 @@
 
 ## 1.19.11 (TBD)
 
+- [FIX][all] Extend closed-enum `timeout_after_error` proof-freshness diagnostics with `proofFreshnessTimeoutPath` (`rejected_past_bound`, `remaining_below_retry_delay`, `retry_delay_expired`, and `retry_rejected_past_bound`, alongside `timer_fired` and `late_resolve`), `proofFreshnessFirstErrorClass`, `proofFreshnessElapsedBucket`, `proofFreshnessReexecution`, and `proofFreshnessUnsettledTipReads` without changing timeout, retry, error, or grouping behavior, and without sending raw error text, URLs, exact durations, or identifiers.
 - [FIX][all] Attach closed-enum earn settlement diagnostics (`earnSettlementFromPhase`, `earnSettlementSubmissionState`, `earnSettlementStep`, and `earnSettlementErrorClass`) inside `extra.walletDiagnostics` on `tx_earn` `earn_settlement` failure reports for `earn-withdraw` rows without changing message grouping or persisting failure causes, HTTP status numbers, addresses, hashes, nonces, amounts, URLs, or raw error text.
 - [FIX][all] The EVM relay now pays the network fee to recover a deposit-address deposit that Epoch did not bridge: "Retry bridge", "Withdraw deposit" and "Disable withdrawal" no longer fail because the deposit address has no token for a relay fee. The failed deposit page opens the recovery, and each relay failure has its own message.
 - [FIX][all] Stop retrying fallback group Red Packet claim slots on the same attempt after a prior slot crosses submit or keeps a Guardian candidate, preventing stage rewind to creating-proposal and follow-on Guardian backpressure failures.
