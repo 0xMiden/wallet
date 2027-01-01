@@ -4877,6 +4877,14 @@ it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics with
   const createError = new Error(
     `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
   );
+  const completedCause = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+  annotateCrash(completedCause, { proposalStep: 'proposal_sign' });
+  const completedError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`,
+    { cause: completedCause }
+  );
 
   annotateCrash(baseError, { proposalStep: 'proposal_sign' });
   annotateSigningTimeout(baseError, {
@@ -4886,6 +4894,11 @@ it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics with
   annotateCrash(plainError, { proposalStep: 'proposal_sign' });
   annotateCrash(createError, { proposalStep: 'proposal_create' });
   annotateSigningTimeout(createError, {
+    signingTimeoutSource: 'guardian_request_timeout',
+    signingStepWaitBucket: '60_to_120s'
+  });
+  annotateCrash(completedError, { completionStep: 'result_read' });
+  annotateSigningTimeout(completedError, {
     signingTimeoutSource: 'guardian_request_timeout',
     signingStepWaitBucket: '60_to_120s'
   });
@@ -4908,12 +4921,19 @@ it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics with
     delegateTransaction: true,
     error: createError
   });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'confirming',
+    outcome: 'landed',
+    delegateTransaction: true,
+    error: completedError
+  });
   await flushEgress();
 
   const events = sentryEvents();
-  expect(events).toHaveLength(3);
-  const [withTimeout, withoutTimeout, wrongStep] = events;
-  if (!withTimeout || !withoutTimeout || !wrongStep) throw new Error('Expected three Sentry events');
+  expect(events).toHaveLength(4);
+  const [withTimeout, withoutTimeout, wrongStep, completedStep] = events;
+  if (!withTimeout || !withoutTimeout || !wrongStep || !completedStep) throw new Error('Expected four Sentry events');
 
   expect(withTimeout.fingerprint).toEqual(withoutTimeout.fingerprint);
   expect(objectAt(withTimeout, 'exception')).toEqual(objectAt(withoutTimeout, 'exception'));
@@ -4929,6 +4949,8 @@ it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics with
   expect(objectAt(objectAt(withoutTimeout, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
   expect(objectAt(objectAt(wrongStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
   expect(objectAt(objectAt(wrongStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
+  expect(objectAt(objectAt(completedStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
+  expect(objectAt(objectAt(completedStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
 
   for (const needle of [POISON.noteId, POISON.addressMainnet, POISON.amount, POISON.rpcUrlWithCredentials]) {
     expect(wireText()).not.toContain(needle);

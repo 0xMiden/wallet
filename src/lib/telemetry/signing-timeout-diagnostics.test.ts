@@ -224,13 +224,18 @@ describe('signing-timeout-diagnostics', () => {
     });
     expect(snapshotCrashDiagnostics(createError)).toEqual({ proposalStep: 'proposal_create' });
 
-    const completed = new Error(`timed out ${secretTail}`);
+    const completedCause = new Error('inner signing timeout');
+    annotateCrash(completedCause, { proposalStep: 'proposal_sign' });
+    const completed = new Error(`timed out ${secretTail}`, { cause: completedCause });
     annotateCrash(completed, { completionStep: 'result_read' });
     annotateSigningTimeout(completed, {
       signingTimeoutSource: 'guardian_request_timeout',
       signingStepWaitBucket: '10_to_30s'
     });
-    expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
+    expect(snapshotCrashDiagnostics(completed)).toEqual({
+      proposalStep: 'proposal_sign',
+      completionStep: 'result_read'
+    });
 
     const signError = new Error(`timed out ${secretTail}`);
     annotateCrash(signError, { proposalStep: 'proposal_sign' });
@@ -243,6 +248,8 @@ describe('signing-timeout-diagnostics', () => {
       signingTimeoutSource: 'guardian_request_timeout',
       signingStepWaitBucket: '10_to_30s'
     });
+    annotateCrash(signError, { completionStep: 'result_read' });
+    expect(snapshotSigningTimeout(signError)).toBeUndefined();
 
     annotateSigningTimeout('not-an-object', {
       signingTimeoutSource: 'other_timeout',
