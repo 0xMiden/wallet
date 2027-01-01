@@ -86,6 +86,7 @@ import {
 import {
   clearGuardianCandidate,
   getGuardianCandidate,
+  getGuardianCandidateGen,
   GuardianBackpressureError,
   type GuardianCandidate,
   guardianRetryAfterSec,
@@ -1515,28 +1516,48 @@ type RequeueExtraValues = {
   guardianBusy?: true;
   backpressureReason?: BackpressureReason;
   candidateAbandonOutcome?: CandidateAbandonOutcome;
+  candidateAbandonGen?: number;
 };
 
-const isOneShotCandidateAbandonOutcome = (value: CandidateAbandonOutcome | undefined): boolean =>
+type CandidateAbandonState = { outcome: CandidateAbandonOutcome; gen: number };
+type OneShotCandidateAbandonOutcome = 'other_endpoint' | 'abandon_window_expired' | 'abandon_succeeded';
+
+const isOneShotCandidateAbandonOutcome = (
+  value: CandidateAbandonOutcome | undefined
+): value is OneShotCandidateAbandonOutcome =>
   value === 'other_endpoint' || value === 'abandon_window_expired' || value === 'abandon_succeeded';
 
 /**
- * Preserve a one-shot `releaseUnabandonedCandidate` action outcome when a follow-up attempt only sees the cleared or
- * unmarked `guardianCandidates` state left behind by that transition (`other_endpoint` -> `no_prior_candidate`,
- * `abandon_window_expired` / `abandon_succeeded` -> `abandon_not_marked` or `no_prior_candidate` after
- * `assertPriorCandidateSettled` clears the plain record).
+ * Preserve a one-shot `releaseUnabandonedCandidate` action outcome when a follow-up attempt on the same candidate
+ * generation only sees the cleared or unmarked `guardianCandidates` state left behind by that transition
+ * (`other_endpoint` -> `no_prior_candidate`, `abandon_window_expired` / `abandon_succeeded` -> `abandon_not_marked`
+ * or `no_prior_candidate` after `assertPriorCandidateSettled` clears the plain record).
  */
-const mergeCandidateAbandonOutcome = (
-  prior: CandidateAbandonOutcome | undefined,
-  next: CandidateAbandonOutcome | undefined
-): CandidateAbandonOutcome | undefined => {
+const mergeCandidateAbandonState = (
+  prior: CandidateAbandonState | undefined,
+  next: CandidateAbandonState | undefined
+): CandidateAbandonState | undefined => {
   if (prior === undefined) return next;
   if (next === undefined) return prior;
   const isPostMutationFallback =
-    isOneShotCandidateAbandonOutcome(prior) &&
-    (next === 'no_prior_candidate' || (prior !== 'other_endpoint' && next === 'abandon_not_marked'));
+    prior.gen === next.gen &&
+    isOneShotCandidateAbandonOutcome(prior.outcome) &&
+    (next.outcome === 'no_prior_candidate' ||
+      (prior.outcome !== 'other_endpoint' && next.outcome === 'abandon_not_marked'));
   return isPostMutationFallback ? prior : next;
 };
+
+const candidateAbandonExtra = (
+  state: CandidateAbandonState | undefined
+): Pick<RequeueExtraValues, 'candidateAbandonOutcome' | 'candidateAbandonGen'> =>
+  state === undefined ? {} : { candidateAbandonOutcome: state.outcome, candidateAbandonGen: state.gen };
+
+// Local per-tx record binding a persisted one-shot abandon outcome to the candidate generation it acted on.
+const lastOneShotAbandonByTx = new Map<
+  string,
+  { outcome: OneShotCandidateAbandonOutcome; gen: number; deferralAt: number; deferralSeq: number | null }
+>();
+const MAX_ONE_SHOT_ABANDON_ENTRIES = 256;
 
 /**
  * Return a tx to the Queued state for a later generateTransactionsLoop cycle
@@ -1653,24 +1674,61 @@ async function requeueTransactionForRetry(
         : row?.lastDeferral !== undefined
           ? undefined
           : 1;
-    const { backpressureReason, candidateAbandonOutcome, ...rowExtraValues } = extraValues ?? {};
+    const { backpressureReason, candidateAbandonOutcome, candidateAbandonGen, ...rowExtraValues } = extraValues ?? {};
     const storedBackpressureReason =
       cause === 'guardian_backpressure' && canBindDeferral ? (backpressureReason ?? 'unavailable') : undefined;
-    const sameIncarnation =
-      canBindDeferral && row?.deferralAt === rowInitiatedAt && Object.is(row.deferralSeq, rowQueuedSeq);
-    const priorCandidateAbandonOutcome = sameIncarnation
-      ? validateCandidateAbandonOutcome(row.candidateAbandonOutcome)
-      : undefined;
-    const mergedCandidateAbandonOutcome = mergeCandidateAbandonOutcome(
-      priorCandidateAbandonOutcome,
-      validateCandidateAbandonOutcome(candidateAbandonOutcome)
-    );
-    const storedCandidateAbandonOutcome =
-      storedBackpressureReason === 'conflict_pending_delta'
-        ? (mergedCandidateAbandonOutcome ?? 'unavailable')
-        : isOneShotCandidateAbandonOutcome(mergedCandidateAbandonOutcome)
-          ? mergedCandidateAbandonOutcome
+    const currentCandidateGen =
+      row === undefined ? 0 : getGuardianCandidateGen(canonicalWalletAccountId(row.accountId));
+    const savedOneShot = lastOneShotAbandonByTx.get(txId);
+    const priorCandidateAbandon: CandidateAbandonState | undefined =
+      canBindDeferral &&
+      savedOneShot !== undefined &&
+      savedOneShot.deferralAt === rowInitiatedAt &&
+      Object.is(savedOneShot.deferralSeq, rowQueuedSeq) &&
+      savedOneShot.gen === currentCandidateGen
+        ? { outcome: savedOneShot.outcome, gen: savedOneShot.gen }
+        : undefined;
+    const validatedNextOutcome = validateCandidateAbandonOutcome(candidateAbandonOutcome);
+    const nextCandidateAbandon: CandidateAbandonState | undefined =
+      validatedNextOutcome === undefined
+        ? undefined
+        : {
+            outcome: validatedNextOutcome,
+            gen:
+              typeof candidateAbandonGen === 'number' &&
+              Number.isInteger(candidateAbandonGen) &&
+              candidateAbandonGen >= 0
+                ? candidateAbandonGen
+                : currentCandidateGen
+          };
+    const mergedCandidateAbandon = mergeCandidateAbandonState(priorCandidateAbandon, nextCandidateAbandon);
+    const storedCandidateAbandonOutcome = !canBindDeferral
+      ? undefined
+      : storedBackpressureReason === 'conflict_pending_delta'
+        ? (mergedCandidateAbandon?.outcome ?? 'unavailable')
+        : isOneShotCandidateAbandonOutcome(mergedCandidateAbandon?.outcome)
+          ? mergedCandidateAbandon.outcome
           : undefined;
+    if (
+      canBindDeferral &&
+      mergedCandidateAbandon !== undefined &&
+      isOneShotCandidateAbandonOutcome(mergedCandidateAbandon.outcome) &&
+      mergedCandidateAbandon.gen === currentCandidateGen
+    ) {
+      lastOneShotAbandonByTx.delete(txId);
+      if (lastOneShotAbandonByTx.size >= MAX_ONE_SHOT_ABANDON_ENTRIES) {
+        const oldest = lastOneShotAbandonByTx.keys().next().value;
+        if (oldest !== undefined) lastOneShotAbandonByTx.delete(oldest);
+      }
+      lastOneShotAbandonByTx.set(txId, {
+        outcome: mergedCandidateAbandon.outcome,
+        gen: mergedCandidateAbandon.gen,
+        deferralAt: rowInitiatedAt,
+        deferralSeq: rowQueuedSeq
+      });
+    } else {
+      lastOneShotAbandonByTx.delete(txId);
+    }
     await updateTransactionStatus(txId, ITransactionStatus.Queued, {
       processingStartedAt: undefined,
       attemptId: undefined,
@@ -2935,10 +2993,14 @@ export const generateTransaction = async (
 
 // Tracks whether `syncUnderBoundedLock()` itself threw for the current `generateTransaction` call.
 const preflightSyncThrewByAttempt = new WeakMap<Transaction, boolean>();
-// Tracks the closed `releaseUnabandonedCandidate` outcome observed for the current attempt.
-const candidateAbandonOutcomeByAttempt = new WeakMap<ITransaction, CandidateAbandonOutcome>();
-const recordCandidateAbandonOutcome = (transaction: ITransaction, outcome: CandidateAbandonOutcome): void => {
-  const merged = mergeCandidateAbandonOutcome(candidateAbandonOutcomeByAttempt.get(transaction), outcome);
+// Tracks the closed `releaseUnabandonedCandidate` outcome and candidate generation for the current attempt.
+const candidateAbandonOutcomeByAttempt = new WeakMap<ITransaction, CandidateAbandonState>();
+const recordCandidateAbandonOutcome = (
+  transaction: ITransaction,
+  outcome: CandidateAbandonOutcome,
+  gen: number
+): void => {
+  const merged = mergeCandidateAbandonState(candidateAbandonOutcomeByAttempt.get(transaction), { outcome, gen });
   if (merged !== undefined) candidateAbandonOutcomeByAttempt.set(transaction, merged);
 };
 
@@ -3008,8 +3070,8 @@ const generateTransactionWithProvider = async (
       );
       candidateAbandonOutcomeByAttempt.delete(transaction);
     } catch (error) {
-      const candidateAbandonOutcome = candidateAbandonOutcomeByAttempt.get(transaction);
-      candidateAbandonOutcomeByAttempt.delete(transaction);
+      const candidateAbandon = candidateAbandonOutcomeByAttempt.get(transaction);
+      if (!isLockedError(error)) candidateAbandonOutcomeByAttempt.delete(transaction);
       annotateClaimElsewhereDiagnostics(error, undefined);
       // A throw after the leaf resolved is a landed row (PR #2183). It is settled before the locked arm and every kill
       // and requeue arm below, each of which would requeue or fail a write the node already holds, and never reaches
@@ -3108,7 +3170,16 @@ const generateTransactionWithProvider = async (
       // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
       // the Guardian's history to name its notes. Before the arms below, each of which would requeue or fail the row.
       if (!abandonedWrite && failedAtProposal) {
-        if (await settleClaimMadeElsewhere(transaction, error, currentRow, signCallback, guardianProvider)) {
+        if (
+          await settleClaimMadeElsewhere(
+            transaction,
+            error,
+            currentRow,
+            signCallback,
+            guardianProvider,
+            candidateAbandon
+          )
+        ) {
           return;
         }
         const refreshedRow = await Repo.transactions.where({ id: transaction.id }).first();
@@ -3140,7 +3211,7 @@ const generateTransactionWithProvider = async (
           signCallback,
           guardianProvider,
           'guardian_backpressure',
-          { requeueStreak, guardianBusy: true, backpressureReason, candidateAbandonOutcome }
+          { requeueStreak, guardianBusy: true, backpressureReason, ...candidateAbandonExtra(candidateAbandon) }
         );
         return;
       }
@@ -3194,7 +3265,8 @@ const generateTransactionWithProvider = async (
           transaction.type,
           'creating-proposal',
           PROVER_OUTAGE_REQUEUE_COOLDOWN_SEC,
-          'delegated_prover_failed'
+          'delegated_prover_failed',
+          candidateAbandonExtra(candidateAbandon)
         );
         return;
       }
@@ -3227,7 +3299,7 @@ const generateTransactionWithProvider = async (
           signCallback,
           guardianProvider,
           'node_unreachable',
-          { requeueStreak }
+          { requeueStreak, ...candidateAbandonExtra(candidateAbandon) }
         );
         return;
       }
@@ -3283,7 +3355,7 @@ const generateTransactionWithProvider = async (
           'creating-proposal',
           cooldown,
           'guardian_rate_limited',
-          { requeueStreak }
+          { requeueStreak, ...candidateAbandonExtra(candidateAbandon) }
         );
         return;
       }
@@ -3309,7 +3381,7 @@ const generateTransactionWithProvider = async (
           signCallback,
           guardianProvider,
           'guardian_unreachable',
-          { requeueStreak }
+          { requeueStreak, ...candidateAbandonExtra(candidateAbandon) }
         );
         return;
       }
@@ -3394,7 +3466,7 @@ const generateTransactionWithProvider = async (
           signCallback,
           guardianProvider,
           'guardian_unauthorized',
-          { unauthorizedRetryUntil: unauthorizedDeadline }
+          { unauthorizedRetryUntil: unauthorizedDeadline, ...candidateAbandonExtra(candidateAbandon) }
         );
         return;
       }
@@ -5340,16 +5412,17 @@ const proposalAgeMs = (stamps: ProposalStamps): number =>
 const releaseUnabandonedCandidate = async (transaction: ITransaction, service: MultisigService): Promise<void> => {
   const accountId = canonicalWalletAccountId(transaction.accountId);
   const prior = getGuardianCandidate(accountId);
+  const gen = getGuardianCandidateGen(accountId);
   if (prior === undefined) {
-    recordCandidateAbandonOutcome(transaction, 'no_prior_candidate');
+    recordCandidateAbandonOutcome(transaction, 'no_prior_candidate', gen);
     return;
   }
   if (prior.abandon !== true) {
-    recordCandidateAbandonOutcome(transaction, 'abandon_not_marked');
+    recordCandidateAbandonOutcome(transaction, 'abandon_not_marked', gen);
     return;
   }
   if (!sameGuardianEndpoint(prior.endpoint, service.guardianEndpoint)) {
-    recordCandidateAbandonOutcome(transaction, 'other_endpoint');
+    recordCandidateAbandonOutcome(transaction, 'other_endpoint', gen);
     clearGuardianCandidate(accountId, prior.nonce);
     return;
   }
@@ -5362,8 +5435,8 @@ const releaseUnabandonedCandidate = async (transaction: ITransaction, service: M
   };
   const age = proposalAgeMs(prior);
   if (age >= ABANDON_RETRY_WINDOW_MS) {
-    recordCandidateAbandonOutcome(transaction, 'abandon_window_expired');
-    recordGuardianCandidate(accountId, plain);
+    recordGuardianCandidate(accountId, plain, { sameCandidate: true });
+    recordCandidateAbandonOutcome(transaction, 'abandon_window_expired', gen);
     return;
   }
   try {
@@ -5373,14 +5446,16 @@ const releaseUnabandonedCandidate = async (transaction: ITransaction, service: M
       'retrying the abandon of a failed write on its guardian'
     );
   } catch (abandonError) {
-    recordCandidateAbandonOutcome(transaction, 'abandon_failed');
+    recordCandidateAbandonOutcome(transaction, 'abandon_failed', gen);
     console.warn(`[Guardian] could not abandon candidate ${prior.nonce} yet; proposing anyway:`, abandonError);
     return;
   }
-  recordCandidateAbandonOutcome(transaction, 'abandon_succeeded');
+  recordCandidateAbandonOutcome(transaction, 'abandon_succeeded', gen);
   console.warn(`[Guardian] abandoned candidate ${prior.nonce}, which a failed write had left on its Guardian`);
   // A later write may have recorded its own candidate meanwhile, and that one stands.
-  if (getGuardianCandidate(accountId) === prior) recordGuardianCandidate(accountId, plain);
+  if (getGuardianCandidate(accountId) === prior) {
+    recordGuardianCandidate(accountId, plain, { sameCandidate: true });
+  }
 };
 
 /**
@@ -5425,7 +5500,8 @@ const settleClaimMadeElsewhere = async (
   error: unknown,
   currentRow: ITransaction | undefined,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
-  guardianProvider: GuardianAccountProvider
+  guardianProvider: GuardianAccountProvider,
+  candidateAbandon?: CandidateAbandonState
 ): Promise<boolean> => {
   if (!isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId)) {
     try {
@@ -5507,7 +5583,12 @@ const settleClaimMadeElsewhere = async (
           'creating-proposal',
           PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC,
           'guardian_backpressure',
-          { claimedElsewhereCheckUntil: deadline, guardianBusy: true, backpressureReason: 'claim_history_pending' }
+          {
+            claimedElsewhereCheckUntil: deadline,
+            guardianBusy: true,
+            backpressureReason: 'claim_history_pending',
+            ...candidateAbandonExtra(candidateAbandon)
+          }
         );
       });
       if (requeued === undefined) {
@@ -7776,14 +7857,18 @@ export const generateTransactionsLoop = async (
   // Held through the catch arm too: its writes are how a failure reaches the row.
   const endBackgroundExecution = beginBackgroundExecution();
   preflightSyncThrewByAttempt.delete(nextTransaction);
+  candidateAbandonOutcomeByAttempt.delete(nextTransaction);
   try {
     await generateTransaction(nextTransaction, signCallback, useWorker, guardianProvider);
     preflightSyncThrewByAttempt.delete(nextTransaction);
+    candidateAbandonOutcomeByAttempt.delete(nextTransaction);
     // After the row's completion and outside every hold, so the vault it reads already holds this transaction.
     await recordPositionEvents(nextTransaction.id);
   } catch (e) {
     const preflightSyncThrew = preflightSyncThrewByAttempt.get(nextTransaction) === true;
     preflightSyncThrewByAttempt.delete(nextTransaction);
+    const lockedCandidateAbandon = candidateAbandonOutcomeByAttempt.get(nextTransaction);
+    candidateAbandonOutcomeByAttempt.delete(nextTransaction);
     logger.warning('Failed to generate transaction', e);
     // A throw after the leaf resolved is a landed row (PR #2183). It is settled before the pre-send sync, locked and kill
     // arms below, each of which would requeue or fail a write the node already holds, and a Failed row's Retry would
@@ -7894,7 +7979,8 @@ export const generateTransactionsLoop = async (
           nextTransaction.type,
           'syncing',
           LOCKED_REQUEUE_COOLDOWN_SEC,
-          'wallet_locked'
+          'wallet_locked',
+          candidateAbandonExtra(lockedCandidateAbandon)
         );
       } catch (requeueError) {
         logger.warning('Failed to requeue locked transaction', requeueError);
