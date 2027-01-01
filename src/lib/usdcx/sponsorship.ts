@@ -99,6 +99,19 @@ export function isCurrentUsdcxFeeBudget(budget: IUsdcxNetworkFeeBudget | undefin
   );
 }
 
+export type SponsorshipRefusalKind = 'note_mismatch' | 'ambiguous' | 'fee_budget';
+
+/** Preserves `Error` name and message while tagging `partitionApprovedSponsorship` refusals for telemetry. */
+export class SponsorshipRefusalError extends Error {
+  constructor(
+    message: string,
+    readonly kind: SponsorshipRefusalKind
+  ) {
+    super(message);
+    this.name = 'Error';
+  }
+}
+
 /** Runs inside the existing decode hold; only one fully bound, budgeted companion is a fee. */
 export function partitionApprovedSponsorship<T extends SponsorshipNote>(
   createdNotes: T[],
@@ -107,10 +120,10 @@ export function partitionApprovedSponsorship<T extends SponsorshipNote>(
 ): { createdNotes: T[]; fee: AssetAmount | undefined } {
   if (!approval) return { createdNotes, fee };
   if (createdNotes.filter(note => note.id.toLowerCase() === approval.noteId.toLowerCase()).length !== 1) {
-    throw new Error(approval.missingNoteMessage);
+    throw new SponsorshipRefusalError(approval.missingNoteMessage, 'note_mismatch');
   }
   if (fee && (fee.faucetId !== approval.feeFaucetId || fee.amount < 0n)) {
-    throw new Error('The verification fee is outside the reviewed native budget');
+    throw new SponsorshipRefusalError('The verification fee is outside the reviewed native budget', 'fee_budget');
   }
   const candidates = createdNotes.filter(note => {
     if (note.id.toLowerCase() === approval.noteId.toLowerCase() || note.opaque || note.nfts.length !== 0) return false;
@@ -129,13 +142,15 @@ export function partitionApprovedSponsorship<T extends SponsorshipNote>(
     );
     return note.id.toLowerCase() === expected.toLowerCase();
   });
-  if (candidates.length > 1) throw new Error(approval.ambiguousMessage);
+  if (candidates.length > 1) throw new SponsorshipRefusalError(approval.ambiguousMessage, 'ambiguous');
   const companion = candidates[0];
   const companionAmount = companion?.amounts[0]?.amount ?? 0n;
   const totalAmount = (fee?.amount ?? 0n) + companionAmount;
   // USDCx quotes a combined ceiling for kernel fee + companion; register-name quotes only the companion sponsorship.
   const cappedAmount = approval.capKernelFee ? totalAmount : companionAmount;
-  if (cappedAmount > approval.maxAmount) throw new Error('The native fee exceeds its reviewed budget');
+  if (cappedAmount > approval.maxAmount) {
+    throw new SponsorshipRefusalError('The native fee exceeds its reviewed budget', 'fee_budget');
+  }
   return {
     createdNotes: companion ? createdNotes.filter(note => note !== companion) : createdNotes,
     fee: totalAmount === 0n ? undefined : { faucetId: approval.feeFaucetId, amount: totalAmount }

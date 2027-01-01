@@ -1326,6 +1326,69 @@ describe('assertViewEffectApproved', () => {
         'sponsored_fee_unreadable'
       );
 
+      jest.mocked(TransactionSummary.deserialize).mockClear();
+      const invalidApprovalError = await assertProposalEffectApproved(invalidSponsored, 'sum').catch((e: unknown) => e);
+      expect(TransactionSummary.deserialize).not.toHaveBeenCalled();
+      expect(invalidApprovalError).toBeInstanceOf(ProposalEffectRefusedError);
+      expect((invalidApprovalError as Error).message).toBe(
+        'Refused to sign this register-name transaction: the proposal summary could not be read'
+      );
+      expect(snapshotProposalEffectRefusal(invalidApprovalError)).toBe('sponsored_fee_unreadable');
+
+      const regFeeCap = new RegisterNameTransaction({
+        accountId: 'acct',
+        label: 'alice',
+        network: 'testnet',
+        paymentFaucetId: 'bech32:usdcx',
+        registryAccountId: 'bech32:registry',
+        priceBaseUnits: 1000n,
+        networkFeeBaseUnits: 10n,
+        requestBytes: REQUEST,
+        registrationNoteId: BUILT,
+        reclaimHeight: 1300,
+        builtAtBlock: 1000
+      });
+      jest.mocked(canonicalFeeSponsorshipNoteId).mockReturnValueOnce('sponsorship-note');
+      jest.mocked(TransactionSummary.deserialize).mockReturnValueOnce(
+        summary({
+          removed: [fa('usdcx', 1000n + 11n + 50n)],
+          outputs: [
+            note([fa('usdcx', 1000n)], [], BUILT),
+            note([fa('usdcx', 11n)], [], 'sponsorship-note'),
+            feeNote(50n)
+          ]
+        }) as never
+      );
+      const overBudget = await assertProposalEffectApproved(regFeeCap, 'sum').catch((e: unknown) => e);
+      expect(overBudget).toBeInstanceOf(ProposalEffectRefusedError);
+      expect(snapshotProposalEffectRefusal(overBudget)).toBe('sponsored_fee_exceeded');
+
+      jest.mocked(TransactionSummary.deserialize).mockReturnValueOnce(
+        summary({
+          removed: [fa('usdcx', 1000n + 50n)],
+          outputs: [note([fa('usdcx', 1000n)], [], 'other-note'), feeNote(50n)]
+        }) as never
+      );
+      const missingRegNote = await assertProposalEffectApproved(regFeeCap, 'sum').catch((e: unknown) => e);
+      expect(missingRegNote).toBeInstanceOf(ProposalEffectRefusedError);
+      expect(snapshotProposalEffectRefusal(missingRegNote)).toBe('sponsorship_note_mismatch');
+
+      jest.mocked(canonicalFeeSponsorshipNoteId).mockReturnValueOnce('dup-a').mockReturnValueOnce('dup-b');
+      jest.mocked(TransactionSummary.deserialize).mockReturnValueOnce(
+        summary({
+          removed: [fa('usdcx', 1000n + 10n + 10n + 50n)],
+          outputs: [
+            note([fa('usdcx', 1000n)], [], BUILT),
+            note([fa('usdcx', 10n)], [], 'dup-a'),
+            note([fa('usdcx', 10n)], [], 'dup-b'),
+            feeNote(50n)
+          ]
+        }) as never
+      );
+      const ambiguous = await assertProposalEffectApproved(regFeeCap, 'sum').catch((e: unknown) => e);
+      expect(ambiguous).toBeInstanceOf(ProposalEffectRefusedError);
+      expect(snapshotProposalEffectRefusal(ambiguous)).toBe('sponsorship_ambiguous');
+
       expect(
         await reasonOf(execute([{ faucetId: 'bech32:fA', amount: 10n }]), baseView({ heldNotesSpent: undefined }))
       ).toBe('consumed_notes_unreadable');

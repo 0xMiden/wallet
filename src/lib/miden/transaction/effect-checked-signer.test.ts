@@ -231,9 +231,25 @@ describe('reviewed USDCx signing fee budget', () => {
   it('does not delegate signing when the combined native fee exceeds the cap', async () => {
     givenSigning(summaryInputs(sponsored()));
     const sign = baseSigner();
-    await expect(withEffectCheckedSigner(burn('4'), sign, signer => signer('pk', 'aa'))).rejects.toBeInstanceOf(
-      ProposalEffectRefusedError
+    const refused = await withEffectCheckedSigner(burn('4'), sign, signer => signer('pk', 'aa')).catch(
+      (error: unknown) => error
     );
+    expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+    expect(snapshotProposalEffectRefusal(refused)).toBe('sponsored_fee_exceeded');
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('tags invalid sponsorship approval as sponsored_fee_unreadable without changing detail', async () => {
+    givenSigning(summaryInputs(sponsored()));
+    const sign = baseSigner();
+    const refused = await withEffectCheckedSigner(burn('invalid'), sign, signer => signer('pk', 'aa')).catch(
+      (error: unknown) => error
+    );
+    expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+    expect((refused as Error).message).toBe(
+      'Refused to sign this bridged-send transaction: the transaction summary could not be read'
+    );
+    expect(snapshotProposalEffectRefusal(refused)).toBe('sponsored_fee_unreadable');
     expect(sign).not.toHaveBeenCalled();
   });
 

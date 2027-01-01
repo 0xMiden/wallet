@@ -11,7 +11,7 @@ import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { isSummaryFeeUnknownAtDecode } from 'lib/miden-chain/fee-at-decode';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import type { ProposalEffectRefusalReason } from 'lib/telemetry/crash-diagnostics';
-import { sponsorshipApprovalOf } from 'lib/usdcx/sponsorship';
+import { sponsorshipApprovalOf, SponsorshipRefusalError, type SponsorshipRefusalKind } from 'lib/usdcx/sponsorship';
 
 import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
 import type { IConsumeGcPurchaseExtraInputs, IExecuteApproval, ITransaction, ITransactionType } from '../db/types';
@@ -294,6 +294,16 @@ function assertSummaryFeeKnownAtDecode(feeScope: string): void {
   if (isSummaryFeeUnknownAtDecode(feeScope)) throw new ProposalFeeUnknownError(getMessage('chainFeeUnknown'));
 }
 
+const SPONSORSHIP_REFUSAL_REASONS: Record<SponsorshipRefusalKind, ProposalEffectRefusalReason> = {
+  fee_budget: 'sponsored_fee_exceeded',
+  note_mismatch: 'sponsorship_note_mismatch',
+  ambiguous: 'sponsorship_ambiguous'
+};
+
+function decodeRefusalReason(error: unknown): ProposalEffectRefusalReason {
+  return error instanceof SponsorshipRefusalError ? SPONSORSHIP_REFUSAL_REASONS[error.kind] : 'summary_unreadable';
+}
+
 /** Decode `transaction`'s view and refuse it when it moves more than the row was approved to move. */
 async function assertDecodedViewApproved(
   transaction: ITransaction,
@@ -307,7 +317,7 @@ async function assertDecodedViewApproved(
     if (error instanceof WebAssembly.RuntimeError) throw error;
     if (isKilledPipeline(error) || error instanceof ProposalEffectRefusedError) throw error;
     if (error instanceof ProposalFeeUnknownError) throw error;
-    throw effectRefusal(transaction, 'the transaction summary could not be read', error, 'summary_unreadable');
+    throw effectRefusal(transaction, 'the transaction summary could not be read', error, decodeRefusalReason(error));
   }
   let refusal: { detail: string; reason: ProposalEffectRefusalReason } | undefined;
   try {
@@ -406,7 +416,7 @@ export async function assertProposalEffectApproved(
         error instanceof ProposalFeeUnknownError
       )
         throw error;
-      throw effectRefusal(transaction, 'the proposal summary could not be read', error, 'summary_unreadable');
+      throw effectRefusal(transaction, 'the proposal summary could not be read', error, decodeRefusalReason(error));
     }
   });
 }

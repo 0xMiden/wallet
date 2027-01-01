@@ -262,6 +262,8 @@ export const PROPOSAL_EFFECT_REFUSAL_REASONS = [
   'switch_input_note_unapproved',
   'sponsored_fee_exceeded',
   'sponsored_fee_unreadable',
+  'sponsorship_note_mismatch',
+  'sponsorship_ambiguous',
   'consumed_notes_unreadable',
   'asset_outflow_exceeded',
   'unapproved_nft_outflow',
