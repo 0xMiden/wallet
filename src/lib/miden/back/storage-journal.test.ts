@@ -197,6 +197,21 @@ it('tags retain_network_changed when effective network changes during retain wit
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
 
+it('tags retain_network_changed without marking storage unavailable on write-phase network change', async () => {
+  mockSet.mockImplementationOnce(async entries => {
+    mockNetwork = 'testnet';
+    return Object.assign(mockValues, entries);
+  });
+
+  const writePhaseErr = await journal
+    .retain(data => ({ ...data, notes: ['first'] }), noop)
+    .catch((err: unknown) => err);
+
+  expect(writePhaseErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(writePhaseErr)).toBe('retain_network_changed');
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
+});
+
 it('tags retain_journal_encrypt when encryption throws', async () => {
   const encryptErr = new Error('subtle encrypt failed');
   mockEncryptJson.mockRejectedValueOnce(encryptErr);
