@@ -56,6 +56,7 @@ import {
   PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
+  SERVICE_ACCOUNT_READ_OUTCOMES,
   SPENT_ELSEWHERE_ACTORS,
   STORAGE_OPERATIONS,
   STORAGE_OWNERS
@@ -262,6 +263,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['how the approval window was last loaded', PAGE_NAVIGATIONS],
   ['reconnected to the background', ['true', 'false']],
   ['the preparation step that failed', PROPOSAL_STEPS],
+  ['the local account-read outcome', SERVICE_ACCOUNT_READ_OUTCOMES],
   ['the service-load phase that failed', PROPOSAL_SERVICE_LOAD_PHASES],
   ['the GameCoin purchase build failure reason', PURCHASE_BUILD_REASONS],
   ['the proof-freshness check outcome', PROOF_FRESHNESS_REASONS],

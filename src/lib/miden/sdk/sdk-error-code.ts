@@ -19,7 +19,7 @@
 
 import { isWasmClientPoisonedError } from './wasm-client-poison';
 import { isWasmTrap, readWasmHandle } from './wasm-handle';
-import { isOperationAbortedError } from '../back/offscreen-codec';
+import { errorNameOf, isOperationAbortedError } from '../back/offscreen-codec';
 
 // Re-exported for existing callers; the import-free module lets the account recipe's node harness load them alone.
 export { isWasmTrap, readWasmHandle };
@@ -123,6 +123,17 @@ export function* causeChain(err: unknown): Generator<unknown, void, undefined> {
   }
 }
 
+/** Materialize up to `maxLinks` entries from {@link causeChain} so hostile getters cannot walk unboundedly. */
+export function boundedCauseChain(err: unknown, maxLinks = 64): unknown[] {
+  const chain: unknown[] = [];
+  if (maxLinks <= 0) return chain;
+  for (const link of causeChain(err)) {
+    chain.push(link);
+    if (chain.length === maxLinks) break;
+  }
+  return chain;
+}
+
 /**
  * True when `matches` accepts any object link of `err`'s cause chain. A link the
  * predicate throws on is no match, and the walk goes on to its `cause`: a
@@ -164,6 +175,22 @@ const CLIENT_TERMINATED = /^(?:Web)?Client terminated$/;
 export function isClientTerminatedError(value: unknown): boolean {
   const message = readGuarded(value, 'message');
   return typeof message === 'string' && CLIENT_TERMINATED.test(message);
+}
+
+export type SdkFaultLinkKind = 'client_terminated' | 'wasm_trap' | 'storage_unavailable' | 'storage_stalled';
+
+/** Classify a single error link into a structural SDK fault kind without ever throwing on hostile accessors. */
+export function classifySdkFaultLink(link: unknown): SdkFaultLinkKind | undefined {
+  try {
+    if (isClientTerminatedError(link)) return 'client_terminated';
+    const name = errorNameOf(link);
+    if (isWasmTrap(link) || name === 'RuntimeError') return 'wasm_trap';
+    if (name === 'WalletStorageUnavailableError') return 'storage_unavailable';
+    if (name === 'StorageStalledError') return 'storage_stalled';
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
