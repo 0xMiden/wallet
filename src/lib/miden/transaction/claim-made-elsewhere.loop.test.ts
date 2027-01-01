@@ -551,9 +551,14 @@ describe('request_note_consumed during proposal creation', () => {
     ['read_timeout', 'read_timeout', undefined, 'read_timeout'],
     ['read_error', 'read_error', undefined, 'read_error'],
     ['read_error when callback omitted', undefined, undefined, 'read_error'],
+    ['read_error when decode_warning returned undefined', 'decode_warning', undefined, 'read_error'],
+    ['read_error when page_truncated returned undefined', 'page_truncated', undefined, 'read_error'],
+    ['read_error when complete returned undefined', 'complete', undefined, 'read_error'],
     ['decode_warning_unlisted', 'decode_warning', new Set<string>(), 'decode_warning_unlisted'],
     ['page_truncated_unlisted', 'page_truncated', new Set<string>(), 'page_truncated_unlisted'],
     ['complete_unlisted', 'complete', new Set<string>(), 'complete_unlisted'],
+    ['unavailable when read_timeout returned set', 'read_timeout', new Set<string>(), 'unavailable'],
+    ['unavailable when read_error returned set', 'read_error', new Set<string>(), 'unavailable'],
     ['unavailable when callback omitted', undefined, new Set<string>(), 'unavailable']
   ] as const)(
     'records claimElsewhereHistoryState %s on deadline_exhausted',

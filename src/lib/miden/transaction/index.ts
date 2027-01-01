@@ -5571,22 +5571,24 @@ const settleClaimMadeElsewhere = async (
       const claimed = await service.notesClaimedByAccount(observed => {
         historyRead = observed;
       });
+      const missingHistoryStates: Record<ClaimedNotesHistoryRead, ClaimElsewhereHistoryState> = {
+        read_timeout: 'read_timeout',
+        read_error: 'read_error',
+        decode_warning: 'read_error',
+        page_truncated: 'read_error',
+        complete: 'read_error'
+      };
+      const unlistedHistoryStates: Record<ClaimedNotesHistoryRead, ClaimElsewhereHistoryState> = {
+        read_timeout: 'unavailable',
+        read_error: 'unavailable',
+        decode_warning: 'decode_warning_unlisted',
+        page_truncated: 'page_truncated_unlisted',
+        complete: 'complete_unlisted'
+      };
       if (claimed === undefined) {
-        historyState = historyRead === 'read_timeout' ? 'read_timeout' : 'read_error';
+        historyState = historyRead === undefined ? 'read_error' : missingHistoryStates[historyRead];
       } else {
-        switch (historyRead) {
-          case 'decode_warning':
-            historyState = 'decode_warning_unlisted';
-            break;
-          case 'page_truncated':
-            historyState = 'page_truncated_unlisted';
-            break;
-          case 'complete':
-            historyState = 'complete_unlisted';
-            break;
-          default:
-            historyState = 'unavailable';
-        }
+        historyState = historyRead === undefined ? 'unavailable' : unlistedHistoryStates[historyRead];
       }
       const named = claimed !== undefined && [...claimNoteKeys(consumed)].every(noteKey => claimed.has(noteKey));
       evidence = named ? 'claimed' : 'not-named-yet';
