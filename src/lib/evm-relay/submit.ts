@@ -25,6 +25,7 @@ import {
   relayCallBody,
   submitRelay,
   type RelayAccountQuery,
+  type RelayClientOptions,
   type RelayJobQuery
 } from './client';
 import {
@@ -61,6 +62,8 @@ export type { RelayJobRef, RelayResult } from './types';
 export const MAX_RELAY_BATCH_CALLS = 16;
 /** The time from the signature to the batch deadline. The relay takes 60 seconds to 24 hours. */
 export const RELAY_DEADLINE_SECONDS = 30 * 60;
+/** The shortest time to a deadline that the caller gives: the minimum of the relay, and 5 seconds for the POST. */
+export const RELAY_MIN_DEADLINE_SECONDS = 65;
 /** The time between two reads of an open job. */
 export const RELAY_POLL_MS = 5_000;
 /** Exponential poll schedule (1.5s -> 2s -> 3s -> 5s) used by Burner Shield interactive jobs. */
@@ -121,6 +124,12 @@ export interface RelaySubmitOptions {
    * refuses a field that it does not know. Each attempt judges the mode and the flag of the account that it read.
    */
   recovery?: RelayRecoveryClaim;
+  /**
+   * The latest batch deadline (unix seconds), for calls that revert after a time, such as a burn with a signed Circle
+   * quote. The batch takes it when it is earlier than `RELAY_DEADLINE_SECONDS` from now. With less than
+   * `RELAY_MIN_DEADLINE_SECONDS` left, an attempt is refused (`quote-expired`) and signs no batch.
+   */
+  deadline?: number;
 }
 
 export interface RelaySubmitterOptions {
@@ -136,6 +145,8 @@ export interface RelaySubmitterOptions {
   maxFeeMicroUsd?: bigint;
   /** Optional progressive poll intervals (ms) before capping at the final interval. */
   pollScheduleMs?: readonly number[];
+  /** The base URL of each request. Defaults to the one of the deposit relay (`getRelayBaseUrl`). */
+  baseUrl?: string;
   /** Tests replace the service calls, the clock (ms) and the wait. */
   fetchAccount?: (query: RelayAccountQuery) => Promise<RelayAccount>;
   postRelay?: (submission: RelaySubmission) => Promise<RelayJob>;
@@ -204,9 +215,10 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   const relayAddress = lowerAddress(options.address);
   if (relayAddress === null) throw new TypeError('relay submitter: the relay address is not valid');
   const address: Address = relayAddress;
-  const fetchAccount = options.fetchAccount ?? (query => fetchRelayAccount(query));
-  const postRelay = options.postRelay ?? (submission => submitRelay(submission));
-  const fetchJob = options.fetchJob ?? (query => fetchRelayJob(query));
+  const client: [] | [RelayClientOptions] = options.baseUrl === undefined ? [] : [{ baseUrl: options.baseUrl }];
+  const fetchAccount = options.fetchAccount ?? (query => fetchRelayAccount(query, ...client));
+  const postRelay = options.postRelay ?? (submission => submitRelay(submission, ...client));
+  const fetchJob = options.fetchJob ?? (query => fetchRelayJob(query, ...client));
   const now = options.now ?? (() => Date.now());
   const sleep = options.sleep ?? sleepFor;
   const nonceKey = options.nonceKey;
@@ -241,6 +253,15 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     if (recovery.lockId < 0n || recovery.lockId >= UINT256_LIMIT) {
       throw new TypeError('relay submitter: the lock id is not valid');
     }
+  }
+
+  /** The deadline of a batch that is signed now. Throws `quote-expired` when the caller's limit is too near. */
+  function batchDeadline(limit: number | undefined): number {
+    const nowSeconds = Math.floor(now() / 1000);
+    const usual = nowSeconds + RELAY_DEADLINE_SECONDS;
+    if (limit === undefined) return usual;
+    if (limit - nowSeconds < RELAY_MIN_DEADLINE_SECONDS) throw new RelayRefusedError('quote-expired');
+    return Math.min(usual, limit);
   }
 
   /** The job reference that a caller gives to `resume`, checked. A bad reference is a defect of the caller. */
@@ -449,10 +470,12 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     if (fee !== undefined && (fee.quote.sequence !== account.sequence || fee.quote.validUntil <= now() / 1000)) {
       throw new RelayRefusedError('quote-expired');
     }
+    // Checked before the first signature, and again for the batch, since the authorization takes time.
+    batchDeadline(submitOptions.deadline);
     const authorization = account.needsAuthorization ? await signAuthorization(account.authorizationNonce) : undefined;
     // The authorization signature is a round trip, so the review is checked again right before the batch signature.
     if (authorization !== undefined && submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
-    const deadline = Math.floor(now() / 1000) + RELAY_DEADLINE_SECONDS;
+    const deadline = batchDeadline(submitOptions.deadline);
     const envelope: BatchEnvelope = {
       chainId,
       evmAddress: address,
@@ -626,6 +649,9 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       if (calls.length === 0) throw new TypeError('relay submitter: a batch needs a call');
       const checked = calls.map(checkedCall);
       assertRecoveryFits(checked, submitOptions);
+      if (submitOptions.deadline !== undefined && !Number.isSafeInteger(submitOptions.deadline)) {
+        throw new TypeError('relay submitter: the deadline is not valid');
+      }
       const fee = submitOptions.fee;
       const reviewed = fee === undefined ? undefined : { ...fee, token: relayFeeToken(fee.token) };
       return relay(checked, { ...submitOptions, fee: reviewed });

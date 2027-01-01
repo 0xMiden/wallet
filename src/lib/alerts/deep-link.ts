@@ -23,6 +23,7 @@ const COIN_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const UINT_RE = /^(?:0|[1-9][0-9]{0,9})$/;
 const NEAR_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const HISTORY_ID_RE = /^[A-Za-z0-9._:-]{1,96}$/;
+const LOAN_ID_RE = /^[A-Za-z0-9._-]{1,90}:[0-9]{1,5}$/;
 const FILTER_RE = /^(?:all|urgent|prices|perps|predictions|wallet)$/;
 const HUB_TAB_RE = /^(?:inbox|rules|settings)$/;
 
@@ -120,6 +121,9 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
     NEAR_ID_RE.test(segments[2]!)
   ) {
     return buildResult(`/receive/near-intents/${segments[2]!}`, out);
+  }
+  if (segments.length === 3 && segments[0] === 'earn' && segments[1] === 'borrow' && LOAN_ID_RE.test(segments[2]!)) {
+    return buildResult(`/earn/borrow/${segments[2]!}`, out);
   }
   if (segments.length === 2 && segments[0] === 'token-detail' && TOKEN_ID_RE.test(segments[1]!)) {
     const action = firstValidValue(queryPairs, 'action', value => value === 'trade') as 'trade' | undefined;

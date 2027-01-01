@@ -2,6 +2,7 @@ import { createLockTag, getAllocatorId, getTokenId } from '@epoch-protocol/epoch
 import { resolveServiceConfiguration } from '@epoch-protocol/epoch-intents-sdk/dist/services/shared.js';
 import { type Address, createPublicClient, createWalletClient, getAddress, http, isAddress, parseAbi } from 'viem';
 
+import { borrowLinkOf } from 'lib/borrow/link';
 import type { IBridgedReceiveExtraInputs } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
@@ -212,6 +213,8 @@ export async function collectBridgeInSponsors(): Promise<Address[]> {
   const sponsors = rows.flatMap(row => {
     const inputs: IBridgedReceiveExtraInputs | undefined = row.type === 'bridged-receive' ? row.extraInputs : undefined;
     if (inputs?.provider !== 'epoch' || row.restoredFromBackup === true) return [];
+    // A loan address has no connected wallet that can sign. The loan takes its own ETH back (`BorrowStep` `unlock`).
+    if (borrowLinkOf(row) !== undefined) return [];
     // Not strict: the case of a stored address is not a checksum that the scan must verify.
     if (!isAddress(inputs.sourceAddress, { strict: false })) return [];
     return [getAddress(inputs.sourceAddress)];

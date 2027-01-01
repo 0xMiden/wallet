@@ -18,13 +18,15 @@ interface BridgeTokenLogoProps {
   faucetId: string | undefined;
   /** The way it crossed, or a cross on red once it failed. */
   mark?: keyof typeof MARKS;
+  /** The arrow takes the Borrow colour, as the trips of a loan are listed. */
+  borrow?: boolean;
 }
 
 /**
  * The hero logo of a bridge, on its success receipt and its Activity page: the token with the arrow of its direction
  * on the bridge slate, the colour every bridge is listed in.
  */
-export const BridgeTokenLogo: FC<BridgeTokenLogoProps> = ({ faucetId, mark = 'send' }) => (
+export const BridgeTokenLogo: FC<BridgeTokenLogoProps> = ({ faucetId, mark = 'send', borrow = false }) => (
   <TokenLogo
     faucetId={faucetId}
     size="2xl"
@@ -32,7 +34,7 @@ export const BridgeTokenLogo: FC<BridgeTokenLogoProps> = ({ faucetId, mark = 'se
     badge={
       <span
         className={cn('grid size-full place-items-center rounded-full', mark === 'failed' && 'bg-status-negative')}
-        style={mark === 'failed' ? undefined : { backgroundColor: TRANSACTION_COLORS.bridge }}
+        style={mark === 'failed' ? undefined : { backgroundColor: TRANSACTION_COLORS[borrow ? 'borrow' : 'bridge'] }}
         aria-hidden="true"
       >
         {MARKS[mark]}

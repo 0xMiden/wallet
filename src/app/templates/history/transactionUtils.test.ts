@@ -473,7 +473,8 @@ describe('TRANSACTION_COLORS', () => {
       send: 'var(--tx-sent)',
       receive: 'var(--tx-received)',
       faucet: '#BA839F',
-      bridge: 'var(--tx-bridge)'
+      bridge: 'var(--tx-bridge)',
+      borrow: 'var(--tx-borrow)'
     });
   });
 

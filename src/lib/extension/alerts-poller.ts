@@ -45,6 +45,8 @@ import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
+import { checkBorrowLoans } from './borrow-loan-check';
+
 export const EXTENSION_ALERTS_ALARM_NAME = 'miden-alerts-poll';
 const MAX_STORED_TARGETS = 50;
 const INBOX_CONTINUATION_KEY = `${ALERTS_EXTENSION_POLLER_STATE_KEY}:inbox`;
@@ -410,6 +412,12 @@ export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }>
   if (!store.hydrated) {
     await store.hydrate();
   }
+  // The loans need no registration at the alerts server, so they are read before the poll can end early.
+  const [polled] = await Promise.all([pollRemoteInbox(), checkBorrowLoans()]);
+  return polled;
+}
+
+async function pollRemoteInbox(): Promise<{ fetched: number }> {
   const latestStore = useAlertsStore.getState();
   const registration = latestStore.remoteSyncState;
   const network = getEffectiveNetworkName();

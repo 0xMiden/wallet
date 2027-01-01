@@ -13,6 +13,7 @@ import { isMobile } from 'lib/platform';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { Link } from 'lib/woozie';
 
+import { borrowEntryTitleKey, borrowRowAmount } from './borrowRow';
 import { guardianRecoveredActionKey, historyEntryActionTitle } from './guardianHistoryLabels';
 import { HistoryEntryType, IHistoryEntry, midenNameRowTitle } from './IHistoryEntry';
 import TransactionIcon from './TransactionIcon';
@@ -118,7 +119,7 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
       <div className="flex flex-col grow min-w-0">
         <span className="text-ink font-medium truncate text-sm leading-none">{title}</span>
 
-        {entry.secondaryAddress && (
+        {entry.secondaryAddress && !entry.borrow && (
           <span className="flex min-w-0 gap-0.5 text-xs text-muted">
             <p className="shrink-0 font-medium">{`${isReceive ? t('from') : t('to')}: `}</p>
             <span className="min-w-0 truncate">
@@ -192,10 +193,17 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
   // The row is memoized, so it sets its own timer for the deadline of a NEAR Intents deposit.
   useNearIntentsExpiryRender([entry]);
   const now = Date.now();
-  const { inLabel, outLabel, outAmount, providerLabel, network, status } =
+  const display =
     entry.txType === 'bridged-send'
       ? bridgeRowDisplay(bridgeConfig, entry)
       : bridgeInRowDisplay(bridgeConfig, entry, now);
+  const { inLabel, outLabel, outAmount, providerLabel, network, status } = display;
+  // A trip of a loan says what it is for and what it moved, not the route under it.
+  const borrowTitleKey = borrowEntryTitleKey(entry);
+  const bridgeAmount = outAmount === undefined ? undefined : `${outAmount} ${outLabel}`;
+  const amountText = borrowTitleKey ? borrowRowAmount(entry, display)?.value : bridgeAmount;
+  const bridgeTitle =
+    entry.bridgeProvider === 'usdcx' ? t('usdcxBurnTitle') : t('bridgeRowTitle', { from: inLabel, to: outLabel });
 
   return (
     <div
@@ -214,20 +222,18 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
 
       <div className="flex flex-col grow min-w-0">
         <span className="text-ink font-medium truncate text-sm leading-none">
-          {entry.bridgeProvider === 'usdcx'
-            ? t('usdcxBurnTitle')
-            : t('bridgeRowTitle', { from: inLabel, to: outLabel })}
+          {borrowTitleKey ? t(borrowTitleKey) : bridgeTitle}
         </span>
-        <span className="text-xs text-muted truncate mt-1">
-          {t('bridgeRowVia', { provider: providerLabel, network })}
-        </span>
+        {!borrowTitleKey && (
+          <span className="text-xs text-muted truncate mt-1">
+            {t('bridgeRowVia', { provider: providerLabel, network })}
+          </span>
+        )}
       </div>
 
       <div className="flex shrink-0 max-w-1/2 flex-col items-end gap-1">
-        {outAmount !== undefined && (
-          <span className="max-w-full truncate text-sm font-medium leading-tight text-ink">
-            {outAmount} {outLabel}
-          </span>
+        {amountText !== undefined && (
+          <span className="max-w-full truncate text-sm font-medium leading-tight text-ink">{amountText}</span>
         )}
         <StatusBadge
           status={epochReturn.status ?? (hasOwnBridgeBadge(entry) ? bridgeBadgeStatusOf(entry, now) : status)}

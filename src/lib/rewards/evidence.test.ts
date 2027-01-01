@@ -203,6 +203,43 @@ describe('rewards/evidence', () => {
     expect(partialWithReclaim[0]).toMatchObject({ kind: 'swap', notionalUsd: 60 });
   });
 
+  it('counts no trip of a loan as a bridge, settled or pending', async () => {
+    const trip = {
+      accountId: 'acc1',
+      transactionId: CHAIN_TX_1,
+      faucetId: NATIVE_FAUCET,
+      amount: 200_000_000n,
+      status: ITransactionStatus.Completed,
+      badgeNetwork: 'mainnet' as const,
+      initiatedAt: 1_791_100_000,
+      completedAt: 1_791_100_000
+    };
+    const borrow = { loanId: 'acc1:0', operationId: 'operation', kind: 'open' };
+    const sent = { ...trip, id: 'out', type: 'bridged-send' as const };
+    const received = { ...trip, id: 'in', type: 'bridged-receive' as const };
+    const out = { provider: 'epoch', epochStatus: 'confirmed' };
+    const back = { provider: 'epoch', phase: 'received' };
+    const normalize = (rows: Parameters<typeof normalizeMidenTransactions>[0]['rows']) =>
+      normalizeMidenTransactions({ rows, accounts: ['acc1'], valueAssetUsd: async () => 200 });
+
+    const plain = await normalize([
+      { ...sent, extraInputs: out },
+      { ...received, extraInputs: back }
+    ]);
+    expect(plain.map(({ kind }) => kind)).toEqual(['bridge-out', 'bridge-in']);
+    expect(
+      await normalize([
+        { ...sent, extraInputs: { ...out, borrow } },
+        { ...received, extraInputs: { ...back, borrow } }
+      ])
+    ).toEqual([]);
+
+    const delivering = { ...received, extraInputs: { provider: 'usdcx', phase: 'delivering' } };
+    expect(extractPendingActivity([delivering], ['acc1'])).toHaveLength(1);
+    const loanTrip = { ...delivering, extraInputs: { ...delivering.extraInputs, borrow } };
+    expect(extractPendingActivity([loanTrip], ['acc1'])).toEqual([]);
+  });
+
   it('excludes HyperCore transfers and Earn Smart Withdraws from bridge-in/bridge-out, and verifies Earn/Send/Name/ArcadeGC', async () => {
     const tSec = 1_791_100_000;
     const gcSale = GC_SALES[MIDEN_NETWORK_NAME.MAINNET]!;

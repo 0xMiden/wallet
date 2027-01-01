@@ -2046,6 +2046,15 @@ describe('bridge prompts', () => {
     });
   });
 
+  it('leaves a trip to a loan to the loan, and keeps a plain bridge active', async () => {
+    const borrow = { loanId: 'acct-1:0', operationId: 'operation', kind: 'open' };
+    bridgeRows.push(
+      baseBridge({ id: 'loan-trip', extraInputs: { provider: 'epoch', borrow } }),
+      baseBridge({ id: 'plain', extraInputs: { provider: 'epoch' } })
+    );
+    expect((await fetchActiveBridgePrompts('acct-1')).map(tx => tx.id)).toEqual(['plain']);
+  });
+
   it('keeps an unpaid USDCx burn active with or without a legacy snapshot', async () => {
     const burn = {
       noteId: '0x' + 'ab'.repeat(32),

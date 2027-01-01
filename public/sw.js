@@ -102,6 +102,7 @@ function sanitizeSwAlertRoute(raw) {
   if (path !== '/' + segs.join('/')) return fallback;
   var route = staticAllowed ? path : null;
   if (!route && segs.length === 3 && segs[0] === 'receive' && segs[1] === 'near-intents' && /^[A-Za-z0-9._-]{1,80}$/.test(segs[2])) route = 'near-intent';
+  if (!route && segs.length === 3 && segs[0] === 'earn' && segs[1] === 'borrow' && /^[A-Za-z0-9._-]{1,90}:[0-9]{1,5}$/.test(segs[2])) route = 'loan';
   if (!route && segs.length === 2 && segs[0] === 'history-details' && /^[A-Za-z0-9._:-]{1,96}$/.test(segs[1])) route = 'history-detail';
   if (!route && segs.length === 2 && segs[0] === 'token-detail' && /^[A-Za-z0-9._-]{1,80}$/.test(segs[1])) route = 'token-detail';
   if (!route && segs.length === 3 && segs[0] === 'perps' && segs[1] === 'market' && /^[A-Za-z0-9_-]{1,32}$/.test(segs[2])) route = 'perps-market';

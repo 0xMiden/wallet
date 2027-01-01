@@ -278,6 +278,8 @@ jest.mock('lib/miden/back/actions', () => ({
   signTransaction: jest.fn(),
   signEvm: jest.fn(),
   signRelay: jest.fn(),
+  getBorrowLoanAddress: jest.fn(),
+  signBorrowLoan: jest.fn(),
   getAuthSecretKey: jest.fn(),
   getAllDAppSessions: jest.fn(),
   removeDAppSession: jest.fn(),
@@ -1525,6 +1527,30 @@ describe('processRequest', () => {
     const res = await dispatch({ type: WalletMessageType.SignRelayRequest, accountPublicKey: 'pk', request });
     expect(res).toEqual({ type: WalletMessageType.SignRelayResponse, result });
     expect(Actions.signRelay).toHaveBeenCalledWith('pk', request);
+  });
+
+  it('routes the two Borrow loan requests, with the Epoch claim', async () => {
+    const address = `0x${'11'.repeat(20)}`;
+    Actions.getBorrowLoanAddress.mockResolvedValueOnce(address);
+    expect(
+      await dispatch({ type: WalletMessageType.GetBorrowLoanAddressRequest, accountPublicKey: 'pk', loanIndex: 2 })
+    ).toEqual({ type: WalletMessageType.GetBorrowLoanAddressResponse, address });
+    expect(Actions.getBorrowLoanAddress).toHaveBeenCalledWith('pk', 2);
+
+    const result = { op: 'batch', digest: `0x${'11'.repeat(32)}`, signature: '0x22' };
+    const request = { op: 'authorization', chainId: 8453, nonce: 0 };
+    const epochClaim = { nonce: '1', expires: '2', minTokenOut: '3' };
+    Actions.signBorrowLoan.mockResolvedValueOnce(result);
+    expect(
+      await dispatch({
+        type: WalletMessageType.SignBorrowLoanRequest,
+        accountPublicKey: 'pk',
+        loanIndex: 2,
+        request,
+        epochClaim
+      })
+    ).toEqual({ type: WalletMessageType.SignBorrowLoanResponse, result });
+    expect(Actions.signBorrowLoan).toHaveBeenCalledWith('pk', 2, request, epochClaim);
   });
 
   it('SignEvmRequest drops a key role, so the relay key cannot sign a generic payload', async () => {

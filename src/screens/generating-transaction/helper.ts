@@ -1,3 +1,4 @@
+import { borrowLinkOf } from 'lib/borrow/link';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { getMessage, getNumberSymbols } from 'lib/i18n/core';
 import { toLocalFormat } from 'lib/i18n/numbers';
@@ -490,6 +491,8 @@ export const getProcessingTitleKey = (type?: ITransactionType, tx?: ITransaction
       ? 'transactionTitlePredictionsDeposit'
       : 'transactionTitlePerpsDeposit';
   }
+  const borrow = borrowLinkOf(tx);
+  if (borrow) return borrow.kind === 'repay' ? 'borrowSendingRepayment' : 'borrowSendingEth';
   if (nearIntentsSendTracking(tx) !== undefined) return 'transactionTitleSend';
   if (type === 'send') return 'transactionTitleSend';
   if (type === 'swap') return 'transactionTitleSwap';

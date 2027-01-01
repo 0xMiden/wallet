@@ -1,6 +1,7 @@
 import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { onBackupStorageCleared } from 'lib/backup/state';
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
+import { BORROW_SCAN_KEY } from 'lib/borrow/scan-marks';
 import { BREAD_CONNECT_QUEUE_KEY, BREAD_CONNECT_SESSION_KEYS } from 'lib/bread-connect/keys';
 import { OPEN_LINK_SESSION_KEYS } from 'lib/dapp-browser/open-link-keys';
 import { EXPLORE_CONFIG_FLOOR_KEY } from 'lib/explore-config/floor-key';
@@ -232,6 +233,8 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
       await Repo.claimPackets.clear();
       await Repo.shieldBurners?.clear();
       await Repo.shieldRelayJobs?.clear();
+      // The marks of the scan went with the key-value store, so it finds the loans again (`lib/borrow/recovery.ts`).
+      await Repo.borrowLoans?.clear();
     }
   });
   await resetNativeAssetCache();
@@ -329,6 +332,7 @@ export async function resetStorageDestructive({
       await Repo.claimPackets.clear().catch(() => {});
       await Repo.shieldBurners?.clear().catch(() => {});
       await Repo.shieldRelayJobs?.clear().catch(() => {});
+      await Repo.borrowLoans?.clear().catch(() => {});
       await Repo.portfolioObservations.clear().catch(() => {});
       await Repo.positionEvents.clear().catch(() => {});
       await Repo.rewardsReceipts?.clear().catch(() => {});
@@ -406,6 +410,10 @@ export async function clearClientStorage(): Promise<void> {
     await Repo.claimPackets.clear();
     await Repo.shieldBurners?.clear();
     await Repo.shieldRelayJobs?.clear();
+    // The marks go first: with no mark, the address scan finds the loans of the account again. The cleanup above took
+    // them on desktop, where the key-value store is in localStorage.
+    if (isMobile() || isExtension()) await getStorageProvider().remove([BORROW_SCAN_KEY]);
+    await Repo.borrowLoans?.clear();
   };
   await (isDesktop() ? withWalletRecoveryLifetime(cleanup) : cleanup());
 }

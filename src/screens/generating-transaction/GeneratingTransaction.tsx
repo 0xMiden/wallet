@@ -20,6 +20,7 @@ import { EmptyState } from 'components/ui/EmptyState';
 import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { outlineSurfaceClassName } from 'components/ui/surfaces';
 import { durations, easings, springs, useMotion } from 'lib/animation';
+import { borrowLinkOf } from 'lib/borrow/link';
 import {
   acknowledgementOf,
   bridgeProviderOf,
@@ -758,9 +759,10 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   }
 
   // Processing wears the flow's accent: blue for a send, the swap/earn/receive colors for theirs.
-  const accent = marketDeposit
-    ? marketDeposit.venue
+  const typeAccent = borrowLinkOf(trackingRow)
+    ? 'borrow'
     : accentForTransactionType(activeType ?? completedTransaction?.type);
+  const accent = marketDeposit ? marketDeposit.venue : typeAccent;
   // A swap keeps the review's frame: no header, the pair as the hero with its status on the token
   // received, and its two sides in a line, so the receipt can take over around the same pair.
   const isSwap = (activeType ?? completedTransaction?.type) === 'swap';

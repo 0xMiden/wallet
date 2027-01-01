@@ -264,6 +264,9 @@ jest.mock('lib/store/hooks/useIntercomSync', () => ({
   fetchStateFromBackend: (...a: any[]) => mockFetchState(...a)
 }));
 
+const mockNoteNewWallet = jest.fn(async () => undefined);
+jest.mock('lib/borrow/scan-marks', () => ({ noteNewWallet: () => mockNoteNewWallet() }));
+
 const mockSeedWalletPrompt = jest.fn();
 jest.mock('lib/wallet-prompts', () => ({
   seedWalletPrompt: (...a: any[]) => mockSeedWalletPrompt(...a),
@@ -1972,6 +1975,8 @@ describe('Welcome — a new account from an entered phrase', () => {
     );
     // The phrase is the user's own, so there is no new phrase to back up.
     expect(mockSeedWalletPrompt).not.toHaveBeenCalled();
+    // The same phrase can have a Borrow loan from another device.
+    expect(mockNoteNewWallet).not.toHaveBeenCalled();
   });
 
   it('ignores the offer when there is no entered phrase to create from', async () => {
@@ -2068,6 +2073,8 @@ describe('Welcome — confirmation / register', () => {
     );
     // Create flow triggers the verify-seed prompt.
     expect(mockSeedWalletPrompt).toHaveBeenCalledWith('verify-seed-phrase');
+    // A new recovery phrase has no Borrow loan to look for.
+    expect(mockNoteNewWallet).toHaveBeenCalledTimes(1);
     expect(mockSyncFromBackend).toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith('/');
     expect(mockFlowProps.current.isLoading).toBe(false);

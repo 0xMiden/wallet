@@ -1,3 +1,4 @@
+import type { IBorrowLink } from 'lib/borrow/types';
 import {
   assertSepoliaBurnCurrent,
   BridgeOperationAlreadyAdmittedError,
@@ -1325,7 +1326,8 @@ export const initiateBridgedSendTransaction = async (
   operation?: BridgeOperationInput,
   epochReviewedOutput?: EpochReviewedOutput,
   marketDeposit?: IMarketDepositExtraInputs,
-  shieldFunding?: true
+  shieldFunding?: true,
+  borrow?: IBorrowLink
 ): Promise<string> => {
   const walletScope = operation ? captureBridgeWalletScope() : undefined;
   if (!requestBytes?.length) throw new Error(BRIDGED_SEND_MISSING_REQUEST_ERROR);
@@ -1366,6 +1368,9 @@ export const initiateBridgedSendTransaction = async (
   }
   if (shieldFunding) {
     dbTransaction.extraInputs.shieldFunding = true;
+  }
+  if (borrow) {
+    dbTransaction.extraInputs.borrow = { ...borrow };
   }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
   (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
@@ -1678,6 +1683,7 @@ export const initiateBridgedReceiveTransaction = async (args: {
   outputSymbol?: string;
   pendingRelayDepositId?: string;
   operation?: BridgeOperationInput;
+  borrow?: IBorrowLink;
 }): Promise<string> => {
   const walletScope = args.operation ? captureBridgeWalletScope() : undefined;
   const dbTransaction = new BridgedReceiveTransaction(
@@ -1694,6 +1700,7 @@ export const initiateBridgedReceiveTransaction = async (args: {
   // A pending deposit and its tracking row share a durable identity across the storage handoff.
   if (args.pendingRelayDepositId !== undefined) dbTransaction.id = args.pendingRelayDepositId;
   dbTransaction.extraInputs.sourceChainId = args.sourceChainId;
+  if (args.borrow) dbTransaction.extraInputs.borrow = { ...args.borrow };
   if (args.provider === 'agglayer') {
     if (!args.agglayerRoute) throw new Error('AggLayer recovery values are required');
     dbTransaction.extraInputs.agglayerRoute = args.agglayerRoute;

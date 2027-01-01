@@ -4,11 +4,13 @@ import type { EarnVaultInfo } from 'lib/epoch/pools-read';
 import type { RewardsRemoteConfig } from 'lib/rewards/types';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
 
+import { featureAvailability, geoFeatureGate } from './availability';
 import type { AgglayerDepositToken, BridgeToken, DerivedChainConfig, Probe, TokenMetadata } from './derive';
 import { getE2eOverrides, type MidenUsdc } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
 import {
   type AgglayerRecoveryConfig,
+  type BorrowMarketConfig,
   DEFAULT_DEPOSIT_MODE_CONFIG,
   type DepositModeConfig,
   EARN_VAULT_LOGO,
@@ -317,7 +319,23 @@ export function selectDepositModeConfig(s: BridgeConfigSnapshot): DepositModeCon
  * whether it serves the chain (`unsupported_chain`). A new object on each call: no caller keeps its identity.
  */
 export function selectRelayChain(s: BridgeConfigSnapshot, chainId: number): RelayChainConfig | null {
-  const relay = selectRelayConfig(s);
+  return relayChainOf(s, selectRelayConfig(s), chainId);
+}
+
+/**
+ * The relay of the Borrow loans: `borrow.relay` when the document gives it, else the deposit relay. It does not read
+ * `features.borrow`, and `borrow.relay` does not need `features.relayDeposit`, so an open loan stays repayable.
+ */
+export function selectBorrowRelayConfig(s: BridgeConfigSnapshot): RelayConfig | null {
+  return s.config?.borrow?.relay ?? selectRelayConfig(s);
+}
+
+/** `selectRelayChain` for the relay of the Borrow loans. */
+export function selectBorrowRelayChain(s: BridgeConfigSnapshot, chainId: number): RelayChainConfig | null {
+  return relayChainOf(s, selectBorrowRelayConfig(s), chainId);
+}
+
+function relayChainOf(s: BridgeConfigSnapshot, relay: RelayConfig | null, chainId: number): RelayChainConfig | null {
   if (s.config === null || relay === null) return null;
   const entry = Object.entries(s.config.supportedEvmChains).find(([, chain]) => chain.chainId === chainId);
   if (entry === undefined) return null;
@@ -339,6 +357,33 @@ export function selectRelayChain(s: BridgeConfigSnapshot, chainId: number): Rela
 export function selectEarnVaultLogoUrl(s: BridgeConfigSnapshot, listing: EarnVaultConfig): string | null {
   const { logo } = listing;
   return logo !== undefined && EARN_VAULT_LOGO.test(logo) ? `${bridgeConfigBaseUrl(s.network)}/${logo}` : null;
+}
+
+/**
+ * The Borrow markets the document lists, also while `features.borrow` is off. A screen or a job for an open loan reads
+ * this. Empty when the document lists none.
+ */
+export function selectBorrowMarkets(s: BridgeConfigSnapshot): readonly BorrowMarketConfig[] {
+  return s.config?.borrow?.markets ?? [];
+}
+
+/**
+ * The markets that take a new loan, in the document's order. A new loan also needs the relay and the Fast route out of
+ * Miden on the market's chain. A place that blocks Earn blocks a new loan too.
+ */
+export function selectOpenBorrowMarkets(s: BridgeConfigSnapshot): readonly BorrowMarketConfig[] {
+  if (s.config?.features.borrow !== true || geoFeatureGate('earn', s.geo) !== null) return [];
+  return selectBorrowMarkets(s).filter(
+    market =>
+      market.borrowEnabled &&
+      selectBorrowRelayChain(s, market.chainId) !== null &&
+      featureAvailability('fastBridgeOut', s, undefined, market.chainId).state === 'available'
+  );
+}
+
+/** The listed Borrow market of `id`, or null when the document lists none. */
+export function selectBorrowMarket(s: BridgeConfigSnapshot, id: string): BorrowMarketConfig | null {
+  return selectBorrowMarkets(s).find(market => market.id === id) ?? null;
 }
 
 /** The listed Earn vault of `marketUid` (in any case), or null when the document lists none for it. */
@@ -530,6 +575,16 @@ export function getPerpsConfig(): PerpsConfig {
  */
 export function getRelayChain(chainId: number): RelayChainConfig | null {
   return selectRelayChain(getBridgeConfigSnapshot(), chainId);
+}
+
+/** This realm's `selectBorrowRelayConfig`: null, never a throw, while the loans have no relay. */
+export function getBorrowRelayConfig(): RelayConfig | null {
+  return selectBorrowRelayConfig(getBridgeConfigSnapshot());
+}
+
+/** This realm's `selectBorrowRelayChain`: null, never a throw, while the loans have no relay on `chainId`. */
+export function getBorrowRelayChain(chainId: number): RelayChainConfig | null {
+  return selectBorrowRelayChain(getBridgeConfigSnapshot(), chainId);
 }
 
 /** This realm's `selectEarnVaults`: an empty list, never a throw, when the document lists none. */

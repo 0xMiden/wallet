@@ -25,6 +25,7 @@ import { RECEIPT_CAPTION_CLASS, RECEIPT_EYEBROW_CLASS, RECEIPT_HEADLINE_CLASS } 
 import { Spinner } from 'components/ui/Spinner';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { isAgglayerExitUnfindable } from 'lib/agglayer/status';
+import { borrowLinkOf, borrowLoanPath } from 'lib/borrow/link';
 import { earnRowChain } from 'lib/epoch/market-uid';
 import { isDisplayable } from 'lib/i18n/adaptive-precision';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -102,6 +103,7 @@ import { UsdcxExecuteAction } from '../EvmConnectModal/UsdcxExecuteAction';
 import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailure';
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
+import { borrowEntryTitleKey } from './borrowRow';
 import { BridgeTokenLogo } from './BridgeHero';
 import {
   BridgeOutDetails,
@@ -820,6 +822,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             tx.relayRetriesStopped === true ||
             tx.restoredFromBackup === true ||
             Math.floor(Date.now() / 1000) - (tx.completedAt ?? tx.initiatedAt) > RETRY_WINDOW_SECONDS,
+          borrow: borrowLinkOf(tx),
           bridgeProvider: bridge?.provider,
           bridgeDestinationAddress: bridge?.destinationAddress,
           bridgeDestinationNetwork: bridge?.destinationNetwork,
@@ -1207,6 +1210,10 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const walletDepositNetwork = walletDepositChain?.name;
   const walletDepositLock = walletDeposit && lockedDepositStateOf(walletDeposit);
   const walletDepositAmounts = walletDeposit && bridgeInRowDisplay(bridgeConfig, walletDeposit, now);
+  // A trip of a loan rides a bridge in either direction. It keeps that hero and its rows, under its own name.
+  const loanId = entry?.borrow?.loanId;
+  const loanTitleKey = entry ? borrowEntryTitleKey(entry) : undefined;
+  const loanTitle = loanTitleKey && t(loanTitleKey);
   const depositHero = nearIntentsDeposit
     ? nearIntentsDepositHero(t, nearIntentsDeposit, oneClickShownExpired)
     : walletDeposit &&
@@ -1217,7 +1224,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         faucetId: walletDeposit.faucetId,
         sent: { amount: walletDeposit.bridgeInSourceAmount, symbol: walletDepositAmounts.inSymbol },
         received: { amount: walletDepositAmounts.outAmount, symbol: walletDepositAmounts.outLabel },
-        network: walletDepositNetwork
+        network: walletDepositNetwork,
+        loanTitle
       });
   // Once it left Miden, and unless it came back, that hero says "You bridged". Any other state keeps its icon and pill.
   const bridgedHero =
@@ -1250,8 +1258,10 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             status: bridgeOutStatus,
             faucetId: bridgeOut.faucetId,
             sent: { amount: bridgeOut.amount?.toString(), symbol: sentLabel },
-            received: bridgeOutReceived(bridgeOut, bridgeOut.token ?? sentLabel),
-            network: bridgeOutNetwork?.name
+            // The loan page says what arrived, so a trip to a loan shows what left Miden, as its Activity row does.
+            received: loanTitle ? undefined : bridgeOutReceived(bridgeOut, bridgeOut.token ?? sentLabel),
+            network: bridgeOutNetwork?.name,
+            loanTitle
           });
   const bridgeHero = depositHero || outHero || undefined;
   // These heroes leave the status to the first row under them.
@@ -2344,6 +2354,16 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 />
               )}
 
+            {loanId && (
+              <Button
+                data-testid="history-borrow-loan-button"
+                variant={ButtonVariant.Secondary}
+                title={t('borrowViewLoan')}
+                onClick={() => navigate(borrowLoanPath(loanId))}
+                className="mb-4 w-full max-w-none"
+              />
+            )}
+
             {sectionPolicy?.bridgeClaim && (
               <>
                 {!bridgeOut && (
@@ -2374,8 +2394,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   />
                 )}
                 {/* An executor-route deposit can wait for the user to execute it on Arc; the row is the only place
-                  that offers it once the deposit screen is gone. */}
-                {entry.txId &&
+                  that offers it once the deposit screen is gone. The loan page does the steps of a loan. */}
+                {loanId === undefined &&
+                  entry.txId &&
                   (entry.bridgeInCctp !== undefined ||
                     entry.bridgeInSourceConfig?.route === 'cctp-executor' ||
                     isUsdcxExecutorSource(entry.bridgeInSourceChainId)) &&
@@ -2390,7 +2411,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       className="mb-5"
                     />
                   )}
-                {entry.bridgeInPhase && (
+                {loanId === undefined && entry.bridgeInPhase && (
                   <>
                     <SectionDivider color={sectionDividerColor} />
                     <UsdcxDepositSteps
@@ -2406,19 +2427,23 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               </div>
             )}
 
-            {/* A Fast deposit that is still in The Compact: retry it or take it back. */}
-            {walletDeposit?.txId && walletDeposit.bridgeInLockedDeposit && walletDepositLock !== undefined && (
-              <EpochLockedDepositAction
-                txId={walletDeposit.txId}
-                lock={walletDeposit.bridgeInLockedDeposit}
-                state={walletDepositLock}
-                readOnly={walletDeposit.restoredFromBackup}
-                amountLabel={[walletDeposit.bridgeInSourceAmount, walletDeposit.bridgeInSourceSymbol]
-                  .filter(Boolean)
-                  .join(' ')}
-                className="mb-4"
-              />
-            )}
+            {/* A Fast deposit that is still in The Compact: retry it or take it back. The sponsor of a loan's deposit is
+              the loan address, which a connected wallet cannot sign for. */}
+            {loanId === undefined &&
+              walletDeposit?.txId &&
+              walletDeposit.bridgeInLockedDeposit &&
+              walletDepositLock !== undefined && (
+                <EpochLockedDepositAction
+                  txId={walletDeposit.txId}
+                  lock={walletDeposit.bridgeInLockedDeposit}
+                  state={walletDepositLock}
+                  readOnly={walletDeposit.restoredFromBackup}
+                  amountLabel={[walletDeposit.bridgeInSourceAmount, walletDeposit.bridgeInSourceSymbol]
+                    .filter(Boolean)
+                    .join(' ')}
+                  className="mb-4"
+                />
+              )}
 
             {/* The bridge an Earn withdrawal came back over. A deposit has its own rows above. */}
             {sectionPolicy?.inboundBridge && !walletDeposit && (

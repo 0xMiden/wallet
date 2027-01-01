@@ -222,7 +222,7 @@ describe('transactions upgrades', () => {
     expect(byId['restored-spent']).toMatchObject({ relayAttempts: 4, nextRelayAt: now + 1800 });
     expect(byId['undelivered-unspent']).toMatchObject({ relayAttempts: 2, nextRelayAt: now + 1800 });
     for (const row of Object.values(byId)) expect(row).not.toHaveProperty('badgeEvidenceRevision');
-    expect(repo!.db.verno).toBe(5.3);
+    expect(repo!.db.verno).toBe(5.4);
     expect(repo!.db.table('recovery').schema.primKey.keyPath).toBe('id');
     expect(repo!.db.table('shieldBurners').schema.primKey.keyPath).toEqual(['accountPublicKey', 'origin']);
     expect(repo!.db.table('shieldRelayJobs').schema.primKey.keyPath).toBe('jobId');
@@ -272,7 +272,7 @@ describe('transactions upgrades', () => {
     });
 
     await repo!.db.open();
-    expect(repo!.db.verno).toBe(5.3);
+    expect(repo!.db.verno).toBe(5.4);
     expect(written).toEqual([]);
     expect((await repo!.transactions.get('send-v33'))?.resultBytes).toBeDefined();
     expect(await repo!.spendingLimits.get('acc')).toMatchObject({ limit: '50' });
@@ -400,7 +400,7 @@ describe('transactions upgrades', () => {
     });
 
     await repo!.db.open();
-    expect(repo!.db.verno).toBe(5.3);
+    expect(repo!.db.verno).toBe(5.4);
     expect(written).toEqual([]);
     expect((await repo!.transactions.get('v39-row'))?.resultBytes).toEqual(new Uint8Array(1024));
     expect(await repo!.predictionsTransfers.get('pred-v39')).toMatchObject({ status: 'completed' });
@@ -458,7 +458,7 @@ describe('transactions upgrades', () => {
     });
     try {
       await repo!.db.open();
-      expect(repo!.db.verno).toBe(5.3);
+      expect(repo!.db.verno).toBe(5.4);
       expect(writtenDuringOpen).toEqual([]);
 
       await expect(repo!.hasSentToRecipient('mtst1sender', refundedDest)).resolves.toBe(false);
@@ -475,7 +475,7 @@ describe('transactions upgrades', () => {
     }
   });
 
-  it('upgrades a populated 5.2 database to 5.3 keeping recovery data and creating Burner Shield tables', async () => {
+  it('upgrades a populated 5.2 database keeping recovery data and creating Burner Shield and Borrow tables', async () => {
     await Dexie.delete(DB_NAME);
     const legacy = new Dexie(DB_NAME);
     legacy.version(5.2).stores({
@@ -491,7 +491,7 @@ describe('transactions upgrades', () => {
     });
     try {
       await repo!.db.open();
-      expect(repo!.db.verno).toBe(5.3);
+      expect(repo!.db.verno).toBe(5.4);
       await expect(repo!.db.table('recovery').get('wallet')).resolves.toEqual({
         id: 'wallet',
         generation: 'gen-v52'
@@ -521,6 +521,9 @@ describe('transactions upgrades', () => {
           'updatedAt'
         ])
       );
+      const borrowSchema = repo!.db.table(repo!.Table.BorrowLoans).schema;
+      expect(borrowSchema.primKey.keyPath).toBe('id');
+      expect(borrowSchema.indexes.map(index => index.name)).toEqual(['accountId']);
     } finally {
       legacy.close();
       repo!.db.close();

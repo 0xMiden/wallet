@@ -1,6 +1,7 @@
 import type { ITransactionIcon, ITransactionType } from 'lib/miden/db/types';
 import { rotationRowTitleKey } from 'lib/miden/guardian/rotation-verdict';
 
+import { borrowEntryTitleKey } from './borrowRow';
 import type { IHistoryEntry } from './IHistoryEntry';
 
 export function guardianHistoryIcon(type: ITransactionType): ITransactionIcon {
@@ -68,6 +69,8 @@ export function historyEntryActionTitle(entry: IHistoryEntry, t: (key: string) =
       guardianRecoveredActionKey(entry.txType, { reclaimed: entry.guardianReclaimed, hotKeyAdded: entry.hotKeyAdded })
     );
   }
+  const borrowTitleKey = borrowEntryTitleKey(entry);
+  if (borrowTitleKey) return t(borrowTitleKey);
   // Older rows retain the pre-Earn wording in storage; localize both completion labels at display time.
   if (
     entry.txType === 'earn-deposit' &&

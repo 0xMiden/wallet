@@ -66,6 +66,22 @@ beforeEach(() => {
 });
 
 describe('TransactionIcon', () => {
+  it('draws a trip of a loan with the Earn glyph in the Borrow colour, and its failure as any failure', () => {
+    const trip = makeEntry({
+      txType: 'bridged-send',
+      borrow: { loanId: 'account:0', operationId: 'operation', kind: 'open' }
+    });
+    const { container, getByTestId, unmount } = render(<TransactionIcon entry={trip} />);
+    expect(root(container)).toHaveClass('bg-tx-borrow');
+    expect(getByTestId('v2-icon')).toHaveAttribute('data-name', 'earn');
+    expect(getTransactionIconBackgroundColor(trip)).toBe('var(--tx-borrow)');
+    unmount();
+
+    mockBridgeStatusOf.mockReturnValue('failed');
+    const failed = render(<TransactionIcon entry={trip} />);
+    expect(root(failed.container)).not.toHaveClass('bg-tx-borrow');
+  });
+
   describe('earn transaction branch', () => {
     it('renders the Earn glyph for an opened position even when its persisted icon is RECEIVE', () => {
       const { container, getByTestId } = render(

@@ -1,3 +1,4 @@
+import { borrowLinkOf } from 'lib/borrow/link';
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 import { isBurnerShieldEnabled } from 'lib/remote-config/values';
@@ -96,6 +97,7 @@ function evaluateRowForBadge(
       const ok =
         row.type === 'bridged-receive' &&
         row.extraInputs?.phase === 'received' &&
+        !borrowLinkOf(row) &&
         (provider === undefined || isBadgeBridgeProvider(provider));
       if (!ok) return { qualified: false };
       if (!buildWitness) return { qualified: true, witness: null };

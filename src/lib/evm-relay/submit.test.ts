@@ -36,6 +36,7 @@ import { parseRelayError } from './parse';
 import {
   MAX_RELAY_BATCH_CALLS,
   RELAY_DEADLINE_SECONDS,
+  RELAY_MIN_DEADLINE_SECONDS,
   RELAY_POLL_MS,
   RELAY_RESUME_GRACE_SECONDS,
   RELAY_WAIT_MS,
@@ -328,6 +329,96 @@ describe('submit', () => {
     expect(error).toBe(stop);
     expect(h.signRequests).toHaveLength(0);
     expect(h.submissions).toHaveLength(0);
+  });
+
+  describe('with a deadline of the caller', () => {
+    it('signs, posts and records the earlier time', async () => {
+      for (const left of [RELAY_MIN_DEADLINE_SECONDS, 600, RELAY_DEADLINE_SECONDS]) {
+        const h = harness();
+        const options = hooks(h, { deadline: START_SECONDS + left });
+        await h.submitter.submit([CALL], options);
+        expect(h.signRequests).toMatchObject([{ op: 'batch', deadline: START_SECONDS + left }]);
+        expect(submitted(h).deadline).toBe(BigInt(START_SECONDS + left));
+        // The job id is the digest of the envelope, so it also commits to this deadline.
+        expect(options.refs).toEqual([refOf(h)]);
+      }
+    });
+
+    it('keeps its own deadline when the one of the caller is later', async () => {
+      const h = harness();
+      const options = hooks(h, { deadline: DEADLINE + 1 });
+      await h.submitter.submit([CALL], options);
+      expect(submitted(h).deadline).toBe(BigInt(DEADLINE));
+      expect(options.refs[0]?.deadline).toBe(DEADLINE);
+    });
+
+    it('refuses before the first signature when too little time is left', async () => {
+      for (const left of [RELAY_MIN_DEADLINE_SECONDS - 1, 0, -60]) {
+        const h = harness();
+        h.accounts = [relayAccount({ needsAuthorization: true, authorizationNonce: 4 })];
+        const error = await failure(h.submitter.submit([CALL], { deadline: START_SECONDS + left }));
+        expect(error).toBeInstanceOf(RelayRefusedError);
+        expect(error).toMatchObject({ reason: 'quote-expired' });
+        expect(h.signRequests).toHaveLength(0);
+        expect(h.submissions).toHaveLength(0);
+      }
+    });
+
+    it('signs no batch when the time ends during the authorization', async () => {
+      const h = harness();
+      h.accounts = [relayAccount({ needsAuthorization: true, authorizationNonce: 4 })];
+      let checks = 0;
+      const beforeSign = async () => {
+        checks += 1;
+        if (checks === 2) h.clock.ms += 1000;
+      };
+      const deadline = START_SECONDS + RELAY_MIN_DEADLINE_SECONDS;
+      const error = await failure(h.submitter.submit([CALL], { deadline, beforeSign }));
+      expect(error).toMatchObject({ reason: 'quote-expired' });
+      expect(h.signRequests.map(request => request.op)).toEqual(['authorization']);
+      expect(h.submissions).toHaveLength(0);
+    });
+
+    it('keeps the deadline on a retry, and refuses a retry that is too late', async () => {
+      const unfunded = new RelayApiError('relayer_unfunded', 503, 'The relayer has no gas');
+      const h = harness();
+      h.posts = [unfunded, 'succeeded'];
+      await h.submitter.submit([CALL], { deadline: START_SECONDS + 600 });
+      expect(h.submissions.map(submission => submission.deadline)).toEqual([
+        BigInt(START_SECONDS + 600),
+        BigInt(START_SECONDS + 600)
+      ]);
+
+      const late = harness();
+      late.posts = [unfunded];
+      const error = await failure(
+        late.submitter.submit([CALL], { deadline: START_SECONDS + RELAY_MIN_DEADLINE_SECONDS })
+      );
+      expect(error).toMatchObject({ reason: 'quote-expired' });
+      expect(late.submissions).toHaveLength(1);
+    });
+
+    it('reports a job that the relay does not know as not submitted after the earlier time', async () => {
+      const h = harness();
+      const options = hooks(h, { deadline: START_SECONDS + 100 });
+      await h.submitter.submit([CALL], options);
+      const [ref] = options.refs;
+      if (ref === undefined) throw new Error('no job');
+      h.jobs = [new RelayApiError('not_found', 404, 'No such job')];
+      h.clock.ms = (START_SECONDS + 100 + RELAY_RESUME_GRACE_SECONDS) * 1000;
+      expect((await h.submitter.check(ref)).state).toBe('unknown');
+      h.clock.ms += 1000;
+      expect((await h.submitter.check(ref)).state).toBe('not-submitted');
+      expect(await failure(h.submitter.resume(ref))).toBeInstanceOf(RelayNotSubmittedError);
+    });
+
+    it('refuses a deadline that is not a whole number before any read', async () => {
+      const h = harness();
+      for (const deadline of [Number.NaN, Number.POSITIVE_INFINITY, START_SECONDS + 600.5]) {
+        expect(await failure(h.submitter.submit([CALL], { deadline }))).toBeInstanceOf(TypeError);
+      }
+      expect(h.events).toEqual([]);
+    });
   });
 
   it('posts nothing when onJob throws', async () => {

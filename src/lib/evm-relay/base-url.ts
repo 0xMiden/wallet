@@ -1,4 +1,4 @@
-import { getRelayConfig } from 'lib/remote-config/values';
+import { getBorrowRelayConfig, getRelayConfig } from 'lib/remote-config/values';
 
 const LOOPBACK_HOSTS: readonly string[] = ['localhost', '127.0.0.1'];
 
@@ -28,4 +28,12 @@ function loopbackOverride(): string | null {
  */
 export function getRelayBaseUrl(): string | null {
   return loopbackOverride() ?? getRelayConfig()?.baseUrl ?? null;
+}
+
+/**
+ * `getRelayBaseUrl` for the Borrow loans: `borrow.relay` goes before the deposit relay, and it does not need
+ * `features.relayDeposit`. Give it as the `baseUrl` option of each relay request of a loan.
+ */
+export function getBorrowRelayBaseUrl(): string | null {
+  return loopbackOverride() ?? getBorrowRelayConfig()?.baseUrl ?? null;
 }

@@ -256,6 +256,7 @@ jest.mock('app/templates/HotKeyRotationGate', () => ({
 jest.mock('app/templates/HotKeyRotatedOutGate', () => ({
   HotKeyRotatedOutGate: () => null
 }));
+jest.mock('lib/borrow/BorrowWatcher', () => ({ BorrowWatcher: () => null }));
 jest.mock('screens/deposit-flow/PendingDepositArrivalWatcher', () => ({
   PendingDepositArrivalWatcher: () => <div data-testid="pending-deposit-arrival-watcher" />
 }));
