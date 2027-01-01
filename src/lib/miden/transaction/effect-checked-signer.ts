@@ -5,10 +5,14 @@ import { summaryToView } from 'app/confirm/decode';
 import { isSepoliaBurn } from 'lib/bridge/operation';
 import { getMessage } from 'lib/i18n/core';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
-import { sponsorshipApprovalOf } from 'lib/usdcx/sponsorship';
 
 import { ProposalFeeUnknownError } from './constants';
-import { assertCachedViewEffectApproved, effectRefusal, isEffectChecked } from './proposal-effect-guard';
+import {
+  assertCachedViewEffectApproved,
+  effectRefusal,
+  isEffectChecked,
+  readSponsorshipApproval
+} from './proposal-effect-guard';
 import type { ITransaction } from '../db/types';
 import { canonicalWalletAccountId, getBech32AddressFromAccountId } from '../sdk/helpers';
 import {
@@ -62,7 +66,7 @@ async function assertSignable(transaction: ITransaction, signingInputsHex: strin
     try {
       await assertCachedViewEffectApproved(
         transaction,
-        () => summaryToView(signed, sponsorshipApprovalOf(transaction)),
+        () => summaryToView(signed, readSponsorshipApproval(transaction, 'the transaction summary could not be read')),
         feeScope
       );
     } catch (error) {

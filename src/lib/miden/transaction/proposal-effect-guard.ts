@@ -363,6 +363,19 @@ export async function assertCachedViewEffectApproved(
   await assertDecodedViewApproved(transaction, decode);
 }
 
+/** Read sponsorship approval for `transaction`, keeping traps and kills unwrapped and tagging failures as `sponsored_fee_unreadable`. */
+export function readSponsorshipApproval(
+  transaction: ITransaction,
+  detail: string
+): ReturnType<typeof sponsorshipApprovalOf> {
+  try {
+    return sponsorshipApprovalOf(transaction);
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError || isKilledPipeline(error)) throw error;
+    throw effectRefusal(transaction, detail, error, 'sponsored_fee_unreadable');
+  }
+}
+
 /**
  * Refuse a proposal of a checked type whose summary moves more than its row was approved to move (#2147). Runs before
  * the hot key signs: it signs this summary's commitment, so the summary is what lands. A summary that is missing or
@@ -383,12 +396,18 @@ export async function assertProposalEffectApproved(
       return await withWasmClientLock(
         async () => {
           assertFeeKnownAtDecode();
-          return summaryBytesToView(txSummary, sponsorshipApprovalOf(transaction));
+          const approval = readSponsorshipApproval(transaction, 'the proposal summary could not be read');
+          return summaryBytesToView(txSummary, approval);
         },
         { label: 'proposal effect check' }
       );
     } catch (error) {
-      if (isKilledPipeline(error) || error instanceof ProposalFeeUnknownError) throw error;
+      if (
+        isKilledPipeline(error) ||
+        error instanceof ProposalEffectRefusedError ||
+        error instanceof ProposalFeeUnknownError
+      )
+        throw error;
       throw effectRefusal(transaction, 'the proposal summary could not be read', error, 'summary_unreadable');
     }
   });
