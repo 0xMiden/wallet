@@ -35,6 +35,7 @@ import type { SubmitEvidenceFields } from 'lib/miden/db/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { RpcTimeoutError, withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
+import { runningNow } from 'lib/mobile/background-time';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -2475,13 +2476,13 @@ export class MultisigService {
     beforeSign?: () => void
   ): Promise<TransactionRequest> {
     this.preSubmitAccountSnapshot = undefined;
-    let stepStartedAt = monotonicNowMs();
+    const lockStartedAt = runningNow();
     const observeTimeout = (startedAt: number) => (error: unknown) => {
       const signingTimeoutSource = classifySigningTimeoutSource(error);
       if (signingTimeoutSource === undefined) return;
       annotateSigningTimeout(error, {
         signingTimeoutSource,
-        signingStepWaitBucket: signingStepWaitBucketOf(monotonicNowMs() - startedAt)
+        signingStepWaitBucket: signingStepWaitBucketOf(runningNow() - startedAt)
       });
     };
     return withProposalStep(
@@ -2489,8 +2490,7 @@ export class MultisigService {
       () =>
         withWasmClientLock(async hold => {
           let requestMultisig = this.multisig;
-          const signStartedAt = monotonicNowMs();
-          stepStartedAt = signStartedAt;
+          const signStartedAt = runningNow();
           const proposal = await this.proposalStep(
             'proposal_sign',
             () => {
@@ -2512,8 +2512,7 @@ export class MultisigService {
             if (!requestBytes) {
               throw new Error('Request Bytes are required for custom execution');
             }
-            const adviceStartedAt = monotonicNowMs();
-            stepStartedAt = adviceStartedAt;
+            const adviceStartedAt = runningNow();
             const advice = await withProposalStep(
               'custom_advice',
               () => requestMultisig.prepareCustomExecution(id, requestBytes),
@@ -2522,20 +2521,12 @@ export class MultisigService {
             );
             assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
             this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
-            const buildStartedAt = monotonicNowMs();
-            stepStartedAt = buildStartedAt;
-            return withProposalStep(
-              'custom_request_build',
-              async () => {
-                const request = TransactionRequest.deserialize(requestBytes);
-                return request.extendAdviceMap(advice);
-              },
-              undefined,
-              observeTimeout(buildStartedAt)
-            );
+            return withProposalStep('custom_request_build', async () => {
+              const request = TransactionRequest.deserialize(requestBytes);
+              return request.extendAdviceMap(advice);
+            });
           }
-          const requestStartedAt = monotonicNowMs();
-          stepStartedAt = requestStartedAt;
+          const requestStartedAt = runningNow();
           const request = await withProposalStep(
             'proposal_request',
             () => requestMultisig.createTransactionProposalRequest(id),
@@ -2548,7 +2539,7 @@ export class MultisigService {
           return request;
         }, lockOptions),
       undefined,
-      error => observeTimeout(stepStartedAt)(error)
+      observeTimeout(lockStartedAt)
     );
   }
 
