@@ -636,6 +636,7 @@ describe('getMidenClient singleton', () => {
         create
       ) => {
         const { isLockEvictedError } = require('./sdk-error-code') as typeof import('./sdk-error-code');
+        const { isLockWatchdogEviction } = require('./wasm-client-poison') as typeof import('./wasm-client-poison');
         installRealmKeystore({ sign: async () => new Uint8Array([1]) });
         await getMidenClient();
         const stale = create.mock.calls[0]![0].signCallback;
@@ -646,6 +647,7 @@ describe('getMidenClient singleton', () => {
             const staleErr = await stale(publicKey, signingInputs).catch((e: unknown) => e);
             expect(staleErr).toMatchObject({ name: 'WasmClientPoisonedError' });
             expect(isLockEvictedError(staleErr)).toBe(true);
+            expect(isLockWatchdogEviction(staleErr)).toBe(false);
           })
         );
         expect(perWrite).not.toHaveBeenCalled();
@@ -770,10 +772,12 @@ describe('getMidenClient singleton', () => {
             expect(sinkA).toHaveBeenCalledTimes(2);
             // Another vault's sink installed: refused, and that sink untouched.
             const { isLockEvictedError } = require('./sdk-error-code') as typeof import('./sdk-error-code');
+            const { isLockWatchdogEviction } = require('./wasm-client-poison') as typeof import('./wasm-client-poison');
             installRealmKeystore({ insertKey: sinkB });
             const insertErr = await insertKeyCallback(publicKey, signingInputs).catch((e: unknown) => e);
             expect(insertErr).toMatchObject({ name: 'WasmClientPoisonedError' });
             expect(isLockEvictedError(insertErr)).toBe(true);
+            expect(isLockWatchdogEviction(insertErr)).toBe(false);
             expect(sinkB).not.toHaveBeenCalled();
             expect(warn).toHaveBeenCalledWith(
               expect.stringContaining('insertKey refused: the WASM client was replaced')

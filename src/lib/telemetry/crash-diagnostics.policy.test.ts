@@ -129,6 +129,7 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
+import { SIGNING_STEP_WAIT_BUCKETS, SIGNING_TIMEOUT_SOURCES } from './signing-timeout-diagnostics';
 import {
   ACCOUNT_COMMITMENT_RELATIONS,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -644,7 +645,9 @@ it.each<[string, readonly string[]]>([
   ['offscreenGuardianPass', OFFSCREEN_GUARDIAN_PASSES],
   ['offscreenGuardianErrorClass', OFFSCREEN_GUARDIAN_ERROR_CLASSES],
   ['offscreenGuardianSignReason', OFFSCREEN_GUARDIAN_SIGN_REASONS],
-  ['offscreenGuardianSubmitGateReason', OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS]
+  ['offscreenGuardianSubmitGateReason', OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS],
+  ['signingTimeoutSource', SIGNING_TIMEOUT_SOURCES],
+  ['signingStepWaitBucket', SIGNING_STEP_WAIT_BUCKETS]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
   expect(new Set(listedAfter(closedTerminalPolicy(), field))).toEqual(new Set(values));
 });
@@ -667,6 +670,8 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
     'offscreenGuardianSubmitGateReason',
+    'signingTimeoutSource',
+    'signingStepWaitBucket',
     'proposalCreateApi',
     ...PROPOSAL_CREATE_APIS,
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
@@ -684,7 +689,9 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...OFFSCREEN_GUARDIAN_PASSES,
     ...OFFSCREEN_GUARDIAN_ERROR_CLASSES,
     ...OFFSCREEN_GUARDIAN_SIGN_REASONS,
-    ...OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS
+    ...OFFSCREEN_GUARDIAN_SUBMIT_GATE_REASONS,
+    ...SIGNING_TIMEOUT_SOURCES,
+    ...SIGNING_STEP_WAIT_BUCKETS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

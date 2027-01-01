@@ -79,6 +79,12 @@ import {
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
 import {
+  annotateSigningTimeout,
+  isSigningTimeoutProposalStep,
+  snapshotSigningTimeout,
+  type SigningTimeoutDiagnostics
+} from './signing-timeout-diagnostics';
+import {
   snapshotStateConflictReport,
   TX_GUARDIAN_ACTIONS,
   type StateConflictReportDiagnostics
@@ -277,6 +283,7 @@ export type CrashDiagnostics = Partial<
     ProofFreshnessUnknownDiagnostics &
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
+    SigningTimeoutDiagnostics &
     VaultShortfallDiagnostics &
     StateConflictReportDiagnostics &
     TerminalReportDiagnostics & {
@@ -489,6 +496,7 @@ function annotateCrashAtBoundary(
     if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined)) {
       annotateGuardianProving(error, undefined);
       annotateOffscreenGuardian(error, undefined);
+      annotateSigningTimeout(error, undefined);
     }
     if (
       !preserveInner &&
@@ -727,7 +735,7 @@ async function annotatingRejection<T>(
             snapshotProposalCreateDiagnostics(error) !== undefined ||
             (previousInvocation !== undefined &&
               previousInvocation < invocation &&
-              snapshotPurchaseBuild(error) !== undefined);
+              (snapshotPurchaseBuild(error) !== undefined || snapshotSigningTimeout(error) !== undefined));
         }
       }
     } catch {}
@@ -922,6 +930,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'staleProofReexecutions',
     'staleProofPace',
     'purchaseBuildReason',
+    'signingTimeoutSource',
+    'signingStepWaitBucket',
     'vaultShortfallKind',
     'vaultBalanceState',
     'hasPendingSend',
@@ -980,6 +990,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenGuardian(error));
+  if (snapshot.completionStep === undefined && isSigningTimeoutProposalStep(snapshot.proposalStep))
+    Object.assign(snapshot, snapshotSigningTimeout(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
