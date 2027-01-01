@@ -1,3 +1,4 @@
+import type { DAppConfirmationRequest } from 'lib/dapp-browser/confirmation-store';
 import type { PerpsErrorCode } from 'lib/perps/errors';
 import type { PredictionsErrorCode as RawPredictionsErrorCode } from 'lib/predictions/errors';
 import { BURN_FEE_FAILURES, type BurnFeeFailure } from 'lib/usdcx/burn-fee-failure';
@@ -274,6 +275,8 @@ export const MIDEN_NAME_REGISTRATION_CLAIM_FAILURES = [
   'script_not_allowed',
   'registry_mismatch',
   'funding_unavailable',
+  'short_payment',
+  'short_native',
   'unexpected'
 ] as const;
 export type MidenNameRegistrationClaimFailure = (typeof MIDEN_NAME_REGISTRATION_CLAIM_FAILURES)[number];
@@ -285,18 +288,14 @@ export const MIDEN_NAME_REGISTRATION_STATUS_FAILURES = [
   'tx_failed'
 ] as const;
 export type MidenNameRegistrationStatusFailure = (typeof MIDEN_NAME_REGISTRATION_STATUS_FAILURES)[number];
-export const MIDEN_NAME_REGISTRATION_FAILURES = [
-  'taken',
-  'price_changed',
-  'script_not_allowed',
-  'registry_mismatch',
-  'funding_unavailable',
-  'expired',
-  'discarded',
-  'claim_failed',
-  'tx_failed',
-  'unexpected'
-] as const;
+export const MIDEN_NAME_REGISTRATION_FAILURES = Object.freeze(
+  Array.from(
+    new Set<MidenNameRegistrationClaimFailure | MidenNameRegistrationStatusFailure>([
+      ...MIDEN_NAME_REGISTRATION_CLAIM_FAILURES,
+      ...MIDEN_NAME_REGISTRATION_STATUS_FAILURES
+    ])
+  )
+);
 export type MidenNameRegistrationFailure = (typeof MIDEN_NAME_REGISTRATION_FAILURES)[number];
 
 export const PREDICTIONS_WITHDRAW_PRODUCERS = [
@@ -364,7 +363,8 @@ export type PerpsFundingQuoteFailure = (typeof PERPS_FUNDING_QUOTE_FAILURES)[num
 export function classifyPerpsFundingQuoteFailure(error: unknown): PerpsFundingQuoteFailure {
   try {
     if (error instanceof RangeError) {
-      return error.message.toLowerCase().includes('minimum') ? 'below_minimum' : 'validation';
+      const msg = error.message.toLowerCase();
+      return msg.includes('minimum') || msg.includes('activation reserve') ? 'below_minimum' : 'validation';
     }
     if (error instanceof Error) {
       const msg = error.message.toLowerCase();
@@ -380,6 +380,7 @@ export function classifyPerpsFundingQuoteFailure(error: unknown): PerpsFundingQu
         msg.includes('funding is unavailable') ||
         msg.includes('unconfigured') ||
         msg.includes('executor config') ||
+        msg.includes('requires hyperliquid usdc2') ||
         msg.includes('missing miden or hypercore usdc pair')
       ) {
         return 'config_unavailable';
@@ -410,7 +411,7 @@ export const DAPP_APPROVAL_REQUEST_TYPES = [
   'private_data'
 ] as const;
 export type DappApprovalRequestType = (typeof DAPP_APPROVAL_REQUEST_TYPES)[number];
-const DAPP_APPROVAL_REQUEST_TYPE_MAP: Readonly<Record<string, DappApprovalRequestType>> = {
+const DAPP_APPROVAL_REQUEST_TYPE_MAP: Readonly<Record<DAppConfirmationRequest['type'], DappApprovalRequestType>> = {
   connect: 'connect',
   sign: 'sign',
   loginSign: 'login_sign',
@@ -423,7 +424,7 @@ const DAPP_APPROVAL_REQUEST_TYPE_MAP: Readonly<Record<string, DappApprovalReques
 };
 export function toDappApprovalRequestType(type: unknown): DappApprovalRequestType | undefined {
   return typeof type === 'string' && Object.prototype.hasOwnProperty.call(DAPP_APPROVAL_REQUEST_TYPE_MAP, type)
-    ? DAPP_APPROVAL_REQUEST_TYPE_MAP[type]
+    ? DAPP_APPROVAL_REQUEST_TYPE_MAP[type as DAppConfirmationRequest['type']]
     : undefined;
 }
 
@@ -776,7 +777,7 @@ const groups = {
   },
   predictions_withdraw: {
     id: 'predictionsWithdrawFailed',
-    surface: 'inline',
+    surface: ['inline', 'passcode'],
     fields: {
       predictionsWithdrawProducer: PREDICTIONS_WITHDRAW_PRODUCERS,
       predictionsErrorCode: PREDICTIONS_ERROR_CODES

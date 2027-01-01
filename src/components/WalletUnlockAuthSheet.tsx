@@ -258,6 +258,7 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
               subtitle={subtitle ? t('enterYourPasscode') : undefined}
               error={displayError}
               errorId={displayErrorId}
+              errorDiagnostics={passkeyError ? undefined : errorDiagnostics}
               disabled={busy}
               isSubmitting={submitting}
               onChange={() => setPasskeyError(null)}

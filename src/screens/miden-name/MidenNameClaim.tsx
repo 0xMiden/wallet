@@ -338,7 +338,13 @@ export const MidenNameClaim: FC = () => {
         facts.shownQuote.priceBaseUnits !== priceBaseUnits ||
         facts.shownQuote.networkFeeBaseUnits !== networkFeeBaseUnits
       ) {
-        setSubmitError({ message: uncoveredFundingMessage(fundingResult, t), failure: 'funding_unavailable' });
+        const failure: MidenNameRegistrationClaimFailure =
+          fundingResult.kind === 'unknown'
+            ? 'funding_unavailable'
+            : fundingResult.kind === 'short-payment'
+              ? 'short_payment'
+              : 'short_native';
+        setSubmitError({ message: uncoveredFundingMessage(fundingResult, t), failure });
       }
     },
     [t]
