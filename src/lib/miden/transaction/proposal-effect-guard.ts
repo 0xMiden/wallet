@@ -36,16 +36,14 @@ interface Allowance {
 export const effectRefusal = (
   transaction: ITransaction,
   detail: string,
-  cause?: unknown,
-  reason?: ProposalEffectRefusalReason
+  cause: unknown,
+  reason: ProposalEffectRefusalReason
 ): ProposalEffectRefusedError =>
   new ProposalEffectRefusedError(
     transaction.type,
     detail,
     getMessage('proposalEffectRefused'),
-    cause === undefined && reason === undefined
-      ? undefined
-      : { ...(cause === undefined ? {} : { cause }), ...(reason === undefined ? {} : { reason }) }
+    cause === undefined ? { reason } : { cause, reason }
   );
 
 const approvedTransfer = ({ faucetId, amount }: ITransaction): Allowance => {
