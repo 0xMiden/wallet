@@ -21,11 +21,9 @@ const mockGetRelayChain = jest.fn();
 jest.mock('lib/remote-config/values', () => ({
   getRelayChain: (chainId: number) => mockGetRelayChain(chainId)
 }));
-const mockPrice = jest.fn();
 const mockReadPrice = jest.fn();
 jest.mock('lib/evm-relay/fee-price', () => ({
-  readRelayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockReadPrice(chainId, token),
-  relayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockPrice(chainId, token)
+  readRelayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockReadPrice(chainId, token)
 }));
 const mockEstimate = jest.fn();
 jest.mock('lib/evm-relay/quote', () => ({
@@ -83,11 +81,7 @@ beforeEach(() => {
   jest.useRealTimers();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   mockGetRelayChain.mockReturnValue(CHAIN);
-  mockPrice.mockResolvedValue(1_000_000n);
-  mockReadPrice.mockImplementation(async (chainId: number, token: string) => {
-    const priceMicroUsd = await mockPrice(chainId, token);
-    return priceMicroUsd === undefined ? { ok: false, cause: 'price_missing' } : { ok: true, priceMicroUsd };
-  });
+  mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 1_000_000n });
   mockEstimate.mockResolvedValue({ fee: 10_000n });
   mockAccount.mockResolvedValue(account());
 });
@@ -95,7 +89,7 @@ beforeEach(() => {
 describe('readRelayFeeLimit', () => {
   it('gives the fee limit of the chain in base units of the token', async () => {
     await expect(readRelayFeeLimit(8453, USDC, 6)).resolves.toEqual({ status: 'ready', unitsPerRelay: 50_000n });
-    expect(mockPrice).toHaveBeenCalledWith(8453, USDC);
+    expect(mockReadPrice).toHaveBeenCalledWith(8453, USDC);
   });
 
   it('is unavailable with no relay config for the chain, and reads no price', async () => {
@@ -109,10 +103,14 @@ describe('readRelayFeeLimit', () => {
   });
 
   it.each<[string, () => void, string]>([
-    ['no price', () => mockPrice.mockResolvedValue(undefined), 'price_missing'],
-    ['a non-positive price', () => mockPrice.mockResolvedValue(0n), 'price_missing'],
-    ['a failed price read', () => mockPrice.mockRejectedValue(new Error('feed down')), 'limit_threw'],
-    ['a limit below one base unit', () => mockPrice.mockResolvedValue(10n ** 12n), 'limit_zero'],
+    ['no price', () => mockReadPrice.mockResolvedValue({ ok: false, cause: 'price_missing' }), 'price_missing'],
+    ['a non-positive price', () => mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 0n }), 'price_missing'],
+    ['a failed price read', () => mockReadPrice.mockRejectedValue(new Error('feed down')), 'limit_threw'],
+    [
+      'a limit below one base unit',
+      () => mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 10n ** 12n }),
+      'limit_zero'
+    ],
     [
       'a propagated symbol miss cause',
       () => mockReadPrice.mockResolvedValue({ ok: false, cause: 'agglayer_registry_not_ok' }),
@@ -248,7 +246,7 @@ describe('useRelayFeeReserve in sponsor mode', () => {
 
     expect(mockAccount).toHaveBeenCalledTimes(1);
     expect(mockAccount).toHaveBeenCalledWith({ chainId: 8453, address: RELAY_ADDRESS });
-    expect(mockPrice).not.toHaveBeenCalled();
+    expect(mockReadPrice).not.toHaveBeenCalled();
     expect(mockEstimate).not.toHaveBeenCalled();
   });
 
@@ -310,7 +308,7 @@ describe('useRelayFeeReserve in sponsor mode', () => {
 
 describe('useRelayFeeReserve', () => {
   it('gives the fee limit to a route with no estimate', async () => {
-    mockPrice.mockResolvedValue(2_000_000_000n);
+    mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 2_000_000_000n });
     const { result } = renderHook(() => useRelayFeeReserve(input({ token: NATIVE, decimals: 18 })));
 
     expect(result.current.status).toBe('loading');
@@ -401,7 +399,7 @@ describe('useRelayFeeReserve', () => {
   });
 
   it('updates the limit from a fresh estimate tokenValue on price dip and recovery without ratcheting', async () => {
-    mockPrice.mockResolvedValueOnce(1_000_000n);
+    mockReadPrice.mockResolvedValueOnce({ ok: true, priceMicroUsd: 1_000_000n });
     mockEstimate
       .mockResolvedValueOnce({ fee: 60_000n, tokenValue: { decimals: 6, priceMicroUsd: 500_000n } })
       .mockResolvedValueOnce({ fee: 20_000n, tokenValue: { decimals: 6, priceMicroUsd: 1_000_000n } });
@@ -420,10 +418,12 @@ describe('useRelayFeeReserve', () => {
   });
 
   it('does not let a slower initial readRelayFeeLimit overwrite a fresher estimate limit', async () => {
-    let resolvePrice: ((price: bigint | undefined) => void) | undefined;
-    mockPrice.mockImplementationOnce(
+    let resolvePrice:
+      | ((price: { ok: true; priceMicroUsd: bigint } | { ok: false; cause: 'price_missing' }) => void)
+      | undefined;
+    mockReadPrice.mockImplementationOnce(
       () =>
-        new Promise<bigint | undefined>(resolve => {
+        new Promise(resolve => {
           resolvePrice = resolve;
         })
     );
@@ -433,7 +433,7 @@ describe('useRelayFeeReserve', () => {
     await waitFor(() => expect(result.current.perRelay.agglayer).toBe(100_000n));
 
     await act(async () => {
-      resolvePrice?.(2_000_000n);
+      resolvePrice?.({ ok: true, priceMicroUsd: 2_000_000n });
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -444,7 +444,7 @@ describe('useRelayFeeReserve', () => {
   it('keeps an in-flight estimate tokenValue when an unavailable readRelayFeeLimit retry finishes first', async () => {
     jest.useFakeTimers();
     let resolveEstimate: ((value: unknown) => void) | undefined;
-    mockPrice.mockResolvedValue(undefined);
+    mockReadPrice.mockResolvedValue({ ok: false, cause: 'price_missing' });
     mockEstimate.mockImplementationOnce(
       () =>
         new Promise(resolve => {
@@ -455,13 +455,13 @@ describe('useRelayFeeReserve', () => {
     const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));
     await flush();
     expect(result.current.status).toBe('unavailable');
-    expect(mockPrice).toHaveBeenCalledTimes(1);
+    expect(mockReadPrice).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       jest.advanceTimersByTime(RELAY_FEE_RESERVE_RETRY_MS);
     });
     await flush();
-    expect(mockPrice).toHaveBeenCalledTimes(2);
+    expect(mockReadPrice).toHaveBeenCalledTimes(2);
 
     await act(async () => {
       resolveEstimate?.({ fee: 60_000n, tokenValue: { decimals: 6, priceMicroUsd: 500_000n } });
@@ -474,13 +474,13 @@ describe('useRelayFeeReserve', () => {
     await act(async () => {
       jest.advanceTimersByTime(3 * RELAY_FEE_RESERVE_RETRY_MS);
     });
-    expect(mockPrice).toHaveBeenCalledTimes(2);
+    expect(mockReadPrice).toHaveBeenCalledTimes(2);
   });
 
   it('skips a scheduled readRelayFeeLimit retry once an estimate makes the limit ready', async () => {
     jest.useFakeTimers();
     let resolveEstimate: ((value: unknown) => void) | undefined;
-    mockPrice.mockResolvedValue(undefined);
+    mockReadPrice.mockResolvedValue({ ok: false, cause: 'price_missing' });
     mockEstimate.mockImplementationOnce(
       () =>
         new Promise(resolve => {
@@ -491,7 +491,7 @@ describe('useRelayFeeReserve', () => {
     const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));
     await flush();
     expect(result.current.status).toBe('unavailable');
-    expect(mockPrice).toHaveBeenCalledTimes(1);
+    expect(mockReadPrice).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       resolveEstimate?.({ fee: 60_000n, tokenValue: { decimals: 6, priceMicroUsd: 500_000n } });
@@ -503,18 +503,20 @@ describe('useRelayFeeReserve', () => {
     await act(async () => {
       jest.advanceTimersByTime(3 * RELAY_FEE_RESERVE_RETRY_MS);
     });
-    expect(mockPrice).toHaveBeenCalledTimes(1);
+    expect(mockReadPrice).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a stale in-flight estimate tokenValue after switching limitKey A -> B -> A with resetKey unchanged', async () => {
     let resolveFirstEstimate: ((value: unknown) => void) | undefined;
-    let resolveThirdPrice: ((price: bigint | undefined) => void) | undefined;
-    mockPrice
-      .mockResolvedValueOnce(1_000_000n)
-      .mockResolvedValueOnce(1_000_000n)
+    let resolveThirdPrice:
+      | ((price: { ok: true; priceMicroUsd: bigint } | { ok: false; cause: 'price_missing' }) => void)
+      | undefined;
+    mockReadPrice
+      .mockResolvedValueOnce({ ok: true, priceMicroUsd: 1_000_000n })
+      .mockResolvedValueOnce({ ok: true, priceMicroUsd: 1_000_000n })
       .mockImplementationOnce(
         () =>
-          new Promise<bigint | undefined>(resolve => {
+          new Promise(resolve => {
             resolveThirdPrice = resolve;
           })
       );
@@ -549,7 +551,7 @@ describe('useRelayFeeReserve', () => {
     expect(result.current.status).toBe('loading');
 
     await act(async () => {
-      resolveThirdPrice?.(1_000_000n);
+      resolveThirdPrice?.({ ok: true, priceMicroUsd: 1_000_000n });
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -559,7 +561,7 @@ describe('useRelayFeeReserve', () => {
 
   it('ignores an older estimate tokenValue that resolves after a newer estimate on the same limitKey', async () => {
     let resolveFirstEstimate: ((value: unknown) => void) | undefined;
-    mockPrice.mockResolvedValue(1_000_000n);
+    mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 1_000_000n });
     mockEstimate
       .mockImplementationOnce(
         () =>
@@ -694,12 +696,12 @@ describe('useRelayFeeReserve', () => {
     const { result } = renderHook(() => useRelayFeeReserve(input({ token: undefined })));
 
     expect(result.current.status).toBe('loading');
-    expect(mockPrice).not.toHaveBeenCalled();
+    expect(mockReadPrice).not.toHaveBeenCalled();
   });
 
   it('reads the price again after an unavailable read', async () => {
     jest.useFakeTimers();
-    mockPrice.mockResolvedValue(undefined);
+    mockReadPrice.mockResolvedValue({ ok: false, cause: 'price_missing' });
     const { result } = renderHook(() => useRelayFeeReserve(input()));
     await flush();
     expect(result.current).toEqual({
@@ -719,7 +721,7 @@ describe('useRelayFeeReserve', () => {
       reserveCause: 'faucet_unlisted'
     });
 
-    mockPrice.mockResolvedValue(1_000_000n);
+    mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 1_000_000n });
     await act(async () => {
       jest.advanceTimersByTime(RELAY_FEE_RESERVE_RETRY_MS);
     });

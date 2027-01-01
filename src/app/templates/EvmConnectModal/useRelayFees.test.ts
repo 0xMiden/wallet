@@ -23,11 +23,9 @@ const mockGetRelayChain = jest.fn();
 jest.mock('lib/remote-config/values', () => ({
   getRelayChain: (chainId: number) => mockGetRelayChain(chainId)
 }));
-const mockPrice = jest.fn();
 const mockReadPrice = jest.fn();
 jest.mock('lib/evm-relay/fee-price', () => ({
-  readRelayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockReadPrice(chainId, token),
-  relayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockPrice(chainId, token)
+  readRelayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockReadPrice(chainId, token)
 }));
 const mockEstimate = jest.fn();
 jest.mock('lib/evm-relay/quote', () => ({
@@ -213,11 +211,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   mockGetRelayChain.mockImplementation((chainId: number) => ({ ...CHAIN, chainId }));
-  mockPrice.mockResolvedValue(1_000_000n);
-  mockReadPrice.mockImplementation(async (chainId: number, token: string) => {
-    const priceMicroUsd = await mockPrice(chainId, token);
-    return priceMicroUsd === undefined ? { ok: false, cause: 'price_missing' } : { ok: true, priceMicroUsd };
-  });
+  mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 1_000_000n });
   mockAccount.mockResolvedValue(account());
   mockEstimate.mockResolvedValue({ fee: 10_000n });
   mockQuoteExecutorBurn.mockResolvedValue(quote('0102'));
