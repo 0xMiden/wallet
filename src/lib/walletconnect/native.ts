@@ -517,8 +517,8 @@ export interface NativeReownProviderOptions {
    * (`eth_call`, `eth_estimateGas`, receipts, …) must hit a node directly.
    */
   rpcUrl: string;
-  /** Observes a marked failure from this provider's native send or sign requests; emits `undefined` to clear after a subsequent resolution or unmarked rejection. */
-  onNativeSendFailure?: (failure: ReownNativeFailure | undefined) => void;
+  /** Observes a marked failure from this provider's native send or sign requests; emits `undefined` after a resolution or `null` after an unmarked rejection. */
+  onNativeSendFailure?: (failure: ReownNativeFailure | undefined | null) => void;
 }
 
 // Methods the external wallet must sign - routed over the WalletConnect relay.
@@ -591,11 +591,11 @@ export function buildNativeReownProvider({
   let selectedChainId = chainId;
   let selectedRpcUrl = rpcUrl;
   let lastFailureReported = false;
-  const clearNativeFailure = () => {
+  const clearNativeFailure = (resolved: boolean) => {
     if (onNativeSendFailure && lastFailureReported) {
-      lastFailureReported = false;
+      if (resolved) lastFailureReported = false;
       try {
-        onNativeSendFailure(undefined);
+        onNativeSendFailure(resolved ? undefined : null);
       } catch {
         // The observer must preserve the wallet's original outcome.
       }
@@ -612,7 +612,7 @@ export function buildNativeReownProvider({
           // The observer must preserve the wallet's original rejection.
         }
       } else {
-        clearNativeFailure();
+        clearNativeFailure(false);
       }
     }
     throw err;
@@ -661,7 +661,7 @@ export function buildNativeReownProvider({
             : await readNativeFeeFields(selectedChainId))
         };
         const { hash } = await NativeReown.sendTransaction(sendOptions).then(value => {
-          clearNativeFailure();
+          clearNativeFailure(true);
           return value;
         }, observeNativeFailure);
         return unwrapNativeResult(hash);
@@ -670,7 +670,7 @@ export function buildNativeReownProvider({
         if (NATIVE_SIGN_METHODS.has(method)) {
           await prepareNativeSessionChain(selectedChainId);
           const { result } = await NativeReown.request({ chainId: selectedChainId, method, params }).then(value => {
-            clearNativeFailure();
+            clearNativeFailure(true);
             return value;
           }, observeNativeFailure);
           return unwrapNativeResult(result);

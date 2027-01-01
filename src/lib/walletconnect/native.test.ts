@@ -1495,9 +1495,12 @@ describe('buildNativeReownProvider', () => {
     const unmarked = new Error('unmarked');
     rawNativeRequest.mockRejectedValueOnce(unmarked);
     await expect(observed.request({ method: 'personal_sign', params: ['0x01', '0xowner'] })).rejects.toBe(unmarked);
-    expect(onNativeSendFailure).toHaveBeenCalledTimes(2);
+    rawNativeRequest.mockResolvedValueOnce({ result: '0x03' });
+    await expect(observed.request({ method: 'personal_sign', params: ['0x01', '0xowner'] })).resolves.toBe('0x03');
+    expect(onNativeSendFailure).toHaveBeenCalledTimes(3);
     expect(onNativeSendFailure).toHaveBeenNthCalledWith(1, snapshot);
-    expect(onNativeSendFailure).toHaveBeenNthCalledWith(2, undefined);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(2, null);
+    expect(onNativeSendFailure).toHaveBeenNthCalledWith(3, undefined);
   });
 
   it.each(['preparation', 'fee', 'RPC', 'transaction field'])(

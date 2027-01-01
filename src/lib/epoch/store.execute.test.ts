@@ -38,7 +38,7 @@ jest.mock('./client', () => ({
 }));
 type MockSdkOptions = {
   allocatorUrl?: string;
-  onNativeSendFailure?: (failure: ReownNativeFailure | undefined) => void;
+  onNativeSendFailure?: (failure: ReownNativeFailure | undefined | null) => void;
   relayHooks?: RelaySendHooks;
 };
 const mockGetEpochSdk = jest.fn<Promise<object | null>, [opts?: MockSdkOptions]>(async () => ({}));
@@ -322,6 +322,38 @@ it('clears a recovered native failure before a later unmarked solve error and pr
   await useEpochStore.getState().executeEVMToMiden('row-1');
   expect(mockUpdatePhase.mock.calls[0]?.[2]?.errorId).toBe('bridgeWalletReplyUnconfirmed');
   expect(readReownNativeFailure(mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause)).toEqual(expired);
+
+  mockUpdatePhase.mockClear();
+  mockGetEpochSdk.mockImplementationOnce(async opts => ({
+    run: () => {
+      opts?.onNativeSendFailure?.(expired);
+      opts?.onNativeSendFailure?.(null);
+    }
+  }));
+  mockBuildIntent.mockImplementationOnce(async (sdk: { run: () => void }) => {
+    sdk.run();
+    return { taskTypeString: 'bridge', intentData: {}, error };
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase.mock.calls[0]?.[2]?.errorId).toBe('bridgeWalletReplyUnconfirmed');
+  expect(readReownNativeFailure(mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause)).toEqual(expired);
+
+  mockUpdatePhase.mockClear();
+  mockGetEpochSdk.mockImplementationOnce(async opts => ({
+    run: () => {
+      opts?.onNativeSendFailure?.(reverted);
+      opts?.onNativeSendFailure?.(null);
+    }
+  }));
+  mockBuildIntent.mockImplementationOnce(async (sdk: { run: () => void }) => {
+    sdk.run();
+    return { taskTypeString: 'bridge', intentData: {}, error };
+  });
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+  expect(mockUpdatePhase.mock.calls[0]?.[2]?.errorId).toBeUndefined();
+  expect(readReownNativeFailure(mockUpdatePhase.mock.calls[0]?.[2]?.failure?.cause)).toBeUndefined();
 });
 
 it.each([

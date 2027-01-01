@@ -68,7 +68,7 @@ export async function getEpochSdk(opts?: {
   allocatorUrl?: string;
   account?: `0x${string}`;
   relayHooks?: RelaySendHooks;
-  onNativeSendFailure?: (failure: ReownNativeFailure | undefined) => void;
+  onNativeSendFailure?: (failure: ReownNativeFailure | undefined | null) => void;
 }): Promise<EpochIntentSDK | null> {
   if (opts?.account !== undefined && !opts.forMidenFlow) {
     await initBridgeConfig();
