@@ -4860,6 +4860,61 @@ it('sends only closed bridge_deposit_notice diagnostics in walletDiagnostics wit
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed bridge_deposit_reserve_unavailable diagnostics in walletDiagnostics without leaking details', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('raw_bridge_deposit_failed', 'notice', {
+    kind: 'bridge_deposit_reserve_unavailable',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'agglayer',
+    bridgeDepositNoticeReason: 'reserve_unavailable',
+    bridgeDepositReserveCause: 'agglayer_registry_miss',
+    extraLeak: '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 420.50 mtst1qprivate'
+  } as never);
+  await flushEgress();
+
+  const droppedEvent = sentryEvents()[0];
+  if (droppedEvent === undefined) throw new Error('Expected one Sentry event');
+  const droppedDiagnostics = objectAt(objectAt(droppedEvent, 'extra'), 'walletDiagnostics');
+  expect(droppedDiagnostics).toEqual(
+    expect.objectContaining({
+      userErrorId: 'raw_bridge_deposit_failed',
+      userErrorSurface: 'notice'
+    })
+  );
+  expect(droppedDiagnostics).not.toHaveProperty('bridgeDepositReserveCause');
+  expect(wireText()).not.toContain('0x9a2f');
+  expect(wireText()).not.toContain('420.50');
+  expect(wireText()).not.toContain('mtst1qprivate');
+
+  captured.length = 0;
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('raw_bridge_deposit_failed', 'notice', {
+    kind: 'bridge_deposit_reserve_unavailable',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'agglayer',
+    bridgeDepositNoticeReason: 'reserve_unavailable',
+    bridgeDepositReserveCause: 'agglayer_registry_miss'
+  });
+  await flushEgress();
+
+  const validEvent = sentryEvents()[0];
+  if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+  const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+  expect(validDiagnostics).toMatchObject({
+    userErrorId: 'raw_bridge_deposit_failed',
+    userErrorSurface: 'notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'agglayer',
+    bridgeDepositNoticeReason: 'reserve_unavailable',
+    bridgeDepositReserveCause: 'agglayer_registry_miss'
+  });
+  const validTags = objectAt(validEvent, 'tags');
+  expect(validTags).not.toHaveProperty('bridgeDepositReserveCause');
+  expect(validTags).not.toHaveProperty('bridge_deposit_reserve_cause');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PII or accessor leaks', async () => {
   consentOn();
   const noteId = '0x' + 'ab'.repeat(32);

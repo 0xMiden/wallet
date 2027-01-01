@@ -320,6 +320,11 @@ const quoteWith = (fee: bigint) => {
   );
 };
 
+const mockReportUserVisibleError = jest.fn();
+jest.mock('lib/telemetry/user-visible-error', () => ({
+  ...jest.requireActual('lib/telemetry/user-visible-error'),
+  reportUserVisibleError: (...args: unknown[]) => mockReportUserVisibleError(...args)
+}));
 jest.mock('lib/miden/activity', () => ({
   initiateBridgedReceiveTransaction: jest.fn(),
   updateBridgedReceivePhase: jest.fn().mockResolvedValue(undefined)
@@ -411,7 +416,12 @@ jest.mock('./useRelayFeeReserve', () => {
   };
 });
 let mockPriceMicroUsd: bigint | undefined;
-jest.mock('lib/evm-relay/fee-price', () => ({ relayFeeTokenPriceMicroUsd: async () => mockPriceMicroUsd }));
+jest.mock('lib/evm-relay/fee-price', () => ({
+  readRelayFeeTokenPriceMicroUsd: async () =>
+    mockPriceMicroUsd === undefined
+      ? { ok: false, cause: 'price_missing' }
+      : { ok: true, priceMicroUsd: mockPriceMicroUsd }
+}));
 const mockQuoteRelayFee = jest.fn();
 const mockEstimateRelayFee = jest.fn();
 jest.mock('lib/evm-relay/quote', () => ({
@@ -1861,10 +1871,10 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
         expect(screen.getByTestId('deposit-amount-review')).toBeEnabled();
       });
 
-      it.each<[string, Partial<RelayAccount>, string]>([
-        ['the relayer cannot pay the gas', { relayerFunded: false }, 'depositFlowRelayerUnfunded'],
-        ['the service names another executor', { executor: RELAY }, 'depositFlowRelayMismatch']
-      ])('says that %s and holds Review, before any address shows', async (_name, overrides, text) => {
+      it.each<[string, Partial<RelayAccount>, string, string]>([
+        ['the relayer cannot pay the gas', { relayerFunded: false }, 'depositFlowRelayerUnfunded', 'relayer_unfunded'],
+        ['the service names another executor', { executor: RELAY }, 'depositFlowRelayMismatch', 'config_mismatch']
+      ])('says that %s and holds Review, before any address shows', async (_name, overrides, text, reason) => {
         mockFetchRelayAccount.mockResolvedValue(sponsorAccount(overrides));
         await renderRelay();
         await typeAmount('1.5');
@@ -1873,6 +1883,16 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
         expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
         expect(mockPending).toEqual([]);
         expect(mockArrivalReads.every(read => read === null)).toBe(true);
+        await waitFor(
+          () =>
+            expect(mockReportUserVisibleError).toHaveBeenCalledWith('raw_bridge_deposit_failed', 'notice', {
+              kind: 'bridge_deposit_notice',
+              bridgeDepositNoticeStep: 'amount',
+              bridgeDepositNoticeRoute: 'agglayer',
+              bridgeDepositNoticeReason: reason
+            }),
+          { timeout: 2500 }
+        );
       });
     });
   });
@@ -2007,6 +2027,38 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
 
     expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent('depositFlowRelayFeeUnavailable');
     expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
+    await waitFor(
+      () =>
+        expect(mockReportUserVisibleError).toHaveBeenCalledWith('raw_bridge_deposit_failed', 'notice', {
+          kind: 'bridge_deposit_reserve_unavailable',
+          bridgeDepositNoticeStep: 'amount',
+          bridgeDepositNoticeRoute: 'agglayer',
+          bridgeDepositNoticeReason: 'reserve_unavailable',
+          bridgeDepositReserveCause: 'unknown'
+        }),
+      { timeout: 2500 }
+    );
+  });
+
+  it('reports the closed price_missing reserve cause through AddressDepositScreen when the real reserve read has no price', async () => {
+    mockRealReserve = true;
+    mockPriceMicroUsd = undefined;
+    await renderRelay();
+    await typeAmount('1.5');
+
+    expect(await screen.findByTestId('deposit-quote-failed')).toHaveTextContent('depositFlowRelayFeeUnavailable');
+    expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
+    await waitFor(
+      () =>
+        expect(mockReportUserVisibleError).toHaveBeenCalledWith('raw_bridge_deposit_failed', 'notice', {
+          kind: 'bridge_deposit_reserve_unavailable',
+          bridgeDepositNoticeStep: 'amount',
+          bridgeDepositNoticeRoute: 'agglayer',
+          bridgeDepositNoticeReason: 'reserve_unavailable',
+          bridgeDepositReserveCause: 'price_missing'
+        }),
+      { timeout: 2500 }
+    );
   });
 
   it('waits until bridgeConfig loads before starting a restored sponsor Epoch deposit', async () => {

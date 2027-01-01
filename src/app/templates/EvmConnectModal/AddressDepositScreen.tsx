@@ -26,6 +26,7 @@ import {
   type BridgeDepositNoticeReason,
   type BridgeDepositNoticeRoute,
   type BridgeDepositNoticeStep,
+  type BridgeDepositReserveCause,
   type UiEvidenceInput
 } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -122,6 +123,19 @@ function bridgeDepositNotice(
   };
 }
 
+function bridgeDepositReserveUnavailableNotice(
+  route: BridgeDepositNoticeRoute,
+  cause: BridgeDepositReserveCause
+): UiEvidenceInput {
+  return {
+    kind: 'bridge_deposit_reserve_unavailable',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: route,
+    bridgeDepositNoticeReason: 'reserve_unavailable',
+    bridgeDepositReserveCause: cause
+  };
+}
+
 /**
  * The deposit-address screen of a relay source: the amount, the review, the address that waits for the funds, then the
  * bridge from that address with no further tap (the `RelayStep` machine).
@@ -203,6 +217,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     arrivalCircleBurn,
     relayReserves,
     relayReserveUnavailable,
+    relayReserveCause,
     relayBlockCause,
     relayCheckPending,
     bridgeAmounts,
@@ -464,7 +479,13 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
         break;
     }
     // `deduct` mode: the wallet has no price of the token, so it cannot reserve the relay fee.
-    if (relayReserveUnavailable) return notice(t('depositFlowRelayFeeUnavailable'), 'reserve_unavailable');
+    if (relayReserveUnavailable) {
+      return {
+        text: t('depositFlowRelayFeeUnavailable'),
+        id: 'raw_bridge_deposit_failed',
+        diagnostics: bridgeDepositReserveUnavailableNotice(relayRoute, relayReserveCause)
+      };
+    }
     switch (relayRoute) {
       case 'epoch': {
         if (epochFlow !== 'evm-to-miden' || !epochError) return null;
