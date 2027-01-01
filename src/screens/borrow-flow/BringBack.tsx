@@ -146,7 +146,7 @@ const Sheet: FC<{ facts: LoanFacts; onDone: () => void }> = ({ facts, onDone }) 
       </div>
       <DrawerFooter className="flex flex-col gap-3">
         {failed && (
-          <Notice tone="negative" role="alert" data-testid="borrow-return-failed">
+          <Notice errorId="borrowTryAgain" tone="negative" role="alert" data-testid="borrow-return-failed">
             {t('borrowTryAgain')}
           </Notice>
         )}

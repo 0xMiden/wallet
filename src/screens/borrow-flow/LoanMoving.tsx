@@ -68,7 +68,7 @@ const Message: FC<{ title: string; body: string; summary?: string }> = ({ title,
 const Failed: FC = () => {
   const { t } = useTranslation();
   return (
-    <Notice tone="negative" role="alert" data-testid="borrow-command-failed">
+    <Notice errorId="borrowTryAgain" tone="negative" role="alert" data-testid="borrow-command-failed">
       {t('borrowTryAgain')}
     </Notice>
   );

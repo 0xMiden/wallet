@@ -195,8 +195,8 @@ const ActionForm: FC<FormProps> = ({ kind, facts, position, state, onSign, onDon
         footer={
           <div className="flex flex-col gap-3">
             {error && (
-              <Notice tone="negative" role="alert" data-testid="borrow-sign-error">
-                {error}
+              <Notice errorId={error} tone="negative" role="alert" data-testid="borrow-sign-error">
+                {t(error)}
               </Notice>
             )}
             <SwipeToConfirm

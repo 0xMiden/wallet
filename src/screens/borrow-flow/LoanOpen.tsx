@@ -416,7 +416,7 @@ export const LoanOpen: FC<{ facts: LoanFacts; onLeave: () => void }> = ({ facts,
             <MetricCard label={t('borrowSellsBelow')} value={priceText(risk.salePrice)} />
           </div>
           {risk.level === 'act' && (
-            <Notice tone="negative" className="mt-3" data-testid="borrow-danger">
+            <Notice errorId={null} tone="negative" className="mt-3" data-testid="borrow-danger">
               {t(partOfOneSaleBps(position, state) === BPS ? 'borrowRoomActWhole' : 'borrowRoomActPart', {
                 percent: percentText(state.liquidationPenaltyBps)
               })}

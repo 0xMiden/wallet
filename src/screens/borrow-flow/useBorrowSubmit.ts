@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { useTranslation } from 'react-i18next';
-
 import type { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import { confirmSensitiveAction } from 'lib/biometric';
 import { BorrowAddressTakenError, BorrowBusyError, BorrowUnavailableError, type LoanDeps } from 'lib/borrow/engine';
@@ -17,6 +15,7 @@ import {
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { useSwipeDownToClose } from 'lib/mobile/useSwipeDownToClose';
 import { useWalletStore } from 'lib/store';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 
 type Spend = { faucetId: string; amount: bigint };
 
@@ -32,7 +31,8 @@ type Challenge<Quote> = Pick<SpendingLimitChallengeProps, 'assessment' | 'spends
   submission: BorrowSubmission<Quote>;
 };
 
-const failureText = (cause: unknown): string => {
+/** The id is also the text key of the message. */
+const failureId = (cause: unknown): UserErrorId => {
   switch (true) {
     case cause instanceof BorrowUnavailableError:
       return 'borrowNotAvailable';
@@ -52,13 +52,12 @@ const failureText = (cause: unknown): string => {
  * review with the amount, and only a new swipe signs again.
  */
 export function useBorrowSubmit<Quote>({ onDone, onBack }: { onDone: (loanId: string) => void; onBack: () => void }) {
-  const { t } = useTranslation();
   const { publicKey: accountId } = useAccount();
   const { signTransaction } = useMidenContext();
   const assessSpendingLimit = useWalletStore(store => store.assessSpendingLimit);
   const readSpendingLimit = useWalletStore(store => store.readSpendingLimit);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<UserErrorId>();
   const [challenge, setChallenge] = useState<Challenge<Quote>>();
   // The one attempt that can still change this page. A back or an account switch takes it away.
   const attempt = useRef<object | null>(null);
@@ -103,7 +102,7 @@ export function useBorrowSubmit<Quote>({ onDone, onBack }: { onDone: (loanId: st
         return;
       }
     }
-    setError(t(failureText(cause)));
+    setError(failureId(cause));
   };
 
   const finish = (mine: object) => {

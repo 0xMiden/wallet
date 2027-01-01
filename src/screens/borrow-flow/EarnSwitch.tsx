@@ -34,7 +34,7 @@ const LoanAlert: FC<{ view: BorrowLoanView }> = ({ view }) => {
   const text = title();
   if (text === undefined) return null;
   return (
-    <Notice tone="negative" title={text} data-testid="earn-loan-alert">
+    <Notice errorId={null} tone="negative" title={text} data-testid="earn-loan-alert">
       <TextAction
         onClick={() => navigate(borrowLoanPath(facts.loan.id))}
         className={NOTICE_ACTION}
