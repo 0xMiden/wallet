@@ -153,6 +153,12 @@ describe('committed terminal transaction failure reports', () => {
     expect((await Repo.transactions.get('tx'))?.status).toBe(ITransactionStatus.Failed);
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith({
+      approvalExpiredContext: {
+        preSubmitDominantPhase: 'unavailable',
+        preSubmitElapsed: 'unavailable',
+        preSubmitHidden: 'not_measured',
+        proofWindow: 'unavailable'
+      },
       point: 'pipeline',
       type: 'execute',
       stage: 'proving',
@@ -168,6 +174,12 @@ describe('committed terminal transaction failure reports', () => {
     await Repo.transactions.put(row({ failureDiagnostics: diagnostics }));
     await cancelTransaction(row(), 'failed');
     expect(report).toHaveBeenCalledWith({
+      approvalExpiredContext: {
+        preSubmitDominantPhase: 'unavailable',
+        preSubmitElapsed: 'unavailable',
+        preSubmitHidden: 'not_measured',
+        proofWindow: 'unavailable'
+      },
       point: 'pipeline',
       type: 'execute',
       stage: 'proving',
