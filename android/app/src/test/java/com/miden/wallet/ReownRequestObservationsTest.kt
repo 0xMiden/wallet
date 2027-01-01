@@ -26,7 +26,18 @@ class ReownRequestObservationsTest {
             4902 to "chain_switch_failed", -32700 to "request_invalid",
             -32600 to "request_invalid", -32001 to "rpc_unavailable",
             -32002 to "rpc_unavailable", -32003 to "transaction_rejected",
-            -32005 to "rpc_limited"
+            -32005 to "rpc_limited", 3 to "execution_reverted",
+            -32000 to "rpc_server_error", -32006 to "rpc_server_error",
+            -32099 to "rpc_server_error",
+            5000 to "user_rejected", 5001 to "user_rejected",
+            5002 to "user_rejected", 5003 to "user_rejected",
+            3001 to "provider_unauthorized", 3002 to "provider_unauthorized",
+            3003 to "provider_unauthorized", 3004 to "provider_unauthorized",
+            5101 to "method_unsupported", 10001 to "method_unsupported",
+            6000 to "provider_disconnected",
+            1001 to "request_invalid", 1002 to "request_invalid",
+            1003 to "request_invalid", 1004 to "request_invalid",
+            1005 to "request_invalid"
         )
         for ((code, expected) in cases) {
             assertEquals(expected, walletResponseCategory(code).wire)
@@ -35,7 +46,9 @@ class ReownRequestObservationsTest {
             assertTrue(failure.toErrorCode().contains("\"walletResponseCode\":\"$expected\""))
             assertFalse(failure.toErrorCode().contains(code.toString()))
         }
-        assertEquals("other", walletResponseCategory(-32000).wire)
+        assertEquals("other", walletResponseCategory(-32100).wire)
+        assertEquals("other", walletResponseCategory(5100).wire)
+        assertEquals("other", walletResponseCategory(7000).wire)
         assertEquals("other", walletResponseCategory(12345).wire)
     }
 
@@ -345,7 +358,8 @@ class ReownRequestObservationsTest {
             listOf(
                 "user_rejected", "invalid_params", "internal_error", "provider_unauthorized",
                 "method_unsupported", "provider_disconnected", "chain_disconnected", "chain_switch_failed",
-                "request_invalid", "rpc_unavailable", "transaction_rejected", "rpc_limited", "other"
+                "request_invalid", "rpc_unavailable", "transaction_rejected", "rpc_limited",
+                "execution_reverted", "rpc_server_error", "other"
             ),
             ReownWalletResponseCode.entries.map { it.wire }
         )

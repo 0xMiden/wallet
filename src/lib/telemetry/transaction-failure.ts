@@ -26,10 +26,11 @@ import {
   annotateBridgeEpochDiagnostics,
   annotateBridgeRelayDiagnostics,
   annotateBridgeTimeout,
+  annotateReownAbsenceReason,
   type BridgeReceiveFailure,
   type BridgeRelayDiagnostics,
-  bridgeReceiveNativeFailure,
   describeBridgeReceiveFailure,
+  isWalletRequestBridgeStep,
   REOWN_NATIVE_ORIGINS,
   REOWN_WALLET_RESPONSE_CODES,
   REOWN_REQUEST_AGES,
@@ -1363,6 +1364,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     delete inherited.reownRequestAge;
     delete inherited.reownPublished;
     delete inherited.reownBackgrounded;
+    delete inherited.reownAbsenceReason;
     delete inherited.proofWaitAvailability;
     annotateCrash(report, inherited);
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
@@ -1522,7 +1524,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     }
     const candidate =
       type === 'bridged-receive' && (platform === 'android' || platform === 'ios')
-        ? bridgeReceiveNativeFailure(failure.bridgeReceive?.cause)
+        ? bridgeDetails?.nativeFailure
         : undefined;
     const native =
       platform === 'ios' && candidate !== undefined && !isReownIOSFailure(candidate) ? undefined : candidate;
@@ -1534,6 +1536,14 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         reownPublished: native.published,
         reownBackgrounded: native.backgrounded
       });
+    } else if (
+      candidate === undefined &&
+      type === 'bridged-receive' &&
+      (platform === 'android' || platform === 'ios') &&
+      bridgeSource?.requestClient === 'native_reown' &&
+      isWalletRequestBridgeStep(bridgeSource.step)
+    ) {
+      annotateReownAbsenceReason(report, bridgeDetails?.reownAbsenceReason ?? 'non_object_rejection');
     }
     // A queued row with no stage expired untried (the loop's requeues stamp one, and every requeue clears `attemptId`):
     // whatever held the queue has its own report, and each row behind it would otherwise add another error.
