@@ -2374,6 +2374,23 @@ const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
   }
 };
 
+const isAbandonedWriteError = (error: unknown): boolean =>
+  isKilledPipeline(error) ||
+  isIndefiniteSubmitOutcomeError(error) ||
+  isGuardianExecutionInDoubt(error) ||
+  (error instanceof GuardianExecutionFailedError && !error.rolledBack);
+
+const isCrossedOrInDoubtClaimPacketError = (error: unknown): boolean =>
+  isApplyAfterSubmitError(error) || isAbandonedWriteError(error);
+
+const attemptHasCrossedOrKeptCandidate = (
+  row: Pick<ITransaction, 'submitEvidence'> | undefined,
+  attemptId: string | undefined
+): boolean =>
+  attemptId !== undefined &&
+  (attemptMayHaveCrossed(row, attemptId) ||
+    row?.submitEvidence?.some(entry => entry.attemptId === attemptId && entry.candidateKept === true) === true);
+
 const runWithClaimPacketSlotRetry = async <T>(
   transaction: ITransaction,
   initialSlots: readonly IConsumeClaimPacketLink[],
@@ -2391,29 +2408,43 @@ const runWithClaimPacketSlotRetry = async <T>(
       onAttemptError?.();
       if (
         !isReclaim &&
-        !isApplyAfterSubmitError(err) &&
-        !isKilledPipeline(err) &&
-        !isRunningPipelineKill(err) &&
+        transaction.attemptId !== undefined &&
+        !isCrossedOrInDoubtClaimPacketError(err) &&
         isNoteAlreadySpentOrNullifiedError(err)
       ) {
+        const prevAttemptId = transaction.attemptId;
+        let currentRow: ITransaction | undefined;
+        try {
+          currentRow = await Repo.transactions.where({ id: transaction.id }).first();
+        } catch {
+          throw err;
+        }
+        if (attemptHasCrossedOrKeptCandidate(currentRow, prevAttemptId)) {
+          throw err;
+        }
         const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
         if (nextCandidate) {
           nextCandidate.secretWordBytes32.fill(0);
           const { link } = nextCandidate;
           try {
             const amount = BigInt(link.amount);
+            const nextAttemptId = uuid();
             await Repo.db.transaction('rw', [Repo.transactions, Repo.claimPackets], async () => {
               let applied = false;
               const modified = await Repo.transactions.where({ id: transaction.id }).modify(row => {
                 if (
                   row.type !== 'consume' ||
                   row.status !== ITransactionStatus.GeneratingTransaction ||
-                  transaction.attemptId === undefined ||
-                  row.attemptId !== transaction.attemptId ||
+                  row.attemptId !== prevAttemptId ||
+                  attemptHasCrossedOrKeptCandidate(row, prevAttemptId) ||
                   row.extraInputs?.claimPacketClaim?.noteId !== attemptSlots[0]?.noteId
                 ) {
                   return false;
                 }
+                row.attemptId = nextAttemptId;
+                row.stage = 'sending';
+                row.stageTimestamps =
+                  row.stageTimestamps?.syncing === undefined ? {} : { syncing: row.stageTimestamps.syncing };
                 row.extraInputs = { ...row.extraInputs, claimPacketClaim: link };
                 row.noteId = link.noteId;
                 row.noteIds = [link.noteId];
@@ -2431,6 +2462,7 @@ const runWithClaimPacketSlotRetry = async <T>(
               });
             });
             currentSlots = [link];
+            transaction.attemptId = nextAttemptId;
             transaction.extraInputs = { ...transaction.extraInputs, claimPacketClaim: link };
             transaction.noteId = link.noteId;
             transaction.noteIds = [link.noteId];
@@ -3027,11 +3059,7 @@ const generateTransactionWithProvider = async (
       // crossing on record, since the SDK promotes only a submit request's own lost answer: a failed connection or
       // an unreadable answer stays a plain RPC error, and the node may hold the write (#2060).
       let abandonedWrite =
-        isKilledPipeline(error) ||
-        isIndefiniteSubmitOutcomeError(error) ||
-        isGuardianExecutionInDoubt(error) ||
-        (error instanceof GuardianExecutionFailedError && !error.rolledBack) ||
-        attemptMayHaveCrossed(currentRow, transaction.attemptId);
+        isAbandonedWriteError(error) || attemptHasCrossedOrKeptCandidate(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
       // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
@@ -3041,7 +3069,7 @@ const generateTransactionWithProvider = async (
           return;
         }
         const refreshedRow = await Repo.transactions.where({ id: transaction.id }).first();
-        abandonedWrite = attemptMayHaveCrossed(refreshedRow, transaction.attemptId);
+        abandonedWrite = attemptHasCrossedOrKeptCandidate(refreshedRow, transaction.attemptId);
       } else if (failedAtProposal) {
         try {
           if (
@@ -3431,6 +3459,8 @@ const generateTransactionWithProvider = async (
               claimPacketSlots,
               isReclaim,
               async (currentSlots, secretBytes32) => {
+                // Re-read per slot so a fallback rotation stamps its own attemptId rather than Slot 0's.
+                const slotAttempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
                 const buildConsume = (assertLive?: (step?: string) => void) =>
                   midenClientProxy.buildClaimPacketConsumeRequest(
                     transaction.accountId,
@@ -3446,7 +3476,7 @@ const generateTransactionWithProvider = async (
                   : await buildConsume();
                 return await runStampedWriteLeaf(
                   transaction.id,
-                  attempt,
+                  slotAttempt,
                   (stamp, submitGate) =>
                     midenClientProxy.newTransaction(
                       transaction.accountId,
@@ -7745,11 +7775,7 @@ export const generateTransactionsLoop = async (
     // the eviction and the abort may still be running (`isRunningPipelineKill`; `cancel.ts`
     // treats the two as one class). The indefinite outcome proves the submit call was
     // reached, which breaks both arms' strictly-pre-submit premise (#1081).
-    const abandoned =
-      isKilledPipeline(e) ||
-      isIndefiniteSubmitOutcomeError(e) ||
-      isGuardianExecutionInDoubt(e) ||
-      (e instanceof GuardianExecutionFailedError && !e.rolledBack);
+    const abandoned = isAbandonedWriteError(e);
 
     // The initial sync is the only pipeline step that runs while the committed
     // row is still Queued at `syncing`. An ordinary failure at that boundary is
@@ -7794,7 +7820,13 @@ export const generateTransactionsLoop = async (
     }
 
     // Exclude Sepolia burns: unlock rotates `unlockId`, invalidating the burn's review.
-    if (!abandoned && !isSepoliaBurn(nextTransaction) && isLockedError(e)) {
+    // Never requeue an attempt that already crossed submit or kept a Guardian candidate.
+    if (
+      !abandoned &&
+      !attemptHasCrossedOrKeptCandidate(currentRow, nextTransaction.attemptId) &&
+      !isSepoliaBurn(nextTransaction) &&
+      isLockedError(e)
+    ) {
       logger.warning('Wallet locked during tx generation; requeueing tx for retry after unlock');
       // Genuinely RE-QUEUE it. `generateTransaction` already advanced the row to
       // `GeneratingTransaction` (before any signing), and that status is exactly

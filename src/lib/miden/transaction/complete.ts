@@ -34,7 +34,12 @@ import {
   type BridgeReceiveFailureSource
 } from 'lib/telemetry/bridge-receive-failure';
 import { classifyError } from 'lib/telemetry/classify';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { withCompletionStep } from 'lib/telemetry/crash-diagnostics';
+import {
+  buildEarnSettlementDiagnostics,
+  type EarnSettlementFailureSource
+} from 'lib/telemetry/earn-settlement-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import { reportTransactionFailure } from 'lib/telemetry/transaction-failure';
 import { elapsedMsSince, operationOfType, stepOfStage } from 'lib/telemetry/transaction-operation';
@@ -1653,13 +1658,19 @@ export const updateEarnWithdrawPhase = async (
       IEarnWithdrawExtraInputs,
       'withdrawIntentNonce' | 'evmTxHash' | 'midenNoteId' | 'outputAmount' | 'outputSymbol' | 'error'
     >
-  >,
+  > & {
+    /** Closed settlement failure context read only by crash reporting and never stored. */
+    failure?: EarnSettlementFailureSource;
+  },
   // Actual delivered amount (base units), patched onto the row when the bridged
   // note is consumed so the history hero reflects what really landed.
   amount?: bigint,
   expected?: ExpectedEarnWithdrawIntent
 ) => {
+  const { failure: source, ...details }: NonNullable<typeof extra> = extra ?? {};
   let settled: ITransaction | undefined;
+  let fromPhase: unknown;
+  let fromSubmissionState: unknown;
   await Repo.transactions.where({ id }).modify(tx => {
     if (tx.restoredFromBackup) return false;
     if (expected && (tx.status !== ITransactionStatus.Completed || !matchesEarnWithdrawIntent(tx, expected)))
@@ -1672,16 +1683,28 @@ export const updateEarnWithdrawPhase = async (
     }
     // Only the move INTO a terminal phase, so the idempotent same-phase patches
     // this function deliberately allows do not each report an outcome.
-    if (!EARN_WITHDRAW_TERMINAL_PHASES.has(inputs.phase) && EARN_WITHDRAW_TERMINAL_PHASES.has(phase)) settled = tx;
-    tx.extraInputs = { ...inputs, phase, ...(extra ?? {}) };
+    if (!EARN_WITHDRAW_TERMINAL_PHASES.has(inputs.phase) && EARN_WITHDRAW_TERMINAL_PHASES.has(phase)) {
+      settled = tx;
+      fromPhase = inputs.phase;
+      fromSubmissionState = inputs.submissionState;
+    }
+    tx.extraInputs = { ...inputs, phase, ...details };
     if (amount !== undefined) tx.amount = amount;
-    if (phase === 'failed' && extra?.error) tx.error = extra.error;
+    if (phase === 'failed' && details.error) tx.error = details.error;
     return undefined;
   });
 
   if (settled !== undefined && !settled.restoredFromBackup) signalTransactionCompleted();
 
   if (settled !== undefined && phase === 'failed' && !settled.restoredFromBackup) {
+    const error = details.error ?? settled.rawError ?? settled.error;
+    const cause = safeOwnDiagnosticData(source, 'cause');
+    const earnSettlement = buildEarnSettlementDiagnostics({
+      fromPhase,
+      submissionState: fromSubmissionState,
+      step: safeOwnDiagnosticData(source, 'step'),
+      error: cause !== undefined ? cause : error
+    });
     reportTransactionFailure({
       point: 'earn_settlement',
       type: settled.type,
@@ -1689,7 +1712,8 @@ export const updateEarnWithdrawPhase = async (
       delegateTransaction: settled.delegateTransaction,
       diagnostics: settled.failureDiagnostics,
       lastDeferral: settled.lastDeferral,
-      error: extra?.error ?? settled.rawError ?? settled.error
+      error,
+      earnSettlement
     });
   }
 

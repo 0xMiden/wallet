@@ -40,6 +40,7 @@ import {
 import { parseRelayConfig, type ChainConfig } from '../src/config';
 import { ApiError } from '../src/errors';
 import { isRecord } from '../src/http';
+import { THE_COMPACT, type RecoveryCheck } from '../src/recovery';
 import type { Env } from '../src/types';
 
 const ADDRESS: Hex = `0x${'12'.repeat(20)}`;
@@ -96,6 +97,8 @@ class FakeNode {
   l1Fee: bigint = 0n;
   l1FeeWithAuth: bigint | null = null;
   sendError: RpcError | null = null;
+  /** The answer of a read on The Compact: a `result` or an `error`. */
+  compactAnswer: Record<string, unknown> = { result: '0x' };
   /** The error of the estimate of the quote batch (from `selfEstimateAccount` to itself), when it is not null. */
   selfEstimateError: RpcError | null = null;
   /** The account whose self-call estimate answers `selfEstimateError`. */
@@ -163,6 +166,7 @@ class FakeNode {
       case 'eth_simulateV1':
         return { jsonrpc: '2.0', id, ...this.simulation(simulatedCallsOf(call).length) };
       case 'eth_call':
+        if (isCompactCall(call)) return { jsonrpc: '2.0', id, ...this.compactAnswer };
         if (isDecimalsCall(call)) {
           if (this.decimals === null) return { jsonrpc: '2.0', id, result: null };
           return typeof this.decimals === 'number'
@@ -279,6 +283,12 @@ function simulatedCallsOf({ params }: RpcRequest): unknown[] {
   const block: unknown = input.blockStateCalls[0];
   if (!isRecord(block) || !Array.isArray(block.calls)) throw new Error('Bad eth_simulateV1');
   return block.calls;
+}
+
+/** True for an `eth_call` on The Compact. */
+function isCompactCall({ params }: RpcRequest): boolean {
+  const [transaction] = params;
+  return isRecord(transaction) && transaction.to === THE_COMPACT;
 }
 
 /** True for an `eth_call` of `decimals()`. */
@@ -652,6 +662,62 @@ describe('readRelay', () => {
     const node = new FakeNode();
     node.estimateError = { code, message };
     await expect(setup(node).reader.readRelay(chainOf(), call)).rejects.toBeInstanceOf(RpcUnavailableError);
+  });
+
+  describe('of a recovery', () => {
+    const LOCK_ID = (0xabn << 160n) | BigInt(USDC);
+    const word = (value: bigint): string => value.toString(16).padStart(64, '0');
+    /** The `getForcedWithdrawalStatus` result: the status and a time. */
+    const statusOf = (status: bigint): Hex => `0x${word(status)}${word(status === 0n ? 0n : 1_800_000_000n)}`;
+    const EMPTY = { result: '0x' };
+    const cases: [string, RecoveryCheck['evidence'], Record<string, unknown>, boolean][] = [
+      ['a balance', 'balance', { result: `0x${word(1n)}` }, true],
+      ['no balance', 'balance', { result: `0x${word(0n)}` }, false],
+      ['no contract, for the balance', 'balance', EMPTY, false],
+      ['a forced withdrawal that waits', 'forced_withdrawal', { result: statusOf(1n) }, true],
+      ['a forced withdrawal that is ready', 'forced_withdrawal', { result: statusOf(2n) }, true],
+      ['no forced withdrawal', 'forced_withdrawal', { result: statusOf(0n) }, false],
+      ['no contract, for the forced withdrawal', 'forced_withdrawal', EMPTY, false],
+      ['a revert', 'balance', { error: { code: 3, message: 'execution reverted' } }, false]
+    ];
+
+    it.each(cases)('reads the lock in the same batch: %s', async (_name, evidence, answer, expected) => {
+      const node = new FakeNode();
+      node.compactAnswer = answer;
+      const state = await setup(node).reader.readRelay(chainOf(), { ...call, recovery: { lockId: LOCK_ID, evidence } });
+      expect(state).toMatchObject({ recoveryShown: expected, sequence: 9n, l1Fee: 0n });
+      expect(node.batches).toHaveLength(1);
+      const selector = evidence === 'balance' ? '00fdd58e' : '144bd5b5';
+      expect(node.batches[0]).toHaveLength(10);
+      expect(node.batches[0]?.[9]).toEqual({
+        method: 'eth_call',
+        params: [{ to: THE_COMPACT, data: `0x${selector}${word(BigInt(ADDRESS))}${word(LOCK_ID)}` }, 'latest']
+      });
+    });
+
+    it('reads the lock on a chain without an L1 fee read', async () => {
+      const node = new FakeNode();
+      node.compactAnswer = { result: `0x${word(5n)}` };
+      const chain: ChainConfig = { ...chainOf(), chainId: 1 };
+      const env: Env = Object.assign({ GAS_MODE: 'deduct' }, { RPC_URL_1: TEST_RPC_URL });
+      const reader = createRpcReader(env, { fetcher: node.fetcher });
+      const state = await reader.readRelay(chain, { ...call, recovery: { lockId: LOCK_ID, evidence: 'balance' } });
+      expect(state.recoveryShown).toBe(true);
+      expect(node.batches[0]).toHaveLength(9);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['an RPC error', { error: { code: -32005, message: 'request limit exceeded' } }],
+      ['a result that is not hex', { result: null }],
+      ['a result that does not decode', { result: '0x01' }]
+    ])('maps %s of the lock read to RpcUnavailableError', async (_name, answer) => {
+      const node = new FakeNode();
+      node.compactAnswer = answer;
+      const recovery: RecoveryCheck = { lockId: LOCK_ID, evidence: 'balance' };
+      await expect(setup(node).reader.readRelay(chainOf(), { ...call, recovery })).rejects.toBeInstanceOf(
+        RpcUnavailableError
+      );
+    });
   });
 
   // The message reaches a log line (routes/quote.ts), so it must never hold the RPC URL, which is a secret.

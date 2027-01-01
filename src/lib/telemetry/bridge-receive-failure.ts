@@ -407,6 +407,34 @@ export function walletRaised<E extends Error>(error: E): E {
   return error;
 }
 
+/** Closed reason why a `native_reown` bridge failure carried no `reown*` native diagnostic snapshot. */
+export const REOWN_ABSENCE_REASONS = [
+  'terms_changed',
+  'invalid_tx_hash',
+  'wallet_raised',
+  'string_rejection',
+  'non_object_rejection',
+  'unmarked_object'
+] as const;
+export type ReownAbsenceReason = (typeof REOWN_ABSENCE_REASONS)[number];
+type MarkedReownAbsenceReason = 'terms_changed' | 'invalid_tx_hash';
+
+const REOWN_ABSENCE_MARKS = new WeakMap<object, MarkedReownAbsenceReason>();
+const reownAbsenceStore = rootDiagnosticStore(value => pickClosed(value, REOWN_ABSENCE_REASONS));
+export const annotateReownAbsenceReason = reownAbsenceStore.annotate;
+export const snapshotReownAbsenceReason = reownAbsenceStore.snapshot;
+
+/** Records a closed non-native failure reason on `error` by identity without adding enumerable fields. */
+export function markReownAbsenceReason<E extends Error>(error: E, reason: MarkedReownAbsenceReason): E {
+  REOWN_ABSENCE_MARKS.set(error, reason);
+  return error;
+}
+
+/** Classifies why a `native_reown` bridge failure had no boundary-marked native snapshot, without reading free text. */
+export function classifyReownAbsenceReason(cause: unknown): ReownAbsenceReason {
+  return inspectCause(cause).reownAbsenceReason;
+}
+
 /** The library errors the report can name; `http_` is followed by the HTTP status. */
 export const BRIDGE_RECEIVE_LIBRARY_ERRORS = [
   'user_rejected',
@@ -546,31 +574,73 @@ function readLink(source: object): Link {
 
 // The cause chain, objects included: an EIP-1193 rejection's code sits on the provider's plain error object. A link the
 // wallet raised is no answer, so only what it wraps is read.
-function inspectCause(error: unknown): { chain: Link[]; precheck: NativeSessionPrecheck | undefined } {
+function inspectCause(error: unknown): {
+  chain: Link[];
+  precheck: NativeSessionPrecheck | undefined;
+  nativeFailure: ReownNativeFailure | undefined;
+  reownAbsenceReason: ReownAbsenceReason;
+} {
   const chain: Link[] = [];
   let precheck: NativeSessionPrecheck | undefined;
+  let nativeFailure: ReownNativeFailure | undefined;
+  let absenceMark: MarkedReownAbsenceReason | undefined;
+  let absenceLeaf: Exclude<ReownAbsenceReason, MarkedReownAbsenceReason> | undefined;
+  let stillUnwrapping = true;
   let readLinks = true;
   const seen = new Set<unknown>();
   let current = error;
   while (seen.size < MAX_LINKS && !seen.has(current)) {
     seen.add(current);
-    if (typeof current === 'string') {
-      if (readLinks && current !== '') chain.push({ text: current.slice(0, TEXT_LIMIT) });
+    if (current === null || (typeof current !== 'object' && typeof current !== 'function')) {
+      if (typeof current === 'string' && readLinks && current !== '')
+        chain.push({ text: current.slice(0, TEXT_LIMIT) });
+      if (stillUnwrapping) {
+        absenceLeaf = typeof current === 'string' ? 'string_rejection' : 'non_object_rejection';
+        stillUnwrapping = false;
+      }
       break;
     }
-    if (current === null || (typeof current !== 'object' && typeof current !== 'function')) break;
     // A thrown function can carry a WeakMap precheck mark, while link extraction stops at non-objects.
-    if (typeof current === 'function') readLinks = false;
+    if (typeof current === 'function') {
+      readLinks = false;
+      if (stillUnwrapping) {
+        absenceLeaf = 'non_object_rejection';
+        stillUnwrapping = false;
+      }
+    }
     if (precheck === undefined) precheck = SESSION_PRECHECKS.get(current);
+    if (nativeFailure === undefined) nativeFailure = readReownNativeFailure(current);
+    if (readLinks && absenceMark === undefined) absenceMark = REOWN_ABSENCE_MARKS.get(current);
+    let raised = false;
     try {
-      if (readLinks && Reflect.get(current, WALLET_RAISED) !== true) chain.push(readLink(current));
-      current = Reflect.get(current, 'cause');
+      raised = Reflect.get(current, WALLET_RAISED) === true;
+      if (readLinks && !raised) chain.push(readLink(current));
     } catch {
-      // A throwing accessor ends the chain, not the report.
+      // A throwing display or marker accessor skips this link without hiding an inner cause mark.
+    }
+    let next: unknown;
+    try {
+      next = Reflect.get(current, 'cause');
+    } catch {
+      // A throwing cause accessor ends the chain, not the report.
+      if (stillUnwrapping) {
+        absenceLeaf = raised ? 'wallet_raised' : 'unmarked_object';
+        stillUnwrapping = false;
+      }
       break;
     }
+    if (stillUnwrapping) {
+      if (raised) {
+        absenceLeaf = 'wallet_raised';
+        if (next === undefined) stillUnwrapping = false;
+      } else {
+        absenceLeaf = 'unmarked_object';
+        stillUnwrapping = false;
+      }
+    }
+    current = next;
   }
-  return { chain, precheck };
+  return { chain, precheck, nativeFailure, reownAbsenceReason: absenceMark ?? absenceLeaf ?? 'unmarked_object' };
 }
 
 function linksOf(error: unknown): Link[] {
@@ -836,19 +906,7 @@ export function bridgeReceiveLibraryError(error: unknown): string {
 
 /** The nearest boundary-marked native snapshot, independently of wallet-authored display text. */
 export function bridgeReceiveNativeFailure(cause: unknown): ReownNativeFailure | undefined {
-  const seen = new Set<object>();
-  let current = cause;
-  while (typeof current === 'object' && current !== null && seen.size < MAX_LINKS && !seen.has(current)) {
-    seen.add(current);
-    const snapshot = readReownNativeFailure(current);
-    if (snapshot !== undefined) return snapshot;
-    try {
-      current = Reflect.get(current, 'cause');
-    } catch {
-      break;
-    }
-  }
-  return undefined;
+  return inspectCause(cause).nativeFailure;
 }
 
 /** Why a native session precheck refused the bridge network. Closed; never a chain id, topic, or message. */
@@ -939,6 +997,11 @@ export function readNativeSessionPrecheck(cause: unknown): NativeSessionPrecheck
 
 const listed = (value: unknown, allowed: readonly string[]): string => pickClosed(value, allowed) ?? 'other';
 
+/** True for the four inbound bridge steps that issue an external wallet request. */
+export function isWalletRequestBridgeStep(step: string | undefined): boolean {
+  return step === 'wallet_approve' || step === 'wallet_deposit' || step === 'epoch_solve' || step === 'epoch_execute';
+}
+
 function formatBridgeReceiveIdentity(
   failure: BridgeReceiveFailure,
   error: string,
@@ -948,8 +1011,7 @@ function formatBridgeReceiveIdentity(
   const step = listed(failure.step, BRIDGE_RECEIVE_STEPS);
   // Never the row's stored text: for a failure the wallet raised, that is the App's own words, not an answer.
   const requestClient =
-    failure.requestClient === undefined ||
-    (step !== 'wallet_approve' && step !== 'wallet_deposit' && step !== 'epoch_solve' && step !== 'epoch_execute')
+    failure.requestClient === undefined || !isWalletRequestBridgeStep(step)
       ? ''
       : ` wallet request client ${listed(failure.requestClient, BRIDGE_RECEIVE_REQUEST_CLIENTS)};`;
   // `recovery` would drop the report: it is mnemonic context, and this sentence already holds wordlist words such as
@@ -988,19 +1050,23 @@ function epochDiagnosticsFromLinks(
   return undefined;
 }
 
-/** Walks `failure.cause` once to produce the identity sentence and any closed relay or Epoch diagnostics. */
+/** Walks `failure.cause` once to produce the identity sentence and any closed relay, Epoch, or native diagnostics. */
 export function describeBridgeReceiveFailure(failure: BridgeReceiveFailure): {
   identity: string;
   relayError?: BridgeRelayError;
   epochDiagnostics?: BridgeEpochDiagnostics;
+  nativeFailure?: ReownNativeFailure;
+  reownAbsenceReason: ReownAbsenceReason;
 } {
-  const { chain, precheck } = inspectCause(failure.cause);
+  const { chain, precheck, nativeFailure, reownAbsenceReason } = inspectCause(failure.cause);
   const libraryError = libraryErrorFromLinks(chain);
   return {
     identity: formatBridgeReceiveIdentity(failure, libraryError, precheck),
     relayError:
       failure.requestClient === 'relay' && libraryError === 'reverted' ? relayErrorFromLinks(chain) : undefined,
-    epochDiagnostics: epochDiagnosticsFromLinks(failure, chain, libraryError)
+    epochDiagnostics: epochDiagnosticsFromLinks(failure, chain, libraryError),
+    nativeFailure,
+    reownAbsenceReason
   };
 }
 

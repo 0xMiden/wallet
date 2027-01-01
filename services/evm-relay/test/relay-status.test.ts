@@ -26,7 +26,8 @@ function job(chainId: number, id: Hex): SubmitJob {
     maxPriorityFeePerGas: 100_000_000n,
     authorization: null,
     deadline: 1_900_000_000,
-    chainNonce: 5
+    chainNonce: 5,
+    sponsoredRecovery: false
   };
 }
 

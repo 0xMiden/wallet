@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { APIError } from '@epoch-protocol/epoch-intents-sdk';
 import Dexie from 'dexie';
 
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
@@ -531,10 +532,47 @@ describe('committed terminal transaction failure reports', () => {
       delegateTransaction: true,
       diagnostics: undefined,
       error: 'relay timeout',
+      ...(type === 'earn-withdraw'
+        ? {
+            earnSettlement: {
+              earnSettlementFromPhase: 'delivering',
+              earnSettlementSubmissionState: 'absent',
+              earnSettlementStep: 'unrecorded',
+              earnSettlementErrorClass: 'timeout'
+            }
+          }
+        : {}),
       ...(type === 'bridged-receive'
         ? { bridgeReceive: { route: undefined, step: undefined, cause: undefined, sourceNetwork: 'unrecorded' } }
         : {})
     });
+  });
+
+  it('classifies non-persisted earn settlement failure cause without storing it on the row', async () => {
+    await Repo.transactions.put({
+      ...phased('earn-withdraw', 'redeeming'),
+      extraInputs: { phase: 'redeeming', submissionState: 'prepared' }
+    });
+    const cause = new APIError('HTTP 503 for 0x1111222233334444555566667777888899990000 amount 987654', 503);
+    await updateEarnWithdrawPhase('tx', 'failed', {
+      error: 'upstream error',
+      failure: { step: 'retry_allocation_solve', cause }
+    });
+    const stored = await Repo.transactions.get('tx');
+    expect(stored?.extraInputs).not.toHaveProperty('failure');
+    expect(stored?.extraInputs).not.toHaveProperty('cause');
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({
+        point: 'earn_settlement',
+        type: 'earn-withdraw',
+        earnSettlement: {
+          earnSettlementFromPhase: 'redeeming',
+          earnSettlementSubmissionState: 'prepared',
+          earnSettlementStep: 'retry_allocation_solve',
+          earnSettlementErrorClass: 'http_5xx'
+        }
+      })
+    );
   });
 
   it('reports an inbound bridge becoming failed after ready', async () => {

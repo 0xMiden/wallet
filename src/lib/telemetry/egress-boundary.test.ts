@@ -34,7 +34,9 @@ import {
 import {
   BRIDGE_EPOCH_DIAGNOSTIC_KEYS,
   BRIDGE_RELAY_DIAGNOSTIC_KEYS,
-  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS
+  BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS,
+  markReownAbsenceReason,
+  walletRaised
 } from './bridge-receive-failure';
 import {
   annotateClaimElsewhereDiagnostics,
@@ -46,6 +48,7 @@ import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
 import { annotateCrash, annotateSpentElsewhereActor } from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
+import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { containsSeedMaterial } from './redact';
 import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diagnostics';
 import { beginFlow, classifyError } from './report-flow';
@@ -1379,7 +1382,7 @@ describe('crash-report egress', () => {
     }
   );
 
-  it.each(['internal_error', 'provider_unauthorized', 'rpc_limited'])(
+  it.each(['internal_error', 'provider_unauthorized', 'rpc_limited', 'execution_reverted', 'rpc_server_error'])(
     'real native rejection sends only closed diagnostics for %s',
     async category => {
       consentOn();
@@ -3870,6 +3873,118 @@ it('sends closed kernelProgramTextShape and earnAction through Sentry without ch
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends closed earnSettlement diagnostics through Sentry without changing grouping or leaking secrets', async () => {
+  consentOn();
+  const privateHex = '0x' + 'ef'.repeat(32);
+  const privateAddress = 'mtst1qfakeearnsettle000000000000';
+  const privateEvm = '0x1111222233334444555566667777888899990000';
+  const privateNonce = '99887766554433221100';
+  const privateUrl = 'https://allocator.example.invalid/compact';
+  const privateAmount = '555444333';
+  const rawError = `Allocation failed for ${privateHex} ${privateAddress} ${privateEvm} nonce ${privateNonce} amount ${privateAmount} at ${privateUrl}`;
+  const { buildEarnSettlementDiagnostics } = await import('./earn-settlement-diagnostics');
+
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: rawError
+  });
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: rawError,
+    earnSettlement: buildEarnSettlementDiagnostics({
+      fromPhase: 'delivering',
+      submissionState: 'accepted',
+      step: 'delivery_poll_destination_failed',
+      error: rawError
+    })
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(first.fingerprint).toEqual(second.fingerprint);
+  expect(objectAt(first, 'exception')).toEqual(objectAt(second, 'exception'));
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      earnAction: 'withdraw',
+      earnSettlementFromPhase: 'delivering',
+      earnSettlementSubmissionState: 'accepted',
+      earnSettlementStep: 'delivery_poll_destination_failed',
+      earnSettlementErrorClass: 'epoch_intent_failed'
+    })
+  );
+  for (const needle of [privateHex, privateAddress, privateEvm, privateNonce, privateUrl, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('classifies real APIError status into http_5xx through Sentry egress without leaking message or status', async () => {
+  consentOn();
+  const privateHex = '0x' + 'cd'.repeat(32);
+  const privateAddress = 'mtst1qfakeearnretry0000000000000';
+  const privateEvm = '0x2222333344445555666677778888999900001111';
+  const privateNonce = '11223344556677889900';
+  const privateUrl = 'https://allocator.example.test/compact';
+  const privateAmount = '666555444';
+  const rawError = `HTTP 503 allocation failed for ${privateHex} ${privateAddress} ${privateEvm} nonce ${privateNonce} amount ${privateAmount} at ${privateUrl}`;
+  const { APIError } = await import('@epoch-protocol/epoch-intents-sdk');
+  const { buildEarnSettlementDiagnostics } = await import('./earn-settlement-diagnostics');
+  const apiError = new APIError(rawError, 503);
+
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: apiError.message
+  });
+  reportTransactionFailure({
+    point: 'earn_settlement',
+    type: 'earn-withdraw',
+    error: apiError.message,
+    earnSettlement: buildEarnSettlementDiagnostics({
+      fromPhase: 'redeeming',
+      submissionState: 'prepared',
+      step: 'retry_allocation_solve',
+      error: apiError
+    })
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(first.fingerprint).toEqual(second.fingerprint);
+  expect(objectAt(first, 'exception')).toEqual(objectAt(second, 'exception'));
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      earnAction: 'withdraw',
+      earnSettlementFromPhase: 'redeeming',
+      earnSettlementSubmissionState: 'prepared',
+      earnSettlementStep: 'retry_allocation_solve',
+      earnSettlementErrorClass: 'http_5xx'
+    })
+  );
+  const deterministicPayload = JSON.stringify({
+    extra: second.extra,
+    tags: second.tags,
+    exception: second.exception,
+    fingerprint: second.fingerprint,
+    message: second.message
+  });
+  expect(deterministicPayload).not.toContain('503');
+  for (const needle of [privateHex, privateAddress, privateEvm, privateNonce, privateUrl, privateAmount]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed timeout_silent proof-freshness diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'cd'.repeat(32);
@@ -4740,6 +4855,66 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('emits closed proposalCreateApi and proposalCreateFamily diagnostics for custom proposal rejections without leaks', async () => {
+  const cases = [
+    {
+      api: 'pswap_cancel' as const,
+      error: new Error(
+        `validation failed for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+      ),
+      family: 'unmatched'
+    },
+    {
+      api: 'pswap_consume' as const,
+      error: new Error(
+        `failed to build transaction request: ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount}`
+      ),
+      family: 'sdk_request_build'
+    },
+    {
+      api: 'claim_packet_consume' as const,
+      error: new Error(
+        `failed to execute transaction: invalid transaction request: note with details commitment ${POISON.noteId} has already been consumed`
+      ),
+      family: 'request_note_consumed'
+    },
+    {
+      api: 'claim_packet_reclaim' as const,
+      error: Object.assign(
+        new Error('No valid input notes remain to consume; all input notes were already spent or invalid'),
+        { name: 'EmptyIgnoredInputNotesError' }
+      ),
+      family: 'empty_ignored_input_notes'
+    }
+  ];
+
+  for (const item of cases) {
+    observeProposalCreateRejection(item.error, item.api);
+    annotateCrash(item.error, { proposalStep: 'proposal_create' });
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      error: item.error
+    });
+  }
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(cases.length);
+  cases.forEach((item, index) => {
+    const event = events[index];
+    if (!event) throw new Error('Expected Sentry event');
+    expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+      expect.objectContaining({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: item.api,
+        proposalCreateFamily: item.family
+      })
+    );
+  });
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics without changing tags or grouping', async () => {
   consentOn();
   _resetUserVisibleErrorLimitsForTest();
@@ -4862,3 +5037,62 @@ it('sends only closed spentElsewhereActor in walletDiagnostics without changing 
   expect(wireText()).not.toContain(POISON.noteId);
   expect(leaksIn(wireText())).toEqual([]);
 });
+it.each([
+  ['terms_changed', (): unknown => markReownAbsenceReason(walletRaised(new Error('terms changed')), 'terms_changed')],
+  ['invalid_tx_hash', (): unknown => markReownAbsenceReason(walletRaised(new Error('no hash')), 'invalid_tx_hash')],
+  ['wallet_raised', (): unknown => walletRaised(new Error('other wallet error'))],
+  [
+    'string_rejection',
+    (): unknown =>
+      `REOWN_NATIVE_REQUEST_FAILURE:{"nativeOrigin":"wallet_error","walletResponseCode":"internal_error","requestAge":"unknown","published":"unobserved"} 0x${'c3'.repeat(20)} 1234.5678`
+  ],
+  ['non_object_rejection', (): unknown => undefined],
+  ['unmarked_object', (): unknown => new Error(`unmarked 0x${'d4'.repeat(20)} 99.5`)]
+] as const)(
+  'sends closed reownAbsenceReason=%s in walletDiagnostics without leaking secrets or adding tags',
+  async (expectedReason, makeCause) => {
+    consentOn();
+    jest.mocked(Capacitor.getPlatform).mockReturnValue('android');
+    const fakeAddr = `0x${'e5'.repeat(20)}`;
+    const fakeHash = `0x${'f6'.repeat(32)}`;
+    captured.length = 0;
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      bridgeReceive: {
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        sourceRoute: 'cctp_executor',
+        requestClient: 'native_reown',
+        cause: makeCause()
+      },
+      error: `Failed for ${fakeAddr} tx ${fakeHash} amount 1234.5678 req-987654`
+    });
+    await flushEgress();
+
+    const events = sentryEvents();
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    if (event === undefined) throw new Error('Expected one Sentry event');
+    const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(walletDiagnostics).toMatchObject({
+      bridgeSourceRoute: 'cctp_executor',
+      reownAbsenceReason: expectedReason
+    });
+    expect(walletDiagnostics).not.toHaveProperty('reownNativeOrigin');
+    const tags = objectAt(event, 'tags');
+    expect(tags).not.toHaveProperty('reownAbsenceReason');
+    expect(tags).not.toHaveProperty('reown_absence_reason');
+    for (const secret of [
+      fakeAddr,
+      fakeHash,
+      `0x${'c3'.repeat(20)}`,
+      `0x${'d4'.repeat(20)}`,
+      '1234.5678',
+      'req-987654'
+    ]) {
+      for (const variant of encodingVariantsOf(secret)) expect(wireText()).not.toContain(variant);
+    }
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);

@@ -24,6 +24,7 @@ import {
   EPOCH_EXECUTE_TRANSPORT_ERRORS,
   EPOCH_SOLVE_REVERT_FAMILIES,
   EPOCH_SOLVE_SUBSTEPS,
+  REOWN_ABSENCE_REASONS,
   BRIDGE_TIMEOUT_CCTP_FORWARDED,
   BRIDGE_TIMEOUT_CCTP_FORWARD_STATES,
   BRIDGE_TIMEOUT_CCTP_PROOFS,
@@ -65,6 +66,12 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
+import {
+  EARN_SETTLEMENT_ERROR_CLASSES,
+  EARN_SETTLEMENT_FROM_PHASES,
+  EARN_SETTLEMENT_STEPS,
+  EARN_SETTLEMENT_SUBMISSION_STATES
+} from './earn-settlement-diagnostics';
 import {
   HOT_KEY_HARDWARE_CLASSES,
   HOT_KEY_KEYSTORE_TRANSIENTS,
@@ -298,7 +305,8 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['`epochExecutePhase`', EPOCH_EXECUTE_PHASES],
   ['`epochExecuteTransportError`', EPOCH_EXECUTE_TRANSPORT_ERRORS],
   ['`epochSolveSubstep`', EPOCH_SOLVE_SUBSTEPS],
-  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES]
+  ['`epochSolveRevertFamily`', EPOCH_SOLVE_REVERT_FAMILIES],
+  ['`reownAbsenceReason`', REOWN_ABSENCE_REASONS]
 ];
 
 it.each(FIELDS)('the privacy policy lists exactly the values a crash report can carry after "%s"', (phrase, values) => {
@@ -413,6 +421,10 @@ it.each<[string, readonly string[]]>([
   ['kernelProgramTextShape', KERNEL_PROGRAM_TEXT_SHAPES],
   ['earnAction', EARN_ACTIONS],
   ['spentElsewhereActor', SPENT_ELSEWHERE_ACTORS],
+  ['earnSettlementFromPhase', EARN_SETTLEMENT_FROM_PHASES],
+  ['earnSettlementSubmissionState', EARN_SETTLEMENT_SUBMISSION_STATES],
+  ['earnSettlementStep', EARN_SETTLEMENT_STEPS],
+  ['earnSettlementErrorClass', EARN_SETTLEMENT_ERROR_CLASSES],
   ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
   ['storageFailureKind', WALLET_STORAGE_FAILURE_KINDS],
   ['storageFailurePhase', WALLET_STORAGE_FAILURE_PHASES],
@@ -455,6 +467,10 @@ it('sends the closed submit report under names and values the default scrub leav
     'kernelProgramTextShape',
     'earnAction',
     'spentElsewhereActor',
+    'earnSettlementFromPhase',
+    'earnSettlementSubmissionState',
+    'earnSettlementStep',
+    'earnSettlementErrorClass',
     'proofFreshnessTimeoutPath',
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
@@ -506,6 +522,10 @@ it('sends the closed submit report under names and values the default scrub leav
     ...KERNEL_PROGRAM_TEXT_SHAPES,
     ...EARN_ACTIONS,
     ...SPENT_ELSEWHERE_ACTORS,
+    ...EARN_SETTLEMENT_FROM_PHASES,
+    ...EARN_SETTLEMENT_SUBMISSION_STATES,
+    ...EARN_SETTLEMENT_STEPS,
+    ...EARN_SETTLEMENT_ERROR_CLASSES,
     ...PROOF_FRESHNESS_TIMEOUT_PATHS,
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,
@@ -643,6 +663,8 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
     'offscreenGuardianSubmitGateReason',
+    'proposalCreateApi',
+    ...PROPOSAL_CREATE_APIS,
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
     ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
     ...SWAP_SETTLE_KINDS,

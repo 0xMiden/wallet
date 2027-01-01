@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import {
   finishLockedDepositWithdrawal,
+  LockedDepositError,
+  type LockedDepositErrorReason,
   retryLockedDeposit,
   startLockedDepositWithdrawal
 } from 'lib/epoch/bridge-in-recovery';
@@ -32,8 +34,22 @@ jest.mock('lib/walletconnect/useEvmWalletPicker', () => ({
 }));
 // The relay address of an account of this wallet, which signs with no connected wallet: none unless a case sets one.
 let mockRelaySponsor: string | undefined;
+let mockRelaySponsored = true;
+const mockUseRelayRecoverySponsored = jest.fn((_sponsor: string | null, _chainId: number) => mockRelaySponsored);
+jest.mock('lib/evm-relay/use-relay-account', () => ({
+  useRelayRecoverySponsored: (sponsor: string | null, chainId: number) =>
+    mockUseRelayRecoverySponsored(sponsor, chainId)
+}));
 jest.mock('lib/epoch/bridge-in-recovery', () => ({
-  LockedDepositError: class extends Error {},
+  LockedDepositError: class extends Error {
+    constructor(
+      readonly reason: string,
+      message: string
+    ) {
+      super(message);
+    }
+  },
+  isRelaySponsor: (sponsor: string) => mockRelaySponsor?.toLowerCase() === sponsor.toLowerCase(),
   sponsorWalletRefusal: (connected: string | undefined, sponsor: string) => {
     if (mockRelaySponsor?.toLowerCase() === sponsor.toLowerCase()) return undefined;
     if (!connected) return 'walletDisconnected';
@@ -65,6 +81,7 @@ beforeEach(() => {
   mockConnection.address = undefined;
   mockConnection.connected = false;
   mockRelaySponsor = undefined;
+  mockUseRelayRecoverySponsored.mockImplementation(() => mockRelaySponsored);
 });
 
 describe('EpochLockedDepositAction', () => {
@@ -83,6 +100,119 @@ describe('EpochLockedDepositAction', () => {
 
     await waitFor(() => expect(retryLockedDeposit).toHaveBeenCalledWith('row-1'));
     expect(mockOpenPicker).not.toHaveBeenCalled();
+  });
+
+  it('says that the relay pays the fee, and while an action runs that the relay sends it', async () => {
+    mockRelaySponsor = SPONSOR;
+    let finish: (nonce: string) => void = () => {};
+    jest.mocked(retryLockedDeposit).mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    renderRow();
+    const note = screen.getByTestId('epoch-deposit-relay-note');
+    expect(note).toHaveTextContent('epochDepositRelayPaysFee');
+    expect(screen.getByText('epochDepositRelayLockedBody')).toBeInTheDocument();
+    expect(screen.queryByText('epochDepositLockedBody')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('epoch-deposit-retry'));
+    expect(note).toHaveTextContent('epochDepositRelaySending');
+
+    await act(async () => finish('77'));
+    expect(note).toHaveTextContent('epochDepositRelayPaysFee');
+  });
+
+  it('omits the fee-payment line when recovery is not sponsored on the chain, while keeping the busy note', async () => {
+    mockRelaySponsor = SPONSOR;
+    mockRelaySponsored = false;
+    let finish: (nonce: string) => void = () => {};
+    jest.mocked(retryLockedDeposit).mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    renderRow();
+    expect(screen.queryByTestId('epoch-deposit-relay-note')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('epoch-deposit-retry'));
+    expect(screen.getByTestId('epoch-deposit-relay-note')).toHaveTextContent('epochDepositRelaySending');
+
+    await act(async () => finish('77'));
+    expect(screen.queryByTestId('epoch-deposit-relay-note')).not.toBeInTheDocument();
+    mockRelaySponsored = true;
+  });
+
+  it('skips querying relay sponsorship when readOnly or withdrawn', () => {
+    mockRelaySponsor = SPONSOR;
+    const { rerender } = render(
+      <EpochLockedDepositAction txId="row-1" lock={LOCK} state="locked" amountLabel="1 USDC" readOnly />
+    );
+    expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 11155111);
+
+    rerender(<EpochLockedDepositAction txId="row-1" lock={LOCK} state="withdrawn" amountLabel="1 USDC" />);
+    expect(mockUseRelayRecoverySponsored).toHaveBeenLastCalledWith(null, 11155111);
+  });
+
+  it('ignores rapid double-taps across recovery actions in the same tick', async () => {
+    mockRelaySponsor = SPONSOR;
+    let finish: (nonce: string) => void = () => {};
+    jest.mocked(retryLockedDeposit).mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    renderRow();
+
+    const retry = screen.getByTestId('epoch-deposit-retry');
+    const withdraw = screen.getByTestId('epoch-deposit-withdraw');
+    act(() => {
+      retry.click();
+      retry.click();
+      withdraw.click();
+    });
+
+    expect(retryLockedDeposit).toHaveBeenCalledTimes(1);
+    expect(startLockedDepositWithdrawal).not.toHaveBeenCalled();
+
+    await act(async () => finish('77'));
+  });
+
+  it('keeps the texts of an external wallet, with no relay line', () => {
+    mockConnection.address = SPONSOR;
+    mockConnection.connected = true;
+    renderRow();
+
+    expect(screen.getByText('epochDepositLockedBody')).toBeInTheDocument();
+    expect(screen.queryByText(/Relay/)).not.toBeInTheDocument();
+  });
+
+  it.each<[LockedDepositErrorReason, string]>([
+    ['relayNotSponsored', 'epochDepositErrorRelayNotSponsored'],
+    ['relayLimited', 'epochDepositErrorRelayLimited'],
+    ['relayUnavailable', 'epochDepositErrorRelayUnavailable'],
+    ['relayPending', 'epochDepositErrorRelayPending'],
+    ['relayFailed', 'epochDepositErrorRelayFailed']
+  ])('shows the sentence of a recovery that ended as %s', async (reason, text) => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mockRelaySponsor = SPONSOR;
+      jest.mocked(startLockedDepositWithdrawal).mockRejectedValueOnce(new LockedDepositError(reason, 'raw'));
+      renderRow();
+      fireEvent.click(screen.getByTestId('epoch-deposit-withdraw'));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(text);
+      expect(screen.getByTestId('epoch-deposit-withdraw')).toBeEnabled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('says that a withdrawn relay deposit is at the deposit address', () => {
+    mockRelaySponsor = SPONSOR;
+    render(<EpochLockedDepositAction txId="row-1" lock={LOCK} state="withdrawn" amountLabel="1 USDC" />);
+
+    expect(screen.getByTestId('epoch-deposit-withdrawn')).toHaveTextContent('epochDepositRelayWithdrawnBody');
   });
 
   it('opens the lock in the Settings recovery page', () => {

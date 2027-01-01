@@ -29,6 +29,8 @@ export const REOWN_WALLET_RESPONSE_CODES = closedValues(
   'rpc_unavailable',
   'transaction_rejected',
   'rpc_limited',
+  'execution_reverted',
+  'rpc_server_error',
   'other'
 );
 export const REOWN_REQUEST_AGES = closedValues('under_30s', '30_to_120s', '120_to_300s', 'over_300s', 'unknown');

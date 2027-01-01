@@ -547,9 +547,27 @@ describe('resumeEarnWithdrawal', () => {
     expect(deps.updatePhase).toHaveBeenCalledWith(
       'TX2',
       'failed',
-      expect.objectContaining({ error: expect.any(String) }),
+      expect.objectContaining({ error: expect.any(String), failure: { step: 'resume_missing_nonce' } }),
       undefined,
       expect.objectContaining({ owner: EVM_OWNER, attemptId: expect.any(String) })
+    );
+    expect(deps.startDeliveryPoll).not.toHaveBeenCalled();
+  });
+
+  it('attributes an invalid owner during resume to resume_invalid_owner', async () => {
+    const invalidOwner = liveWithdrawal('TX_BAD_OWNER');
+    invalidOwner.extraInputs.evmOwner = 'not-an-evm-address';
+    wireWithdrawal(invalidOwner);
+    const deps = baseDeps();
+
+    await resumeEarnWithdrawal('TX_BAD_OWNER', deps);
+
+    expect(deps.updatePhase).toHaveBeenCalledWith(
+      'TX_BAD_OWNER',
+      'failed',
+      expect.objectContaining({ error: expect.any(String), failure: { step: 'resume_invalid_owner' } }),
+      undefined,
+      expect.objectContaining({ owner: 'not-an-evm-address', attemptId: expect.any(String) })
     );
     expect(deps.startDeliveryPoll).not.toHaveBeenCalled();
   });
@@ -584,7 +602,7 @@ describe('reconcileEarnWithdrawals', () => {
     expect(deps.updatePhase).toHaveBeenCalledWith(
       'OLD',
       'failed',
-      expect.objectContaining({ error: expect.any(String) }),
+      expect.objectContaining({ error: expect.any(String), failure: { step: 'resume_stale_timeout' } }),
       undefined,
       expect.objectContaining({ owner: EVM_OWNER, attemptId: expect.any(String) })
     );
@@ -695,7 +713,7 @@ describe('pollEarnWithdrawDelivery', () => {
     expect(deps.updatePhase).toHaveBeenCalledWith(
       'TX1',
       'failed',
-      expect.objectContaining({ error: expect.any(String) }),
+      expect.objectContaining({ error: expect.any(String), failure: { step: 'delivery_poll_destination_failed' } }),
       undefined,
       expect.objectContaining({ owner: EVM_OWNER })
     );
@@ -723,7 +741,21 @@ describe('pollEarnWithdrawDelivery', () => {
     expect(deps.updatePhase).toHaveBeenCalledWith(
       'TX1',
       'failed',
-      expect.objectContaining({ error: expect.any(String) }),
+      expect.objectContaining({ error: expect.any(String), failure: { step: 'delivery_poll_destination_failed' } }),
+      undefined,
+      expect.objectContaining({ owner: EVM_OWNER, attemptId: expect.any(String) })
+    );
+  });
+
+  it('attributes a source-leg failure separately from a destination-leg failure', async () => {
+    const deps = await runTick([
+      { chainId: SEPOLIA_CHAIN_ID, status: 'failed' },
+      { chainId: MIDEN_CHAIN_ID, status: 'pending' }
+    ]);
+    expect(deps.updatePhase).toHaveBeenCalledWith(
+      'TX1',
+      'failed',
+      expect.objectContaining({ error: expect.any(String), failure: { step: 'delivery_poll_source_failed' } }),
       undefined,
       expect.objectContaining({ owner: EVM_OWNER, attemptId: expect.any(String) })
     );

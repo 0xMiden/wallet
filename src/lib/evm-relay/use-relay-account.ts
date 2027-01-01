@@ -1,5 +1,5 @@
 import useSWR from 'swr';
-import type { Address } from 'viem';
+import { type Address, getAddress, isAddress } from 'viem';
 
 import { usePageActive } from 'app/layouts/page-active';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
@@ -8,10 +8,14 @@ import { selectRelayChain } from 'lib/remote-config/values';
 
 import { fetchRelayAccount } from './client';
 import { assertRelayAccountMatches } from './guards';
+import { isRelayAccountAddress } from './source';
 import type { RelayAccount } from './types';
 
 /** The time between two reads while the page is on screen. */
 export const RELAY_ACCOUNT_REFRESH_MS = 10_000;
+
+/** The Compact contract address; used only when an older sponsor-mode relay omits `sponsorsRecovery`. */
+const THE_COMPACT_ADDRESS = '0x00000000000000171ede64904551eedf3c6c9788';
 
 export interface RelayAccountTarget {
   /** Null or undefined while the page has no chain yet: then nothing is read. */
@@ -25,6 +29,8 @@ export interface RelayAccountTarget {
    * answer: a new scope starts with no account, never with the last answer that another scope read for the address.
    */
   scope?: string;
+  /** Milliseconds between background reads while active. Defaults to `RELAY_ACCOUNT_REFRESH_MS`; `0` disables polling. */
+  refreshInterval?: number;
 }
 
 export interface RelayAccountState {
@@ -41,7 +47,13 @@ export interface RelayAccountState {
  * It reads every 10 seconds while the page is on screen and the relay is on for the chain. Off screen the SWR key is
  * null (never `isPaused`, see `usePageActive`), so nothing is read. Each answer must pass `assertRelayAccountMatches`.
  */
-export function useRelayAccount({ chainId, address, tokens = [], scope = '' }: RelayAccountTarget): RelayAccountState {
+export function useRelayAccount({
+  chainId,
+  address,
+  tokens = [],
+  scope = '',
+  refreshInterval = RELAY_ACCOUNT_REFRESH_MS
+}: RelayAccountTarget): RelayAccountState {
   const pageActive = usePageActive();
   const snapshot = useBridgeConfigSnapshot({ load: false });
   const chain = typeof chainId === 'number' ? selectRelayChain(snapshot, chainId) : null;
@@ -50,9 +62,35 @@ export function useRelayAccount({ chainId, address, tokens = [], scope = '' }: R
   const { data, error, isLoading, mutate } = useSWR(
     target ? ['relay-account', target.chain.chainId, target.address.toLowerCase(), tokenKey, scope] : null,
     target ? () => readRelayAccount(target.chain, target.address, tokens) : null,
-    { refreshInterval: RELAY_ACCOUNT_REFRESH_MS, revalidateOnFocus: false }
+    { refreshInterval, revalidateOnFocus: false }
   );
   return { account: data, error, isLoading, refresh: () => mutate() };
+}
+
+/**
+ * True when the relay confirms it pays the network fee for recovery calls of `sponsor` on `chainId`:
+ * `sponsorsRecovery` is `true`, or (on an older `sponsor`-mode service that omits `sponsorsRecovery`)
+ * `allowedTargets` is null or includes The Compact. False while loading, on error, when `sponsorsRecovery` is
+ * `false`, when `sponsor` is not a relay deposit address of this wallet, or when the relay does not serve the chain.
+ */
+export function useRelayRecoverySponsored(sponsor: string | null, chainId: number): boolean {
+  const address =
+    sponsor !== null && isAddress(sponsor, { strict: false }) && isRelayAccountAddress(sponsor)
+      ? getAddress(sponsor)
+      : null;
+  const { account } = useRelayAccount({
+    chainId: address === null ? null : chainId,
+    address,
+    scope: 'recovery-sponsorship',
+    refreshInterval: 0
+  });
+  if (account === undefined) return false;
+  if (account.sponsorsRecovery !== undefined) return account.sponsorsRecovery;
+  return (
+    account.mode === 'sponsor' &&
+    (account.allowedTargets === null ||
+      account.allowedTargets.some(allowed => allowed.toLowerCase() === THE_COMPACT_ADDRESS))
+  );
 }
 
 async function readRelayAccount(

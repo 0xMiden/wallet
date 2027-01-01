@@ -27,7 +27,7 @@ import { getEpochAllocatorUrl } from 'lib/remote-config/values';
 import { normalizeMidenIdToHex } from './bridge';
 import { epochChain } from './client';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
-import { resolveEarnIntentOutcome } from './earn';
+import { EARN_FAILED_STATUSES, resolveEarnIntentOutcome } from './earn';
 import { type EarnSubmissionContext, tryWithEarnSubmissionLock, withEarnSubmissionLock } from './earn-submission-lock';
 import {
   earnWithdrawalRetryKind,
@@ -594,7 +594,7 @@ export function pollEarnWithdrawDelivery(args: {
         if (!context.isCurrent()) return;
         const fresh = await liveWithdrawal(txId, expected);
         if (!context.isCurrent()) return;
-        const { outcome, source } = resolveEarnIntentOutcome(results, MIDEN_DESTINATION_CHAIN_ID);
+        const { outcome, source, destination } = resolveEarnIntentOutcome(results, MIDEN_DESTINATION_CHAIN_ID);
         if (outcome !== 'pending') deliveryTerminal = true;
         try {
           if (fresh && NON_TERMINAL_WITHDRAW_PHASES.has(fresh.extraInputs.phase)) {
@@ -602,10 +602,13 @@ export function pollEarnWithdrawDelivery(args: {
               const evmTxHash = source?.transactionHash || undefined;
               await updatePhase(txId, 'delivering', evmTxHash ? { evmTxHash } : undefined, undefined, expected);
             } else if (outcome === 'failed') {
+              const step = EARN_FAILED_STATUSES.has((destination?.status ?? '').toLowerCase())
+                ? 'delivery_poll_destination_failed'
+                : 'delivery_poll_source_failed';
               await updatePhase(
                 txId,
                 'failed',
-                { error: 'The withdrawal intent failed on Epoch.' },
+                { error: 'The withdrawal intent failed on Epoch.', failure: { step } },
                 undefined,
                 expected
               );
@@ -764,7 +767,10 @@ export async function resumeEarnWithdrawal(txId: string, deps: ResumeDeps = {}):
     await updatePhase(
       txId,
       'failed',
-      { error: row.restoredFromBackup ? RESTORED_WITHDRAW_UNVERIFIABLE : 'Withdrawal timed out.' },
+      {
+        error: row.restoredFromBackup ? RESTORED_WITHDRAW_UNVERIFIABLE : 'Withdrawal timed out.',
+        ...(row.restoredFromBackup ? {} : { failure: { step: 'resume_stale_timeout' } })
+      },
       undefined,
       row.restoredFromBackup ? undefined : expected
     );
@@ -780,7 +786,7 @@ export async function resumeEarnWithdrawal(txId: string, deps: ResumeDeps = {}):
       await updatePhase(
         txId,
         'failed',
-        { error: 'Withdrawal was interrupted before it was submitted.' },
+        { error: 'Withdrawal was interrupted before it was submitted.', failure: { step: 'resume_invalid_owner' } },
         undefined,
         expected
       );
@@ -803,7 +809,7 @@ export async function resumeEarnWithdrawal(txId: string, deps: ResumeDeps = {}):
       await updatePhase(
         txId,
         'failed',
-        { error: 'Withdrawal was interrupted before it was submitted.' },
+        { error: 'Withdrawal was interrupted before it was submitted.', failure: { step: 'resume_missing_nonce' } },
         undefined,
         expected
       );
@@ -1013,6 +1019,7 @@ export async function retryEarnWithdrawal(txId: string, deps: EarnWithdrawalRetr
     if (!execution || !isEvmAddress(expected.owner) || !expected.nonce) return;
     const request = execution.allocationRequests[execution.preparedExecution.delivery.allocationIndex];
     if (!request) return;
+    let callingRetrySolve = false;
     try {
       const sdk = await (deps.getSdk ?? getEpochReadOnlySdk)(expected.owner, row.extraInputs.epochAllocatorUrl);
       if (!context.isCurrent()) return;
@@ -1027,14 +1034,19 @@ export async function retryEarnWithdrawal(txId: string, deps: EarnWithdrawalRetr
           !matchesPreparedExecution(current, execution.preparedExecution)
         )
           return;
+        callingRetrySolve = true;
         await sdk.retryIntentSolve(request);
+        callingRetrySolve = false;
       });
     } catch (error) {
       if (context.isCurrent())
         await (deps.updatePhase ?? updateEarnWithdrawPhase)(
           txId,
           'failed',
-          { error: error instanceof Error ? error.message : String(error) },
+          {
+            error: error instanceof Error ? error.message : String(error),
+            failure: callingRetrySolve ? { step: 'retry_allocation_solve', cause: error } : { cause: error }
+          },
           undefined,
           expected
         ).catch((failure: unknown) => console.warn('[earn-withdraw] retry-phase patch failed', failure));

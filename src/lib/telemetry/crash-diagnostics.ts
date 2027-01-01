@@ -26,12 +26,14 @@ import {
   snapshotBridgeEpochDiagnostics,
   snapshotBridgeRelayDiagnostics,
   snapshotBridgeTimeout,
+  snapshotReownAbsenceReason,
   type BridgeBalanceCheck,
   type BridgeEpochDiagnostics,
   type BridgeOrphanCheck,
   type BridgeRelayDiagnostics,
   type BridgeSourceRoute,
-  type BridgeTimeoutDiagnostics
+  type BridgeTimeoutDiagnostics,
+  type ReownAbsenceReason
 } from './bridge-receive-failure';
 import {
   CLAIM_ELSEWHERE_DIAGNOSTIC_KEYS,
@@ -41,6 +43,11 @@ import {
   type SwapSettleKind
 } from './claim-elsewhere-diagnostics';
 import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
+import {
+  EARN_SETTLEMENT_DIAGNOSTIC_KEYS,
+  snapshotEarnSettlement,
+  type EarnSettlementDiagnostics
+} from './earn-settlement-diagnostics';
 import {
   annotateGuardianProving,
   snapshotGuardianProving,
@@ -261,7 +268,8 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
-    ClaimElsewhereDiagnostics & { swapSettleKind: SwapSettleKind } & GuardianProvingDiagnostics &
+    ClaimElsewhereDiagnostics & { swapSettleKind: SwapSettleKind } & EarnSettlementDiagnostics &
+    GuardianProvingDiagnostics &
     OffscreenGuardianDiagnostics &
     HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
@@ -298,6 +306,7 @@ export type CrashDiagnostics = Partial<
     reownRequestAge?: ReownRequestAge;
     reownPublished?: ReownPublication;
     reownBackgrounded?: ReownBackgroundAnswer;
+    reownAbsenceReason?: ReownAbsenceReason;
     storageOwner?: StorageOwner;
     storageOperation?: StorageOperation;
     storageFailureReason?: WalletStorageFailureReason;
@@ -984,6 +993,9 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotBridgeRelayDiagnostics(error));
   for (const key of BRIDGE_EPOCH_DIAGNOSTIC_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotBridgeEpochDiagnostics(error));
+  delete snapshot.reownAbsenceReason;
+  const reownAbsenceReason = snapshotReownAbsenceReason(error);
+  if (reownAbsenceReason !== undefined) snapshot.reownAbsenceReason = reownAbsenceReason;
   for (const key of CLAIM_ELSEWHERE_DIAGNOSTIC_KEYS) delete snapshot[key];
   const swapSettleKind = snapshotSwapSettleKind(error);
   if (swapSettleKind !== undefined) snapshot.swapSettleKind = swapSettleKind;
@@ -994,6 +1006,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (spentElsewhereActor !== undefined) snapshot.spentElsewhereActor = spentElsewhereActor;
   const earnAction = earnActionStore.snapshot(error);
   if (earnAction !== undefined) snapshot.earnAction = earnAction;
+  for (const key of EARN_SETTLEMENT_DIAGNOSTIC_KEYS) delete snapshot[key];
+  Object.assign(snapshot, snapshotEarnSettlement(error));
   return snapshot;
 }
 

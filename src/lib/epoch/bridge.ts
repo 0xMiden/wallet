@@ -13,6 +13,7 @@ import { formatUnits, parseUnits } from 'viem';
 import { EpochReviewChangedError } from 'lib/epoch/review-error';
 import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { classifyReownAbsenceReason } from 'lib/telemetry/bridge-receive-failure';
 
 import { readCompactLockBalance, strandedDepositAmount } from './bridge-in-lock';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
@@ -428,6 +429,7 @@ export async function buildEVMToMidenIntent(
       taskTypeString,
       intentData: intentData as Record<string, unknown>,
       error: err instanceof Error ? err.message : 'Failed to solve EVM→Miden intent',
+      errorAbsenceReason: classifyReownAbsenceReason(err),
       ...(stranded !== undefined && lockAfter !== undefined
         ? { strandedDeposit: { lockId: lockAfter.lockId, amount: stranded.toString(), tokenAddress: lockToken } }
         : {})

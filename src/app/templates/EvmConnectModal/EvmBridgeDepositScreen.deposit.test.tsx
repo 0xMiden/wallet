@@ -56,6 +56,7 @@ jest.mock('lib/epoch/bridge-in-lock-scan', () => ({
 }));
 jest.mock('lib/epoch/bridge-in-recovery', () => ({
   LockedDepositError: class extends Error {},
+  isRelaySponsor: () => false,
   cancelLockWithdrawal: jest.fn().mockResolvedValue(undefined)
 }));
 
