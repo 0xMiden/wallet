@@ -5317,3 +5317,303 @@ it('sends only closed serviceAccountReadOutcome in walletDiagnostics without cha
   expect(objectAt(objectAt(forgedEvent, 'extra'), 'walletDiagnostics')).not.toHaveProperty('serviceAccountReadOutcome');
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('sends only closed offscreen deadline facts, timeoutOrigin, and transport diagnostics without changing message or tags', async () => {
+  consentOn();
+  const { OperationAbortedError } = await import('lib/miden/back/offscreen-codec');
+  const { OFFSCREEN_DEADLINE_EXTRA_KEYS, annotateOffscreenTransport, annotateTimeoutOrigin } =
+    await import('./offscreen-deadline-diagnostics');
+
+  captured.length = 0;
+  const rawAccount = 'mtst1aqsjql4cyylvpu2d2cwpxumpvvw5depe';
+  const rawHex = '0x' + 'ab'.repeat(32);
+  const rawAmount = '987654321';
+
+  const collateral = new OperationAbortedError('op-secret-1', 'deadline', {
+    started: false,
+    deadline: { owner: 'collateral', killer: 'read', timer: 'dispatch' }
+  });
+  reportTransactionFailure({ type: 'send', stage: 'sending', error: collateral });
+
+  const noKill = new OperationAbortedError('op-secret-1b', 'deadline-no-kill', {
+    started: false,
+    deadline: { owner: 'own', killer: 'read', timer: 'dispatch' }
+  });
+  reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: noKill });
+
+  const rpcTimeout = new Error(
+    `Offscreen call 'guardianPipeline' failed: RPC "https://rpc.example/${rawAccount}" timed out after 4000ms amount ${rawAmount} ${rawHex}`
+  );
+  annotateTimeoutOrigin(rpcTimeout, 'rpc_timeout');
+  reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: rpcTimeout });
+
+  const transport = new OperationAbortedError('op-secret-2', 'transport', {
+    started: true,
+    transportReason: 'unknown'
+  });
+  annotateOffscreenTransport(transport, {
+    offscreenTransportCallSite: 'async_reject',
+    offscreenTransportErrorKind: 'error',
+    offscreenTransportMessageShape: 'port_or_channel'
+  });
+  transport.cause = new Error(`channel closed for ${rawAccount} ${rawHex} amount ${rawAmount}`);
+  reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'arcade_gc_purchase', error: transport });
+
+  await flushEgress();
+  const events = sentryEvents();
+  expect(events).toHaveLength(4);
+  const [deadlineEvent, noKillEvent, timeoutEvent, transportEvent] = events;
+  if (!deadlineEvent || !noKillEvent || !timeoutEvent || !transportEvent) {
+    throw new Error('Expected four Sentry events');
+  }
+
+  const messageOf = (event: Record<string, unknown>): string => {
+    const values = objectAt(event, 'exception').values;
+    if (!Array.isArray(values) || !values[0] || typeof values[0] !== 'object') {
+      throw new Error('Missing exception value');
+    }
+    return stringAt(values[0] as Record<string, unknown>, 'value');
+  };
+  const sdkVersion = packageJson.dependencies['@miden-sdk/miden-sdk'];
+  const guardianVersion = packageJson.dependencies['@openzeppelin/miden-multisig-client'];
+  const suffix = `. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable. SDK ${sdkVersion}; Guardian client ${guardianVersion}`;
+  expect(messageOf(deadlineEvent)).toBe(
+    `Transaction failed: tx_send; stage sending; realm unknown; proving preference unknown; platform extension; point pipeline; offscreen_aborted_deadline; deadline owner collateral; deadline timer dispatch; deadline op read; op start reported no${suffix}`
+  );
+  expect(messageOf(noKillEvent)).toBe(
+    `Transaction failed: tx_receive; stage sending; realm unknown; proving preference unknown; platform extension; queued by swap_settlement; last deferral none; claim fee admission unrecorded; point pipeline; offscreen_aborted_deadline_no_kill; deadline owner own; deadline timer dispatch; deadline op read; op start reported no${suffix}`
+  );
+  expect(messageOf(timeoutEvent)).toBe(
+    `Transaction failed: tx_receive; stage sending; realm offscreen; proving preference unknown; platform extension; queued by swap_settlement; last deferral none; claim fee admission unrecorded; point pipeline; timeout${suffix}`
+  );
+  expect(messageOf(transportEvent)).toBe(
+    `Transaction failed: tx_receive; stage sending; realm unknown; proving preference unknown; platform extension; queued by arcade_gc_purchase; last deferral none; claim fee admission unrecorded; point pipeline; offscreen_aborted_transport; op start reported yes; transport reason unknown${suffix}`
+  );
+
+  const deadlineDiag = objectAt(objectAt(deadlineEvent, 'extra'), 'walletDiagnostics');
+  expect(deadlineDiag).toMatchObject({
+    offscreenDeadlineOwner: 'collateral',
+    offscreenDeadlineKiller: 'read',
+    offscreenDeadlineTimer: 'dispatch'
+  });
+  for (const key of [
+    'offscreenDeadlineMethod',
+    'offscreenDeadlineStage',
+    'timeoutOrigin',
+    'offscreenTransportCallSite',
+    'offscreenTransportErrorKind',
+    'offscreenTransportMessageShape'
+  ]) {
+    expect(deadlineDiag).not.toHaveProperty(key);
+  }
+
+  const noKillDiag = objectAt(objectAt(noKillEvent, 'extra'), 'walletDiagnostics');
+  expect(noKillDiag).toMatchObject({
+    offscreenDeadlineOwner: 'own',
+    offscreenDeadlineKiller: 'read',
+    offscreenDeadlineTimer: 'dispatch'
+  });
+  expect(noKillDiag).not.toHaveProperty('offscreenDeadlineMethod');
+  expect(noKillDiag).not.toHaveProperty('offscreenDeadlineStage');
+
+  const timeoutDiag = objectAt(objectAt(timeoutEvent, 'extra'), 'walletDiagnostics');
+  expect(timeoutDiag).toMatchObject({ timeoutOrigin: 'rpc_timeout' });
+  for (const key of OFFSCREEN_DEADLINE_EXTRA_KEYS.filter(k => k !== 'timeoutOrigin')) {
+    expect(timeoutDiag).not.toHaveProperty(key);
+  }
+
+  const transportDiag = objectAt(objectAt(transportEvent, 'extra'), 'walletDiagnostics');
+  expect(transportDiag).toMatchObject({
+    offscreenTransportCallSite: 'async_reject',
+    offscreenTransportErrorKind: 'error',
+    offscreenTransportMessageShape: 'port_or_channel'
+  });
+  for (const key of ['offscreenDeadlineOwner', 'offscreenDeadlineKiller', 'offscreenDeadlineTimer', 'timeoutOrigin']) {
+    expect(transportDiag).not.toHaveProperty(key);
+  }
+
+  for (const event of events) {
+    const tags = objectAt(event, 'tags');
+    for (const key of OFFSCREEN_DEADLINE_EXTRA_KEYS) {
+      expect(tags).not.toHaveProperty(key);
+    }
+  }
+  for (const secret of [
+    rawAccount,
+    rawHex,
+    rawAmount,
+    'op-secret-1',
+    'op-secret-1b',
+    'op-secret-2',
+    'https://rpc.example'
+  ]) {
+    for (const variant of encodingVariantsOf(secret)) expect(wireText()).not.toContain(variant);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
+it.each([
+  [
+    'raw_miden_name_registration_failed',
+    'inline',
+    {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'short_payment'
+    },
+    {
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'short_payment'
+    }
+  ],
+  [
+    'raw_miden_name_registration_failed',
+    'notice',
+    {
+      kind: 'miden_name_registration_status',
+      midenNameRegistrationProducer: 'status',
+      midenNameRegistrationFailure: 'claim_failed'
+    },
+    {
+      midenNameRegistrationProducer: 'status',
+      midenNameRegistrationFailure: 'claim_failed'
+    }
+  ],
+  [
+    'predictionsWithdrawFailed',
+    'inline',
+    {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'execute_withdraw',
+      predictionsErrorCode: 'rate_limited'
+    },
+    {
+      predictionsWithdrawProducer: 'execute_withdraw',
+      predictionsErrorCode: 'rate_limited'
+    }
+  ],
+  [
+    'predictionsWithdrawFailed',
+    'passcode',
+    {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'execute_withdraw_sheet',
+      predictionsErrorCode: 'network'
+    },
+    {
+      predictionsWithdrawProducer: 'execute_withdraw_sheet',
+      predictionsErrorCode: 'network'
+    }
+  ],
+  [
+    'perpsFundingQuoteFailed',
+    'inline',
+    {
+      kind: 'perps_funding_quote',
+      perpsFundingQuoteProducer: 'deposit_rescue',
+      perpsFundingQuoteFailure: 'config_unavailable'
+    },
+    {
+      perpsFundingQuoteProducer: 'deposit_rescue',
+      perpsFundingQuoteFailure: 'config_unavailable'
+    }
+  ],
+  [
+    'raw_bridge_deposit_submit_failed',
+    'review',
+    {
+      kind: 'bridge_deposit_submit',
+      bridgeDepositSubmitProducer: 'handle_confirm_catch',
+      bridgeSourceRoute: 'cctp_executor',
+      uiFailureKind: 'rpc'
+    },
+    {
+      bridgeDepositSubmitProducer: 'handle_confirm_catch',
+      bridgeSourceRoute: 'cctp_executor',
+      uiFailureKind: 'rpc'
+    }
+  ],
+  [
+    'raw_bridge_deposit_submit_failed',
+    'notice',
+    {
+      kind: 'bridge_deposit_submit',
+      bridgeDepositSubmitProducer: 'relay_start_fallback',
+      bridgeSourceRoute: 'unrecorded',
+      uiFailureKind: 'unavailable'
+    },
+    {
+      bridgeDepositSubmitProducer: 'relay_start_fallback',
+      bridgeSourceRoute: 'unrecorded',
+      uiFailureKind: 'unavailable'
+    }
+  ],
+  [
+    'raw_dapp_approval_failed',
+    'notice',
+    {
+      kind: 'dapp_approval_failure',
+      dappApprovalRequestType: 'connect',
+      uiFailureKind: 'network'
+    },
+    {
+      dappApprovalRequestType: 'connect',
+      uiFailureKind: 'network'
+    }
+  ],
+  [
+    'raw_dapp_approval_failed',
+    'inline',
+    {
+      kind: 'dapp_approval_failure',
+      dappApprovalRequestType: 'guardian_request',
+      uiFailureKind: 'unavailable'
+    },
+    {
+      dappApprovalRequestType: 'guardian_request',
+      uiFailureKind: 'unavailable'
+    }
+  ]
+] as const)(
+  'sends closed UI error diagnostics for %s on %s without leaking poisoned fields or adding tags',
+  async (id, surface, valid, expectedFields) => {
+    consentOn();
+    captured.length = 0;
+    _resetUserVisibleErrorLimitsForTest();
+    reportUserVisibleError(id, surface, {
+      ...valid,
+      extraLeak: '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 420.50 mtst1qprivate'
+    } as never);
+    await flushEgress();
+
+    const rejected = sentryEvents()[0];
+    if (rejected === undefined) throw new Error('Expected rejected Sentry event');
+    const rejectedDiagnostics = objectAt(objectAt(rejected, 'extra'), 'walletDiagnostics');
+    for (const key of Object.keys(expectedFields)) {
+      expect(rejectedDiagnostics).not.toHaveProperty(key);
+    }
+    expect(wireText()).not.toContain('0x9a2f');
+    expect(wireText()).not.toContain('420.50');
+    expect(wireText()).not.toContain('mtst1qprivate');
+
+    captured.length = 0;
+    _resetUserVisibleErrorLimitsForTest();
+    reportUserVisibleError(id, surface, valid);
+    await flushEgress();
+
+    const validEvent = sentryEvents()[0];
+    if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+    const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+    expect(validDiagnostics).toMatchObject({
+      userErrorId: id,
+      userErrorSurface: surface,
+      ...expectedFields
+    });
+    const validTags = objectAt(validEvent, 'tags');
+    for (const key of Object.keys(expectedFields)) {
+      expect(validTags).not.toHaveProperty(key);
+      expect(validTags).not.toHaveProperty(key.replace(/[A-Z]/g, match => `_${match.toLowerCase()}`));
+    }
+    expect(validEvent.fingerprint).toEqual(rejected.fingerprint);
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);

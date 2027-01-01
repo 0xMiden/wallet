@@ -17,6 +17,7 @@ import { usePerpsStore } from 'lib/perps/store';
 import { isPerpsAccountScopeActive, runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
 import { selectPerpsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { cn } from 'lib/ui/util';
 import { isRecord } from 'lib/update/guards';
 import { goBack, HistoryAction, navigate, useLocation } from 'lib/woozie';
@@ -146,7 +147,8 @@ export const PerpsDeposit: FC = () => {
         slippageBps
       });
     },
-    quoteErrorMessage: t('perpsFundingQuoteFailed')
+    quoteErrorMessage: t('perpsFundingQuoteFailed'),
+    producer: alertId === null ? 'deposit' : 'deposit_rescue'
   });
 
   const activeSubmitError = submitError && submitError.key === requestKey ? submitError : null;
@@ -155,6 +157,17 @@ export const PerpsDeposit: FC = () => {
     activeSubmitError?.errorId ?? quoteError?.errorId ?? (rescueUnavailable ? 'perpsFundingQuoteFailed' : null);
   const errorMsg =
     activeSubmitError?.message ?? quoteError?.message ?? (rescueUnavailable ? t('perpsFundingQuoteFailed') : null);
+  const errorDiagnostics: UiEvidenceInput | undefined = activeSubmitError
+    ? undefined
+    : quoteError
+      ? quoteError.diagnostics
+      : rescueUnavailable
+        ? {
+            kind: 'perps_funding_quote',
+            perpsFundingQuoteProducer: 'deposit_rescue',
+            perpsFundingQuoteFailure: 'rescue_unavailable'
+          }
+        : undefined;
 
   const handleSubmit = async () => {
     if (
@@ -313,7 +326,9 @@ export const PerpsDeposit: FC = () => {
         </div>
       )}
 
-      <ErrorLine errorId={errorId}>{errorMsg}</ErrorLine>
+      <ErrorLine errorId={errorId} errorDiagnostics={errorDiagnostics}>
+        {errorMsg}
+      </ErrorLine>
       {quoteError && !activeSubmitError && (
         <Button
           size="sm"

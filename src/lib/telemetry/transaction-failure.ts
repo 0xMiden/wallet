@@ -61,7 +61,18 @@ import { annotateEarnSettlement, type EarnSettlementDiagnostics } from './earn-s
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
 import { annotateHotKeyHardware, snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { annotateKernelProgram, snapshotKernelProgram } from './kernel-program-diagnostics';
-import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
+import {
+  annotateOffscreenDeadlineFacts,
+  annotateTimeoutOriginReport,
+  GRPC_DEADLINE_TEXT,
+  OFFSCREEN_DEADLINE_KILLERS,
+  OFFSCREEN_DEADLINE_OWNERS,
+  OFFSCREEN_DEADLINE_TIMERS,
+  resolveTimeoutOrigin,
+  transferOffscreenDeadline,
+  transferOffscreenTransport,
+  type OffscreenDeadlineFacts
+} from './offscreen-deadline-diagnostics';
 import { annotateOffscreenGuardian, snapshotOffscreenGuardian } from './offscreen-guardian-diagnostics';
 import {
   annotateProofFreshnessUnknown,
@@ -317,9 +328,7 @@ type PipelineKill = (typeof PIPELINE_KILLS)[number];
 
 // Facts an offscreen abort carries (miden-client-proxy.ts): whose deadline closed the document, which of its timers
 // fired, whether that op was a write, and whether this op's start signal had arrived (a dropped signal reads `no`).
-export const OFFSCREEN_DEADLINE_OWNERS = ['own', 'collateral', 'unavailable'] as const;
-export const OFFSCREEN_DEADLINE_TIMERS = ['dispatch', 'backstop', 'started', 'resumed', 'unavailable'] as const;
-export const OFFSCREEN_DEADLINE_KILLERS = ['write', 'read', 'unavailable'] as const;
+export { OFFSCREEN_DEADLINE_OWNERS, OFFSCREEN_DEADLINE_TIMERS, OFFSCREEN_DEADLINE_KILLERS };
 export const OFFSCREEN_OP_STARTED = ['yes', 'no', 'unavailable'] as const;
 
 export const EXECUTION_CAUSES = [
@@ -784,43 +793,52 @@ function closedFact<T extends string>(read: () => unknown, values: readonly T[],
   }
 }
 
-// The facts are read field by field off the thrown value, so a value from another realm or a hostile accessor
-// degrades each one to `unavailable` rather than dropping the abort's name.
-function offscreenAbortFacts(link: unknown, kill: PipelineKill): string {
-  const field = (owner: () => unknown, name: string) => () => {
-    const value = owner();
-    return typeof value === 'object' && value !== null ? Reflect.get(value, name) : undefined;
-  };
-  const facts = field(() => link, 'facts');
-  const startedValue = field(facts, 'started');
+type KillResolution = {
+  identity: string;
+  offscreenDeadlineFacts?: OffscreenDeadlineFacts;
+  offscreenTransportLink?: unknown;
+};
+
+// The facts are read once as own data off the thrown value, so a value from another realm or a hostile accessor
+// degrades each one to `unavailable` rather than dropping the abort's name or reading torn/getter values.
+function offscreenAbortFacts(link: unknown, kill: PipelineKill): KillResolution {
+  const facts = safeOwnDiagnosticData(link, 'facts');
+  const startedValue = safeOwnDiagnosticData(facts, 'started');
   const started = closedFact(
-    () => {
-      const value = startedValue();
-      return value === true ? 'yes' : value === false ? 'no' : undefined;
-    },
+    () => (startedValue === true ? 'yes' : startedValue === false ? 'no' : undefined),
     OFFSCREEN_OP_STARTED,
     'unavailable'
   );
   if (kill === 'offscreen_aborted_transport') {
     const transportReason = closedFact(
-      () => safeOwnDiagnosticData(safeOwnDiagnosticData(link, 'facts'), 'transportReason'),
+      () => safeOwnDiagnosticData(facts, 'transportReason'),
       OFFSCREEN_TRANSPORT_REASONS,
       'unknown'
     );
-    return `${kill}; op start reported ${started}; transport reason ${transportReason}`;
+    return {
+      identity: `${kill}; op start reported ${started}; transport reason ${transportReason}`,
+      offscreenTransportLink: link
+    };
   }
   if (kill !== 'offscreen_aborted_deadline' && kill !== 'offscreen_aborted_deadline_no_kill') {
-    return `${kill}; op start reported ${started}`;
+    return { identity: `${kill}; op start reported ${started}` };
   }
-  const deadline = field(facts, 'deadline');
-  const owner = closedFact(field(deadline, 'owner'), OFFSCREEN_DEADLINE_OWNERS, 'unavailable');
-  const timer = closedFact(field(deadline, 'timer'), OFFSCREEN_DEADLINE_TIMERS, 'unavailable');
-  const killer = closedFact(field(deadline, 'killer'), OFFSCREEN_DEADLINE_KILLERS, 'unavailable');
-  return `${kill}; deadline owner ${owner}; deadline timer ${timer}; deadline op ${killer}; op start reported ${started}`;
+  const deadline = safeOwnDiagnosticData(facts, 'deadline');
+  const owner = closedFact(() => safeOwnDiagnosticData(deadline, 'owner'), OFFSCREEN_DEADLINE_OWNERS, 'unavailable');
+  const timer = closedFact(() => safeOwnDiagnosticData(deadline, 'timer'), OFFSCREEN_DEADLINE_TIMERS, 'unavailable');
+  const killer = closedFact(() => safeOwnDiagnosticData(deadline, 'killer'), OFFSCREEN_DEADLINE_KILLERS, 'unavailable');
+  return {
+    identity: `${kill}; deadline owner ${owner}; deadline timer ${timer}; deadline op ${killer}; op start reported ${started}`,
+    offscreenDeadlineFacts: {
+      offscreenDeadlineOwner: owner,
+      offscreenDeadlineKiller: killer,
+      offscreenDeadlineTimer: timer
+    }
+  };
 }
 
 // Named by class and reason, never by message: the abort's message carries the operation id.
-function killIdentity(error: unknown): string | undefined {
+function killIdentity(error: unknown): KillResolution | undefined {
   for (const link of errorChain(error)) {
     try {
       const offscreen = isOperationAbortedError(link);
@@ -831,7 +849,7 @@ function killIdentity(error: unknown): string | undefined {
       } catch {
         reason = undefined;
       }
-      if (!offscreen) return LOCK_EVICTIONS.get(reason) ?? 'wasm_lock_evicted_other';
+      if (!offscreen) return { identity: LOCK_EVICTIONS.get(reason) ?? 'wasm_lock_evicted_other' };
       return offscreenAbortFacts(link, OFFSCREEN_ABORTS.get(reason) ?? 'offscreen_aborted_other');
     } catch {
       // A throwing accessor costs this link, not the report.
@@ -847,7 +865,7 @@ const SUBMIT_GRPC_TEXT: ReadonlyArray<readonly [(typeof SUBMIT_GRPC_STATUSES)[nu
   ['cancelled', 'operation was cancelled'],
   ['aborted', 'operation was aborted'],
   ['data_loss', 'unrecoverable data loss or corruption'],
-  ['deadline_exceeded', 'request to Miden node timed out; the node may be under heavy load'],
+  ['deadline_exceeded', GRPC_DEADLINE_TEXT],
   ['unknown', 'unknown error: '],
   ['not_found', 'resource not found'],
   ['invalid_argument', 'invalid request parameters'],
@@ -1035,7 +1053,13 @@ function parseSubmitRefusal(refusal: { endpoint: string; kind: string }): Parsed
 }
 
 type IdentityPrefix =
-  | { kind: 'identity'; identity: string; hotKeyHardware?: HotKeyHardwareDiagnostics }
+  | {
+      kind: 'identity';
+      identity: string;
+      hotKeyHardware?: HotKeyHardwareDiagnostics;
+      offscreenDeadlineFacts?: OffscreenDeadlineFacts;
+      offscreenTransportLink?: unknown;
+    }
   | { kind: 'indefinite_submit' }
   | { kind: 'submit_refusal'; parsed: ParsedSubmitRefusal }
   | { kind: 'none'; protocol: string | undefined };
@@ -1055,7 +1079,14 @@ function resolveIdentityPrefix(error: unknown): IdentityPrefix {
     };
   }
   const kill = killIdentity(error);
-  if (kill !== undefined) return { kind: 'identity', identity: kill };
+  if (kill !== undefined) {
+    return {
+      kind: 'identity',
+      identity: kill.identity,
+      ...(kill.offscreenDeadlineFacts !== undefined ? { offscreenDeadlineFacts: kill.offscreenDeadlineFacts } : {}),
+      ...(kill.offscreenTransportLink !== undefined ? { offscreenTransportLink: kill.offscreenTransportLink } : {})
+    };
+  }
   if (isIndefiniteSubmitOutcomeError(error)) return { kind: 'indefinite_submit' };
   const refusal = submitRequestFailure(error);
   if (refusal !== undefined) return { kind: 'submit_refusal', parsed: parseSubmitRefusal(refusal) };
@@ -1105,13 +1136,17 @@ function resolveFailureIdentity(failure: TransactionFailure): {
   identity: string;
   parsedRefusal?: ParsedSubmitRefusal;
   hotKeyHardware?: HotKeyHardwareDiagnostics;
+  offscreenDeadlineFacts?: OffscreenDeadlineFacts;
+  offscreenTransportLink?: unknown;
 } {
   const { error } = failure;
   const prefix = resolveIdentityPrefix(error);
   if (prefix.kind === 'identity') {
     return {
       identity: prefix.identity,
-      ...(prefix.hotKeyHardware !== undefined ? { hotKeyHardware: prefix.hotKeyHardware } : {})
+      ...(prefix.hotKeyHardware !== undefined ? { hotKeyHardware: prefix.hotKeyHardware } : {}),
+      ...(prefix.offscreenDeadlineFacts !== undefined ? { offscreenDeadlineFacts: prefix.offscreenDeadlineFacts } : {}),
+      ...(prefix.offscreenTransportLink !== undefined ? { offscreenTransportLink: prefix.offscreenTransportLink } : {})
     };
   }
   if (prefix.kind === 'indefinite_submit') {
@@ -1336,11 +1371,15 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     let reportedNeverCommittedRule: string | undefined;
     let parsedRefusal: ParsedSubmitRefusal | undefined;
     let hotKeyHardware: HotKeyHardwareDiagnostics | undefined;
+    let offscreenDeadlineFacts: OffscreenDeadlineFacts | undefined;
+    let offscreenTransportLink: unknown;
     let identity: string;
     if (reason === undefined) {
       const resolved = resolveFailureIdentity(failure);
       parsedRefusal = resolved.parsedRefusal;
       hotKeyHardware = resolved.hotKeyHardware;
+      offscreenDeadlineFacts = resolved.offscreenDeadlineFacts;
+      offscreenTransportLink = resolved.offscreenTransportLink;
       // Only an expiry has a window to measure the wait against; keep this out of submitRefusalIdentity so a prior refusal cannot nest a second clause.
       identity =
         parsedRefusal?.node === 'expired'
@@ -1432,6 +1471,11 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       if (kernelProgram !== undefined) annotateKernelProgram(report, kernelProgram);
     }
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);
+    if (offscreenDeadlineFacts !== undefined) annotateOffscreenDeadlineFacts(report, offscreenDeadlineFacts);
+    if (offscreenTransportLink !== undefined) transferOffscreenTransport(offscreenTransportLink, report);
+    if (point === 'pipeline' && reason === undefined && identity === 'timeout') {
+      annotateTimeoutOriginReport(report, resolveTimeoutOrigin(failure.error) ?? 'unclassified');
+    }
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.
     const refused = parsedRefusal !== undefined;
     const txGuardianAction =

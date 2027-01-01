@@ -29,6 +29,7 @@ import { classifyPredictionsError, PredictionsError } from 'lib/predictions/erro
 import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { syncActivePredictionsTransfers } from 'lib/predictions/use-predictions-exposure-bootstrap';
+import { type PredictionsErrorCode, toPredictionsErrorCode } from 'lib/telemetry/ui-producer-diagnostics';
 import { navigate } from 'lib/woozie';
 
 import { usePredictionsRuntime } from './usePredictionsRuntime';
@@ -79,8 +80,15 @@ export const PredictionsWithdraw: FC = () => {
   const [quoteFailed, setQuoteFailed] = useState(false);
   const [quotePending, setQuotePending] = useState(false);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{
+    message: string;
+    producer: 'execute_withdraw' | 'sweep_perp_to_spot';
+    errorCode: PredictionsErrorCode;
+  } | null>(null);
+  const [authErrorState, setAuthErrorState] = useState<{
+    message: string;
+    errorCode: PredictionsErrorCode;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [sweepingPerp, setSweepingPerp] = useState(false);
   const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
@@ -131,14 +139,14 @@ export const PredictionsWithdraw: FC = () => {
 
   useEffect(() => {
     setAuthRequestKey(null);
-    setAuthErrorMsg(null);
-    setErrorMsg(null);
+    setAuthErrorState(null);
+    setErrorState(null);
   }, [accountPublicKey]);
 
   useEffect(() => {
     setQuoteState(null);
-    setErrorMsg(null);
-    setAuthErrorMsg(null);
+    setErrorState(null);
+    setAuthErrorState(null);
   }, [accountPublicKey, activeBurnerIndex, selectedRail]);
 
   const adapter = useMemo(
@@ -178,7 +186,7 @@ export const PredictionsWithdraw: FC = () => {
     setQuoteState(null);
     setQuoteFailed(false);
     setQuotePending(false);
-    setErrorMsg(null);
+    setErrorState(null);
     const activeAdapter = adapterRef.current;
     if (
       !activeAdapter ||
@@ -255,8 +263,8 @@ export const PredictionsWithdraw: FC = () => {
     const capturedEpoch = usePredictionsStore.getState().sessionEpoch;
     submittingRef.current = true;
     setSubmitting(true);
-    setErrorMsg(null);
-    setAuthErrorMsg(null);
+    setErrorState(null);
+    setAuthErrorState(null);
     try {
       await adapter.executeWithdraw({
         snapshot,
@@ -271,8 +279,8 @@ export const PredictionsWithdraw: FC = () => {
       if (accountPublicKeyRef.current !== capturedAccountKey) return;
       if (mountedRef.current) {
         setAuthRequestKey(null);
-        setErrorMsg(null);
-        setAuthErrorMsg(null);
+        setErrorState(null);
+        setAuthErrorState(null);
       }
       await syncActivePredictionsTransfers(capturedAccountKey, capturedEpoch).catch(() => undefined);
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
@@ -297,16 +305,17 @@ export const PredictionsWithdraw: FC = () => {
         setActiveWithdraws(activeRows);
         if (activeRows.some(r => r.burnerIndex === capturedBurnerIndex)) {
           setAuthRequestKey(null);
-          setAuthErrorMsg(null);
-          setErrorMsg(null);
+          setAuthErrorState(null);
+          setErrorState(null);
           return;
         }
       }
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      const errorCode = toPredictionsErrorCode(classified.code);
       if (hasInteractiveAuth && activeAuthRequestRef.current === requestKey) {
-        setAuthErrorMsg(t(classified.userErrorId));
+        setAuthErrorState({ message: t(classified.userErrorId), errorCode });
       } else {
-        setErrorMsg(t(classified.userErrorId));
+        setErrorState({ message: t(classified.userErrorId), producer: 'execute_withdraw', errorCode });
       }
     } finally {
       submittingRef.current = false;
@@ -338,7 +347,7 @@ export const PredictionsWithdraw: FC = () => {
       void executeWithdrawWithAuth();
       return;
     }
-    setErrorMsg(null);
+    setErrorState(null);
     setAuthRequestKey(requestKey);
   };
 
@@ -359,7 +368,7 @@ export const PredictionsWithdraw: FC = () => {
     const capturedBurnerIndex = activeBurner.index;
     sweepingPerpRef.current = true;
     setSweepingPerp(true);
-    setErrorMsg(null);
+    setErrorState(null);
     const isTestnet = predictionsConfig?.isTestnet ?? snapshot.network !== 'mainnet';
     const network = isTestnet ? 'testnet' : 'mainnet';
     try {
@@ -377,7 +386,11 @@ export const PredictionsWithdraw: FC = () => {
       if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
         const classified =
           err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
-        setErrorMsg(t(classified.userErrorId));
+        setErrorState({
+          message: t(classified.userErrorId),
+          producer: 'sweep_perp_to_spot',
+          errorCode: toPredictionsErrorCode(classified.code)
+        });
       }
     } finally {
       sweepingPerpRef.current = false;
@@ -400,7 +413,7 @@ export const PredictionsWithdraw: FC = () => {
   activeAuthRequestRef.current = authOpen ? authRequestKey : null;
   if (authRequestKey !== null && !authOpen) {
     setAuthRequestKey(null);
-    setAuthErrorMsg(null);
+    setAuthErrorState(null);
   }
 
   return (
@@ -492,12 +505,28 @@ export const PredictionsWithdraw: FC = () => {
       </Card>
 
       {belowMin && (
-        <ErrorLine errorId="predictionsWithdrawFailed">
+        <ErrorLine
+          errorId="predictionsWithdrawFailed"
+          errorDiagnostics={{
+            kind: 'predictions_withdraw',
+            predictionsWithdrawProducer: 'below_min',
+            predictionsErrorCode: 'min_notional'
+          }}
+        >
           {t('predictionsWithdrawMinError', { min: minWithdrawUsd })}
         </ErrorLine>
       )}
       {!belowMin && exceedsAvailable && (
-        <ErrorLine errorId="predictionsWithdrawFailed">{t('predictionsInsufficientSpotTitle')}</ErrorLine>
+        <ErrorLine
+          errorId="predictionsWithdrawFailed"
+          errorDiagnostics={{
+            kind: 'predictions_withdraw',
+            predictionsWithdrawProducer: 'exceeds_available',
+            predictionsErrorCode: 'insufficient_balance'
+          }}
+        >
+          {t('predictionsInsufficientSpotTitle')}
+        </ErrorLine>
       )}
 
       {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 py-2 text-muted" />}
@@ -549,7 +578,20 @@ export const PredictionsWithdraw: FC = () => {
               />
             </div>
           )}
-          <ErrorLine errorId="predictionsWithdrawFailed">{errorMsg}</ErrorLine>
+          <ErrorLine
+            errorId="predictionsWithdrawFailed"
+            errorDiagnostics={
+              errorState
+                ? {
+                    kind: 'predictions_withdraw',
+                    predictionsWithdrawProducer: errorState.producer,
+                    predictionsErrorCode: errorState.errorCode
+                  }
+                : undefined
+            }
+          >
+            {errorState?.message}
+          </ErrorLine>
         </>
       )}
 
@@ -558,16 +600,25 @@ export const PredictionsWithdraw: FC = () => {
         onOpenChange={next => {
           if (!next) {
             setAuthRequestKey(null);
-            setAuthErrorMsg(null);
-            setErrorMsg(null);
+            setAuthErrorState(null);
+            setErrorState(null);
           }
         }}
         title={t('predictionsWithdrawTitle')}
         subtitle={t('authReasonPredictionsWithdraw')}
         accent="predictions"
         submitting={submitting}
-        error={authErrorMsg}
+        error={authErrorState?.message}
         errorId="predictionsWithdrawFailed"
+        errorDiagnostics={
+          authErrorState
+            ? {
+                kind: 'predictions_withdraw',
+                predictionsWithdrawProducer: 'execute_withdraw_sheet',
+                predictionsErrorCode: authErrorState.errorCode
+              }
+            : undefined
+        }
         onConfirm={executeWithdrawWithAuth}
         passwordTestId="predictions-withdraw-password"
         confirmTestId="predictions-withdraw-auth-confirm"

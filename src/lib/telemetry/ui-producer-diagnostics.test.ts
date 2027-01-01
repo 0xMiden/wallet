@@ -1,18 +1,31 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { BRIDGE_SOURCE_ROUTES } from './bridge-receive-failure';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './transaction-failure';
 import {
   BRIDGE_DEPOSIT_NOTICE_REASONS,
   BRIDGE_DEPOSIT_NOTICE_ROUTES,
   BRIDGE_DEPOSIT_NOTICE_STEPS,
+  BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
+  DAPP_APPROVAL_REQUEST_TYPES,
   DEADLETTER_NOTE_REASONS,
+  MIDEN_NAME_REGISTRATION_CLAIM_FAILURES,
+  MIDEN_NAME_REGISTRATION_STATUS_FAILURES,
+  PERPS_FUNDING_QUOTE_FAILURES,
+  PERPS_FUNDING_QUOTE_PRODUCERS,
   PERPS_ORDER_ERROR_CODES,
   PERPS_ORDER_SUBMIT_ORIGINS,
+  PREDICTIONS_ERROR_CODES,
+  PREDICTIONS_WITHDRAW_PRODUCERS,
+  UI_FAILURE_KINDS,
   annotateUiProducer,
+  classifyPerpsFundingQuoteFailure,
   snapshotUiProducer,
+  toDappApprovalRequestType,
   toPerpsOrderErrorCode,
+  toPredictionsErrorCode,
   validateUiEvidence,
   annotatePendingRetry,
   snapshotPendingRetry,
@@ -449,4 +462,209 @@ it('accepts only closed deadletterNoteReason diagnostics on deadletter notice pa
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('mtst1qsyntheticnote');
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('420.50');
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('attempts=9');
+});
+
+it('accepts only closed miden name registration diagnostics scoped by surface', () => {
+  for (const failure of MIDEN_NAME_REGISTRATION_CLAIM_FAILURES) {
+    const claim = {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: failure
+    };
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'inline', claim)).toEqual(claim);
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'notice', claim)).toBeUndefined();
+  }
+  for (const failure of MIDEN_NAME_REGISTRATION_STATUS_FAILURES) {
+    const status = {
+      kind: 'miden_name_registration_status',
+      midenNameRegistrationProducer: 'status',
+      midenNameRegistrationFailure: failure
+    };
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'notice', status)).toEqual(status);
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'inline', status)).toBeUndefined();
+  }
+  expect(
+    validateUiEvidence('raw_miden_name_registration_failed', 'notice', {
+      kind: 'miden_name_registration_status',
+      midenNameRegistrationProducer: 'status',
+      midenNameRegistrationFailure: 'price_changed'
+    })
+  ).toBeUndefined();
+  expect(
+    validateUiEvidence('raw_miden_name_registration_failed', 'inline', {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: 'tx_failed'
+    })
+  ).toBeUndefined();
+  for (const shortfall of ['short_payment', 'short_native'] as const) {
+    const claimShortfall = {
+      kind: 'miden_name_registration_claim',
+      midenNameRegistrationProducer: 'claim',
+      midenNameRegistrationFailure: shortfall
+    };
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'inline', claimShortfall)).toEqual(claimShortfall);
+    expect(validateUiEvidence('raw_miden_name_registration_failed', 'notice', claimShortfall)).toBeUndefined();
+  }
+});
+
+it('accepts only closed predictions withdraw diagnostics and maps raw codes safely', () => {
+  expect(toPredictionsErrorCode('RATE_LIMITED')).toBe('rate_limited');
+  expect(toPredictionsErrorCode('WITHDRAW_FAILED')).toBe('withdraw_failed');
+  expect(toPredictionsErrorCode('__proto__')).toBe('unknown');
+  expect(toPredictionsErrorCode('toString')).toBe('unknown');
+  for (const producer of PREDICTIONS_WITHDRAW_PRODUCERS) {
+    for (const code of PREDICTIONS_ERROR_CODES) {
+      const value = {
+        kind: 'predictions_withdraw',
+        predictionsWithdrawProducer: producer,
+        predictionsErrorCode: code
+      };
+      expect(validateUiEvidence('predictionsWithdrawFailed', 'inline', value)).toEqual(value);
+      expect(validateUiEvidence('predictionsWithdrawFailed', 'passcode', value)).toEqual(value);
+      expect(validateUiEvidence('predictionsWithdrawFailed', 'notice', value)).toBeUndefined();
+    }
+  }
+  expect(
+    validateUiEvidence('predictionsWithdrawFailed', 'inline', {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'execute_withdraw',
+      predictionsErrorCode: 'RATE_LIMITED'
+    })
+  ).toBeUndefined();
+  expect(
+    validateUiEvidence('predictionsWithdrawFailed', 'inline', {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'unknown_producer',
+      predictionsErrorCode: 'rate_limited'
+    })
+  ).toBeUndefined();
+  expect(
+    validateUiEvidence('predictionsWithdrawFailed', 'inline', {
+      kind: 'predictions_withdraw',
+      predictionsWithdrawProducer: 'execute_withdraw',
+      predictionsErrorCode: 'rate_limited',
+      amount: '42'
+    })
+  ).toBeUndefined();
+});
+
+it('accepts only closed perps funding quote diagnostics and classifies quote failures', () => {
+  expect(classifyPerpsFundingQuoteFailure(new RangeError('Minimum Arbitrum deposit is $5'))).toBe('below_minimum');
+  expect(
+    classifyPerpsFundingQuoteFailure(
+      new RangeError("Withdrawal amount ($1) must exceed HyperCore's $1 activation reserve")
+    )
+  ).toBe('below_minimum');
+  expect(classifyPerpsFundingQuoteFailure(new RangeError('Invalid USD amount: -1'))).toBe('validation');
+  expect(classifyPerpsFundingQuoteFailure(new Error('Missing deposit quote parameters'))).toBe('missing_params');
+  expect(classifyPerpsFundingQuoteFailure(new Error('Unable to estimate Miden USDCx burn fee: rpc'))).toBe(
+    'burn_fee_unavailable'
+  );
+  expect(classifyPerpsFundingQuoteFailure(new Error('Perps Arbitrum CCTP funding is unavailable'))).toBe(
+    'config_unavailable'
+  );
+  expect(
+    classifyPerpsFundingQuoteFailure(
+      new Error('Arbitrum Sepolia Perps CCTP requires Hyperliquid USDC2 (0x1), not Circle testnet USDC')
+    )
+  ).toBe('config_unavailable');
+  expect(
+    classifyPerpsFundingQuoteFailure(
+      new Error('Arbitrum Sepolia Predictions CCTP requires Hyperliquid USDC2 (0x1), not Circle testnet USDC')
+    )
+  ).toBe('config_unavailable');
+  expect(classifyPerpsFundingQuoteFailure(new Error('Request timed out'))).toBe('timeout');
+  expect(classifyPerpsFundingQuoteFailure(new Error('Failed to fetch'))).toBe('network');
+  for (const producer of PERPS_FUNDING_QUOTE_PRODUCERS) {
+    for (const failure of PERPS_FUNDING_QUOTE_FAILURES) {
+      const value = {
+        kind: 'perps_funding_quote',
+        perpsFundingQuoteProducer: producer,
+        perpsFundingQuoteFailure: failure
+      };
+      expect(validateUiEvidence('perpsFundingQuoteFailed', 'inline', value)).toEqual(value);
+      expect(validateUiEvidence('perpsFundingQuoteFailed', 'notice', value)).toBeUndefined();
+    }
+  }
+});
+
+it('accepts only closed bridge deposit submit diagnostics and preserves non-UI bridgeSourceRoute', () => {
+  for (const producer of BRIDGE_DEPOSIT_SUBMIT_PRODUCERS) {
+    for (const route of BRIDGE_SOURCE_ROUTES) {
+      for (const kind of UI_FAILURE_KINDS) {
+        const value = {
+          kind: 'bridge_deposit_submit',
+          bridgeDepositSubmitProducer: producer,
+          bridgeSourceRoute: route,
+          uiFailureKind: kind
+        };
+        expect(validateUiEvidence('raw_bridge_deposit_submit_failed', 'review', value)).toEqual(value);
+        expect(validateUiEvidence('raw_bridge_deposit_submit_failed', 'notice', value)).toEqual(value);
+        expect(validateUiEvidence('raw_bridge_deposit_failed', 'notice', value)).toBeUndefined();
+      }
+    }
+  }
+
+  const nonUi = new Error('bridge tx failed');
+  annotateCrash(nonUi, { bridgeSourceRoute: 'cctp_executor' });
+  expect(snapshotCrashDiagnostics(nonUi)).toEqual({ bridgeSourceRoute: 'cctp_executor' });
+
+  const inner = new Error('inner bridge error');
+  annotateCrash(inner, { bridgeSourceRoute: 'cctp_executor' });
+  const uiRoot = new Error('outer ui error', { cause: inner });
+  annotateCrash(uiRoot, { userErrorId: 'raw_bridge_deposit_submit_failed', userErrorSurface: 'review' });
+  expect(snapshotCrashDiagnostics(uiRoot)).toEqual({
+    userErrorId: 'raw_bridge_deposit_submit_failed',
+    userErrorSurface: 'review'
+  });
+  const valid = {
+    kind: 'bridge_deposit_submit',
+    bridgeDepositSubmitProducer: 'handle_confirm_catch',
+    bridgeSourceRoute: 'xreserve',
+    uiFailureKind: 'rpc'
+  } as const;
+  annotateUiProducer(uiRoot, 'raw_bridge_deposit_submit_failed', 'review', valid);
+  expect(snapshotCrashDiagnostics(uiRoot)).toEqual({
+    userErrorId: 'raw_bridge_deposit_submit_failed',
+    userErrorSurface: 'review',
+    bridgeDepositSubmitProducer: 'handle_confirm_catch',
+    bridgeSourceRoute: 'xreserve',
+    uiFailureKind: 'rpc'
+  });
+});
+
+it('accepts only closed dapp approval failure diagnostics and maps request types safely', () => {
+  expect(toDappApprovalRequestType('guardianAuth')).toBe('guardian_request');
+  expect(toDappApprovalRequestType('multisigProposalApproval')).toBe('multisig_proposal_approval');
+  expect(toDappApprovalRequestType('connect')).toBe('connect');
+  expect(toDappApprovalRequestType('sign')).toBe('sign');
+  expect(toDappApprovalRequestType('loginSign')).toBe('login_sign');
+  expect(toDappApprovalRequestType('transaction')).toBe('transaction');
+  expect(toDappApprovalRequestType('consume')).toBe('consume');
+  expect(toDappApprovalRequestType('importPrivateNote')).toBe('import_private_note');
+  expect(toDappApprovalRequestType('privateData')).toBe('private_data');
+  expect(toDappApprovalRequestType('__proto__')).toBeUndefined();
+  expect(toDappApprovalRequestType('toString')).toBeUndefined();
+  expect(DAPP_APPROVAL_REQUEST_TYPES.every(value => !/auth/i.test(value))).toBe(true);
+  for (const requestType of DAPP_APPROVAL_REQUEST_TYPES) {
+    for (const kind of UI_FAILURE_KINDS) {
+      const value = {
+        kind: 'dapp_approval_failure',
+        dappApprovalRequestType: requestType,
+        uiFailureKind: kind
+      };
+      expect(validateUiEvidence('raw_dapp_approval_failed', 'notice', value)).toEqual(value);
+      expect(validateUiEvidence('raw_dapp_approval_failed', 'inline', value)).toEqual(value);
+      expect(validateUiEvidence('raw_confirm_approval_failed', 'notice', value)).toBeUndefined();
+    }
+  }
+  const getter = jest.fn(() => 'connect');
+  const hostile = Object.defineProperty(
+    { kind: 'dapp_approval_failure', uiFailureKind: 'rpc' },
+    'dappApprovalRequestType',
+    { enumerable: true, get: getter }
+  );
+  expect(validateUiEvidence('raw_dapp_approval_failed', 'notice', hostile)).toBeUndefined();
+  expect(getter).not.toHaveBeenCalled();
 });

@@ -32,6 +32,11 @@ import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
+import {
+  annotateOffscreenDeadline,
+  annotateOffscreenTransport,
+  annotateTimeoutOrigin
+} from './offscreen-deadline-diagnostics';
 import assertions from './protocol-assertions.json';
 import {
   annotateTerminalReport,
@@ -3941,6 +3946,204 @@ describe('reown absence diagnostics', () => {
     } finally {
       if (previous) nativeContext.mockImplementation(previous);
       else nativeContext.mockReturnValue({ appVersion: '1.19.10', network: 'testnet', platform: 'extension' });
+    }
+  });
+
+  it('attaches closed offscreen deadline facts on deadline and deadline-no-kill without widening method/stage pair', async () => {
+    const collateral = new OperationAbortedError(OP_ID, 'deadline', {
+      started: false,
+      deadline: { owner: 'collateral', killer: 'read', timer: 'dispatch' }
+    });
+    annotateOffscreenDeadline(collateral, {
+      offscreenDeadlineMethod: 'sendTransaction',
+      offscreenDeadlineStage: 'proving'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: collateral });
+    const collateralSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(collateralSnap.offscreenDeadlineOwner).toBe('collateral');
+    expect(collateralSnap.offscreenDeadlineKiller).toBe('read');
+    expect(collateralSnap.offscreenDeadlineTimer).toBe('dispatch');
+    expect(collateralSnap.offscreenDeadlineMethod).toBeUndefined();
+    expect(collateralSnap.offscreenDeadlineStage).toBeUndefined();
+    expect(collateralSnap.timeoutOrigin).toBeUndefined();
+
+    const noKill = new OperationAbortedError(OP_ID, 'deadline-no-kill', {
+      started: false,
+      deadline: { owner: 'own', killer: 'read', timer: 'dispatch' }
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: noKill });
+    const noKillSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(noKillSnap.offscreenDeadlineOwner).toBe('own');
+    expect(noKillSnap.offscreenDeadlineKiller).toBe('read');
+    expect(noKillSnap.offscreenDeadlineTimer).toBe('dispatch');
+    expect(noKillSnap.offscreenDeadlineMethod).toBeUndefined();
+    expect(noKillSnap.offscreenDeadlineStage).toBeUndefined();
+
+    const ownStarted = new OperationAbortedError(OP_ID, 'deadline', {
+      started: true,
+      deadline: { owner: 'own', killer: 'write', timer: 'started' }
+    });
+    annotateOffscreenDeadline(ownStarted, {
+      offscreenDeadlineMethod: 'guardianPipeline',
+      offscreenDeadlineStage: 'proving'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: ownStarted });
+    const ownSnap = snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]);
+    expect(ownSnap).toMatchObject({
+      offscreenDeadlineOwner: 'own',
+      offscreenDeadlineKiller: 'write',
+      offscreenDeadlineTimer: 'started',
+      offscreenDeadlineMethod: 'guardianPipeline',
+      offscreenDeadlineStage: 'proving'
+    });
+  });
+
+  it('attaches closed timeoutOrigin on timeout reports and ignores forged or non-timeout errors', async () => {
+    const rpcErr = new Error(`Offscreen call 'guardianPipeline' failed: timeout for ${ACCOUNT_HEX} amount ${AMOUNT}`);
+    annotateTimeoutOrigin(rpcErr, 'rpc_timeout');
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: rpcErr });
+    const rpcReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(rpcReport.message).toContain('; realm offscreen; ');
+    expect(rpcReport.message).toContain('; point pipeline; timeout. ');
+    expect(snapshotCrashDiagnostics(rpcReport).timeoutOrigin).toBe('rpc_timeout');
+
+    const wrappedRpcErr = new Error(`outer timeout ${ACCOUNT_HEX} amount ${AMOUNT}`, { cause: rpcErr });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: wrappedRpcErr });
+    const wrappedRpcReport = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(wrappedRpcReport.message).toContain('; point pipeline; timeout. ');
+    expect(snapshotCrashDiagnostics(wrappedRpcReport)).toMatchObject({ timeoutOrigin: 'rpc_timeout' });
+    expectNoTransactionData(wrappedRpcReport.message);
+
+    const grpcErr = new Error(
+      `Offscreen call 'guardianPipeline' failed: request to Miden node timed out; the node may be under heavy load`
+    );
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'consume', stage: 'sending', entryPoint: 'swap_settlement', error: grpcErr });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBe(
+      'grpc_deadline_exceeded'
+    );
+
+    const forged = Object.assign(new Error(`timeout ${ACCOUNT_HEX}`), { timeoutOrigin: 'rpc_timeout' });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: forged });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBe('unclassified');
+
+    const nonTimeout = new Error('ordinary failure');
+    annotateTimeoutOrigin(nonTimeout, 'rpc_timeout');
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: nonTimeout });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBeUndefined();
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      error: rpcErr
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0]).timeoutOrigin).toBeUndefined();
+  });
+
+  it('transfers closed offscreen transport diagnostics from matched transport abort link including causes', async () => {
+    const abort = new OperationAbortedError(OP_ID, 'transport', { started: true, transportReason: 'unknown' });
+    annotateOffscreenTransport(abort, {
+      offscreenTransportCallSite: 'async_reject',
+      offscreenTransportErrorKind: 'error',
+      offscreenTransportMessageShape: 'unrecognized_text'
+    });
+    const wrapped = new Error(`outer ${ACCOUNT_HEX}`, { cause: abort });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'sending',
+      entryPoint: 'arcade_gc_purchase',
+      error: wrapped
+    });
+    const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(report.message).toContain(
+      '; point pipeline; offscreen_aborted_transport; op start reported yes; transport reason unknown. '
+    );
+    expect(snapshotCrashDiagnostics(report)).toMatchObject({
+      offscreenTransportCallSite: 'async_reject',
+      offscreenTransportErrorKind: 'error',
+      offscreenTransportMessageShape: 'unrecognized_text'
+    });
+    expectNoTransactionData(report.message);
+  });
+
+  it('snapshots offscreen abort facts once as own data without invoking getters or reading prototypes', async () => {
+    const factsGetter = jest.fn(() => ({
+      started: true,
+      deadline: { owner: 'own', timer: 'started', killer: 'write' }
+    }));
+    const hostileFactsAbort = new OperationAbortedError(OP_ID, 'deadline');
+    Object.defineProperty(hostileFactsAbort, 'facts', { get: factsGetter });
+
+    const startedGetter = jest.fn(() => true);
+    const deadlineGetter = jest.fn(() => ({ owner: 'own', timer: 'started', killer: 'write' }));
+    const nestedFacts = {};
+    Object.defineProperty(nestedFacts, 'started', { get: startedGetter });
+    Object.defineProperty(nestedFacts, 'deadline', { get: deadlineGetter });
+    const hostileNestedAbort = new OperationAbortedError(OP_ID, 'deadline');
+    Object.defineProperty(hostileNestedAbort, 'facts', { value: nestedFacts });
+
+    const ownerGetter = jest.fn(() => 'own');
+    const timerGetter = jest.fn(() => 'started');
+    const killerGetter = jest.fn(() => 'write');
+    const hostileDeadline = {};
+    Object.defineProperty(hostileDeadline, 'owner', { get: ownerGetter });
+    Object.defineProperty(hostileDeadline, 'timer', { get: timerGetter });
+    Object.defineProperty(hostileDeadline, 'killer', { get: killerGetter });
+    const hostileDeadlineFieldsAbort = new OperationAbortedError(OP_ID, 'deadline', {
+      started: true,
+      deadline: hostileDeadline as never
+    });
+
+    const inheritedDeadline = Object.create({ owner: 'own', timer: 'started', killer: 'write' });
+    const inheritedFacts = Object.assign(Object.create({ started: true }), { deadline: inheritedDeadline });
+    const inheritedAbort = new OperationAbortedError(OP_ID, 'deadline', inheritedFacts as never);
+
+    const inheritedTransportFacts = Object.create({ started: true, transportReason: 'no_receiver' });
+    const inheritedTransportAbort = new OperationAbortedError(OP_ID, 'transport', inheritedTransportFacts as never);
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: hostileFactsAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: hostileNestedAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: hostileDeadlineFieldsAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: inheritedAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: inheritedTransportAbort });
+    await settle();
+
+    expect(factsGetter).not.toHaveBeenCalled();
+    expect(startedGetter).not.toHaveBeenCalled();
+    expect(deadlineGetter).not.toHaveBeenCalled();
+    expect(ownerGetter).not.toHaveBeenCalled();
+    expect(timerGetter).not.toHaveBeenCalled();
+    expect(killerGetter).not.toHaveBeenCalled();
+
+    const reports = jest.mocked(captureCrash).mock.calls.map(([error]) => error as Error);
+    expect(reports).toHaveLength(5);
+    const unavailableDeadline =
+      'offscreen_aborted_deadline; deadline owner unavailable; deadline timer unavailable; deadline op unavailable; op start reported unavailable';
+    expect(reports[0]?.message).toContain(`; point pipeline; ${unavailableDeadline}. `);
+    expect(reports[1]?.message).toContain(`; point pipeline; ${unavailableDeadline}. `);
+    expect(reports[2]?.message).toContain(
+      '; point pipeline; offscreen_aborted_deadline; deadline owner unavailable; deadline timer unavailable; deadline op unavailable; op start reported yes. '
+    );
+    expect(reports[3]?.message).toContain(`; point pipeline; ${unavailableDeadline}. `);
+    expect(reports[4]?.message).toContain(
+      '; point pipeline; offscreen_aborted_transport; op start reported unavailable; transport reason unknown. '
+    );
+    for (let i = 0; i < 4; i++) {
+      expect(snapshotCrashDiagnostics(reports[i])).toMatchObject({
+        offscreenDeadlineOwner: 'unavailable',
+        offscreenDeadlineKiller: 'unavailable',
+        offscreenDeadlineTimer: 'unavailable'
+      });
     }
   });
 });

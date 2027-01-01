@@ -19,6 +19,7 @@ import { bindMidenNameClaimRegistration, phaseOf, registerNameInputsOf } from 'l
 import { initiateConsumeTransactionFromId } from 'lib/miden/transaction/initiate';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { formatAmount } from 'lib/shared/format';
+import type { MidenNameRegistrationStatusFailure } from 'lib/telemetry/ui-producer-diagnostics';
 import { cn } from 'lib/ui/util';
 import { navigate, Redirect } from 'lib/woozie';
 import { TransactionHeroIcon } from 'screens/generating-transaction/components';
@@ -27,7 +28,22 @@ import { useTransactionRow } from 'screens/generating-transaction/useTransaction
 import { truncateAddress } from 'utils/string';
 
 import { startMidenNameProcessing } from './processing';
-import { claimNeedsRetry, failureKeyOf, type MidenNameStepState, stepsFor } from './steps';
+import { claimNeedsRetry, failureKeyOf, type MidenNameFailureKey, type MidenNameStepState, stepsFor } from './steps';
+
+function statusFailureOf(key: MidenNameFailureKey): MidenNameRegistrationStatusFailure {
+  switch (key) {
+    case 'midenNameFailedTaken':
+      return 'taken';
+    case 'midenNameFailedExpired':
+      return 'expired';
+    case 'midenNameFailedDiscarded':
+      return 'discarded';
+    case 'midenNameFailedClaim':
+      return 'claim_failed';
+    case 'midenNameFailedTx':
+      return 'tx_failed';
+  }
+}
 
 interface MidenNameStatusProps {
   txId: string;
@@ -202,7 +218,16 @@ export const MidenNameStatus: FC<MidenNameStatusProps> = ({ txId }) => {
           </ListGroup>
 
           {failureKey && (
-            <Notice tone="negative" errorId="raw_miden_name_registration_failed" data-testid="miden-name-failure">
+            <Notice
+              tone="negative"
+              errorId="raw_miden_name_registration_failed"
+              errorDiagnostics={{
+                kind: 'miden_name_registration_status',
+                midenNameRegistrationProducer: 'status',
+                midenNameRegistrationFailure: statusFailureOf(failureKey)
+              }}
+              data-testid="miden-name-failure"
+            >
               {t(failureKey)}
             </Notice>
           )}
