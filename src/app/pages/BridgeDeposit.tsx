@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useFundFlow } from 'app/hooks/useFundTelemetry';
@@ -12,8 +12,12 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { getRelayConfig } from 'lib/remote-config/values';
 import { useDepositMode } from 'lib/settings/deposit-mode';
 import { useWalletStore } from 'lib/store';
-import { navigate, useLocation } from 'lib/woozie';
-import { PENDING_DEPOSIT_PARAM } from 'screens/deposit-flow/pending-deposit-route';
+import { HistoryAction, navigate, useLocation } from 'lib/woozie';
+import {
+  DEPOSIT_SCREEN_PATH,
+  NEW_DEPOSIT_PARAM,
+  PENDING_DEPOSIT_PARAM
+} from 'screens/deposit-flow/pending-deposit-route';
 
 interface BridgeDepositProps {
   onClose?: () => void;
@@ -44,7 +48,16 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
   const bridgeConfig = useBridgeConfigSnapshot();
   const nearConfig = useNearIntentsConfig();
   // `?pending=<id>`: the relay flow opens on that pending deposit (the Home row, the arrival notice).
-  const pendingDepositId = new URLSearchParams(search).get(PENDING_DEPOSIT_PARAM) ?? undefined;
+  // `?new=1`: reset a retained DepositFlow back to a fresh deposit form and clear the query parameter.
+  const searchParams = new URLSearchParams(search);
+  const pendingDepositId = searchParams.get(PENDING_DEPOSIT_PARAM) ?? undefined;
+  const newDeposit = searchParams.has(NEW_DEPOSIT_PARAM);
+  const [resetCount, setResetCount] = useState(0);
+  useLayoutEffect(() => {
+    if (!newDeposit) return;
+    setResetCount(count => count + 1);
+    navigate(DEPOSIT_SCREEN_PATH, HistoryAction.Replace);
+  }, [newDeposit]);
   const relaySource = useMemo(
     () => relaySourceOf(currentMidenAccount),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the snapshot is what `relaySourceOf` reads
@@ -85,6 +98,7 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
 
   const depositFlow = (
     <DepositFlow
+      key={resetCount}
       midenAccount={currentMidenAccount}
       relaySource={relaySource}
       nearConfig={nearConfig}

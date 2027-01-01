@@ -158,6 +158,7 @@ jest.mock('components/ui/Button', () => ({
   )
 }));
 
+let mockScreenInstances = 0;
 jest.mock('app/templates/EvmConnectModal/EvmBridgeDepositScreen', () => ({
   EvmBridgeDepositScreen: ({
     evmAddress,
@@ -171,23 +172,27 @@ jest.mock('app/templates/EvmConnectModal/EvmBridgeDepositScreen', () => ({
     pendingDepositId?: string;
     onClose: () => void;
     onExit?: () => void;
-  }) => (
-    <div
-      data-testid="bridge-deposit-screen"
-      data-source={evmAddress}
-      data-relay={relaySource?.address ?? 'none'}
-      data-pending={pendingDepositId ?? 'none'}
-    >
-      <button type="button" onClick={onClose}>
-        back
-      </button>
-      {onExit && (
-        <button type="button" onClick={onExit}>
-          exit
+  }) => {
+    const [instance] = React.useState(() => ++mockScreenInstances);
+    return (
+      <div
+        data-testid="bridge-deposit-screen"
+        data-instance={String(instance)}
+        data-source={evmAddress}
+        data-relay={relaySource?.address ?? 'none'}
+        data-pending={pendingDepositId ?? 'none'}
+      >
+        <button type="button" onClick={onClose}>
+          back
         </button>
-      )}
-    </div>
-  )
+        {onExit && (
+          <button type="button" onClick={onExit}>
+            exit
+          </button>
+        )}
+      </div>
+    );
+  }
 }));
 
 jest.mock('app/icons/v2', () => ({
@@ -221,6 +226,7 @@ beforeEach(() => {
   };
   mockRelayOn = false;
   mockRelaySource = null;
+  mockScreenInstances = 0;
   mockNearConfig = null;
   mockAccount = { publicKey: 'miden-account' };
   mockPreferredMode = 'deposit-address';
@@ -453,6 +459,35 @@ describe('BridgeDeposit: a pending relay deposit', () => {
 
     expect(screen.getByTestId('wallet-deposit-entry')).toBeInTheDocument();
     expect(screen.queryByTestId('bridge-deposit-screen')).not.toBeInTheDocument();
+  });
+
+  it('remounts DepositFlow and clears ?new=1 when navigated with the reset param', async () => {
+    mockPreferredMode = 'deposit-address';
+    mockRelayOn = true;
+    mockRelaySource = { accountPublicKey: 'miden-account', address: RELAY };
+    navigate('/bridge/deposit?pending=dep-1', HistoryAction.Replace);
+    render(
+      <WoozieProvider>
+        <BridgeDeposit />
+      </WoozieProvider>
+    );
+
+    const first = screen.getByTestId('bridge-deposit-screen');
+    expect(first).toHaveAttribute('data-pending', 'dep-1');
+    const firstInstance = first.getAttribute('data-instance');
+
+    navigate('/bridge/deposit?new=1', HistoryAction.Replace);
+
+    await waitFor(() => {
+      const next = screen.getByTestId('bridge-deposit-screen');
+      expect(next.getAttribute('data-instance')).not.toBe(firstInstance);
+      expect(next).toHaveAttribute('data-pending', 'none');
+    });
+    expect(createLocationState()).toMatchObject({
+      pathname: '/bridge/deposit',
+      search: '',
+      trigger: HistoryAction.Replace
+    });
   });
 });
 

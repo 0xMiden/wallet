@@ -2,13 +2,21 @@
  * @jest-environment node
  */
 import { describe, expect, it } from '@jest/globals';
-import { keccak256, parseTransaction, type Hex } from 'viem';
+import { keccak256, numberToHex, parseTransaction, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { CALIBUR_ADDRESS, TEST_EXECUTOR, transactionSigner } from './harness';
 import { memoryDatabase, type MemoryDatabase } from './sqlite';
 import type { RelayAuthorization } from '../src/chain';
-import { RelaySender, type RelayTransaction, type SenderDeps, type SubmitJob } from '../src/sender';
+import {
+  MAX_RECOVERIES_PER_ADDRESS,
+  MAX_RECOVERIES_PER_CHAIN,
+  RECOVERY_WINDOW_MS,
+  RelaySender,
+  type RelayTransaction,
+  type SenderDeps,
+  type SubmitJob
+} from '../src/sender';
 
 const RELAYER = privateKeyToAccount(`0x${'11'.repeat(32)}`);
 const USER = privateKeyToAccount(`0x${'22'.repeat(32)}`);
@@ -33,6 +41,7 @@ function job(overrides: Partial<SubmitJob> = {}): SubmitJob {
     authorization: null,
     deadline: 1_900_000_000,
     chainNonce: 5,
+    sponsoredRecovery: false,
     ...overrides
   };
 }
@@ -129,6 +138,7 @@ describe('RelaySender', () => {
       attempts: 1,
       nonce_used: 0,
       revert_seen: 0,
+      sponsored_recovery: 0,
       created_at: NOW,
       signed_at: NOW,
       updated_at: NOW
@@ -150,7 +160,7 @@ describe('RelaySender', () => {
     await expect(transactionSigner(raw)).resolves.toBe(TEST_EXECUTOR);
   });
 
-  it('migrates an existing inflight table created before revert_seen', async () => {
+  it('migrates an existing inflight table created before revert_seen and sponsored_recovery', async () => {
     const db = memoryDatabase();
     db.run(`CREATE TABLE inflight (
       id TEXT PRIMARY KEY,
@@ -200,7 +210,36 @@ describe('RelaySender', () => {
     );
     const sender = new RelaySender(quietDeps(db));
     await sender.tick();
-    expect(rows(db)[0]?.revert_seen).toBe(0);
+    expect(rows(db)[0]).toMatchObject({ revert_seen: 0, sponsored_recovery: 0 });
+
+    // The migrated table stores a recovery, and a second Sender on it does not add the column again.
+    await sender.submit(job({ id: idOf('02'), evmAddress: ADDRESS_B, chainNonce: 6, sponsoredRecovery: true }));
+    expect(() => new RelaySender(quietDeps(db))).not.toThrow();
+    expect(rows(db).map(row => row.sponsored_recovery)).toEqual([0, 1]);
+  });
+
+  it('adds only sponsored_recovery to a table that already has revert_seen', async () => {
+    const { db, sender } = setup();
+    await sender.submit(job());
+    db.run('UPDATE inflight SET revert_seen = 1');
+    db.run('DROP INDEX inflight_sponsored_recovery');
+    db.run('ALTER TABLE inflight DROP COLUMN sponsored_recovery');
+    expect(rows(db)[0]).not.toHaveProperty('sponsored_recovery');
+    const migrated = new RelaySender(quietDeps(db));
+    expect(rows(db)[0]).toMatchObject({ id: idOf('01'), state: 'pending', revert_seen: 1, sponsored_recovery: 0 });
+    expect(migrated.get(idOf('01'))?.state).toBe('pending');
+    const indexes = db.run('PRAGMA index_list(inflight)').map(row => String(row.name));
+    expect(indexes).toContain('inflight_sponsored_recovery');
+    const plan = db
+      .run(
+        `EXPLAIN QUERY PLAN SELECT evm_address, created_at FROM inflight
+          WHERE sponsored_recovery = 1 AND created_at > ? ORDER BY created_at`,
+        NOW - RECOVERY_WINDOW_MS
+      )
+      .map(row => String(row.detail))
+      .join(' ');
+    expect(plan).toContain('inflight_sponsored_recovery');
+    expect(plan).not.toContain('USE TEMP B-TREE FOR ORDER BY');
   });
 
   it('signs a type 4 transaction with the authorization when one is given', async () => {
@@ -293,6 +332,114 @@ describe('RelaySender', () => {
       'The Sender serves another chain.'
     );
     expect(rows(db)).toHaveLength(1);
+  });
+
+  describe('the recovery limits', () => {
+    const SECOND = 1_000;
+
+    /** A Sender whose clock the test moves, and which counts its signatures. */
+    function limited() {
+      const db = memoryDatabase();
+      const clock = { now: NOW };
+      let signatures = 0;
+      const sender = new RelaySender({
+        ...quietDeps(db),
+        sign: transaction => {
+          signatures += 1;
+          return RELAYER.signTransaction(transaction);
+        },
+        now: () => clock.now
+      });
+      const recover = (index: number, evmAddress: Hex) =>
+        sender.submit(job({ id: numberToHex(index, { size: 32 }), evmAddress, sponsoredRecovery: true }));
+      /** Store a recovery and end it, so the address is free for the next one. */
+      const recoverAndEnd = async (index: number, evmAddress: Hex): Promise<void> => {
+        expect((await recover(index, evmAddress)).status).toBe('job');
+        db.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL, updated_at = ?", clock.now);
+      };
+      return { db, clock, sender, recover, recoverAndEnd, signatures: () => signatures };
+    }
+
+    const addressOf = (index: number): Hex => numberToHex(index + 1, { size: 20 });
+
+    it('takes 10 recoveries of an address in 24 hours and refuses the next one with no signature', async () => {
+      const { db, clock, sender, recover, recoverAndEnd, signatures } = limited();
+      for (let index = 0; index < MAX_RECOVERIES_PER_ADDRESS; index += 1) {
+        await recoverAndEnd(index, ADDRESS_A);
+        clock.now += SECOND;
+      }
+      expect(MAX_RECOVERIES_PER_ADDRESS).toBe(10);
+      const nonce = nextNonce(db);
+      await expect(recover(100, ADDRESS_A)).resolves.toEqual({ status: 'recovery_limited', retryAfter: 3_600 });
+      expect(signatures()).toBe(10);
+      expect(rows(db)).toHaveLength(10);
+      expect(nextNonce(db)).toBe(nonce);
+
+      // The limit is for recoveries of this address only.
+      expect((await sender.submit(job({ id: idOf('a1') }))).status).toBe('job');
+      expect((await recover(101, ADDRESS_B)).status).toBe('job');
+    });
+
+    it('answers a known id and a busy address before the limit', async () => {
+      const { clock, recover, recoverAndEnd } = limited();
+      for (let index = 0; index < MAX_RECOVERIES_PER_ADDRESS - 1; index += 1) await recoverAndEnd(index, ADDRESS_A);
+      const last = await recover(50, ADDRESS_A);
+      clock.now += SECOND;
+      expect(last.status).toBe('job');
+      await expect(recover(50, ADDRESS_A)).resolves.toEqual(last);
+      await expect(recover(51, ADDRESS_A)).resolves.toEqual({ status: 'busy', id: numberToHex(50, { size: 32 }) });
+    });
+
+    it('gives the seconds until the oldest recovery leaves the window, and takes a new one then', async () => {
+      const { db, clock, recover, recoverAndEnd } = limited();
+      await recoverAndEnd(0, ADDRESS_A);
+      clock.now += 60 * SECOND;
+      for (let index = 1; index < MAX_RECOVERIES_PER_ADDRESS; index += 1) await recoverAndEnd(index, ADDRESS_A);
+      // The last change of the first row is its creation, so the cleanup can delete it at the end of the window only.
+      db.run('UPDATE inflight SET updated_at = created_at');
+
+      const end = NOW + RECOVERY_WINDOW_MS;
+      clock.now = end - 3_601 * SECOND;
+      await expect(recover(100, ADDRESS_A)).resolves.toMatchObject({ retryAfter: 3_600 });
+      clock.now = end - 90_500;
+      await expect(recover(100, ADDRESS_A)).resolves.toMatchObject({ retryAfter: 91 });
+      clock.now = end - 1;
+      await expect(recover(100, ADDRESS_A)).resolves.toMatchObject({ retryAfter: 1 });
+      expect(rows(db)).toHaveLength(10);
+      clock.now = end;
+      expect((await recover(100, ADDRESS_A)).status).toBe('job');
+    });
+
+    it('takes 50 recoveries of a chain in 24 hours, whatever the addresses are', async () => {
+      const { clock, sender, recover, signatures } = limited();
+      for (let index = 0; index < MAX_RECOVERIES_PER_CHAIN; index += 1) {
+        // The rows stay pending: a pending recovery counts too.
+        expect((await recover(index, addressOf(index))).status).toBe('job');
+      }
+      expect(MAX_RECOVERIES_PER_CHAIN).toBe(50);
+      clock.now = NOW + RECOVERY_WINDOW_MS - 10 * SECOND;
+      await expect(recover(100, ADDRESS_A)).resolves.toEqual({ status: 'recovery_limited', retryAfter: 10 });
+      expect(signatures()).toBe(50);
+      expect((await sender.submit(job({ id: idOf('a1') }))).status).toBe('job');
+      clock.now = NOW + RECOVERY_WINDOW_MS;
+      expect((await recover(100, ADDRESS_B)).status).toBe('job');
+    });
+
+    it('does not count a relay that is not a recovery', async () => {
+      const { db, sender, recover } = limited();
+      for (let index = 0; index < MAX_RECOVERIES_PER_ADDRESS; index += 1) {
+        await sender.submit(job({ id: numberToHex(index, { size: 32 }) }));
+        db.run("UPDATE inflight SET state = 'succeeded', raw_tx = NULL");
+      }
+      expect((await recover(100, ADDRESS_A)).status).toBe('job');
+    });
+
+    it('does not let two concurrent submits pass the limit of the chain', async () => {
+      const { recover } = limited();
+      for (let index = 0; index < MAX_RECOVERIES_PER_CHAIN - 1; index += 1) await recover(index, addressOf(index));
+      const outcomes = await Promise.all([recover(100, ADDRESS_A), recover(101, ADDRESS_B)]);
+      expect(outcomes.map(outcome => outcome.status)).toEqual(['job', 'recovery_limited']);
+    });
   });
 
   it('refuses a second pending row of one relayer nonce or one address in SQL', async () => {

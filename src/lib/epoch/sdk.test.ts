@@ -359,6 +359,13 @@ describe('the SDK of a relay source', () => {
     expect(getEvmConnection).toHaveBeenCalledTimes(2);
   });
 
+  it('returns null without reading an external wallet when relayHooks is set and the relay source is gone', async () => {
+    jest.mocked(findRelaySource).mockReturnValue(null);
+    await expect(getEpochSdk({ account: RELAY, chainId: 11155111, relayHooks: {} })).resolves.toBeNull();
+    expect(getEvmConnection).not.toHaveBeenCalled();
+    expect(buildEpochWalletClient).not.toHaveBeenCalled();
+  });
+
   it('is forgotten on reset', async () => {
     const first = await getEpochSdk({ account: RELAY, chainId: 11155111 });
     resetEpochSdk();

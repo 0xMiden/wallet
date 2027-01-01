@@ -11077,6 +11077,59 @@
     "message": "A Epoch retornou um bloqueio diferente para este depósito. Retire o depósito em vez disso.",
     "englishSource": "Epoch returned a different lock for this deposit. Withdraw the deposit instead."
   },
+  "epochDepositErrorRelayNotSponsored": {
+    "message": "O relé não está pagando por essa recuperação no momento. Seus fundos ainda estão bloqueados e seguros. Tente novamente mais tarde.",
+    "englishSource": "The relay does not pay for this recovery now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayLimited": {
+    "message": "Houve muitos pedidos de recuperação por enquanto. Seus fundos continuam bloqueados e seguros. Tente novamente mais tarde.",
+    "englishSource": "There were too many recovery requests for now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayUnavailable": {
+    "message": "O serviço de retransmissão não está disponível no momento. Seus fundos continuam bloqueados e seguros. Tente novamente em alguns minutos.",
+    "englishSource": "The relay is not available now. Your funds are still locked and safe. Try again in some minutes."
+  },
+  "epochDepositErrorRelayPending": {
+    "message": "A transação ainda não foi confirmada e ainda pode ser concluída. Aguarde alguns minutos e, em seguida, verifique aqui novamente antes de tentar novamente.",
+    "englishSource": "The transaction is not confirmed yet, and it can still go through. Wait some minutes, then look here again before you try again."
+  },
+  "epochDepositErrorRelayFailed": {
+    "message": "A transação não foi concluída. Seus fundos continuam bloqueados e seguros. Tente novamente.",
+    "englishSource": "The transaction did not go through. Your funds are still locked and safe. Try again."
+  },
+  "epochDepositErrorRelayDisable": {
+    "message": "O relé não conseguiu desativar a retirada neste momento. Seus fundos estão seguros. Tente novamente mais tarde.",
+    "englishSource": "The relay could not turn off the withdrawal now. Your funds are safe. Try again later."
+  },
+  "epochDepositRelayPaysFee": {
+    "message": "O relé paga a taxa de rede por você.",
+    "englishSource": "The relay pays the network fee for you."
+  },
+  "epochDepositRelaySending": {
+    "message": "O relé envia a transação. Isso pode levar alguns minutos. Mantenha o Bread aberto.",
+    "englishSource": "The relay sends the transaction. This can take some minutes. Keep Bread open."
+  },
+  "epochDepositRelayLockedBody": {
+    "message": "Seu depósito de $amount$ está no The Compact na $network$, mas a Epoch não iniciou a ponte. Tente novamente a ponte ou retire o depósito de volta para o seu endereço de depósito.",
+    "englishSource": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to your deposit address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "epochDepositRelayWithdrawnBody": {
+    "message": "O depósito voltou para o seu endereço de depósito $address$. Um novo depósito nesse endereço pode utilizar os tokens que ainda estão lá.",
+    "englishSource": "The deposit went back to your deposit address $address$. A new deposit to that address can use the tokens that are still there.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
   "recoverLockedFunds": {
     "message": "Recuperar fundos bloqueados na ponte",
     "englishSource": "Recover locked bridge funds"
@@ -11181,6 +11234,41 @@
       }
     }
   },
+  "recoverFundsRelayAddress": {
+    "message": "Seu endereço de depósito",
+    "englishSource": "Your deposit address"
+  },
+  "recoverFundsRelayWithdrawBlocksBridge": {
+    "message": "A retirada forçada bloqueia novas transferências rápidas (Fast bridge-ins) de $token$ a partir do seu endereço de depósito. Depois de recuperar seus fundos, desative a retirada para realizar novas transferências.",
+    "englishSource": "Forced withdrawal blocks new Fast bridge-ins of $token$ from your deposit address. After you recover your funds, disable withdrawal to bridge again.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawn": {
+    "message": "Os tokens estão de volta no seu endereço de depósito $address$.",
+    "englishSource": "The tokens are back at your deposit address $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawnDepositAgain": {
+    "message": "Os tokens estão de volta ao seu endereço de depósito na $network$. Para transferi-los, inicie um novo depósito do mesmo token nesse endereço. Insira o valor que você retirou ou um valor menor. Você não precisa enviar os tokens novamente.",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayNewDeposit": {
+    "message": "Iniciar um novo depósito",
+    "englishSource": "Start a new deposit"
+  },
   "bridgeWithdrawalTitle": {
     "message": "Verifique o acesso rápido à ponte",
     "englishSource": "Check Fast bridge access"
@@ -11188,6 +11276,10 @@
   "bridgeWithdrawalChecking": {
     "message": "Verificando o status de retirada deste token e desta carteira.",
     "englishSource": "Checking the withdrawal status for this token and wallet."
+  },
+  "bridgeWithdrawalRelayChecking": {
+    "message": "Verificando o status de retirada desse token e seu endereço de depósito.",
+    "englishSource": "Checking the withdrawal status for this token and your deposit address."
   },
   "bridgeWithdrawalCheckFailed": {
     "message": "Não foi possível verificar o status da retirada. Tente novamente antes de usar a ponte Fast.",
@@ -11216,6 +11308,14 @@
   "bridgeWithdrawalEffect": {
     "message": "Isso desativa a retirada forçada para esse bloqueio. Os fundos já recuperados permanecem na sua carteira. Uma nova solicitação de recuperação inicia um novo período de espera. Essa transação exige uma taxa de rede.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay in your wallet. A new recovery request starts a new waiting period. This transaction requires a network fee."
+  },
+  "bridgeWithdrawalRelayEffect": {
+    "message": "Isso desativa a retirada forçada para esse bloqueio. Os fundos já recuperados permanecem no seu endereço de depósito. Uma nova solicitação de recuperação inicia um novo período de espera. O relé paga a taxa de rede para você.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
+  },
+  "bridgeWithdrawalRelayEffectNoFee": {
+    "message": "Isso desativa a retirada forçada para esse bloqueio. Os fundos já recuperados permanecem no seu endereço de depósito. Uma nova solicitação de recuperação inicia um novo período de espera.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Abra sua carteira EVM conectada e aprove a transação na $network$. Aguarde aqui pela confirmação.",
@@ -12690,6 +12790,19 @@
   "depositFlowRelayAgain": {
     "message": "Tente novamente",
     "englishSource": "Try again"
+  },
+  "depositFlowRecoverDeposit": {
+    "message": "Recuperar depósito",
+    "englishSource": "Recover deposit"
+  },
+  "depositFlowRelayLocked": {
+    "message": "A Epoch não iniciou a ponte. Seu depósito está bloqueado no The Compact na rede $network$ e está seguro. Recupere-o para tentar novamente a ponte ou para retirá-lo.",
+    "englishSource": "Epoch did not start the bridge. Your deposit is locked in The Compact on $network$ and is safe. Recover it to retry the bridge or to withdraw it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowRelayFeeUnavailable": {
     "message": "A taxa de retransmissão não está disponível para este token no momento. Tente novamente mais tarde.",

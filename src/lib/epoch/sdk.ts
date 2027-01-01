@@ -76,6 +76,7 @@ export async function getEpochSdk(opts?: {
     if (relay !== null) {
       return getRelaySdk(relay.address, opts.chainId ?? sepolia.id, opts.allocatorUrl, opts.relayHooks);
     }
+    if (opts.relayHooks !== undefined) return null;
   }
   const onNativeSendFailure = opts?.onNativeSendFailure;
   const { address } = await getEvmConnection();

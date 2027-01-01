@@ -18,6 +18,7 @@ import {
   type Harness
 } from './harness';
 import { ChainIntegrityError, RpcUnavailableError } from '../src/chain';
+import { THE_COMPACT } from '../src/recovery';
 import { SPONSOR_RESERVE_GAS } from '../src/routes/account';
 
 const ADDRESS = `0x${'12'.repeat(20)}`;
@@ -70,7 +71,8 @@ describe('GET /v1/account', () => {
         { token: USDC, balance: '2500000' },
         { token: NATIVE, balance: '100' }
       ],
-      relayerFunded: true
+      relayerFunded: true,
+      sponsorsRecovery: true
     });
     expect(harness.reader.calls).toEqual([{ chainId: 8453, address, tokens: [USDC, NATIVE] }]);
     expect(harness.reader.relayers).toEqual([TEST_EXECUTOR]);
@@ -86,6 +88,20 @@ describe('GET /v1/account', () => {
     // The estimate and the quote check the relayer in deduct mode, so this read asks for no relayer funds.
     expect(body.relayerFunded).toBeNull();
     expect(harness.reader.relayers).toEqual([undefined]);
+  });
+
+  it.each<[string, string, string[] | undefined, boolean]>([
+    ['deduct', 'no allowedTargets', undefined, true],
+    ['deduct', 'allowedTargets with The Compact', [TARGET, THE_COMPACT], true],
+    ['deduct', 'allowedTargets without The Compact', [TARGET], false],
+    ['sponsor', 'no allowedTargets', undefined, true],
+    ['sponsor', 'allowedTargets with The Compact', [TARGET, THE_COMPACT], true],
+    ['sponsor', 'allowedTargets without The Compact', [TARGET], false]
+  ])('answers sponsorsRecovery in %s mode for a chain with %s', async (gasMode, _name, allowedTargets, expected) => {
+    const entry = chainEntry(allowedTargets === undefined ? {} : { allowedTargets });
+    const harness = createHarness({ gasMode, relayConfig: relayConfigOf({ '8453': entry }), chains: [8453] });
+    const body = await bodyOf(await send(harness, accountPath('8453', ADDRESS)));
+    expect(body.sponsorsRecovery).toBe(expected);
   });
 
   describe('the sponsor reserve', () => {

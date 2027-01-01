@@ -11068,6 +11068,59 @@
     "message": "Epoch는 이 예치금에 대해 다른 잠금 코드를 반환했습니다. 대신 예치금을 인출하십시오.",
     "englishSource": "Epoch returned a different lock for this deposit. Withdraw the deposit instead."
   },
+  "epochDepositErrorRelayNotSponsored": {
+    "message": "현재 릴레이는 이 복구 비용을 지불하지 않습니다. 귀하의 자금은 여전히 잠겨 있으며 안전합니다. 나중에 다시 시도해 주십시오.",
+    "englishSource": "The relay does not pay for this recovery now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayLimited": {
+    "message": "현재 복구 요청이 너무 많이 접수되었습니다. 귀하의 자금은 여전히 잠겨 있으며 안전하게 보관되어 있습니다. 나중에 다시 시도해 주십시오.",
+    "englishSource": "There were too many recovery requests for now. Your funds are still locked and safe. Try again later."
+  },
+  "epochDepositErrorRelayUnavailable": {
+    "message": "현재 릴레이 서비스를 이용할 수 없습니다. 귀하의 자금은 여전히 잠겨 있으며 안전합니다. 몇 분 후에 다시 시도해 주십시오.",
+    "englishSource": "The relay is not available now. Your funds are still locked and safe. Try again in some minutes."
+  },
+  "epochDepositErrorRelayPending": {
+    "message": "거래가 아직 확정되지 않았으며, 여전히 처리될 수 있습니다. 몇 분 정도 기다린 후, 다시 시도하기 전에 이곳을 다시 확인해 주십시오.",
+    "englishSource": "The transaction is not confirmed yet, and it can still go through. Wait some minutes, then look here again before you try again."
+  },
+  "epochDepositErrorRelayFailed": {
+    "message": "거래가 처리되지 않았습니다. 귀하의 자금은 여전히 잠겨 있으며 안전합니다. 다시 시도해 주십시오.",
+    "englishSource": "The transaction did not go through. Your funds are still locked and safe. Try again."
+  },
+  "epochDepositErrorRelayDisable": {
+    "message": "현재 릴레이에서 인출을 중지할 수 없습니다. 귀하의 자금은 안전합니다. 나중에 다시 시도해 주십시오.",
+    "englishSource": "The relay could not turn off the withdrawal now. Your funds are safe. Try again later."
+  },
+  "epochDepositRelayPaysFee": {
+    "message": "릴레이가 사용자를 대신해 네트워크 수수료를 지불합니다.",
+    "englishSource": "The relay pays the network fee for you."
+  },
+  "epochDepositRelaySending": {
+    "message": "릴레이가 트랜잭션을 전송합니다. 이 과정은 몇 분 정도 소요될 수 있습니다. Bread 앱을 계속 열어 두십시오.",
+    "englishSource": "The relay sends the transaction. This can take some minutes. Keep Bread open."
+  },
+  "epochDepositRelayLockedBody": {
+    "message": "$amount$ 예치금은 $network$의 The Compact에 있지만, Epoch가 브리지를 시작하지 않았습니다. 브리지를 다시 시도하거나, 예치금을 예치 주소로 인출하십시오.",
+    "englishSource": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to your deposit address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "epochDepositRelayWithdrawnBody": {
+    "message": "입금된 토큰은 귀하의 입금 주소 $address$로 반환되었습니다. 해당 주소로 새로운 입금을 할 경우, 아직 남아 있는 토큰을 사용할 수 있습니다.",
+    "englishSource": "The deposit went back to your deposit address $address$. A new deposit to that address can use the tokens that are still there.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
   "recoverLockedFunds": {
     "message": "잠긴 브리지 자금 복구",
     "englishSource": "Recover locked bridge funds"
@@ -11172,6 +11225,41 @@
       }
     }
   },
+  "recoverFundsRelayAddress": {
+    "message": "입금 주소",
+    "englishSource": "Your deposit address"
+  },
+  "recoverFundsRelayWithdrawBlocksBridge": {
+    "message": "강제 인출은 귀하의 예치 주소에서 $token$의 새로운 Fast 브리지 인을 차단합니다. 자금을 회수한 후에는 다시 브리지를 이용하려면 인출 기능을 비활성화하십시오.",
+    "englishSource": "Forced withdrawal blocks new Fast bridge-ins of $token$ from your deposit address. After you recover your funds, disable withdrawal to bridge again.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawn": {
+    "message": "토큰이 귀하의 예치 주소 $address$로 돌아왔습니다.",
+    "englishSource": "The tokens are back at your deposit address $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayWithdrawnDepositAgain": {
+    "message": "토큰은 $network$의 귀하의 입금 주소로 돌아왔습니다. 토큰을 이체하려면, 해당 주소에서 동일한 토큰에 대한 새로운 입금을 시작하십시오. 인출한 금액 이하를 입력하십시오. 토큰을 다시 보낼 필요는 없습니다.",
+    "englishSource": "The tokens are back at your deposit address on $network$. To bridge them, start a new deposit of the same token there. Enter the amount you withdrew or less. You do not need to send the tokens again.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "recoverFundsRelayNewDeposit": {
+    "message": "새로운 입금 시작",
+    "englishSource": "Start a new deposit"
+  },
   "bridgeWithdrawalTitle": {
     "message": "Fast Bridge 접속 확인",
     "englishSource": "Check Fast bridge access"
@@ -11179,6 +11267,10 @@
   "bridgeWithdrawalChecking": {
     "message": "이 토큰과 지갑의 인출 상태를 확인 중입니다.",
     "englishSource": "Checking the withdrawal status for this token and wallet."
+  },
+  "bridgeWithdrawalRelayChecking": {
+    "message": "이 토큰의 인출 상태와 귀하의 입금 주소를 확인 중입니다.",
+    "englishSource": "Checking the withdrawal status for this token and your deposit address."
   },
   "bridgeWithdrawalCheckFailed": {
     "message": "인출 상태를 확인할 수 없습니다. Fast 브릿지를 사용하기 전에 다시 시도해 주십시오.",
@@ -11207,6 +11299,14 @@
   "bridgeWithdrawalEffect": {
     "message": "이렇게 하면 해당 잠금에 대한 강제 인출이 해제됩니다. 이미 복구된 자금은 지갑에 그대로 남아 있습니다. 새로운 복구 요청을 하면 새로운 대기 기간이 시작됩니다. 이 거래에는 네트워크 수수료가 필요합니다.",
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay in your wallet. A new recovery request starts a new waiting period. This transaction requires a network fee."
+  },
+  "bridgeWithdrawalRelayEffect": {
+    "message": "이렇게 하면 해당 잠금에 대한 강제 인출이 해제됩니다. 이미 복구된 자금은 귀하의 예치 주소에 그대로 남아 있습니다. 새로운 복구 요청을 하면 새로운 대기 기간이 시작됩니다. 릴레이가 귀하를 대신해 네트워크 수수료를 지불합니다.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
+  },
+  "bridgeWithdrawalRelayEffectNoFee": {
+    "message": "이렇게 하면 해당 잠금에 대한 강제 인출이 해제됩니다. 이미 복구된 자금은 귀하의 예치 주소에 그대로 남아 있습니다. 새로운 복구 요청을 하면 새로운 대기 기간이 시작됩니다.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "연결된 EVM 지갑을 열고 $network$에서 거래를 승인하십시오. 여기서 확인이 완료될 때까지 기다리십시오.",
@@ -12681,6 +12781,19 @@
   "depositFlowRelayAgain": {
     "message": "다시 시도해 보세요",
     "englishSource": "Try again"
+  },
+  "depositFlowRecoverDeposit": {
+    "message": "입금 복구",
+    "englishSource": "Recover deposit"
+  },
+  "depositFlowRelayLocked": {
+    "message": "Epoch는 브릿지를 시작하지 않았습니다. 귀하의 예치금은 $network$의 The Compact에 잠겨 있으며 안전합니다. 브릿지를 다시 시도하거나 자금을 인출하려면 예치금을 복구하십시오.",
+    "englishSource": "Epoch did not start the bridge. Your deposit is locked in The Compact on $network$ and is safe. Recover it to retry the bridge or to withdraw it.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
   },
   "depositFlowRelayFeeUnavailable": {
     "message": "현재 이 토큰에 대해서는 릴레이 수수료가 제공되지 않습니다. 나중에 다시 시도해 주십시오.",

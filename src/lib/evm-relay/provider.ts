@@ -79,7 +79,10 @@ export type RelaySendFee = (calls: BatchCall[], replaces?: RelayReviewedFee) => 
 /** Checks the calls of a send before a fee quote or signature is requested. */
 export type RelaySendCheck = (calls: BatchCall[]) => void | Promise<void>;
 
-/** The options that go to each send of the provider. */
+/**
+ * The options that go to each send of the provider. With `recovery`, each send is a recovery of that lock: one call and
+ * no fee, so do not give `fee` or `feeFor` with it.
+ */
 export interface RelaySendHooks extends RelaySubmitOptions {
   /** A flow-specific check of the calls that are about to be signed. */
   checkCalls?: RelaySendCheck;
@@ -88,6 +91,12 @@ export interface RelaySendHooks extends RelaySubmitOptions {
    * Without it, each send uses `fee`.
    */
   feeFor?: RelaySendFee;
+  /**
+   * Runs when a send ended with an error, with the error that the caller of the send gets, before the caller gets it.
+   * A library between the provider and the flow can drop the typed error (it keeps the text alone); this hook keeps it.
+   * It does not run for a request that is refused before its send starts (bad parameters, a call of an earlier batch).
+   */
+  onSendError?: (error: unknown) => void;
 }
 
 export interface RelayProviderOptions extends RelaySubmitterOptions, RelaySendHooks {
@@ -138,23 +147,27 @@ function calldata(value: unknown): Hex {
 }
 
 /**
- * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign` and `onJob` go to each
- * `submit`, so a flow that uses the provider also gets the review check and the durable job reference. A provider
- * `fee` pays only the send that uses its quoted sequence; use `feeFor` when a flow sends more than once. With
- * `feeFor`, each send asks it for its own reviewed fee first. Throws a `TypeError` when both `fee` and `feeFor` are
- * given. See the module comment.
+ * A relay EIP-1193 provider for one relay address on one chain. The optional `beforeSign`, `onJob` and `recovery` go
+ * to each `submit`, so a flow that uses the provider also gets the review check and the durable job reference. A
+ * provider `fee` pays only the send that uses its quoted sequence; use `feeFor` when a flow sends more than once. With
+ * `feeFor`, each send asks it for its own reviewed fee first. Throws a `TypeError` when more than one of `fee`,
+ * `feeFor` and `recovery` is given. See the module comment.
  */
 export function createRelayProvider(options: RelayProviderOptions): RelayProvider {
-  const { rpcUrl, feeFor, checkCalls } = options;
+  const { rpcUrl, feeFor, checkCalls, recovery, onSendError } = options;
   if (feeFor !== undefined && options.fee !== undefined) {
     throw new TypeError('relay provider: give a fee or a fee function, not both');
+  }
+  if (recovery !== undefined && (feeFor !== undefined || options.fee !== undefined)) {
+    throw new TypeError('relay provider: a recovery pays no fee');
   }
   const submitter = createRelaySubmitter(options);
   const { chainId, address } = submitter;
   const submitOptions: RelaySubmitOptions = {
     beforeSign: options.beforeSign,
     onJob: options.onJob,
-    fee: options.fee
+    fee: options.fee,
+    recovery
   };
   const readRpc = options.readRpc ?? ((method, params) => relayRpcRead(rpcUrl, method, params));
   let sendQueue: Promise<void> = Promise.resolve();
@@ -292,6 +305,7 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
       } catch (error) {
         const thrown = error instanceof TypeError ? invalidParams(error.message) : error;
         if (attempt !== undefined && thrown instanceof Error) attempt.error = thrown;
+        onSendError?.(thrown);
         throw thrown;
       }
     };

@@ -146,6 +146,17 @@ describe('fetchRelayAccount', () => {
     expect(account.relayerFunded).toBe(read);
   });
 
+  it.each([true, false])('reads sponsorsRecovery %s', async sponsorsRecovery => {
+    const body = { ...deductAccountBody(), sponsorsRecovery };
+    const account = await fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, body)) });
+    expect(account.sponsorsRecovery).toBe(sponsorsRecovery);
+  });
+
+  it('leaves sponsorsRecovery out for an older service that does not have the field', async () => {
+    const account = await fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, deductAccountBody())) });
+    expect(account).not.toHaveProperty('sponsorsRecovery');
+  });
+
   it('ignores the fee table of an older service shape', async () => {
     const body = { ...deductAccountBody(), fees: [{ token: USDC, fee: '1' }] };
     const account = await fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, body)) });
@@ -222,7 +233,8 @@ describe('fetchRelayAccount', () => {
     ['missing allowed targets', { allowedTargets: undefined }],
     ['balances that is not a list', { balances: {} }],
     ['balances for a read without tokens', { balances: [{ token: USDC, balance: '1' }] }],
-    ['relayerFunded as a string', { relayerFunded: 'false' }]
+    ['relayerFunded as a string', { relayerFunded: 'false' }],
+    ['sponsorsRecovery as a string', { sponsorsRecovery: 'true' }]
   ])('refuses %s', async (_name, change) => {
     const body = Array.isArray(change) ? change : { ...accountBody(), ...change };
     const error = await failure(fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, body)) }));
@@ -309,6 +321,17 @@ describe('relaySubmissionBody', () => {
       validUntil,
       signature
     });
+  });
+
+  it('writes the lock id of a recovery claim as a decimal string, and no quote', () => {
+    const lockId = (1n << 256n) - 1n;
+    const body = relaySubmissionBody(submission({ recovery: { lockId } }));
+    expect(body.recovery).toEqual({ lockId: lockId.toString() });
+    expect(body).not.toHaveProperty('quote');
+  });
+
+  it('writes no recovery field without a claim', () => {
+    expect(relaySubmissionBody(submission())).not.toHaveProperty('recovery');
   });
 
   it.each([

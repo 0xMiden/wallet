@@ -48,6 +48,7 @@ import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
 import { getCrashBuildIdentity } from './crash-build';
 import { annotateCrash } from './crash-diagnostics';
 import { encodingVariantsOf } from './egress-guard';
+import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { containsSeedMaterial } from './redact';
 import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diagnostics';
 import { beginFlow, classifyError } from './report-flow';
@@ -4739,6 +4740,66 @@ it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PI
   expect(objectAt(objectAt(fifth, 'extra'), 'walletDiagnostics')).not.toHaveProperty('swapSettleKind');
   expect(wireText()).not.toContain(noteId);
   expect(wireText()).not.toContain(orderId);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('emits closed proposalCreateApi and proposalCreateFamily diagnostics for custom proposal rejections without leaks', async () => {
+  const cases = [
+    {
+      api: 'pswap_cancel' as const,
+      error: new Error(
+        `validation failed for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+      ),
+      family: 'unmatched'
+    },
+    {
+      api: 'pswap_consume' as const,
+      error: new Error(
+        `failed to build transaction request: ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount}`
+      ),
+      family: 'sdk_request_build'
+    },
+    {
+      api: 'claim_packet_consume' as const,
+      error: new Error(
+        `failed to execute transaction: invalid transaction request: note with details commitment ${POISON.noteId} has already been consumed`
+      ),
+      family: 'request_note_consumed'
+    },
+    {
+      api: 'claim_packet_reclaim' as const,
+      error: Object.assign(
+        new Error('No valid input notes remain to consume; all input notes were already spent or invalid'),
+        { name: 'EmptyIgnoredInputNotesError' }
+      ),
+      family: 'empty_ignored_input_notes'
+    }
+  ];
+
+  for (const item of cases) {
+    observeProposalCreateRejection(item.error, item.api);
+    annotateCrash(item.error, { proposalStep: 'proposal_create' });
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      error: item.error
+    });
+  }
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(cases.length);
+  cases.forEach((item, index) => {
+    const event = events[index];
+    if (!event) throw new Error('Expected Sentry event');
+    expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+      expect.objectContaining({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: item.api,
+        proposalCreateFamily: item.family
+      })
+    );
+  });
   expect(leaksIn(wireText())).toEqual([]);
 });
 

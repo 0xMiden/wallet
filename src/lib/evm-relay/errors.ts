@@ -11,6 +11,7 @@ export type RelayKnownErrorCode =
   | 'invalid_fee_quote'
   | 'fee_token_not_accepted'
   | 'fee_not_needed'
+  | 'recovery_not_sponsored'
   | 'price_unavailable'
   | 'bad_signature'
   | 'stale_request'
@@ -36,6 +37,7 @@ export const RELAY_ERROR_CODES: readonly RelayKnownErrorCode[] = [
   'invalid_fee_quote',
   'fee_token_not_accepted',
   'fee_not_needed',
+  'recovery_not_sponsored',
   'price_unavailable',
   'bad_signature',
   'stale_request',
@@ -111,6 +113,8 @@ export type RelayRefusalReason =
   | 'fee-price-unavailable'
   /** The quote expired or the relay sequence changed. Ask for a new quote. */
   | 'quote-expired'
+  /** The batch is a recovery with no fee, and the relayer does not say that it relays one (`sponsorsRecovery`). */
+  | 'recovery-not-sponsored'
   /** A call goes to a target that the relayer does not allow. */
   | 'target-not-allowed'
   /** The batch has more calls than the relay takes. */
@@ -247,6 +251,7 @@ export function relaySubmitFailure(error: unknown): RelaySubmitFailure {
     case 'invalid_fee_quote':
     case 'fee_token_not_accepted':
     case 'fee_not_needed':
+    case 'recovery_not_sponsored':
     case 'bad_signature':
     case 'stale_request':
     case 'simulation_failed':
