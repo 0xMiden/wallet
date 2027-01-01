@@ -941,7 +941,8 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
       if (reportFailure) {
         const finalCause: WalletStorageRecoveryCause =
           cause !== 'unknown' ? cause : isWasmTrap(error) ? 'wasm_error' : 'unknown';
-        if ((stage as WalletStorageRecoveryStage) === 'journal_write') {
+        const isJournalWriteStage = (value: WalletStorageRecoveryStage): boolean => value === 'journal_write';
+        if (isJournalWriteStage(stage)) {
           reportWalletStorageRecoveryFailed(stage, hasRetainedJournal, finalCause, journalStep);
         } else {
           reportWalletStorageRecoveryFailed(stage, hasRetainedJournal, finalCause);
