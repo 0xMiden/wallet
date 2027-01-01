@@ -27,7 +27,7 @@ import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
 import { getEpochAllocatorUrl } from 'lib/remote-config/values';
-import { type EpochExecutePhase, markReownAbsenceReason, walletRaised } from 'lib/telemetry/bridge-receive-failure';
+import { type EpochExecutePhase, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { markReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import {
@@ -502,7 +502,10 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
         ),
         ...(connection.isNative ? { onNativeSendFailure } : {})
       });
-      if (!sdk) throw walletRaised(new Error('Connect an EVM wallet first'));
+      if (!sdk) {
+        activeConnection = undefined;
+        throw walletRaised(new Error('Connect an EVM wallet first'));
+      }
       const assertOwnedCurrent = async () => {
         if (!claimedOperation || !row) throw new Error('Bridge operation terms changed');
         connection = await getEvmSourceConnection(reviewedSource, sourceChainId);
@@ -543,7 +546,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
           activeConnection = undefined;
           beforeSolveTermsChanged = true;
           nativeSendFailure = undefined;
-          throw markReownAbsenceReason(walletRaised(new Error('Bridge operation terms changed')), 'terms_changed');
+          throw walletRaised(new Error('Bridge operation terms changed'));
         }
         activeConnection = connection;
       };
@@ -606,7 +609,7 @@ export const useEpochStore = create<EpochStore>((set, get) => ({
             const marked = new Error(solveError);
             if (markReownNativeFailure(marked, nativeFailure)) diagnosticCause = marked;
           } else if (beforeSolveTermsChanged) {
-            diagnosticCause = markReownAbsenceReason(walletRaised(new Error(solveError)), 'terms_changed');
+            diagnosticCause = walletRaised(new Error(solveError));
           }
           await updateBridgedReceivePhase(bridgeReceiveTxId, 'failed', {
             ...(unconfirmed ? { errorId } : { error: solveError }),

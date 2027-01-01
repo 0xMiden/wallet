@@ -11,7 +11,7 @@ import { reportOpenRelayJob } from 'lib/evm-relay/open-jobs';
 import type { RelaySendHooks } from 'lib/evm-relay/provider';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { updateBridgedReceivePhase } from 'lib/miden/transaction/complete';
-import { classifyReownAbsenceReason } from 'lib/telemetry/bridge-receive-failure';
+import { bridgeReceiveIdentity, classifyReownAbsenceReason } from 'lib/telemetry/bridge-receive-failure';
 import { readReownNativeFailure, type ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import type { EVMToMidenQuote } from './bridge';
@@ -280,7 +280,7 @@ it('preserves non-request_expired native wallet error observations on epoch_solv
 it.each([
   ['switched wallet', { address: '0xother', isNative: true }],
   ['disconnected wallet', { address: undefined, isNative: true }]
-])('omits requestClient and marks terms_changed on epoch_solve when beforeSolve sees %s', async (_label, next) => {
+])('omits requestClient and preserves walletRaised on epoch_solve when beforeSolve sees %s', async (_label, next) => {
   mockConnection.mockResolvedValueOnce({ address: '0xowner', isNative: true }).mockResolvedValueOnce(next);
   mockBuildIntent.mockImplementationOnce(async (_sdk: unknown, _params: unknown, beforeSolve?: () => Promise<void>) => {
     try {
@@ -302,7 +302,22 @@ it.each([
   const details = mockUpdatePhase.mock.calls[0]?.[2];
   expect(details?.failure?.step).toBe('epoch_solve');
   expect(details?.failure).not.toHaveProperty('requestClient');
-  expect(classifyReownAbsenceReason(details?.failure?.cause)).toBe('terms_changed');
+  expect(classifyReownAbsenceReason(details?.failure?.cause)).toBe('wallet_raised');
+  expect(bridgeReceiveIdentity({ route: 'epoch', ...details?.failure })).toContain('evm error none');
+});
+
+it('omits requestClient on epoch_execute when getEpochSdk returns null', async () => {
+  mockConnection.mockResolvedValue({ address: '0xowner', isNative: true });
+  mockGetEpochSdk.mockResolvedValueOnce(null);
+  useEpochStore.setState({ flow: 'evm-to-miden', status: 'quoted', quote });
+
+  await useEpochStore.getState().executeEVMToMiden('row-1');
+
+  expect(mockUpdatePhase).toHaveBeenCalledTimes(1);
+  const details = mockUpdatePhase.mock.calls[0]?.[2];
+  expect(details?.failure?.step).toBe('epoch_execute');
+  expect(details?.failure?.epochExecutePhase).toBe('sdk_init');
+  expect(details?.failure).not.toHaveProperty('requestClient');
 });
 
 it('keeps a deposit that a refused allocation left in The Compact on the row, for recovery (#2120)', async () => {
