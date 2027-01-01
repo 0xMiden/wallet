@@ -1474,7 +1474,8 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (inherited.completionStep === undefined && isSigningTimeoutProposalStep(inherited.proposalStep)) {
       annotateSigningTimeout(report, snapshotSigningTimeout(failure.error));
     }
-    if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
+    const offscreenGuardian = realm === 'offscreen' ? snapshotOffscreenGuardian(failure.error) : undefined;
+    if (offscreenGuardian !== undefined) annotateOffscreenGuardian(report, offscreenGuardian);
     if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);
     if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {
       const kernelProgram = snapshotKernelProgram(failure.error) ?? classifyKernelProgramDiagnostics(failure.error);
@@ -1544,8 +1545,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ? safeOwnDiagnosticData(failure, 'headOfLine')
         : undefined;
     const isApprovalExpired =
+      outcome === 'failed' &&
       reason === undefined &&
       (identity === 'ERR_MULTISIG_APPROVAL_EXPIRED' || identity.endsWith('; ERR_MULTISIG_APPROVAL_EXPIRED'));
+    const offscreenReexecution =
+      offscreenGuardian?.offscreenGuardianPass === 'reexecution' &&
+      (offscreenGuardian.offscreenGuardianSubstep === 'prepare_tip' ||
+        offscreenGuardian.offscreenGuardianSubstep === 'request_guard' ||
+        offscreenGuardian.offscreenGuardianSubstep === 'request_observation' ||
+        offscreenGuardian.offscreenGuardianSubstep === 'execute_request' ||
+        offscreenGuardian.offscreenGuardianSubstep === 'ignored_input_notes');
     const approvalExpired = isApprovalExpired ? safeOwnDiagnosticData(failure, 'approvalExpiredContext') : undefined;
     const rawProofWindow = safeOwnDiagnosticData(failure, 'proofWindow');
     annotateTerminalReport(report, {
@@ -1592,7 +1601,11 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       preSubmitDominantPhase: isApprovalExpired
         ? safeOwnDiagnosticData(approvalExpired, 'preSubmitDominantPhase')
         : undefined,
-      approvalExpiredReexecution: isApprovalExpired ? (isFailedReexecution(failure.error) ? 'yes' : 'no') : undefined,
+      approvalExpiredReexecution: isApprovalExpired
+        ? isFailedReexecution(failure.error) || offscreenReexecution
+          ? 'yes'
+          : 'no'
+        : undefined,
       submitHidden: refused ? submitHiddenAnswer(failure.hiddenDuringSubmit) : undefined,
       submitLeg: refused ? submitLegBucket(failure.submitLegMs) : undefined
     });

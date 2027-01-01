@@ -38,6 +38,7 @@ import {
   annotateOffscreenTransport,
   annotateTimeoutOrigin
 } from './offscreen-deadline-diagnostics';
+import { annotateOffscreenGuardian } from './offscreen-guardian-diagnostics';
 import assertions from './protocol-assertions.json';
 import {
   annotateTerminalReport,
@@ -4279,5 +4280,101 @@ describe('ERR_MULTISIG_APPROVAL_EXPIRED pre-submit diagnostics', () => {
       expect(sent).toMatchObject({ approvalExpiredReexecution: 'no' });
     }
     expect(JSON.stringify(snapshotCrashDiagnostics(reported(2)))).not.toContain(ACCOUNT);
+  });
+
+  it('derives approvalExpiredReexecution from offscreen re-execution execute substeps only on failed offscreen reports', async () => {
+    const offscreenError = (substep: 'execute_request' | 'prove_local', pass: 'initial' | 'reexecution') => {
+      const err = new Error(
+        `Offscreen call 'guardianPipeline' failed: assertion failed with error code: 14711467048979633531 ${ACCOUNT}`
+      );
+      annotateOffscreenGuardian(err, {
+        offscreenGuardianSubstep: substep,
+        offscreenGuardianPass: pass,
+        offscreenGuardianErrorClass: 'error',
+        offscreenGuardianSignReason: 'none',
+        offscreenGuardianSubmitGateReason: 'none'
+      });
+      return err;
+    };
+    const inlineAnnotated = approvalExpiredError();
+    annotateOffscreenGuardian(inlineAnnotated, {
+      offscreenGuardianSubstep: 'execute_request',
+      offscreenGuardianPass: 'reexecution',
+      offscreenGuardianErrorClass: 'error',
+      offscreenGuardianSignReason: 'none',
+      offscreenGuardianSubmitGateReason: 'none'
+    });
+    const doubtfulWrapped = new Error('in doubt', {
+      cause: new GuardianHttpError(
+        500,
+        'Internal Server Error',
+        JSON.stringify({
+          code: 'INTERNAL_ERROR',
+          message: `assertion failed with error code: 14711467048979633531 ${ACCOUNT}`,
+          meta: { retryable: false }
+        })
+      )
+    });
+
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      error: offscreenError('execute_request', 'reexecution'),
+      approvalExpiredContext: context
+    });
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      error: offscreenError('execute_request', 'initial'),
+      approvalExpiredContext: context
+    });
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      error: offscreenError('prove_local', 'reexecution'),
+      approvalExpiredContext: context
+    });
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      error: inlineAnnotated,
+      approvalExpiredContext: context
+    });
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      outcome: 'unconfirmed',
+      error: doubtfulWrapped,
+      proofWindow: '30_to_180_blocks',
+      approvalExpiredContext: context
+    });
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      outcome: 'landed',
+      error: approvalExpiredError(),
+      approvalExpiredContext: context
+    });
+    await settle();
+
+    expect(snapshotCrashDiagnostics(reported(0))).toMatchObject({ approvalExpiredReexecution: 'yes' });
+    expect(snapshotCrashDiagnostics(reported(1))).toMatchObject({ approvalExpiredReexecution: 'no' });
+    expect(snapshotCrashDiagnostics(reported(2))).toMatchObject({ approvalExpiredReexecution: 'no' });
+    expect(snapshotCrashDiagnostics(reported(3))).toMatchObject({ approvalExpiredReexecution: 'no' });
+    const unconfirmed = snapshotCrashDiagnostics(reported(4));
+    expect(unconfirmed).toMatchObject({ proofWindow: '30_to_180_blocks' });
+    for (const key of ['preSubmitElapsed', 'preSubmitHidden', 'preSubmitDominantPhase', 'approvalExpiredReexecution']) {
+      expect(unconfirmed).not.toHaveProperty(key);
+    }
+    const landed = snapshotCrashDiagnostics(reported(5));
+    for (const key of [
+      'preSubmitElapsed',
+      'preSubmitHidden',
+      'preSubmitDominantPhase',
+      'approvalExpiredReexecution',
+      'proofWindow'
+    ]) {
+      expect(landed).not.toHaveProperty(key);
+    }
   });
 });
