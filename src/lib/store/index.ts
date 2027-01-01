@@ -769,6 +769,28 @@ export const useWalletStore = create<WalletStore>()(
       return res.result;
     },
 
+    getBorrowLoanAddress: async (accountPublicKey, loanIndex) => {
+      const res = await request({
+        type: WalletMessageType.GetBorrowLoanAddressRequest,
+        accountPublicKey,
+        loanIndex
+      });
+      assertResponse(res.type === WalletMessageType.GetBorrowLoanAddressResponse);
+      return res.address;
+    },
+
+    signBorrowLoan: async (accountPublicKey, loanIndex, loanRequest, epochClaim) => {
+      const res = await request({
+        type: WalletMessageType.SignBorrowLoanRequest,
+        accountPublicKey,
+        loanIndex,
+        request: loanRequest,
+        epochClaim
+      });
+      assertResponse(res.type === WalletMessageType.SignBorrowLoanResponse);
+      return res.result;
+    },
+
     perpsListBurners: async accountPublicKey => {
       const res = await request({
         type: WalletMessageType.PerpsListBurnersRequest,

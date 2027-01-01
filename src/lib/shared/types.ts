@@ -110,6 +110,10 @@ export enum WalletMessageType {
   SignEvmResponse = 'SIGN_EVM_RESPONSE',
   SignRelayRequest = 'SIGN_RELAY_REQUEST',
   SignRelayResponse = 'SIGN_RELAY_RESPONSE',
+  GetBorrowLoanAddressRequest = 'GET_BORROW_LOAN_ADDRESS_REQUEST',
+  GetBorrowLoanAddressResponse = 'GET_BORROW_LOAN_ADDRESS_RESPONSE',
+  SignBorrowLoanRequest = 'SIGN_BORROW_LOAN_REQUEST',
+  SignBorrowLoanResponse = 'SIGN_BORROW_LOAN_RESPONSE',
   PerpsListBurnersRequest = 'PERPS_LIST_BURN_REQUEST',
   PerpsListBurnersResponse = 'PERPS_LIST_BURN_RESPONSE',
   PerpsCreateBurnerRequest = 'PERPS_CREATE_BURN_REQUEST',
@@ -1274,6 +1278,49 @@ export interface SignRelayResponse extends WalletMessageBase {
   result: RelaySignResult;
 }
 
+export interface GetBorrowLoanAddressRequest extends WalletMessageBase {
+  type: WalletMessageType.GetBorrowLoanAddressRequest;
+  /** Miden bech32 WalletAccount.publicKey of the account that owns the loan. */
+  accountPublicKey: string;
+  loanIndex: number;
+}
+
+export interface GetBorrowLoanAddressResponse extends WalletMessageBase {
+  type: WalletMessageType.GetBorrowLoanAddressResponse;
+  address: `0x${string}`;
+}
+
+/**
+ * The parts of an Epoch compact that the backend cannot know itself, as decimal strings. An Epoch deposit call holds
+ * only the hash of its compact, which hides the Miden recipient. The backend builds the whole compact from these
+ * values, its own config and the account, and signs the deposit only when the hash is the same.
+ */
+export interface BorrowEpochClaim {
+  nonce: string;
+  /** Unix seconds. */
+  expires: string;
+  /** The smallest amount that arrives on Miden, in base units of the faucet. */
+  minTokenOut: string;
+}
+
+/**
+ * Sign with the key of one Borrow loan. The backend reads the request as untrusted JSON and signs only the calls that
+ * a loan needs (`lib/miden/borrow-key/sign-rules.ts`).
+ */
+export interface SignBorrowLoanRequest extends WalletMessageBase {
+  type: WalletMessageType.SignBorrowLoanRequest;
+  accountPublicKey: string;
+  loanIndex: number;
+  request: RelaySignRequest;
+  /** Required when the batch has an Epoch deposit. */
+  epochClaim?: BorrowEpochClaim;
+}
+
+export interface SignBorrowLoanResponse extends WalletMessageBase {
+  type: WalletMessageType.SignBorrowLoanResponse;
+  result: RelaySignResult;
+}
+
 export interface PerpsEnsureAgentResult {
   agentAddress: `0x${string}`;
   approveAgentAction?: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }>;
@@ -2340,6 +2387,8 @@ export type WalletRequest =
   | SignWordRequest
   | SignEvmRequest
   | SignRelayRequest
+  | GetBorrowLoanAddressRequest
+  | SignBorrowLoanRequest
   | PerpsListBurnersRequest
   | PerpsCreateBurnerRequest
   | PerpsRenameBurnerRequest
@@ -2475,6 +2524,8 @@ export type WalletResponse =
   | SignWordResponse
   | SignEvmResponse
   | SignRelayResponse
+  | GetBorrowLoanAddressResponse
+  | SignBorrowLoanResponse
   | PerpsListBurnersResponse
   | PerpsCreateBurnerResponse
   | PerpsRenameBurnerResponse
