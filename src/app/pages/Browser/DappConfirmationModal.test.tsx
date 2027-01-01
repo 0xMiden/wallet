@@ -534,7 +534,11 @@ describe('DappConfirmationModal - dApp transaction biometric confirmation', () =
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 1050));
     });
-    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_dapp_approval_failed', 'inline');
+    expect(reportUserVisibleError).toHaveBeenCalledWith('raw_dapp_approval_failed', 'inline', {
+      kind: 'dapp_approval_failure',
+      dappApprovalRequestType: 'transaction',
+      uiFailureKind: 'unknown'
+    });
 
     confirmMock.mockResolvedValue(true);
     await act(async () => {
@@ -863,6 +867,48 @@ describe('DappConfirmationModal - a connect asked again after its key read faile
       'req-1'
     );
   });
+
+  it.each([
+    ['explicit previousAttemptErrorKind', 'network', 'network'],
+    ['missing previousAttemptErrorKind defaulting to unavailable', undefined, 'unavailable']
+  ] as const)(
+    'reports raw_dapp_approval_failed on notice surface with %s',
+    async (_label, previousAttemptErrorKind, expectedKind) => {
+      jest.mocked(reportUserVisibleError).mockClear();
+      const prevAccount = useWalletStore.getState().currentAccount;
+      useWalletStore.setState({
+        currentAccount: {
+          name: 'Account 1',
+          publicKey: FULL_ACCOUNT_ID,
+          isPublic: true,
+          type: 'HD'
+        } as never
+      });
+      try {
+        render(
+          <DappConfirmationModal
+            request={Object.assign(buildRequest(), {
+              previousAttemptError: 'Account not found',
+              ...(previousAttemptErrorKind !== undefined ? { previousAttemptErrorKind } : {})
+            })}
+            accountId={FULL_ACCOUNT_ID}
+            onResolve={jest.fn()}
+          />
+        );
+        expect(screen.getByTestId('connect-error')).toHaveTextContent('Account not found');
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 1050));
+        });
+        expect(reportUserVisibleError).toHaveBeenCalledWith('raw_dapp_approval_failed', 'notice', {
+          kind: 'dapp_approval_failure',
+          dappApprovalRequestType: 'connect',
+          uiFailureKind: expectedKind
+        });
+      } finally {
+        useWalletStore.setState({ currentAccount: prevAccount });
+      }
+    }
+  );
 });
 
 describe('DappConfirmationModal origin', () => {

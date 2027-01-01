@@ -109,7 +109,8 @@ export const PerpsWithdraw: FC = () => {
         slippageBps
       });
     },
-    quoteErrorMessage: t('perpsFundingQuoteFailed')
+    quoteErrorMessage: t('perpsFundingQuoteFailed'),
+    producer: 'withdraw'
   });
 
   let fundingGate: 'wait' | 'short' | 'ready' = 'wait';
@@ -302,7 +303,10 @@ export const PerpsWithdraw: FC = () => {
       )}
 
       {!belowMin && (
-        <ErrorLine errorId={activeSubmitError ? 'perpsWithdrawFailed' : quoteError?.errorId}>
+        <ErrorLine
+          errorId={activeSubmitError ? 'perpsWithdrawFailed' : quoteError?.errorId}
+          errorDiagnostics={activeSubmitError ? undefined : quoteError?.diagnostics}
+        >
           {activeSubmitError ?? quoteError?.message}
         </ErrorLine>
       )}

@@ -33,6 +33,11 @@ import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
+import {
+  classifyUiFailure,
+  toDappApprovalRequestType,
+  type UiEvidenceInput
+} from 'lib/telemetry/ui-producer-diagnostics';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { HOST_MODAL_LAYER, useImperativeModalFocus } from 'lib/ui/host-modal';
 import { truncateAddress } from 'utils/string';
@@ -112,6 +117,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
     requestId: string;
     message: string;
     errorId: UserErrorId;
+    diagnostics?: UiEvidenceInput;
   } | null>(null);
   const previousAttemptError =
     request.previousAttemptError === undefined ? undefined : request.previousAttemptError || t('smthWentWrong');
@@ -124,6 +130,17 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
           ? 'raw_dapp_approval_failed'
           : 'smthWentWrong'
         : undefined;
+  const dappApprovalRequestType = toDappApprovalRequestType(request.type);
+  const shownErrorDiagnostics: UiEvidenceInput | undefined =
+    shownErrorId !== 'raw_dapp_approval_failed' || dappApprovalRequestType === undefined
+      ? undefined
+      : approvalError?.requestId === request.id
+        ? approvalError.diagnostics
+        : {
+            kind: 'dapp_approval_failure',
+            dappApprovalRequestType,
+            uiFailureKind: request.previousAttemptErrorKind ?? 'unavailable'
+          };
   const resolvedRef = useRef(false);
   // A declined or failed prompt must leave Approve tappable again, so this is its own
   // latch rather than folded into `resolvedRef`, which marks a request as settled for good.
@@ -225,10 +242,22 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
         console.error(error);
         if (currentRequestIdRef.current === requestId) {
           pendingApprovalRef.current = false;
+          const nextErrorId: UserErrorId =
+            error instanceof Error && error.message ? 'raw_dapp_approval_failed' : 'smthWentWrong';
+          const requestType = toDappApprovalRequestType(request.type);
           setApprovalError({
             requestId,
-            errorId: error instanceof Error && error.message ? 'raw_dapp_approval_failed' : 'smthWentWrong',
-            message: error instanceof Error && error.message ? error.message : t('smthWentWrong')
+            errorId: nextErrorId,
+            message: error instanceof Error && error.message ? error.message : t('smthWentWrong'),
+            ...(nextErrorId === 'raw_dapp_approval_failed' && requestType !== undefined
+              ? {
+                  diagnostics: {
+                    kind: 'dapp_approval_failure',
+                    dappApprovalRequestType: requestType,
+                    uiFailureKind: classifyUiFailure(error)
+                  }
+                }
+              : {})
           });
         }
         return;
@@ -336,7 +365,13 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                     consentChecked={standingAccessAcknowledged}
                     onConsentChange={setStandingAccessAcknowledged}
                     error={
-                      shownError === undefined ? undefined : { message: shownError, errorId: shownErrorId ?? null }
+                      shownError === undefined
+                        ? undefined
+                        : {
+                            message: shownError,
+                            errorId: shownErrorId ?? null,
+                            ...(shownErrorDiagnostics ? { diagnostics: shownErrorDiagnostics } : {})
+                          }
                     }
                   />
                 ) : (
@@ -432,7 +467,12 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                     )}
 
                     {shownError !== undefined && (
-                      <ErrorLine errorId={shownErrorId} data-testid="dapp-approval-error" className="mt-3">
+                      <ErrorLine
+                        errorId={shownErrorId}
+                        errorDiagnostics={shownErrorDiagnostics}
+                        data-testid="dapp-approval-error"
+                        className="mt-3"
+                      >
                         {shownError}
                       </ErrorLine>
                     )}

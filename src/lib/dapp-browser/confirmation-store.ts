@@ -26,6 +26,7 @@ import { PrivateDataPermission, AllowedPrivateData } from '@miden-sdk/miden-wall
 import type { NoteFlow } from 'app/confirm/note-flow';
 import type { SpendingLimitAssessment } from 'lib/miden/spending-limits/types';
 import { DappMetadata } from 'lib/miden/types';
+import type { UiFailureKind } from 'lib/telemetry/ui-producer-diagnostics';
 
 interface DAppConfirmationRequestFields {
   id: string;
@@ -49,6 +50,8 @@ interface DAppConfirmationRequestFields {
    * message, empty when it had none. The sheet shows it, and its approve button reads Retry.
    */
   previousAttemptError?: string;
+  /** Closed classification of the caught error behind `previousAttemptError`. */
+  previousAttemptErrorKind?: UiFailureKind;
   // Transaction-specific fields
   transactionMessages?: string[];
   /** Verified custom transaction notes; null when simulation did not expose their details. */

@@ -7,6 +7,7 @@ import { FlowAccent } from 'components/flow/accent';
 import { useFlowPresentation, useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
 import { NetworkModeBanner } from 'components/NetworkModeBanner';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { useCommandWorkbenchSlots } from 'screens/command/CommandWorkbench';
@@ -27,6 +28,7 @@ export interface ReviewAction {
 export interface ReviewLayoutProps {
   /** Identifies the displayed error for reporting; null marks a display that is not an error. */
   errorId?: UserErrorId | null;
+  errorDiagnostics?: UiEvidenceInput;
   /** Hero block — a `Hero` amount (bridge deposit) or a composed swap hero. */
   hero: React.ReactNode;
   /** The flow this review belongs to; colours the primary CTA. Defaults to the brand orange. */
@@ -65,9 +67,10 @@ export const ReviewLayout: React.FC<ReviewLayoutProps> = ({
   secondary,
   error,
   errorId,
+  errorDiagnostics,
   beforeActions
 }) => {
-  useUserVisibleError(error ? errorId : null, 'review');
+  useUserVisibleError(error ? errorId : null, 'review', undefined, errorDiagnostics);
   // Hide the bottom tab navbar while this review screen is mounted (no-op on
   // full-screen routes that render outside TabLayout).
   useHideNavbarWhileOpen();

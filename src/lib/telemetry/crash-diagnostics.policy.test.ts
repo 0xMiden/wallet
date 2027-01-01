@@ -20,6 +20,7 @@ import {
   BRIDGE_RECEIVE_REQUEST_CLIENTS,
   BRIDGE_RELAY_ERRORS,
   BRIDGE_SOURCE_NETWORKS,
+  BRIDGE_SOURCE_ROUTES,
   EPOCH_EXECUTE_PHASES,
   EPOCH_EXECUTE_TRANSPORT_ERRORS,
   EPOCH_SOLVE_REVERT_FAMILIES,
@@ -191,7 +192,15 @@ import {
   BRIDGE_DEPOSIT_NOTICE_STEPS,
   BRIDGE_DEPOSIT_NOTICE_ROUTES,
   BRIDGE_DEPOSIT_NOTICE_REASONS,
-  DEADLETTER_NOTE_REASONS
+  BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
+  DAPP_APPROVAL_REQUEST_TYPES,
+  DEADLETTER_NOTE_REASONS,
+  MIDEN_NAME_REGISTRATION_FAILURES,
+  MIDEN_NAME_REGISTRATION_PRODUCERS,
+  PERPS_FUNDING_QUOTE_FAILURES,
+  PERPS_FUNDING_QUOTE_PRODUCERS,
+  PREDICTIONS_ERROR_CODES,
+  PREDICTIONS_WITHDRAW_PRODUCERS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -403,7 +412,16 @@ it.each([
   ['bridgeDepositNoticeStep', BRIDGE_DEPOSIT_NOTICE_STEPS],
   ['bridgeDepositNoticeRoute', BRIDGE_DEPOSIT_NOTICE_ROUTES],
   ['bridgeDepositNoticeReason', BRIDGE_DEPOSIT_NOTICE_REASONS],
-  ['deadletterNoteReason', DEADLETTER_NOTE_REASONS]
+  ['deadletterNoteReason', DEADLETTER_NOTE_REASONS],
+  ['midenNameRegistrationProducer', MIDEN_NAME_REGISTRATION_PRODUCERS],
+  ['midenNameRegistrationFailure', MIDEN_NAME_REGISTRATION_FAILURES],
+  ['predictionsWithdrawProducer', PREDICTIONS_WITHDRAW_PRODUCERS],
+  ['predictionsErrorCode', PREDICTIONS_ERROR_CODES],
+  ['perpsFundingQuoteProducer', PERPS_FUNDING_QUOTE_PRODUCERS],
+  ['perpsFundingQuoteFailure', PERPS_FUNDING_QUOTE_FAILURES],
+  ['bridgeDepositSubmitProducer', BRIDGE_DEPOSIT_SUBMIT_PRODUCERS],
+  ['bridgeSourceRoute', BRIDGE_SOURCE_ROUTES],
+  ['dappApprovalRequestType', DAPP_APPROVAL_REQUEST_TYPES]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -508,6 +526,15 @@ it('sends the closed submit report under names and values the default scrub leav
     'bridgeDepositNoticeRoute',
     'bridgeDepositNoticeReason',
     'deadletterNoteReason',
+    'midenNameRegistrationProducer',
+    'midenNameRegistrationFailure',
+    'predictionsWithdrawProducer',
+    'predictionsErrorCode',
+    'perpsFundingQuoteProducer',
+    'perpsFundingQuoteFailure',
+    'bridgeDepositSubmitProducer',
+    'bridgeSourceRoute',
+    'dappApprovalRequestType',
     'epochExecutePhase',
     'epochExecuteTransportError',
     'epochSolveSubstep',
@@ -564,6 +591,15 @@ it('sends the closed submit report under names and values the default scrub leav
     ...BRIDGE_DEPOSIT_NOTICE_ROUTES,
     ...BRIDGE_DEPOSIT_NOTICE_REASONS,
     ...DEADLETTER_NOTE_REASONS,
+    ...MIDEN_NAME_REGISTRATION_PRODUCERS,
+    ...MIDEN_NAME_REGISTRATION_FAILURES,
+    ...PREDICTIONS_WITHDRAW_PRODUCERS,
+    ...PREDICTIONS_ERROR_CODES,
+    ...PERPS_FUNDING_QUOTE_PRODUCERS,
+    ...PERPS_FUNDING_QUOTE_FAILURES,
+    ...BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
+    ...BRIDGE_SOURCE_ROUTES,
+    ...DAPP_APPROVAL_REQUEST_TYPES,
     ...EPOCH_EXECUTE_PHASES,
     ...EPOCH_EXECUTE_TRANSPORT_ERRORS,
     ...EPOCH_SOLVE_SUBSTEPS,

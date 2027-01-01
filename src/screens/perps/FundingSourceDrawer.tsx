@@ -113,7 +113,8 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
         slippageBps
       });
     },
-    quoteErrorMessage: t('perpsFundingQuoteFailed')
+    quoteErrorMessage: t('perpsFundingQuoteFailed'),
+    producer: 'quick_fund_drawer'
   });
 
   const activeSubmitError = submitError && submitError.key === requestKey ? submitError : null;
@@ -218,7 +219,9 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
             </div>
           )}
 
-          <ErrorLine errorId={errorId}>{errorMsg}</ErrorLine>
+          <ErrorLine errorId={errorId} errorDiagnostics={activeSubmitError ? undefined : quoteError?.diagnostics}>
+            {errorMsg}
+          </ErrorLine>
           {quoteError && !activeSubmitError && (
             <Button
               size="sm"

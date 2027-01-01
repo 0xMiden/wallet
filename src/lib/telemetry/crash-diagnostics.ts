@@ -1014,8 +1014,12 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotOffscreenTransportForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
   Object.assign(snapshot, snapshotStateConflictReport(error));
-  for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
-  Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
+  const uiProducer = snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface);
+  for (const key of UI_PRODUCER_KEYS) {
+    if (key === 'bridgeSourceRoute' && own?.userErrorId === undefined && own?.userErrorSurface === undefined) continue;
+    delete snapshot[key];
+  }
+  Object.assign(snapshot, uiProducer);
   if (snapshot.storageFailureReason !== 'generation_mismatch') delete snapshot.storageGenerationMismatchKind;
   for (const key of BRIDGE_TIMEOUT_DIAGNOSTIC_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotBridgeTimeout(error));
