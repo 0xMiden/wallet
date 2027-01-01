@@ -22,7 +22,9 @@ jest.mock('lib/remote-config/values', () => ({
   getRelayChain: (chainId: number) => mockGetRelayChain(chainId)
 }));
 const mockPrice = jest.fn();
+const mockReadPrice = jest.fn();
 jest.mock('lib/evm-relay/fee-price', () => ({
+  readRelayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockReadPrice(chainId, token),
   relayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockPrice(chainId, token)
 }));
 const mockEstimate = jest.fn();
@@ -82,6 +84,10 @@ beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   mockGetRelayChain.mockReturnValue(CHAIN);
   mockPrice.mockResolvedValue(1_000_000n);
+  mockReadPrice.mockImplementation(async (chainId: number, token: string) => {
+    const priceMicroUsd = await mockPrice(chainId, token);
+    return priceMicroUsd === undefined ? { ok: false, cause: 'price_missing' } : { ok: true, priceMicroUsd };
+  });
   mockEstimate.mockResolvedValue({ fee: 10_000n });
   mockAccount.mockResolvedValue(account());
 });
@@ -94,17 +100,50 @@ describe('readRelayFeeLimit', () => {
 
   it('is unavailable with no relay config for the chain, and reads no price', async () => {
     mockGetRelayChain.mockReturnValue(null);
-    await expect(readRelayFeeLimit(8453, USDC, 6)).resolves.toMatchObject({ status: 'unavailable' });
-    expect(mockPrice).not.toHaveBeenCalled();
+    await expect(readRelayFeeLimit(8453, USDC, 6)).resolves.toEqual({
+      status: 'unavailable',
+      unitsPerRelay: 0n,
+      reserveCause: 'relay_chain_missing'
+    });
+    expect(mockReadPrice).not.toHaveBeenCalled();
   });
 
-  it.each<[string, () => void]>([
-    ['no price', () => mockPrice.mockResolvedValue(undefined)],
-    ['a failed price read', () => mockPrice.mockRejectedValue(new Error('feed down'))],
-    ['a limit below one base unit', () => mockPrice.mockResolvedValue(10n ** 12n)]
-  ])('is unavailable with %s', async (_name, arrange) => {
+  it.each<[string, () => void, string]>([
+    ['no price', () => mockPrice.mockResolvedValue(undefined), 'price_missing'],
+    ['a non-positive price', () => mockPrice.mockResolvedValue(0n), 'price_missing'],
+    ['a failed price read', () => mockPrice.mockRejectedValue(new Error('feed down')), 'limit_threw'],
+    ['a limit below one base unit', () => mockPrice.mockResolvedValue(10n ** 12n), 'limit_zero'],
+    [
+      'a propagated symbol miss cause',
+      () => mockReadPrice.mockResolvedValue({ ok: false, cause: 'agglayer_registry_not_ok' }),
+      'agglayer_registry_not_ok'
+    ]
+  ])('is unavailable with %s', async (_name, arrange, reserveCause) => {
     arrange();
-    await expect(readRelayFeeLimit(8453, USDC, 0)).resolves.toMatchObject({ status: 'unavailable' });
+    await expect(readRelayFeeLimit(8453, USDC, 0)).resolves.toEqual({
+      status: 'unavailable',
+      unitsPerRelay: 0n,
+      reserveCause
+    });
+  });
+
+  it('uses custom priceOf when provided and reports price_missing on undefined or non-positive values', async () => {
+    await expect(readRelayFeeLimit(8453, USDC, 6, async () => undefined)).resolves.toEqual({
+      status: 'unavailable',
+      unitsPerRelay: 0n,
+      reserveCause: 'price_missing'
+    });
+    await expect(readRelayFeeLimit(8453, USDC, 6, async () => 0n)).resolves.toEqual({
+      status: 'unavailable',
+      unitsPerRelay: 0n,
+      reserveCause: 'price_missing'
+    });
+    await expect(readRelayFeeLimit(8453, USDC, 6, async () => -1n)).resolves.toEqual({
+      status: 'unavailable',
+      unitsPerRelay: 0n,
+      reserveCause: 'price_missing'
+    });
+    expect(mockReadPrice).not.toHaveBeenCalled();
   });
 });
 
@@ -663,7 +702,22 @@ describe('useRelayFeeReserve', () => {
     mockPrice.mockResolvedValue(undefined);
     const { result } = renderHook(() => useRelayFeeReserve(input()));
     await flush();
-    expect(result.current.status).toBe('unavailable');
+    expect(result.current).toEqual({
+      status: 'unavailable',
+      perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n },
+      reserveCause: 'price_missing'
+    });
+
+    mockReadPrice.mockResolvedValueOnce({ ok: false, cause: 'faucet_unlisted' });
+    await act(async () => {
+      jest.advanceTimersByTime(RELAY_FEE_RESERVE_RETRY_MS);
+    });
+    await flush();
+    expect(result.current).toEqual({
+      status: 'unavailable',
+      perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n },
+      reserveCause: 'faucet_unlisted'
+    });
 
     mockPrice.mockResolvedValue(1_000_000n);
     await act(async () => {

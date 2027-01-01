@@ -5,12 +5,13 @@ import type { Address } from 'viem';
 import type { BatchCall } from 'lib/evm-relay/batch';
 import { fetchRelayAccount } from 'lib/evm-relay/client';
 import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
-import { relayFeeTokenPriceMicroUsd } from 'lib/evm-relay/fee-price';
+import { readRelayFeeTokenPriceMicroUsd } from 'lib/evm-relay/fee-price';
 import { assertRelayAccountMatches, type RelayFeeTokenValue, relayMaxFeeUnits } from 'lib/evm-relay/guards';
 import { lowerAddress } from 'lib/evm-relay/parse';
 import { estimateRelayFee, type RelayFeeAsset } from 'lib/evm-relay/quote';
 import type { RelayGasMode } from 'lib/evm-relay/types';
 import { getRelayChain } from 'lib/remote-config/values';
+import type { BridgeDepositReserveCause } from 'lib/telemetry/ui-producer-diagnostics';
 
 import type { RelayRoute } from './relay-deposit-record';
 import type { RelayEstimateCalls } from './relay-fee-estimate';
@@ -25,9 +26,12 @@ import {
 } from './relay-fee-reserve';
 
 const LOADING: RelayFeeLimit = { status: 'loading', unitsPerRelay: 0n };
-const UNAVAILABLE: RelayFeeLimit = { status: 'unavailable', unitsPerRelay: 0n };
 const ROUTES: readonly RelayRoute[] = ['agglayer', 'epoch', 'usdcx'];
 const NO_SPONSOR_CAUSE: RelaySponsorCheck = { cause: undefined };
+
+function unavailableLimit(reserveCause: BridgeDepositReserveCause): RelayFeeLimit {
+  return { status: 'unavailable', unitsPerRelay: 0n, reserveCause };
+}
 
 /** The time before the hook reads the price again after a read that gave no fee limit. */
 export const RELAY_FEE_RESERVE_RETRY_MS = 30_000;
@@ -43,18 +47,25 @@ export async function readRelayFeeLimit(
   chainId: number,
   token: Address,
   decimals: number,
-  priceOf: (chainId: number, token: Address) => Promise<bigint | undefined> = relayFeeTokenPriceMicroUsd
+  priceOf?: (chainId: number, token: Address) => Promise<bigint | undefined>
 ): Promise<RelayFeeLimit> {
   try {
     const chain = getRelayChain(chainId);
-    if (chain === null) return UNAVAILABLE;
-    const priceMicroUsd = await priceOf(chainId, token);
-    if (priceMicroUsd === undefined || priceMicroUsd <= 0n) return UNAVAILABLE;
+    if (chain === null) return unavailableLimit('relay_chain_missing');
+    let priceMicroUsd: bigint | undefined;
+    if (priceOf === undefined) {
+      const result = await readRelayFeeTokenPriceMicroUsd(chainId, token);
+      if (!result.ok) return unavailableLimit(result.cause);
+      priceMicroUsd = result.priceMicroUsd;
+    } else {
+      priceMicroUsd = await priceOf(chainId, token);
+    }
+    if (priceMicroUsd === undefined || priceMicroUsd <= 0n) return unavailableLimit('price_missing');
     const unitsPerRelay = relayMaxFeeUnits(chain, { decimals, priceMicroUsd });
-    return unitsPerRelay > 0n ? { status: 'ready', unitsPerRelay } : UNAVAILABLE;
+    return unitsPerRelay > 0n ? { status: 'ready', unitsPerRelay } : unavailableLimit('limit_zero');
   } catch (err) {
     console.warn('[deposit] the relay fee limit cannot be read', err);
-    return UNAVAILABLE;
+    return unavailableLimit('limit_threw');
   }
 }
 
@@ -466,6 +477,7 @@ function sameReserve(left: RelayFeeReserve, right: RelayFeeReserve): boolean {
   return (
     left.status === right.status &&
     left.blocked === right.blocked &&
+    left.reserveCause === right.reserveCause &&
     left.checking === right.checking &&
     left.circleEstimate === right.circleEstimate &&
     left.agglayerEstimate === right.agglayerEstimate &&

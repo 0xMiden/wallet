@@ -30,6 +30,7 @@ import {
   relayFeeHooks,
   type RelayFeeTexts,
   relayGasModeOf,
+  relayReserveCauseOf,
   relayReservesOf,
   relayReserveUnavailableOf
 } from './relay-fee-reserve';
@@ -328,6 +329,7 @@ export function useRelayFees({
     [arrivalFees, feeReserve, sourceTokenAddress, pendingDeposit]
   );
   const relayReserveUnavailable = relayReserveUnavailableOf(feeReserve, pendingDeposit);
+  const relayReserveCause = relayReserveCauseOf(feeReserve, pendingDeposit);
   // The estimate (`deduct` mode) or the account read (`sponsor` mode) shows that the relay cannot run a deposit now:
   // the amount step says why and offers no address.
   const relayBlockCause = relayBlockCauseOf(feeReserve, pendingDeposit);
@@ -376,6 +378,7 @@ export function useRelayFees({
     arrivalCircleBurn,
     relayReserves,
     relayReserveUnavailable,
+    relayReserveCause,
     relayBlockCause,
     relayCheckPending,
     bridgeAmounts,

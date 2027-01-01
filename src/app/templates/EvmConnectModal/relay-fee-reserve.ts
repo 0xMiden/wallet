@@ -25,6 +25,7 @@ import type { RelaySendFee } from 'lib/evm-relay/provider';
 import { quoteRelayFee, type RelayCheckedQuote, relayQuoteFee } from 'lib/evm-relay/quote';
 import type { RelaySource } from 'lib/evm-relay/source';
 import type { RelayGasMode } from 'lib/evm-relay/types';
+import type { BridgeDepositReserveCause } from 'lib/telemetry/ui-producer-diagnostics';
 import type { ExecutorBurnPlan } from 'lib/usdcx/executor';
 
 import type { RelayRoute } from './relay-deposit-record';
@@ -40,6 +41,8 @@ export interface RelayFeeLimit {
   status: RelayFeeReserveStatus;
   /** The highest fee of ONE relay in base units of the source token. It is 0 unless the status is `ready`. */
   unitsPerRelay: bigint;
+  /** Closed diagnostic cause when `status` is `unavailable`. */
+  reserveCause?: BridgeDepositReserveCause;
 }
 
 /**
@@ -56,6 +59,8 @@ export interface RelayFeeReserve {
   status: RelayFeeReserveStatus;
   /** Set with `unavailable` when the relay cannot run a deposit now. */
   blocked?: RelayBlockCause;
+  /** Set with `unavailable` (when `blocked` is undefined) for closed telemetry diagnostics. */
+  reserveCause?: BridgeDepositReserveCause;
   /** `sponsor` mode: true while the first check of the relayer is in flight. The amount step waits for it. */
   checking?: boolean;
   /** 0 unless the status is `ready`. Null while the first estimate of the route is in flight. */
@@ -150,12 +155,21 @@ export function relayFeeReserveOf(
   limit: RelayFeeLimit,
   estimates: Readonly<Record<RelayRoute, RelayEstimateState>>
 ): RelayFeeReserve {
-  if (limit.status !== 'ready') return { status: limit.status, perRelay: ZERO_PER_RELAY };
+  if (limit.status !== 'ready') {
+    if (limit.status === 'unavailable') {
+      return {
+        status: 'unavailable',
+        perRelay: ZERO_PER_RELAY,
+        ...(limit.reserveCause === undefined ? {} : { reserveCause: limit.reserveCause })
+      };
+    }
+    return { status: limit.status, perRelay: ZERO_PER_RELAY };
+  }
   const routes: readonly RelayRoute[] = ['agglayer', 'epoch', 'usdcx'];
   const blocked = blockCauseOf(routes.map(route => estimates[route]));
   if (blocked !== undefined) return { status: 'unavailable', perRelay: ZERO_PER_RELAY, blocked };
   if (routes.some(route => estimates[route].kind === 'no-price')) {
-    return { status: 'unavailable', perRelay: ZERO_PER_RELAY };
+    return { status: 'unavailable', perRelay: ZERO_PER_RELAY, reserveCause: 'estimate_no_price' };
   }
   return {
     status: 'ready',
@@ -345,6 +359,16 @@ export function relayBlockCauseOf(
   deposit: Pick<PendingRelayDeposit, 'feeReserveBaseUnits'> | null
 ): RelayBlockCause | undefined {
   return deposit === null && reserve.status === 'unavailable' ? reserve.blocked : undefined;
+}
+
+/** Closed diagnostic cause when the amount step shows an unblocked `reserve_unavailable` notice. */
+export function relayReserveCauseOf(
+  reserve: RelayFeeReserve,
+  deposit: Pick<PendingRelayDeposit, 'feeReserveBaseUnits'> | null
+): BridgeDepositReserveCause {
+  return deposit === null && reserve.status === 'unavailable' && reserve.blocked === undefined
+    ? (reserve.reserveCause ?? 'unknown')
+    : 'unknown';
 }
 
 /** The record field of a reviewed reserve: none for a reserve of 0 (`sponsor` mode), so that record does not change. */

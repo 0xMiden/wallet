@@ -8,6 +8,7 @@ import {
   BRIDGE_DEPOSIT_NOTICE_REASONS,
   BRIDGE_DEPOSIT_NOTICE_ROUTES,
   BRIDGE_DEPOSIT_NOTICE_STEPS,
+  BRIDGE_DEPOSIT_RESERVE_CAUSES,
   BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
   DAPP_APPROVAL_REQUEST_TYPES,
   DEADLETTER_NOTE_REASONS,
@@ -403,6 +404,69 @@ it('accepts only closed bridge deposit notice diagnostics on raw_bridge_deposit_
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('mtst1qprivate');
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('123.456');
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toContain('tx-42');
+});
+
+it('accepts only closed bridge deposit reserve-unavailable diagnostics on raw_bridge_deposit_failed/notice', () => {
+  const id = 'raw_bridge_deposit_failed';
+  for (const route of BRIDGE_DEPOSIT_NOTICE_ROUTES) {
+    for (const cause of BRIDGE_DEPOSIT_RESERVE_CAUSES) {
+      const value = {
+        kind: 'bridge_deposit_reserve_unavailable',
+        bridgeDepositNoticeStep: 'amount',
+        bridgeDepositNoticeRoute: route,
+        bridgeDepositNoticeReason: 'reserve_unavailable',
+        bridgeDepositReserveCause: cause
+      };
+      expect(validateUiEvidence(id, 'notice', value)).toEqual(value);
+    }
+  }
+
+  const valid = {
+    kind: 'bridge_deposit_reserve_unavailable',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'reserve_unavailable',
+    bridgeDepositReserveCause: 'epoch_asset_unresolved'
+  } as const;
+  const canary = '0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 420.50 mtst1qprivate';
+  const root = new Error(canary);
+  annotateCrash(root, { userErrorId: id, userErrorSurface: 'notice' });
+  annotateUiProducer(root, id, 'notice', valid);
+  expect(snapshotCrashDiagnostics(root)).toEqual({
+    userErrorId: id,
+    userErrorSurface: 'notice',
+    bridgeDepositNoticeStep: 'amount',
+    bridgeDepositNoticeRoute: 'epoch',
+    bridgeDepositNoticeReason: 'reserve_unavailable',
+    bridgeDepositReserveCause: 'epoch_asset_unresolved'
+  });
+  expect(validateUiEvidence(id, 'inline', valid)).toBeUndefined();
+  expect(validateUiEvidence('raw_bridge_deposit_submit_failed', 'notice', valid)).toBeUndefined();
+
+  const getter = jest.fn(() => 'price_missing');
+  for (const hostile of [
+    { ...valid, bridgeDepositNoticeStep: 'address' },
+    { ...valid, bridgeDepositNoticeReason: 'epoch_quote_failed' },
+    { ...valid, bridgeDepositReserveCause: 'epoch_token_unresolved' },
+    { ...valid, bridgeDepositReserveCause: canary },
+    { ...valid, extra: canary },
+    Object.create(valid),
+    Object.defineProperty(
+      {
+        kind: valid.kind,
+        bridgeDepositNoticeStep: valid.bridgeDepositNoticeStep,
+        bridgeDepositNoticeRoute: valid.bridgeDepositNoticeRoute,
+        bridgeDepositNoticeReason: valid.bridgeDepositNoticeReason
+      },
+      'bridgeDepositReserveCause',
+      { enumerable: true, get: getter }
+    )
+  ]) {
+    annotateUiProducer(root, id, 'notice', valid);
+    annotateUiProducer(root, id, 'notice', hostile);
+    expect(snapshotCrashDiagnostics(root)).toEqual({ userErrorId: id, userErrorSurface: 'notice' });
+  }
+  expect(getter).not.toHaveBeenCalled();
 });
 
 it('accepts only closed deadletterNoteReason diagnostics on deadletter notice pairs', () => {
