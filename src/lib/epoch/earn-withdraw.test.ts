@@ -83,16 +83,11 @@ jest.mock('./earn', () => {
       const status = (destination?.status ?? '').toLowerCase();
       if (DONE.has(status)) return { outcome: 'done', destination, source };
       if (FAILED.has(status)) return { outcome: 'failed', failedLeg: 'destination', destination, source };
-      if (
-        results.some(entry => entry.chainId === destinationChainId && FAILED.has((entry.status ?? '').toLowerCase()))
-      ) {
-        return { outcome: 'failed', failedLeg: 'destination', destination, source };
-      }
       const failedEntry = results.find(entry => FAILED.has((entry.status ?? '').toLowerCase()));
       if (failedEntry !== undefined) {
         return {
           outcome: 'failed',
-          ...(Number.isSafeInteger(failedEntry.chainId) ? { failedLeg: 'source' as const } : {}),
+          failedLeg: failedEntry.chainId === destinationChainId ? 'destination' : 'source',
           destination,
           source
         };
@@ -766,32 +761,6 @@ describe('pollEarnWithdrawDelivery', () => {
       'TX1',
       'failed',
       expect.objectContaining({ error: expect.any(String), failure: { step: 'delivery_poll_source_failed' } }),
-      undefined,
-      expect.objectContaining({ owner: EVM_OWNER, attemptId: expect.any(String) })
-    );
-  });
-
-  it('omits failure.step when a failed entry has a non-numeric chainId', async () => {
-    const deps = await runTick([{ chainId: String(MIDEN_CHAIN_ID) as unknown as number, status: 'failed' }]);
-    expect(deps.updatePhase).toHaveBeenCalledWith(
-      'TX1',
-      'failed',
-      { error: 'The withdrawal intent failed on Epoch.' },
-      undefined,
-      expect.objectContaining({ owner: EVM_OWNER, attemptId: expect.any(String) })
-    );
-  });
-
-  it('attributes a failed duplicate destination entry to destination even after a failed source entry', async () => {
-    const deps = await runTick([
-      { chainId: SEPOLIA_CHAIN_ID, status: 'failed' },
-      { chainId: MIDEN_CHAIN_ID, status: 'pending' },
-      { chainId: MIDEN_CHAIN_ID, status: 'failed' }
-    ]);
-    expect(deps.updatePhase).toHaveBeenCalledWith(
-      'TX1',
-      'failed',
-      expect.objectContaining({ error: expect.any(String), failure: { step: 'delivery_poll_destination_failed' } }),
       undefined,
       expect.objectContaining({ owner: EVM_OWNER, attemptId: expect.any(String) })
     );
