@@ -9,6 +9,7 @@ import {
   isVerificationBaseFeeKnownAbsent,
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
+import { snapshotProposalEffectRefusal } from 'lib/telemetry/crash-diagnostics';
 
 import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
 import { withEffectCheckedSigner, type RawSigner } from './effect-checked-signer';
@@ -538,15 +539,23 @@ it.each([
   [
     'a signature over anything but a transaction summary',
     { variantType: 1 },
-    'the signature asked for is not a transaction summary'
+    'the signature asked for is not a transaction summary',
+    'not_transaction_summary'
   ],
-  ['a summary of another account', summaryInputs(tokenPayment('acct-b')), 'the summary is for another account']
-])('refuses %s', async (_case, inputs, detail) => {
+  [
+    'a summary of another account',
+    summaryInputs(tokenPayment('acct-b')),
+    'the summary is for another account',
+    'wrong_account'
+  ]
+])('refuses %s', async (_case, inputs, detail, expectedReason) => {
   const sign = baseSigner();
   givenSigning(inputs);
   const outcome = withEffectCheckedSigner(execute, sign, signer => signer('pk', 'aa'));
   await expect(outcome).rejects.toThrow(`Refused to sign this execute transaction: ${detail}`);
-  await expect(outcome).rejects.toBeInstanceOf(ProposalEffectRefusedError);
+  const refused = await outcome.catch((error: unknown) => error);
+  expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+  expect(snapshotProposalEffectRefusal(refused)).toBe(expectedReason);
   expect(sign).not.toHaveBeenCalled();
 });
 
@@ -615,6 +624,7 @@ it.each([
     (error: unknown) => error
   );
   expect(refused).toBeInstanceOf(ProposalEffectRefusedError);
+  expect(snapshotProposalEffectRefusal(refused)).toBe('summary_unreadable');
   expect(refused).toMatchObject({
     message: 'Refused to sign this execute transaction: the transaction summary could not be read',
     cause: unreadable

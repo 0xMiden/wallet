@@ -248,6 +248,37 @@ const spentElsewhereActorStore = rootDiagnosticStore<SpentElsewhereActor>(value 
 export const annotateSpentElsewhereActor = spentElsewhereActorStore.annotate;
 export const snapshotSpentElsewhereActor = spentElsewhereActorStore.snapshot;
 
+/** Closed refusal check that stopped a proposal before signing on `proposal_effect_refused` pipeline reports. */
+export const PROPOSAL_EFFECT_REFUSAL_REASONS = [
+  'missing_request_bytes',
+  'missing_recorded_note',
+  'claim_packet_notes_invalid',
+  'missing_summary',
+  'summary_unreadable',
+  'not_transaction_summary',
+  'wrong_account',
+  'approved_amounts_unreadable',
+  'switch_fee_refused',
+  'switch_input_note_unapproved',
+  'sponsored_fee_exceeded',
+  'sponsored_fee_unreadable',
+  'consumed_notes_unreadable',
+  'asset_outflow_exceeded',
+  'unapproved_nft_outflow',
+  'unlisted_vault_change',
+  'created_notes_unreadable',
+  'unapproved_created_note',
+  'mixed',
+  'unavailable'
+] as const;
+export type ProposalEffectRefusalReason = (typeof PROPOSAL_EFFECT_REFUSAL_REASONS)[number];
+
+const proposalEffectRefusalReasonStore = rootDiagnosticStore<ProposalEffectRefusalReason>(value =>
+  PROPOSAL_EFFECT_REFUSAL_REASONS.find(member => member === value)
+);
+export const annotateProposalEffectRefusal = proposalEffectRefusalReasonStore.annotate;
+export const snapshotProposalEffectRefusal = proposalEffectRefusalReasonStore.snapshot;
+
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */
 export const COMPLETION_STEPS = ['result_read', 'row_read', 'result_serialize', 'status_write'] as const;
 export type CompletionStep = (typeof COMPLETION_STEPS)[number];
@@ -289,6 +320,7 @@ export type CrashDiagnostics = Partial<
     TerminalReportDiagnostics & {
       proofWaitAvailability: ProofWaitAvailability;
       spentElsewhereActor: SpentElsewhereActor;
+      proposalEffectRefusalReason: ProposalEffectRefusalReason;
     }
 > &
   Partial<TransactionExecutionDiagnostics> &
@@ -913,6 +945,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   for (const key of [
     'proofWaitAvailability',
     'spentElsewhereActor',
+    'proposalEffectRefusalReason',
     'proposalCreateApi',
     'proposalCreateFamily',
     'proposalCreateNoteVerifyReason',
@@ -1018,6 +1051,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   if (proofWaitAvailability !== undefined) snapshot.proofWaitAvailability = proofWaitAvailability;
   const spentElsewhereActor = snapshotSpentElsewhereActor(error);
   if (spentElsewhereActor !== undefined) snapshot.spentElsewhereActor = spentElsewhereActor;
+  const proposalEffectRefusalReason = snapshotProposalEffectRefusal(error);
+  if (proposalEffectRefusalReason !== undefined) snapshot.proposalEffectRefusalReason = proposalEffectRefusalReason;
   const earnAction = earnActionStore.snapshot(error);
   if (earnAction !== undefined) snapshot.earnAction = earnAction;
   for (const key of EARN_SETTLEMENT_DIAGNOSTIC_KEYS) delete snapshot[key];

@@ -44,12 +44,19 @@ async function assertSignable(transaction: ITransaction, signingInputsHex: strin
       }
     } catch (error) {
       rethrowTrap(error);
-      throw effectRefusal(transaction, 'the transaction summary could not be read', error);
+      throw effectRefusal(transaction, 'the transaction summary could not be read', error, 'summary_unreadable');
     }
     // A checked write signs only its own summary.
-    if (summary === undefined) throw effectRefusal(transaction, 'the signature asked for is not a transaction summary');
+    if (summary === undefined) {
+      throw effectRefusal(
+        transaction,
+        'the signature asked for is not a transaction summary',
+        undefined,
+        'not_transaction_summary'
+      );
+    }
     if (account !== canonicalWalletAccountId(transaction.accountId)) {
-      throw effectRefusal(transaction, 'the summary is for another account');
+      throw effectRefusal(transaction, 'the summary is for another account', undefined, 'wrong_account');
     }
     const signed = summary;
     try {

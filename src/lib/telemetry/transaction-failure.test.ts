@@ -29,7 +29,7 @@ import {
 } from './bridge-receive-failure';
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
-import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
+import { annotateCrash, annotateProposalEffectRefusal, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateHotKeyHardware } from './hot-key-diagnostics';
 import { annotateKernelProgram } from './kernel-program-diagnostics';
 import assertions from './protocol-assertions.json';
@@ -3198,6 +3198,65 @@ describe('kernel-program subcause diagnostics', () => {
       earnSettlement: { ...earnSettlement, extra: '0xdeadbeef' } as never
     });
     expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({ earnAction: 'withdraw' });
+  });
+
+  it('emits proposalEffectRefusalReason only on pipeline proposal_effect_refused reports without changing message', () => {
+    const tagged = new Error('Refused to sign this send transaction: 500 of fA leaves');
+    annotateProposalEffectRefusal(tagged, 'missing_summary');
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'pipeline',
+      type: 'send',
+      stage: 'creating-proposal',
+      reason: 'proposal_effect_refused',
+      error: new Error('untagged refusal')
+    });
+    const baseline = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(snapshotCrashDiagnostics(baseline)).toEqual({ proposalEffectRefusalReason: 'unavailable' });
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'pipeline',
+      type: 'send',
+      stage: 'creating-proposal',
+      reason: 'proposal_effect_refused',
+      error: tagged
+    });
+    const reported = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+    expect(reported.message).toBe(baseline.message);
+    expect(snapshotCrashDiagnostics(reported)).toEqual({ proposalEffectRefusalReason: 'missing_summary' });
+
+    const forged = new Error('wrapper', { cause: tagged });
+    annotateCrash(forged, { proposalEffectRefusalReason: 'missing_summary' });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({
+      point: 'pipeline',
+      type: 'send',
+      stage: 'creating-proposal',
+      reason: 'proposal_effect_refused',
+      error: forged
+    });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({
+      proposalEffectRefusalReason: 'unavailable'
+    });
+
+    for (const outOfScope of [
+      { point: 'node_verdict' as const, reason: 'proposal_effect_refused' as const },
+      { point: 'pipeline' as const, reason: 'user_cancelled' as const },
+      { point: 'pipeline' as const, reason: undefined }
+    ]) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        ...outOfScope,
+        type: 'send',
+        stage: 'creating-proposal',
+        error: tagged
+      });
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+        'proposalEffectRefusalReason'
+      );
+    }
   });
 
   it('buckets deferral counts and head-of-line ages and enforces terminal-report invariants', () => {

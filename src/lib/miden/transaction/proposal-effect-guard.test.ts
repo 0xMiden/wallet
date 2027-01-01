@@ -1,6 +1,6 @@
 import { TransactionSummary } from '@miden-sdk/miden-sdk/lazy';
 
-import { summaryToView } from 'app/confirm/decode';
+import { summaryToView, type TxAssetView } from 'app/confirm/decode';
 import { canonicalFeeSponsorshipNoteId } from 'lib/miden/sdk/fee-sponsorship';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import {
@@ -10,6 +10,7 @@ import {
   isVerificationBaseFeeKnownAbsent,
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
+import { snapshotProposalEffectRefusal } from 'lib/telemetry/crash-diagnostics';
 
 import { ProposalEffectRefusedError, ProposalFeeUnknownError } from './constants';
 import {
@@ -1207,6 +1208,179 @@ describe('assertViewEffectApproved', () => {
       const badFee = registerTx(10n);
       badFee.extraInputs.networkFeeBaseUnits = 'invalid';
       expect(proposalEffectRefusal(badFee, paid)).toBe('the reviewed native fee budget could not be read');
+    });
+  });
+
+  describe('proposalEffectRefusalReason diagnostics', () => {
+    const baseView = (overrides: Partial<TxAssetView> = {}): TxAssetView => ({
+      account: 'bech32:acct',
+      outgoing: [],
+      incoming: [],
+      outgoingNfts: [],
+      incomingNfts: [],
+      unlistedAssets: 0,
+      inputNotesConsumed: 0,
+      outputNotesCreated: 0,
+      storageChanged: false,
+      createdNotes: [],
+      ...overrides
+    });
+
+    const reasonOf = async (transaction: ITransaction, view: TxAssetView) => {
+      const error = await assertViewEffectApproved(transaction, () => view).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ProposalEffectRefusedError);
+      return snapshotProposalEffectRefusal(error);
+    };
+
+    it('tags every proposal-effect-guard refusal branch with its closed enum value', async () => {
+      const missingSummary = await assertProposalEffectApproved(
+        row({ type: 'send', faucetId: 'bech32:fA', amount: 100n }),
+        undefined
+      ).catch((e: unknown) => e);
+      expect(snapshotProposalEffectRefusal(missingSummary)).toBe('missing_summary');
+
+      jest.mocked(TransactionSummary.deserialize).mockImplementationOnce(() => {
+        throw new Error('corrupt');
+      });
+      const unreadableProposal = await assertProposalEffectApproved(
+        row({ type: 'send', faucetId: 'bech32:fA', amount: 100n }),
+        'bad'
+      ).catch((e: unknown) => e);
+      expect(snapshotProposalEffectRefusal(unreadableProposal)).toBe('summary_unreadable');
+
+      const decodeError = await assertViewEffectApproved(
+        row({ type: 'send', faucetId: 'bech32:fA', amount: 100n }),
+        () => {
+          throw new Error('decode failed');
+        }
+      ).catch((e: unknown) => e);
+      expect(snapshotProposalEffectRefusal(decodeError)).toBe('summary_unreadable');
+
+      expect(await reasonOf(row({ type: 'send', faucetId: '', amount: 100n }), baseView())).toBe(
+        'approved_amounts_unreadable'
+      );
+
+      expect(await reasonOf(row({ type: 'earn-deposit', faucetId: 'bech32:fA', amount: 100n }), baseView())).toBe(
+        'missing_recorded_note'
+      );
+
+      expect(
+        await reasonOf(
+          row({
+            type: 'send',
+            faucetId: 'bech32:fA',
+            amount: 100n,
+            approvedOutputNoteIds: ['n1'],
+            extraInputs: { claimPacket: { slotCount: 2 } }
+          } as Partial<ITransaction>),
+          baseView()
+        )
+      ).toBe('claim_packet_notes_invalid');
+
+      expect(
+        await reasonOf(
+          row({ type: 'switch-signature-scheme', extraInputs: { maxFee: '5' } } as Partial<ITransaction>),
+          baseView({ fee: { faucetId: 'bech32:usdcx', amount: 6n } })
+        )
+      ).toBe('switch_fee_refused');
+
+      expect(
+        await reasonOf(
+          row({ type: 'switch-signature-scheme', extraInputs: { maxFee: '5' } } as Partial<ITransaction>),
+          baseView({ fee: { faucetId: 'bech32:usdcx', amount: 5n }, inputNotesConsumed: 1 })
+        )
+      ).toBe('switch_input_note_unapproved');
+
+      const validSponsored = new RegisterNameTransaction({
+        accountId: 'acct',
+        label: 'alice',
+        network: 'testnet',
+        paymentFaucetId: 'bech32:usdcx',
+        registryAccountId: 'bech32:registry',
+        priceBaseUnits: 1000n,
+        networkFeeBaseUnits: 10n,
+        requestBytes: REQUEST,
+        registrationNoteId: BUILT,
+        reclaimHeight: 1300,
+        builtAtBlock: 1000
+      });
+      expect(await reasonOf(validSponsored, baseView({ fee: { faucetId: 'bech32:other', amount: 1n } }))).toBe(
+        'sponsored_fee_exceeded'
+      );
+
+      const invalidSponsored = new RegisterNameTransaction({
+        accountId: 'acct',
+        label: 'alice',
+        network: 'testnet',
+        paymentFaucetId: 'bech32:usdcx',
+        registryAccountId: 'bech32:registry',
+        priceBaseUnits: 1000n,
+        networkFeeBaseUnits: 10n,
+        requestBytes: REQUEST,
+        registrationNoteId: BUILT,
+        reclaimHeight: 1300,
+        builtAtBlock: 1000
+      });
+      invalidSponsored.extraInputs.networkFeeBaseUnits = 'invalid';
+      expect(await reasonOf(invalidSponsored, baseView({ fee: { faucetId: 'bech32:usdcx', amount: 1n } }))).toBe(
+        'sponsored_fee_unreadable'
+      );
+
+      expect(
+        await reasonOf(execute([{ faucetId: 'bech32:fA', amount: 10n }]), baseView({ heldNotesSpent: undefined }))
+      ).toBe('consumed_notes_unreadable');
+
+      expect(
+        await reasonOf(
+          row({ type: 'send', faucetId: 'bech32:fA', amount: 10n }),
+          baseView({ outgoing: [{ faucetId: 'bech32:fA', amount: 11n }] })
+        )
+      ).toBe('asset_outflow_exceeded');
+
+      expect(
+        await reasonOf(
+          row({ type: 'send', faucetId: 'bech32:fA', amount: 10n }),
+          baseView({ outgoingNfts: [{ faucetId: 'bech32:nft', assetId: 'nft-1', key: 'k1' }] })
+        )
+      ).toBe('unapproved_nft_outflow');
+
+      expect(
+        await reasonOf(row({ type: 'send', faucetId: 'bech32:fA', amount: 10n }), baseView({ unlistedAssets: 1 }))
+      ).toBe('unlisted_vault_change');
+
+      expect(
+        await reasonOf(
+          row({
+            type: 'earn-deposit',
+            faucetId: 'bech32:fA',
+            amount: 10n,
+            approvedOutputNoteIds: ['n1']
+          } as Partial<ITransaction>),
+          baseView({ createdNotes: undefined })
+        )
+      ).toBe('created_notes_unreadable');
+
+      expect(
+        await reasonOf(
+          row({
+            type: 'earn-deposit',
+            faucetId: 'bech32:fA',
+            amount: 10n,
+            approvedOutputNoteIds: ['n1']
+          } as Partial<ITransaction>),
+          baseView({ createdNotes: [{ id: 'n2', amounts: [], nfts: [] }] })
+        )
+      ).toBe('unapproved_created_note');
+
+      expect(
+        await reasonOf(
+          row({ type: 'send', faucetId: 'bech32:fA', amount: 10n }),
+          baseView({
+            outgoing: [{ faucetId: 'bech32:fA', amount: 11n }],
+            unlistedAssets: 1
+          })
+        )
+      ).toBe('mixed');
     });
   });
 });

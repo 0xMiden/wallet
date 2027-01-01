@@ -51,9 +51,11 @@ import { captureCrash } from './crash';
 import {
   annotateCrash,
   annotateEarnAction,
+  annotateProposalEffectRefusal,
   annotateSpentElsewhereActor,
   errorChain,
   snapshotCrashDiagnostics,
+  snapshotProposalEffectRefusal,
   snapshotSpentElsewhereActor,
   type EarnAction
 } from './crash-diagnostics';
@@ -1377,6 +1379,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     delete inherited.reownAbsenceReason;
     delete inherited.proofWaitAvailability;
     delete inherited.spentElsewhereActor;
+    delete inherited.proposalEffectRefusalReason;
     annotateCrash(report, inherited);
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
@@ -1387,6 +1390,8 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       reportedNeverCommittedRule === 'spent_elsewhere'
     )
       annotateSpentElsewhereActor(report, snapshotSpentElsewhereActor(failure));
+    if (point === 'pipeline' && reason === 'proposal_effect_refused')
+      annotateProposalEffectRefusal(report, snapshotProposalEffectRefusal(failure.error) ?? 'unavailable');
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
     if (type === 'consume' && outcome === 'failed') {
       if (safeOwnDiagnosticData(failure, 'entryPoint') === 'swap_settlement') {

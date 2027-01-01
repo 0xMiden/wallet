@@ -20,9 +20,11 @@ import {
   SECURITY_CHANGE_ACTIONS,
   type StorageOperation,
   annotateCrash,
+  annotateProposalEffectRefusal,
   backgroundAgeOf,
   readPageNavigation,
   snapshotCrashDiagnostics,
+  snapshotProposalEffectRefusal,
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
@@ -1377,6 +1379,7 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     kernelProgramUnknownReason: 'unmatched_text',
     kernelProgramTextShape: 'plain_other',
     earnAction: 'deposit',
+    proposalEffectRefusalReason: 'missing_summary',
     earnSettlementFromPhase: 'delivering',
     earnSettlementSubmissionState: 'accepted',
     earnSettlementStep: 'delivery_poll_destination_failed',
@@ -1420,6 +1423,19 @@ it('keeps kernel-program diagnostics strictly on the root error', () => {
   expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: shapeRoot }))).not.toHaveProperty(
     'kernelProgramTextShape'
   );
+});
+
+it('keeps proposalEffectRefusalReason strictly on the root error and closed to valid values', () => {
+  const root = new Error('refused');
+  annotateProposalEffectRefusal(root, 'missing_summary');
+  expect(snapshotProposalEffectRefusal(root)).toBe('missing_summary');
+  expect(snapshotCrashDiagnostics(root)).toEqual({ proposalEffectRefusalReason: 'missing_summary' });
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty(
+    'proposalEffectRefusalReason'
+  );
+  annotateProposalEffectRefusal(root, 'not_a_real_reason');
+  expect(snapshotProposalEffectRefusal(root)).toBeUndefined();
+  expect(snapshotCrashDiagnostics(root)).not.toHaveProperty('proposalEffectRefusalReason');
 });
 
 it('keeps hot-key hardware diagnostics strictly on the root error', () => {
