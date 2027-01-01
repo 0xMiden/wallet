@@ -4,8 +4,26 @@
  */
 import type { Address } from 'viem';
 
-import { evmPriceSymbolFor } from 'lib/prices/evm';
+import { type EvmPriceSymbolMissReason, resolveEvmPriceSymbol } from 'lib/prices/evm';
 import { getPriceMicro } from 'lib/prices/usd';
+
+export type RelayFeeTokenPriceResult =
+  | { ok: true; priceMicroUsd: bigint }
+  | { ok: false; cause: EvmPriceSymbolMissReason | 'price_missing' };
+
+/**
+ * The price of one whole `token` on `chainId` in micro-dollars, from the wallet's price feed (Binance, then Kraken),
+ * or a closed cause when the config does not resolve the token or no fresh price is available.
+ */
+export async function readRelayFeeTokenPriceMicroUsd(
+  chainId: number,
+  token: Address
+): Promise<RelayFeeTokenPriceResult> {
+  const resolved = resolveEvmPriceSymbol(chainId, token);
+  if (!resolved.ok) return { ok: false, cause: resolved.reason };
+  const priceMicroUsd = await getPriceMicro(resolved.symbol);
+  return priceMicroUsd === undefined ? { ok: false, cause: 'price_missing' } : { ok: true, priceMicroUsd };
+}
 
 /**
  * The price of one whole `token` on `chainId` in micro-dollars, from the wallet's price feed (Binance, then Kraken).
@@ -13,6 +31,6 @@ import { getPriceMicro } from 'lib/prices/usd';
  * symbol that it claims. Undefined when the config does not name the token, or when no fresh price is available.
  */
 export async function relayFeeTokenPriceMicroUsd(chainId: number, token: Address): Promise<bigint | undefined> {
-  const symbol = evmPriceSymbolFor(chainId, token);
-  return symbol === undefined ? undefined : getPriceMicro(symbol);
+  const result = await readRelayFeeTokenPriceMicroUsd(chainId, token);
+  return result.ok ? result.priceMicroUsd : undefined;
 }

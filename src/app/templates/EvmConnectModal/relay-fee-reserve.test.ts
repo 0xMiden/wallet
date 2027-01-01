@@ -33,6 +33,7 @@ import {
   relayBlockCauseOf,
   relayCheckPendingOf,
   relayGasModeOf,
+  relayReserveCauseOf,
   relayReservesOf,
   relayReserveUnavailableOf,
   relaySponsorReserveOf,
@@ -112,8 +113,36 @@ describe('relayFeeReserveOf: the reserve of one relay of each route', () => {
   });
 
   it('is unavailable when an estimate finds no price of the token, and follows the limit read otherwise', () => {
-    expect(relayFeeReserveOf(limit, states({ kind: 'no-price' })).status).toBe('unavailable');
-    expect(relayFeeReserveOf({ status: 'loading', unitsPerRelay: 0n }, states(NONE)).status).toBe('loading');
+    const noPrice = relayFeeReserveOf(limit, states({ kind: 'no-price' }));
+    expect(noPrice).toEqual({
+      status: 'unavailable',
+      perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n },
+      reserveCause: 'estimate_no_price'
+    });
+    expect(relayReserveCauseOf(noPrice, null)).toBe('estimate_no_price');
+    expect(relayReserveCauseOf(noPrice, {})).toBe('unknown');
+
+    const limitUnavailable = relayFeeReserveOf(
+      { status: 'unavailable', unitsPerRelay: 0n, reserveCause: 'faucet_unlisted' },
+      states(NONE)
+    );
+    expect(limitUnavailable).toEqual({
+      status: 'unavailable',
+      perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n },
+      reserveCause: 'faucet_unlisted'
+    });
+    expect(relayReserveCauseOf(limitUnavailable, null)).toBe('faucet_unlisted');
+
+    const withoutCause = relayFeeReserveOf({ status: 'unavailable', unitsPerRelay: 0n }, states(NONE));
+    expect(withoutCause).toEqual({
+      status: 'unavailable',
+      perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n }
+    });
+    expect(relayReserveCauseOf(withoutCause, null)).toBe('unknown');
+
+    const loading = relayFeeReserveOf({ status: 'loading', unitsPerRelay: 0n }, states(NONE));
+    expect(loading.status).toBe('loading');
+    expect(relayReserveCauseOf(loading, null)).toBe('unknown');
     expect(relayFeeReserveOf({ status: 'off', unitsPerRelay: 0n }, states(NONE))).toEqual(RELAY_FEE_RESERVE_OFF);
   });
 
@@ -124,6 +153,8 @@ describe('relayFeeReserveOf: the reserve of one relay of each route', () => {
     );
     expect(blocked.status).toBe('unavailable');
     expect(blocked.blocked).toBe('relayer-unfunded');
+    expect(blocked.reserveCause).toBeUndefined();
+    expect(relayReserveCauseOf(blocked, null)).toBe('unknown');
     // The amount step names the cause for a new deposit only: a pending deposit has its funds at the address already.
     expect(relayBlockCauseOf(blocked, null)).toBe('relayer-unfunded');
     expect(relayBlockCauseOf(blocked, {})).toBeUndefined();

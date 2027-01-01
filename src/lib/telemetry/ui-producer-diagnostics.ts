@@ -264,6 +264,21 @@ export const BRIDGE_DEPOSIT_NOTICE_REASONS = [
   'epoch_requote_failed'
 ] as const;
 export type BridgeDepositNoticeReason = (typeof BRIDGE_DEPOSIT_NOTICE_REASONS)[number];
+export const BRIDGE_DEPOSIT_RESERVE_CAUSES = [
+  'relay_chain_missing',
+  'evm_chain_missing',
+  'epoch_asset_unresolved',
+  'agglayer_registry_not_ok',
+  'agglayer_network_id_not_ok',
+  'agglayer_registry_miss',
+  'faucet_unlisted',
+  'price_missing',
+  'limit_zero',
+  'limit_threw',
+  'estimate_no_price',
+  'unknown'
+] as const;
+export type BridgeDepositReserveCause = (typeof BRIDGE_DEPOSIT_RESERVE_CAUSES)[number];
 export const DEADLETTER_NOTE_REASONS = ['transport', 'malformed', 'rejected', 'unavailable', 'mixed'] as const;
 export type DeadletterNoteReason = (typeof DEADLETTER_NOTE_REASONS)[number];
 
@@ -487,6 +502,13 @@ export type UiEvidenceInput =
       bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
       bridgeDepositNoticeReason: BridgeDepositNoticeReason;
     }
+  | {
+      kind: 'bridge_deposit_reserve_unavailable';
+      bridgeDepositNoticeStep: 'amount';
+      bridgeDepositNoticeRoute: BridgeDepositNoticeRoute;
+      bridgeDepositNoticeReason: 'reserve_unavailable';
+      bridgeDepositReserveCause: BridgeDepositReserveCause;
+    }
   | { kind: 'deadletter_notes'; deadletterNoteReason: DeadletterNoteReason }
   | {
       kind: 'miden_name_registration_claim';
@@ -552,6 +574,7 @@ export type UiProducerDiagnostics = {
   bridgeDepositNoticeStep?: BridgeDepositNoticeStep;
   bridgeDepositNoticeRoute?: BridgeDepositNoticeRoute;
   bridgeDepositNoticeReason?: BridgeDepositNoticeReason;
+  bridgeDepositReserveCause?: BridgeDepositReserveCause;
   deadletterNoteReason?: DeadletterNoteReason;
   midenNameRegistrationProducer?: MidenNameRegistrationProducer;
   midenNameRegistrationFailure?: MidenNameRegistrationFailure;
@@ -596,6 +619,7 @@ export const UI_PRODUCER_KEYS = [
   'bridgeDepositNoticeStep',
   'bridgeDepositNoticeRoute',
   'bridgeDepositNoticeReason',
+  'bridgeDepositReserveCause',
   'deadletterNoteReason',
   'midenNameRegistrationProducer',
   'midenNameRegistrationFailure',
@@ -752,6 +776,16 @@ const groups = {
       bridgeDepositNoticeStep: BRIDGE_DEPOSIT_NOTICE_STEPS,
       bridgeDepositNoticeRoute: BRIDGE_DEPOSIT_NOTICE_ROUTES,
       bridgeDepositNoticeReason: BRIDGE_DEPOSIT_NOTICE_REASONS
+    }
+  },
+  bridge_deposit_reserve_unavailable: {
+    id: 'raw_bridge_deposit_failed',
+    surface: 'notice',
+    fields: {
+      bridgeDepositNoticeStep: ['amount'],
+      bridgeDepositNoticeRoute: BRIDGE_DEPOSIT_NOTICE_ROUTES,
+      bridgeDepositNoticeReason: ['reserve_unavailable'],
+      bridgeDepositReserveCause: BRIDGE_DEPOSIT_RESERVE_CAUSES
     }
   },
   deadletter_notes: {

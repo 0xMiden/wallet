@@ -23,9 +23,9 @@ const mockGetRelayChain = jest.fn();
 jest.mock('lib/remote-config/values', () => ({
   getRelayChain: (chainId: number) => mockGetRelayChain(chainId)
 }));
-const mockPrice = jest.fn();
+const mockReadPrice = jest.fn();
 jest.mock('lib/evm-relay/fee-price', () => ({
-  relayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockPrice(chainId, token)
+  readRelayFeeTokenPriceMicroUsd: (chainId: number, token: string) => mockReadPrice(chainId, token)
 }));
 const mockEstimate = jest.fn();
 jest.mock('lib/evm-relay/quote', () => ({
@@ -211,7 +211,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   mockGetRelayChain.mockImplementation((chainId: number) => ({ ...CHAIN, chainId }));
-  mockPrice.mockResolvedValue(1_000_000n);
+  mockReadPrice.mockResolvedValue({ ok: true, priceMicroUsd: 1_000_000n });
   mockAccount.mockResolvedValue(account());
   mockEstimate.mockResolvedValue({ fee: 10_000n });
   mockQuoteExecutorBurn.mockResolvedValue(quote('0102'));
@@ -305,6 +305,7 @@ describe('useRelayFees Circle & Epoch reserve coordination', () => {
     expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(1);
     expect(result.current.relayReserveUnavailable).toBe(true);
     expect(result.current.relayBlockCause).toBe('relayer-unfunded');
+    expect(result.current.relayReserveCause).toBe('unknown');
 
     // Switch away (token CIRCLE_USDC has no agglayer route, disabling usdcx cleanly) and back before the retry timer fires;
     // Circle quote fails on re-enable. Review must stay blocked and schedule a Circle retry after CIRCLE_ESTIMATE_QUOTE_RETRY_MS.
@@ -317,6 +318,7 @@ describe('useRelayFees Circle & Epoch reserve coordination', () => {
     expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(2);
     expect(result.current.relayReserveUnavailable).toBe(true);
     expect(result.current.relayBlockCause).toBe('relayer-unfunded');
+    expect(result.current.relayReserveCause).toBe('unknown');
 
     await act(async () => {
       jest.advanceTimersByTime(CIRCLE_ESTIMATE_QUOTE_RETRY_MS);
@@ -336,6 +338,7 @@ describe('useRelayFees Circle & Epoch reserve coordination', () => {
 
     expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(4);
     expect(result.current.relayReserveUnavailable).toBe(false);
+    expect(result.current.relayReserveCause).toBe('unknown');
     expect(result.current.relayReserves.usdcx).toBe(24_000n);
   });
 
@@ -357,6 +360,7 @@ describe('useRelayFees Circle & Epoch reserve coordination', () => {
 
     expect(result.current.relayReserveUnavailable).toBe(true);
     expect(result.current.relayBlockCause).toBe('relayer-unfunded');
+    expect(result.current.relayReserveCause).toBe('unknown');
 
     // Re-enabling epoch on another chain triggers lock reload (we simulate failed lock reload via unmount/remount on same scope).
     rerender(propsOf({ route: 'epoch', token: { kind: 'epoch', key: 'USDC' }, sourceChainId: 42161 }));
@@ -367,6 +371,7 @@ describe('useRelayFees Circle & Epoch reserve coordination', () => {
 
     expect(result.current.relayReserveUnavailable).toBe(true);
     expect(result.current.relayBlockCause).toBe('relayer-unfunded');
+    expect(result.current.relayReserveCause).toBe('unknown');
 
     await act(async () => {
       jest.advanceTimersByTime(EPOCH_LOCK_CONFIG_RETRY_MS);
@@ -426,5 +431,15 @@ describe('useRelayFees Circle & Epoch reserve coordination', () => {
     await flush();
     expect(mockEstimate).toHaveBeenCalledTimes(4);
     expect(result.current.relayReserves.agglayer).toBe(24_000n);
+  });
+
+  it('exposes the closed relayReserveCause when reserve reading is unavailable without a block cause', async () => {
+    mockReadPrice.mockResolvedValueOnce({ ok: false, cause: 'epoch_asset_unresolved' });
+    const { result } = renderRelayFees({ route: 'epoch', token: { kind: 'epoch', key: 'USDC' } });
+    await flush();
+    await flush();
+    expect(result.current.relayReserveUnavailable).toBe(true);
+    expect(result.current.relayBlockCause).toBeUndefined();
+    expect(result.current.relayReserveCause).toBe('epoch_asset_unresolved');
   });
 });
