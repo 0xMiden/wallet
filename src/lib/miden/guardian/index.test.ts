@@ -2830,6 +2830,37 @@ describe('MultisigService', () => {
           }))
         }).notesClaimedByAccount(record);
 
+        await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [
+              {
+                nonce: 6,
+                status: 'canonical',
+                timestamp: 't',
+                inputNotes: [],
+                outputNotes: [],
+                decodeWarnings: [{ section: 'tx_summary', reason: 'malformed_tx_summary' }]
+              }
+            ]
+          }))
+        }).notesClaimedByAccount(record);
+
+        await serviceWith({
+          getDeltaHistory: jest.fn(async () => ({
+            entries: [
+              {
+                nonce: 7,
+                status: 'canonical',
+                timestamp: 't',
+                inputNotes: [],
+                outputNotes: [],
+                decodeWarnings: [{ section: 'tx_summary', reason: 'malformed_tx_summary' }]
+              }
+            ],
+            nextCursor: 'opaque-cursor'
+          }))
+        }).notesClaimedByAccount(record);
+
         const fetchTimeoutError = Object.assign(new Error('Guardian request timed out'), {
           name: 'GuardianRequestTimeoutError'
         });
@@ -2871,6 +2902,8 @@ describe('MultisigService', () => {
           'complete',
           'complete',
           'page_truncated',
+          'decode_warning',
+          'decode_warning',
           'decode_warning',
           'read_timeout',
           'read_timeout',

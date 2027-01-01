@@ -1798,7 +1798,9 @@ export class MultisigService {
       );
       const claimed = notesClaimedIn(page.entries);
       const hasInputNotesDecodeWarning = page.entries.some(
-        entry => Array.isArray(entry.decodeWarnings) && entry.decodeWarnings.some(w => w?.section === 'input_notes')
+        entry =>
+          Array.isArray(entry.decodeWarnings) &&
+          entry.decodeWarnings.some(w => w?.section === 'input_notes' || w?.section === 'tx_summary')
       );
       const hasNextCursor = typeof page.nextCursor === 'string' && page.nextCursor.length > 0;
       const outcome: ClaimedNotesHistoryRead = hasInputNotesDecodeWarning
