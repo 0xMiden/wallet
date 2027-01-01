@@ -288,6 +288,7 @@ describe('signing-timeout-diagnostics', () => {
     const wrappedNodeDeadline = new Error(`wrapper ${secretTail}`, { cause: nodeDeadline });
     const timeoutNamed = Object.assign(new Error(`deadline ${secretTail}`), { name: 'TimeoutError' });
     const rpcTimeout = new RpcTimeoutError(`sync ${secretTail}`, 15_000);
+    const rpcTimeoutNamed = Object.assign(new Error(`deadline ${secretTail}`), { name: 'RpcTimeoutError' });
     const plainTimeout = new Error(`request timed out ${secretTail}`);
     const plainFailure = new Error(`network unreachable ${secretTail}`);
     const watchdog = new WasmClientPoisonedError('watchdog');
@@ -310,6 +311,7 @@ describe('signing-timeout-diagnostics', () => {
     expect(isChainSyncTimeoutError(wrappedNodeDeadline)).toBe(true);
     expect(isChainSyncTimeoutError(timeoutNamed)).toBe(true);
     expect(isChainSyncTimeoutError(rpcTimeout)).toBe(true);
+    expect(isChainSyncTimeoutError(rpcTimeoutNamed)).toBe(true);
     expect(isChainSyncTimeoutError(plainTimeout)).toBe(true);
     expect(isChainSyncTimeoutError(plainFailure)).toBe(false);
     expect(isChainSyncTimeoutError(watchdog)).toBe(false);
@@ -323,6 +325,7 @@ describe('signing-timeout-diagnostics', () => {
     expect(classifyTipPreparationTimeoutSource(wrappedNodeDeadline)).toBe('node_deadline');
     expect(classifyTipPreparationTimeoutSource(truncatedNodeDeadline)).toBe('other_timeout');
     expect(classifyTipPreparationTimeoutSource(timeoutNamed)).toBe('timeout_error');
+    expect(classifyTipPreparationTimeoutSource(rpcTimeoutNamed)).toBe(undefined);
     expect(classifyTipPreparationTimeoutSource(plainTimeout)).toBe('other_timeout');
     expect(classifyTipPreparationTimeoutSource(plainFailure)).toBe(undefined);
     expect(classifyTipPreparationTimeoutSource(watchdog)).toBe(undefined);

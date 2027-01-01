@@ -853,5 +853,46 @@ describe('chain_sync timeout owner diagnostics', () => {
     mockChainSync.mockRejectedValueOnce(holdPoison);
     await expect(loaded.createConsumeNotesProposal(['private-note'])).rejects.toBe(holdPoison);
     expect(snapshotChainSyncTimeout(holdPoison)).toBeUndefined();
+
+    const syncBeforeRotation = (
+      loaded as unknown as {
+        syncBeforeRotationBuild: (label: string, syncPhase: { syncing: boolean; abandoned: boolean }) => Promise<void>;
+      }
+    ).syncBeforeRotationBuild.bind(loaded);
+    const phase = { syncing: false, abandoned: false };
+    const multisigInternals = loaded.multisig as unknown as {
+      getOnChainCommitment: (accountId: string) => Promise<string>;
+      syncChain: () => Promise<void>;
+    };
+    const rawErrors = [
+      () => new WebAssembly.RuntimeError('unreachable'),
+      () => new OperationAbortedError('op-test', 'deadline')
+    ];
+    for (const makeError of rawErrors) {
+      const rotationRaw = makeError();
+      mockProxySyncState.mockRejectedValueOnce(rotationRaw);
+      await expect(syncBeforeRotation('switch-guardian-sync', { syncing: false, abandoned: false })).rejects.toBe(
+        rotationRaw
+      );
+      expect(snapshotChainSyncTimeout(rotationRaw)).toBeUndefined();
+
+      const commitmentRaw = makeError();
+      mockSyncState.mockImplementationOnce(async () => {
+        await multisigInternals.getOnChainCommitment('private-account');
+        return { source: 'local' as const };
+      });
+      mockGetOnChainCommitment.mockRejectedValueOnce(commitmentRaw);
+      await expect(loaded.adoptGuardianStateOnce(undefined, phase)).rejects.toBe(commitmentRaw);
+      expect(snapshotChainSyncTimeout(commitmentRaw)).toBeUndefined();
+
+      const adoptSyncRaw = makeError();
+      mockSyncState.mockImplementationOnce(async () => {
+        await multisigInternals.syncChain();
+        return { source: 'local' as const };
+      });
+      mockMultisigSyncChain.mockRejectedValueOnce(adoptSyncRaw);
+      await expect(loaded.adoptGuardianStateOnce(undefined, phase)).rejects.toBe(adoptSyncRaw);
+      expect(snapshotChainSyncTimeout(adoptSyncRaw)).toBeUndefined();
+    }
   });
 });
