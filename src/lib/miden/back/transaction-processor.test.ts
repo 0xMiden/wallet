@@ -50,6 +50,10 @@ const mockCancelStuckTransactions = jest.fn();
 const mockNextQueuedWakeDelayMs = jest.fn();
 const mockIsQueuedRowReady = jest.fn();
 const mockGuardianCandidateRelease = jest.fn();
+const mockGuardianClaimedNotesReader = jest.fn();
+jest.mock('lib/miden/front/guardian-manager', () => ({
+  guardianClaimedNotesReader: (...args: unknown[]) => mockGuardianClaimedNotesReader(...args)
+}));
 
 // Indirection so a test can simulate the Vite SW build's async-init window
 // (`safeGenerateTransactionsLoop` not yet a function) by setting this to
@@ -964,14 +968,17 @@ describe('the wait between passes (#1266)', () => {
 describe('reconcileUnconfirmedInWorker (#1081)', () => {
   it("runs the reconciler pass with a release built on the service worker's vault provider", async () => {
     const release = { abandon: jest.fn() };
+    const readClaimedNotes = jest.fn();
     mockGuardianCandidateRelease.mockReturnValue(release);
+    mockGuardianClaimedNotesReader.mockReturnValue(readClaimedNotes);
     mockReconcileUnconfirmedTransactions.mockResolvedValue(undefined);
     const mod = await import('./transaction-processor');
 
     await mod.reconcileUnconfirmedInWorker();
 
     expect(mockGuardianCandidateRelease).toHaveBeenCalledWith(mod.vaultGuardianProvider);
+    expect(mockGuardianClaimedNotesReader).toHaveBeenCalledWith(mod.vaultGuardianProvider);
     expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledTimes(1);
-    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({ release });
+    expect(mockReconcileUnconfirmedTransactions).toHaveBeenCalledWith({ release, readClaimedNotes });
   });
 });

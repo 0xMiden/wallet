@@ -9,8 +9,9 @@ import type { ITransaction } from '../db/types';
 import { findOwnSignerCommitment, getSignerCommitmentsFromAccount, resolveGuardianEndpoint } from '../guardian/account';
 import { readGuardianAuthFacts, withGuardianAuthFacts } from '../guardian/auth-facts';
 import { canonicalWalletAccountId, sameWalletAccountId } from '../sdk/helpers';
-import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
+import { assertWasmHoldCurrent, retireWasmClientForUnheldTrap, withWasmClientLock } from '../sdk/miden-client';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, wasmClientGeneration } from '../sdk/wasm-client-poison';
+import { isWasmTrap } from '../sdk/wasm-handle';
 
 // Cache MultisigService instances to avoid re-initialization on every sync cycle.
 // `hotPublicKey` is recorded alongside so rotations are detected on next access:
@@ -28,7 +29,13 @@ import { WASM_LOCK_SYNC_WATCHDOG_MS, wasmClientGeneration } from '../sdk/wasm-cl
 // this module free of an import-time dependency on the SDK.
 // Both maps key on canonicalWalletAccountId, so a bare dApp id and the stored
 // composite for one account share one init and one cached service.
-type CacheEntry = { service: MultisigService; hotPublicKey: string; generation: number };
+type CacheEntry = {
+  service: MultisigService;
+  guardianEndpoint: string;
+  hotPublicKey: string;
+  generation: number;
+  inflightClaimedNotes?: Promise<ReadonlySet<string> | undefined>;
+};
 const guardianServiceCache = new Map<string, CacheEntry>();
 
 // In-flight MultisigService.init promises, keyed like the cache. The
@@ -321,7 +328,12 @@ export async function getOrCreateMultisigService(
     // still gets the service and fails on its next WASM call, exactly as every
     // other in-flight user of the dead client does.
     if (serviceClearGeneration === startedAtClear && guardianServiceInflight.get(cacheKey)?.owner === owner) {
-      guardianServiceCache.set(cacheKey, { service, hotPublicKey, generation: startedAtGeneration });
+      guardianServiceCache.set(cacheKey, {
+        service,
+        guardianEndpoint: currentEndpoint,
+        hotPublicKey,
+        generation: startedAtGeneration
+      });
     }
 
     return service;
@@ -356,6 +368,58 @@ export async function isGuardianAccount(accountPublicKey: string, provider: Guar
   const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountPublicKey));
   return account?.type === WalletType.Guardian;
 }
+
+export type ClaimedNotesReadResult = ReadonlySet<string> | 'skip' | undefined;
+
+/**
+ * Reads the account's recent canonical claimed notes from an already-cached Guardian service for
+ * post-verdict diagnostics. Never initializes a cold service, takes a WASM lock, or touches
+ * guardianServiceInflight. Coalesces concurrent reads per exact cached service entry across passes.
+ * Returns 'skip' when the account is non-Guardian, its type cannot be confirmed, its identifier
+ * cannot be normalized, hotPublicKey is missing, or no matching cached service is available; retires
+ * the realm client before returning 'skip' if canonicalization throws a WASM trap. Reserves
+ * undefined ('read_failed') for attempted notesClaimedByAccount() failures or undefined results.
+ */
+export const guardianClaimedNotesReader =
+  (provider: GuardianAccountProvider) =>
+  async (accountId: string): Promise<ClaimedNotesReadResult> => {
+    if (guardianServiceCache.size === 0) return 'skip';
+    let cached: CacheEntry | undefined;
+    try {
+      const cacheKey = canonicalWalletAccountId(accountId);
+      if (!cacheKey || !guardianServiceCache.has(cacheKey)) return 'skip';
+      const accounts = await provider.getAccounts();
+      const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+      if (!account || account.type !== WalletType.Guardian || !account.hotPublicKey) return 'skip';
+      const entry = guardianServiceCache.get(cacheKey);
+      if (
+        !entry ||
+        entry.guardianEndpoint !== resolveGuardianEndpoint(account) ||
+        entry.hotPublicKey !== account.hotPublicKey ||
+        entry.generation !== wasmClientGeneration()
+      ) {
+        return 'skip';
+      }
+      cached = entry;
+    } catch (error) {
+      if (isWasmTrap(error)) retireWasmClientForUnheldTrap(error);
+      return 'skip';
+    }
+    if (cached.inflightClaimedNotes !== undefined) return await cached.inflightClaimedNotes;
+    const entry = cached;
+    const pending = (async () => {
+      try {
+        return await entry.service.notesClaimedByAccount();
+      } catch {
+        return undefined;
+      }
+    })();
+    entry.inflightClaimedNotes = pending;
+    void pending.finally(() => {
+      if (entry.inflightClaimedNotes === pending) entry.inflightClaimedNotes = undefined;
+    });
+    return await pending;
+  };
 
 /**
  * Clear the Guardian service cache. Call on logout/lock.
