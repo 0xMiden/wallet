@@ -1246,4 +1246,49 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
     await cancelTransaction(nonSepolia, markErrorBeforeSubmit(new Error('ordinary pre-submit stop')));
     expect(mockRows.get(nonSepolia.id)?.preSubmitStop).toBeUndefined();
   });
+
+  it('attaches closed approvalExpiredContext only when no wallet reason overrides the failure', async () => {
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    const nowMs = Date.now();
+    const swap = {
+      id: 'swap-approval-expired',
+      type: 'swap',
+      accountId: 'mtst1qacct-swap',
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'proving',
+      attemptId: 'attempt-swap-1',
+      initiatedAt: Math.floor(nowMs / 1000) - 600,
+      stageTimestamps: {
+        'creating-proposal': nowMs - 600_000,
+        executing: nowMs - 550_000,
+        proving: nowMs - 540_000
+      },
+      guardianCandidate: {
+        endpoint: 'https://guardian.invalid',
+        nonce: 42,
+        proposedAt: nowMs - 600_000,
+        attemptId: 'attempt-swap-1'
+      }
+    } as unknown as Transaction;
+    mockRows.set(swap.id, { ...swap } as unknown as Record<string, unknown>);
+    await cancelTransaction(swap, new Error('assertion failed with error code: 14711467048979633531'));
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        approvalExpiredContext: {
+          preSubmitElapsed: '9m_to_15m',
+          preSubmitHidden: expect.any(String),
+          preSubmitDominantPhase: 'executing_to_end',
+          proofWindow: 'unavailable'
+        }
+      })
+    );
+    const serialized = JSON.stringify(reportTransactionFailure.mock.calls.at(-1));
+    expect(serialized).not.toContain('attempt-swap-1');
+    expect(serialized).not.toContain('guardian.invalid');
+
+    const cancelled = { ...swap, id: 'swap-cancelled' } as unknown as Transaction;
+    mockRows.set(cancelled.id, { ...cancelled } as unknown as Record<string, unknown>);
+    await cancelTransaction(cancelled, USER_CANCELLED_TRANSACTION_REASON);
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('approvalExpiredContext');
+  });
 });
