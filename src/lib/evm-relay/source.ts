@@ -42,6 +42,16 @@ export function relaySourceOf(
 }
 
 /**
+ * True when `address` (letter case ignored) is the relay address of an account of this wallet, whether or not the
+ * relay is currently enabled or configured.
+ */
+export function isRelayAccountAddress(address: string): boolean {
+  const wanted = lowerAddress(address);
+  if (wanted === null) return false;
+  return useWalletStore.getState().accounts.some(candidate => lowerAddress(candidate.relayEvmAddress) === wanted);
+}
+
+/**
  * The relay source whose address is `address` (letter case ignored), when it is the relay address of an account of
  * this wallet (the store's accounts) and the relay is on. Else null.
  */
@@ -98,14 +108,17 @@ function providerFor(source: RelaySource, parts: RelayChainParts, hooks: RelaySe
     onJob: hooks.onJob,
     checkCalls: hooks.checkCalls,
     fee: hooks.fee,
-    feeFor: hooks.feeFor
+    feeFor: hooks.feeFor,
+    recovery: hooks.recovery,
+    onSendError: hooks.onSendError
   });
 }
 
 /**
  * An EIP-1193 relay provider for `source` on `chainId`. The vault signs through the store's `signRelay` action for
- * the account of the source. `hooks` go to each send (`feeFor` gives each send its own reviewed fee). Throws
- * `RelayUnavailableError` (`not_configured`) when the relay does not serve the chain.
+ * the account of the source. `hooks` go to each send (`feeFor` gives each send its own reviewed fee, `recovery` makes
+ * each send a recovery with no fee). Throws `RelayUnavailableError` (`not_configured`) when the relay does not serve
+ * the chain.
  */
 export function buildRelayProvider(source: RelaySource, chainId: number, hooks: RelaySendHooks = {}): RelayProvider {
   return providerFor(source, requireRelayChain(chainId), hooks);

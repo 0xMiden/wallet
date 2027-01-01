@@ -5,6 +5,7 @@ import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { json } from '../http';
 import { optionalNonceKey } from '../parse';
 import { limitReadAddress } from '../rate-limit';
+import { takesRecovery } from '../recovery';
 import { relayerAddress } from '../secrets';
 import type { AccountResponse, RequestContext } from '../types';
 import { parsed } from './relay';
@@ -151,7 +152,8 @@ export async function account(context: RequestContext): Promise<Response> {
       if (balance === undefined) throw new Error('The reader returned fewer balances than tokens.');
       return { token, balance: balance.toString() };
     }),
-    relayerFunded: sponsored ? relayerFundedOf(chain, state.relayer) : null
+    relayerFunded: sponsored ? relayerFundedOf(chain, state.relayer) : null,
+    sponsorsRecovery: takesRecovery(chain)
   };
   return json(body, 200, { 'Cache-Control': CACHE_CONTROL });
 }

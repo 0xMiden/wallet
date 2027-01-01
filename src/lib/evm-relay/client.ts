@@ -231,6 +231,8 @@ export interface RelaySubmissionBody {
   signature: Hex;
   authorization?: RelayAuthorization;
   quote?: { gas: string; validUntil: number; l1Fee?: string; signature: Hex };
+  /** The lock id as a decimal string. */
+  recovery?: { lockId: string };
 }
 
 /** A call as the relay contract sends it: the value as a decimal string. */
@@ -239,8 +241,8 @@ export function relayCallBody(call: BatchCall): RelayCallBody {
 }
 
 /**
- * The body of `POST /v1/relay`: the calls exactly as signed, values and the batch nonce as decimal strings, the
- * deadline as a JSON number. Throws when the deadline is not a safe integer.
+ * The body of `POST /v1/relay`: the calls exactly as signed, values, the batch nonce and the lock id of a recovery
+ * claim as decimal strings, the deadline as a JSON number. Throws when the deadline is not a safe integer.
  */
 export function relaySubmissionBody(request: RelaySubmission): RelaySubmissionBody {
   const deadline = Number(request.deadline);
@@ -264,6 +266,7 @@ export function relaySubmissionBody(request: RelaySubmission): RelaySubmissionBo
       signature
     };
   }
+  if (request.recovery !== undefined) body.recovery = { lockId: request.recovery.lockId.toString() };
   return body;
 }
 

@@ -271,7 +271,11 @@ it('names a reclaim proposal rejection only after its bytes were persisted', asy
     })
   ).rejects.toBe(error);
   expect(order).toEqual(['persist', 'proposal']);
-  expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'proposal_create' });
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'proposal_create',
+    proposalCreateApi: 'pswap_cancel',
+    proposalCreateFamily: 'unmatched'
+  });
 });
 
 it('returns successful ordinary and reclaim proposals with unchanged request bytes', async () => {
@@ -345,7 +349,11 @@ describe('a rebased custom proposal (Sentry BREAD-WALLET-35)', () => {
       rawProposalType: 'swap',
       requiredSignatures: 1
     });
-    expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'proposal_create' });
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      proposalStep: 'proposal_create',
+      proposalCreateApi: 'swap',
+      proposalCreateFamily: 'unmatched'
+    });
   });
 
   it('returns the proposal and the bytes it was made from', async () => {

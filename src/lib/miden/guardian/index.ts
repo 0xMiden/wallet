@@ -980,14 +980,12 @@ export class MultisigService {
     error: unknown,
     hold: WasmLockHold,
     client: MidenClient,
-    api: ProposalCreateApi,
     options?: {
       outgoing?: RebasedShortfallTarget;
       consumeNoteCount?: VaultShortfallNoteCount;
     }
   ): Promise<void> {
     if (!isVaultShortfallErrorValue(error)) return;
-    observeProposalCreateRejection(error, api);
     await observeVaultShortfallInHold({
       error,
       hold,
@@ -1033,15 +1031,20 @@ export class MultisigService {
               noteType
             }
           );
-        const proposal = await this.proposalStep('proposal_create', () =>
-          this.withProposalExecutionMode(modeAtCreate, create)
+        const proposal = await this.proposalStep(
+          'proposal_create',
+          () => this.withProposalExecutionMode(modeAtCreate, create),
+          undefined,
+          error => {
+            if (isVaultShortfallErrorValue(error)) observeProposalCreateRejection(error, 'send_p2id');
+          }
         );
         if (modeAtCreate === 'guardian_executable' && this.executionMode === 'guardian_executable') {
           this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
         }
         return proposal;
       } catch (error) {
-        await this.recordProposalVaultShortfall(error, hold, client, 'send_p2id', {
+        await this.recordProposalVaultShortfall(error, hold, client, {
           outgoing: { faucetId, amount },
           consumeNoteCount: 'not_applicable'
         });
@@ -1083,7 +1086,7 @@ export class MultisigService {
         }
         return proposal;
       } catch (error) {
-        await this.recordProposalVaultShortfall(error, hold, client, 'consume_notes', {
+        await this.recordProposalVaultShortfall(error, hold, client, {
           consumeNoteCount: noteIds.length === 1 ? 'one' : noteIds.length > 1 ? 'multiple' : 'unavailable'
         });
         throw error;
@@ -1185,45 +1188,52 @@ export class MultisigService {
     proposalType: string,
     label: string,
     summaryFeeScope?: string,
-    shortfallTarget?: RebasedShortfallTarget
+    shortfallTarget?: RebasedShortfallTarget,
+    diagnosticApi?: ProposalCreateApi
   ): Promise<Proposal> {
+    const api = diagnosticApi ?? proposalCreateApiOfType(proposalType);
     try {
-      return await this.proposalStep('proposal_create', async () => {
-        const rawProposalType = proposalType.trim().toLowerCase();
-        if (rawProposalType.length === 0) {
-          throw new Error('proposalType must not be empty');
-        }
-        if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
-          throw new Error(
-            `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
-              'no spaces, hyphens, or other characters'
+      return await this.proposalStep(
+        'proposal_create',
+        async () => {
+          const rawProposalType = proposalType.trim().toLowerCase();
+          if (rawProposalType.length === 0) {
+            throw new Error('proposalType must not be empty');
+          }
+          if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
+            throw new Error(
+              `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
+                'no spaces, hyphens, or other characters'
+            );
+          }
+          if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
+            throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
+          }
+
+          const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
+            hold,
+            client,
+            requestBytes,
+            label,
+            summaryFeeScope
           );
-        }
-        if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
-          throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
-        }
+          const nonce = await this.nextProposalNonce(hold, client, label);
+          assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
+          const metadata: ProposalMetadata = {
+            boundBlockNum,
+            proposalType: 'custom',
+            description: '',
+            rawProposalType,
+            requiredSignatures: this.multisig.getEffectiveThreshold('custom')
+          };
 
-        const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
-          hold,
-          client,
-          requestBytes,
-          label,
-          summaryFeeScope
-        );
-        const nonce = await this.nextProposalNonce(hold, client, label);
-        assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
-        const metadata: ProposalMetadata = {
-          boundBlockNum,
-          proposalType: 'custom',
-          description: '',
-          rawProposalType,
-          requiredSignatures: this.multisig.getEffectiveThreshold('custom')
-        };
-
-        return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
-      });
+          return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
+        },
+        undefined,
+        error => observeProposalCreateRejection(error, api)
+      );
     } catch (error) {
-      await this.recordProposalVaultShortfall(error, hold, client, proposalCreateApiOfType(proposalType), {
+      await this.recordProposalVaultShortfall(error, hold, client, {
         outgoing: shortfallTarget,
         consumeNoteCount: 'not_applicable'
       });
@@ -1465,7 +1475,10 @@ export class MultisigService {
         client,
         requestBytes,
         'custom_transaction',
-        'PSWAP cancel proposal'
+        'PSWAP cancel proposal',
+        undefined,
+        undefined,
+        'pswap_cancel'
       );
     });
   }
@@ -1499,7 +1512,8 @@ export class MultisigService {
         'custom_transaction',
         'PSWAP consume proposal',
         undefined,
-        shortfallTarget
+        shortfallTarget,
+        'pswap_consume'
       );
     });
   }
@@ -1524,7 +1538,16 @@ export class MultisigService {
       );
       assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
       onBuiltInMemory?.(requestBytes);
-      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label, summaryFeeScope);
+      return this.proposeCheckedCustomRequest(
+        hold,
+        client,
+        requestBytes,
+        'custom_transaction',
+        label,
+        summaryFeeScope,
+        undefined,
+        isReclaim ? 'claim_packet_reclaim' : 'claim_packet_consume'
+      );
     });
   }
 

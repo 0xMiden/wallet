@@ -53,7 +53,7 @@ import {
 import { reportOpenRelayJob } from './open-jobs';
 import { lowerAddress, lowerHash, sameHex } from './parse';
 import { createRelayRetrySeries, type RelayRetrySeries } from './retry';
-import type { RelayAccount, RelayJob, RelayJobRef, RelayResult, RelaySubmission } from './types';
+import type { RelayAccount, RelayJob, RelayJobRef, RelayRecoveryClaim, RelayResult, RelaySubmission } from './types';
 
 export type { RelayJobRef, RelayResult } from './types';
 
@@ -113,6 +113,14 @@ export interface RelaySubmitOptions {
    * submit.
    */
   renewFee?: () => Promise<RelayReviewedFee>;
+  /**
+   * The batch is a recovery of locked funds: exactly one call, with no `fee` and no `renewFee` (a `TypeError` before
+   * any read otherwise). In `deduct` mode the relay pays the gas, so the batch has no fee call and the submission
+   * carries the claim. When the account does not say `sponsorsRecovery: true`, the submit is refused
+   * (`recovery-not-sponsored`) and nothing is signed. In `sponsor` mode the claim is not sent: an older service
+   * refuses a field that it does not know. Each attempt judges the mode and the flag of the account that it read.
+   */
+  recovery?: RelayRecoveryClaim;
 }
 
 export interface RelaySubmitterOptions {
@@ -223,6 +231,18 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     return { to, value: call.value, data: `0x${call.data.slice(2).toLowerCase()}` };
   }
 
+  /** The recovery claim of a submit, checked. A claim that does not fit the submit is a defect of the caller. */
+  function assertRecoveryFits(calls: BatchCall[], { recovery, fee, renewFee }: RelaySubmitOptions): void {
+    if (recovery === undefined) return;
+    if (calls.length !== 1) throw new TypeError('relay submitter: a recovery batch has exactly one call');
+    if (fee !== undefined || renewFee !== undefined) {
+      throw new TypeError('relay submitter: a recovery batch pays no fee');
+    }
+    if (recovery.lockId < 0n || recovery.lockId >= UINT256_LIMIT) {
+      throw new TypeError('relay submitter: the lock id is not valid');
+    }
+  }
+
   /** The job reference that a caller gives to `resume`, checked. A bad reference is a defect of the caller. */
   function checkedRef(job: RelayJobRef): RelayJobRef {
     const id = lowerHash(job.id);
@@ -232,6 +252,24 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       throw new TypeError('relay submitter: the job deadline is not valid');
     }
     return { chainId, id, deadline: job.deadline };
+  }
+
+  /**
+   * The claim that a batch of `account` carries, or undefined. Only a `deduct` account needs one: a `sponsor` relayer
+   * pays every batch. Throws `RelayRefusedError` when a `deduct` relayer does not say that it pays a recovery.
+   */
+  function recoveryClaimFor(
+    account: RelayAccount,
+    recovery: RelayRecoveryClaim | undefined
+  ): RelayRecoveryClaim | undefined {
+    if (recovery === undefined) return undefined;
+    switch (account.mode) {
+      case 'sponsor':
+        return undefined;
+      case 'deduct':
+        if (account.sponsorsRecovery !== true) throw new RelayRefusedError('recovery-not-sponsored');
+        return recovery;
+    }
   }
 
   /**
@@ -402,7 +440,9 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   ): Promise<RelayResult> {
     assertRelayAccountMatches(account, chain, address);
     const { fee } = submitOptions;
-    const batch = batchWithFee(calls, account, fee);
+    const recovery = recoveryClaimFor(account, submitOptions.recovery);
+    // A sponsored recovery has no fee call: the batch is the one call.
+    const batch = recovery === undefined ? batchWithFee(calls, account, fee) : calls;
     if (batch.length > MAX_RELAY_BATCH_CALLS) throw new RelayRefusedError('too-many-calls');
     assertTargetsAllowed(calls, account.allowedTargets);
     if (submitOptions.beforeSign !== undefined) await submitOptions.beforeSign();
@@ -446,6 +486,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     };
     if (authorization !== undefined) submission.authorization = authorization;
     if (fee !== undefined) submission.quote = fee.quote;
+    if (recovery !== undefined) submission.recovery = recovery;
     // Only a refusal proves that the relay did not store the job. Else read it; never sign again.
     return postAndFollow(ref, submission, series);
   }
@@ -584,6 +625,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     const run = async (): Promise<RelayResult> => {
       if (calls.length === 0) throw new TypeError('relay submitter: a batch needs a call');
       const checked = calls.map(checkedCall);
+      assertRecoveryFits(checked, submitOptions);
       const fee = submitOptions.fee;
       const reviewed = fee === undefined ? undefined : { ...fee, token: relayFeeToken(fee.token) };
       return relay(checked, { ...submitOptions, fee: reviewed });

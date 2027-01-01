@@ -1,5 +1,20 @@
 import type { CompactRequest } from '@epoch-protocol/epoch-intents-sdk';
+import type { Hex } from 'viem';
 
+import {
+  RelayApiError,
+  type RelayErrorCode,
+  RelayExpiredError,
+  RelayMismatchError,
+  RelayNotSubmittedError,
+  RelayRefusedError,
+  RelayRevertedError,
+  RelayStillPendingError,
+  RelayUnavailableError,
+  RelayUnknownOutcomeError
+} from 'lib/evm-relay/errors';
+import type { RelaySendHooks } from 'lib/evm-relay/provider';
+import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { IBridgedReceiveExtraInputs, IEpochLockedDeposit } from 'lib/miden/db/types';
 
 import {
@@ -7,7 +22,9 @@ import {
   findRetryableLockedDeposit,
   finishLockedDepositWithdrawal,
   finishLockWithdrawal,
+  isRelaySponsor,
   LockedDepositError,
+  type LockedDepositErrorReason,
   lockedDepositsOnLock,
   markEpochLockedDepositReallocated,
   patchLockedDepositsOnLock,
@@ -57,7 +74,11 @@ jest.mock('lib/miden/repo', () => ({
 }));
 
 const mockFindRelaySource = jest.fn((_address: string): { accountPublicKey: string; address: string } | null => null);
-jest.mock('lib/evm-relay/source', () => ({ findRelaySource: (address: string) => mockFindRelaySource(address) }));
+const mockIsRelayAccountAddress = jest.fn((address: string): boolean => mockFindRelaySource(address) !== null);
+jest.mock('lib/evm-relay/source', () => ({
+  findRelaySource: (address: string) => mockFindRelaySource(address),
+  isRelayAccountAddress: (address: string) => mockIsRelayAccountAddress(address)
+}));
 
 const storage = new Map<string, unknown>();
 jest.mock('lib/miden/front/storage', () => ({
@@ -96,8 +117,8 @@ const sdk = {
   getDepositedBalances: jest.fn(),
   submitAllocation: jest.fn()
 };
-const mockGetEpochSdk = jest.fn(async (_opts: unknown): Promise<typeof sdk | null> => sdk);
-jest.mock('./sdk', () => ({ getEpochSdk: (opts: unknown) => mockGetEpochSdk(opts) }));
+const mockGetEpochSdk = jest.fn(async (_opts: { relayHooks?: RelaySendHooks }): Promise<typeof sdk | null> => sdk);
+jest.mock('./sdk', () => ({ getEpochSdk: (opts: { relayHooks?: RelaySendHooks }) => mockGetEpochSdk(opts) }));
 
 const mockGetCompactData = jest.fn();
 jest.mock('@epoch-protocol/epoch-intents-sdk/dist/services/compact-data.js', () => ({
@@ -122,7 +143,7 @@ jest.mock('lib/remote-config/values', () => ({ getEpochAllocatorUrl: () => 'http
 
 const SPONSOR = '0x00000000000000000000000000000000000000aa';
 const TOKEN = '0x0000000000000000000000000000000000000002';
-const CLAIM = `0x${'11'.repeat(32)}`;
+const CLAIM: Hex = `0x${'11'.repeat(32)}`;
 const TYPEHASH = `0x${'22'.repeat(32)}`;
 
 const LOCK: IEpochLockedDeposit = {
@@ -576,7 +597,13 @@ describe('sponsorWalletRefusal', () => {
   it('needs no connected wallet for a sponsor that is a relay address of this wallet', () => {
     mockFindRelaySource.mockReturnValueOnce({ accountPublicKey: 'miden-account', address: SPONSOR });
     expect(sponsorWalletRefusal(undefined, SPONSOR)).toBeUndefined();
-    expect(mockFindRelaySource).toHaveBeenCalledWith(SPONSOR);
+    expect(mockIsRelayAccountAddress).toHaveBeenCalledWith(SPONSOR);
+  });
+
+  it('recognizes a wallet relay address even when the relay is off', () => {
+    mockFindRelaySource.mockReturnValue(null);
+    mockIsRelayAccountAddress.mockReturnValueOnce(true);
+    expect(isRelaySponsor(SPONSOR)).toBe(true);
   });
 });
 
@@ -603,55 +630,184 @@ describe('a relay sponsor', () => {
     expect(mockSwitchChain).toHaveBeenCalledWith(11155111);
   });
 
-  describe('in deduct mode', () => {
+  describe('the recovery claim', () => {
     const REF = { sponsorAddress: SPONSOR, chainId: 11155111, lockId: '42' };
-    const relayFeeFor = jest.fn();
-    // Each entry point that sends from the sponsor. Its later steps can fail on these mocks: the SDK it built is what
-    // is checked.
-    const entryPoints: [string, (opts?: { relayFeeFor?: typeof relayFeeFor }) => Promise<unknown>][] = [
-      ['retryLockedDeposit', opts => retryLockedDeposit('row-1', opts)],
-      ['startLockedDepositWithdrawal', opts => startLockedDepositWithdrawal('row-1', opts)],
-      ['finishLockedDepositWithdrawal', opts => finishLockedDepositWithdrawal('row-1', opts)],
-      ['startLockWithdrawal', opts => startLockWithdrawal(REF, opts)],
-      ['finishLockWithdrawal', opts => finishLockWithdrawal(REF, opts)],
-      ['cancelLockWithdrawal', opts => cancelLockWithdrawal(REF, opts)]
+    const JOB: RelayJobRef = { chainId: 11155111, id: CLAIM, deadline: 1 };
+    const DISABLED = { status: 'Disabled', enabledAt: 0n };
+    const ENABLED = { status: 'Enabled', enabledAt: 990n };
+    const claimHooks = { recovery: { lockId: 42n }, onSendError: expect.any(Function) };
+    // Each entry point that sends from the sponsor, with the chain status that makes it send, and its first send.
+    const entryPoints: [string, typeof ENABLED, jest.Mock, () => Promise<unknown>][] = [
+      ['retryLockedDeposit', ENABLED, sdk.disableForcedWithdrawal, () => retryLockedDeposit('row-1')],
+      [
+        'startLockedDepositWithdrawal',
+        DISABLED,
+        sdk.initateDepositWithdrawal,
+        () => startLockedDepositWithdrawal('row-1')
+      ],
+      ['finishLockedDepositWithdrawal', ENABLED, sdk.withdrawToken, () => finishLockedDepositWithdrawal('row-1')],
+      ['startLockWithdrawal', DISABLED, sdk.initateDepositWithdrawal, () => startLockWithdrawal(REF)],
+      ['finishLockWithdrawal', ENABLED, sdk.withdrawToken, () => finishLockWithdrawal(REF)],
+      ['cancelLockWithdrawal', ENABLED, sdk.disableForcedWithdrawal, () => cancelLockWithdrawal(REF)]
     ];
+
+    /** The hooks of the SDK that the recovery built last. */
+    function sdkHooks(): RelaySendHooks {
+      const hooks = mockGetEpochSdk.mock.lastCall?.[0].relayHooks;
+      if (hooks === undefined) throw new Error('the SDK has no relay hooks');
+      return hooks;
+    }
+
+    /** A send that the relay fails: the provider reports the typed error, and the SDK throws its text alone. */
+    async function relayFails(error: Error): Promise<never> {
+      sdkHooks().onSendError?.(error);
+      throw new Error(error.message);
+    }
 
     beforeEach(() => {
       mockFindRelaySource.mockReturnValue({ accountPublicKey: 'miden-account', address: SPONSOR });
       mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
     });
 
-    it.each(entryPoints)('%s gives the reviewed fee of each relay send to the SDK', async (_name, run) => {
-      await run({ relayFeeFor }).catch(() => undefined);
+    it.each(entryPoints)('%s sends with the claim of its lock', async (_name, status, send, run) => {
+      sdk.getForcedWithdrawalStatus.mockResolvedValue(status);
+      await run();
 
       expect(mockGetEpochSdk).toHaveBeenCalledWith(
-        expect.objectContaining({ account: SPONSOR, relayHooks: { feeFor: relayFeeFor } })
+        expect.objectContaining({ account: SPONSOR, relayHooks: claimHooks })
       );
+      expect(send).toHaveBeenCalledTimes(1);
     });
 
-    it.each(entryPoints)('%s gives the SDK no relay hooks without a reviewed fee', async (_name, run) => {
-      await run().catch(() => undefined);
+    it('goes with the register of a retry too', async () => {
+      await expect(retryLockedDeposit('row-1')).resolves.toBe('77');
 
-      expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.not.objectContaining({ relayHooks: expect.anything() }));
+      expect(mockBuildWalletClient).toHaveBeenCalledWith(SPONSOR, { chainOverride: 11155111, relayHooks: claimHooks });
     });
 
-    it('gives the reviewed fee to the wallet client that registers the compact again', async () => {
-      await expect(retryLockedDeposit('row-1', { relayFeeFor })).resolves.toBe('77');
+    it.each(entryPoints)('%s gives an external wallet no relay hooks', async (_name, status, send, run) => {
+      mockFindRelaySource.mockReturnValue(null);
+      mockConnection.mockResolvedValue({ address: SPONSOR, isNative: true });
+      sdk.getForcedWithdrawalStatus.mockResolvedValue(status);
 
-      expect(mockBuildWalletClient).toHaveBeenCalledWith(SPONSOR, {
-        chainOverride: 11155111,
-        relayHooks: { feeFor: relayFeeFor }
+      await run();
+
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(mockGetEpochSdk.mock.lastCall?.[0]).not.toHaveProperty('relayHooks');
+      for (const [, opts] of mockBuildWalletClient.mock.calls) expect(opts).toEqual({ chainOverride: 11155111 });
+    });
+
+    it.each(entryPoints)('%s throws the typed failure of its relay send', async (_name, status, send, run) => {
+      const refusal = new RelayRefusedError('recovery-not-sponsored');
+      sdk.getForcedWithdrawalStatus.mockResolvedValue(status);
+      send.mockImplementationOnce(() => relayFails(refusal));
+
+      const error = await run().catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(LockedDepositError);
+      expect(error).toMatchObject({ reason: 'relayNotSponsored' });
+      expect(error instanceof Error ? error.cause : undefined).toBe(refusal);
+    });
+
+    const api = (code: RelayErrorCode, status = 400) => new RelayApiError(code, status, code);
+    it.each<[LockedDepositErrorReason, string, Error]>([
+      ['relayNotSponsored', 'a refused target', new RelayRefusedError('target-not-allowed')],
+      ['relayNotSponsored', 'recovery_not_sponsored', api('recovery_not_sponsored')],
+      ['relayNotSponsored', 'fee_too_low', api('fee_too_low')],
+      ['relayNotSponsored', 'target_not_allowed', api('target_not_allowed')],
+      ['relayNotSponsored', 'unsupported_chain', api('unsupported_chain')],
+      ['relayNotSponsored', 'invalid_request', api('invalid_request')],
+      ['relayLimited', 'rate_limited', api('rate_limited', 429)],
+      ['relayPending', 'a job that is still pending', new RelayStillPendingError(JOB, CLAIM)],
+      ['relayPending', 'an unknown outcome', new RelayUnknownOutcomeError(JOB)],
+      ['relayPending', 'busy', api('busy', 409)],
+      ['relayFailed', 'a reverted job', new RelayRevertedError(CLAIM, CLAIM)],
+      ['relayFailed', 'an expired job', new RelayExpiredError(CLAIM, CLAIM)],
+      ['relayFailed', 'a job that was not submitted', new RelayNotSubmittedError(JOB)],
+      ['relayFailed', 'simulation_failed', api('simulation_failed', 409)],
+      ['relayFailed', 'stale_request', api('stale_request', 409)],
+      ['relayUnavailable', 'no answer', new RelayUnavailableError('network', 'down')],
+      ['relayUnavailable', 'an answer that cannot be trusted', new RelayMismatchError('other')],
+      ['relayUnavailable', 'relayer_unfunded', api('relayer_unfunded', 503)],
+      ['relayUnavailable', 'rpc_unavailable', api('rpc_unavailable', 502)],
+      ['relayUnavailable', 'service_unavailable', api('service_unavailable', 503)],
+      ['relayUnavailable', 'a code that this build does not know', api('unknown_error', 418)],
+      ['relayUnavailable', 'another refusal of the wallet', new RelayRefusedError('no-reviewed-fee')]
+    ])('fails with %s for %s', async (reason, _name, cause) => {
+      sdk.initateDepositWithdrawal.mockImplementationOnce(() => relayFails(cause));
+      await expect(startLockWithdrawal(REF)).rejects.toMatchObject({ name: 'LockedDepositError', reason, cause });
+    });
+
+    it('fails with the typed relay error of the register of a retry', async () => {
+      const cause = new RelayApiError('rate_limited', 429, 'limit', 3600);
+      mockWriteContract.mockImplementationOnce(() => relayFails(cause));
+      await expect(retryLockedDeposit('row-1')).rejects.toMatchObject({ reason: 'relayLimited', cause });
+      expect(sdk.submitAllocation).not.toHaveBeenCalled();
+      expect(rows.get('row-1')?.extraInputs.phase).toBe('failed');
+    });
+
+    it('passes on an error of the vault in a relay send as it is', async () => {
+      const thrown = new Error('Wallet is locked');
+      sdk.initateDepositWithdrawal.mockImplementationOnce(async () => {
+        sdkHooks().onSendError?.(new Error('the vault is locked'));
+        throw thrown;
+      });
+      await expect(startLockWithdrawal(REF)).rejects.toBe(thrown);
+    });
+
+    it.each<[string, (thrown: Error) => void]>([
+      ['a compact read', thrown => mockGetCompactData.mockRejectedValueOnce(thrown)],
+      ['the register, before its send', thrown => mockWriteContract.mockRejectedValueOnce(thrown)],
+      ['the allocator', thrown => sdk.submitAllocation.mockRejectedValueOnce(thrown)]
+    ])('never puts an earlier relay error in the place of a later error of %s', async (_name, fail) => {
+      const thrown = new Error('Nonce has already been used');
+      sdk.getForcedWithdrawalStatus.mockResolvedValue(ENABLED);
+      // The disable reports a relay error and still succeeds (the SDK sent it a second time).
+      sdk.disableForcedWithdrawal.mockImplementationOnce(async () => {
+        sdkHooks().onSendError?.(new RelayApiError('busy', 409, 'busy'));
+        return { success: true, transactionHash: '0xdisable' };
+      });
+      fail(thrown);
+
+      await expect(retryLockedDeposit('row-1')).rejects.toBe(thrown);
+    });
+
+    it('refuses with relayUnavailable, and asks for no external wallet, when the relay does not serve the chain', async () => {
+      // The source read falls back to the external wallet, which is not connected here.
+      mockConnection.mockResolvedValue({ address: undefined, chainId: 1, isNative: false });
+      await expect(startLockWithdrawal(REF)).rejects.toMatchObject({ reason: 'relayUnavailable' });
+      expect(mockSwitchChain).not.toHaveBeenCalled();
+      expect(mockGetEpochSdk).not.toHaveBeenCalled();
+
+      // The relay stops serving the chain between the source read and the SDK build.
+      mockConnection.mockResolvedValue({ address: SPONSOR, chainId: 11155111, isNative: false, isRelay: true });
+      mockGetEpochSdk.mockResolvedValueOnce(null);
+      await expect(startLockWithdrawal(REF)).rejects.toMatchObject({ reason: 'relayUnavailable' });
+
+      // The relay flips off inside getEpochSdk after the source check passed.
+      const notConfigured = new RelayUnavailableError('not_configured', 'relay: the service is not configured');
+      mockGetEpochSdk.mockRejectedValueOnce(notConfigured);
+      await expect(startLockWithdrawal(REF)).rejects.toMatchObject({
+        name: 'LockedDepositError',
+        reason: 'relayUnavailable',
+        cause: notConfigured
       });
     });
 
-    it('gives an external wallet no relay hooks', async () => {
-      mockFindRelaySource.mockReturnValue(null);
-      mockConnection.mockResolvedValue({ address: SPONSOR, isNative: true });
-
-      await expect(retryLockedDeposit('row-1', { relayFeeFor })).resolves.toBe('77');
-
-      expect(mockGetEpochSdk).toHaveBeenCalledWith(expect.not.objectContaining({ relayHooks: expect.anything() }));
+    it('preserves relayHooks in registerCompactAgain if relay flips off during disableForcedWithdrawal', async () => {
+      seedRow({ withdrawEnabledAt: 3, withdrawableAt: 4 });
+      sdk.getForcedWithdrawalStatus.mockResolvedValue(ENABLED);
+      sdk.disableForcedWithdrawal.mockImplementationOnce(async () => {
+        mockFindRelaySource.mockReturnValue(null);
+        mockIsRelayAccountAddress.mockReturnValue(false);
+        return { success: true, transactionHash: '0xdisable' };
+      });
+      await expect(retryLockedDeposit('row-1')).resolves.toBe('77');
+      expect(mockBuildWalletClient).toHaveBeenCalledWith(SPONSOR, {
+        chainOverride: 11155111,
+        relayHooks: claimHooks
+      });
+      mockIsRelayAccountAddress.mockImplementation(address => mockFindRelaySource(address) !== null);
     });
   });
 });

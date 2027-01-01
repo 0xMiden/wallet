@@ -3,7 +3,7 @@ import { sepolia } from 'viem/chains';
 import { getChain } from 'lib/walletconnect/config';
 
 import { RelayUnavailableError } from './errors';
-import { buildRelayProvider, findRelaySource, relayServesChain, relaySourceOf } from './source';
+import { buildRelayProvider, findRelaySource, isRelayAccountAddress, relayServesChain, relaySourceOf } from './source';
 import { CHAIN, RELAY_ADDRESS, upperHex } from './testing';
 
 const SEPOLIA_RELAY = { ...CHAIN, key: 'sepolia', chainId: sepolia.id };
@@ -73,6 +73,17 @@ describe('findRelaySource', () => {
   });
 });
 
+describe('isRelayAccountAddress', () => {
+  it('matches a wallet relay address even when the relay is off', () => {
+    mockGetRelayConfig.mockReturnValue(null);
+    mockGetRelayBaseUrl.mockReturnValue(null);
+    expect(isRelayAccountAddress(RELAY_ADDRESS)).toBe(true);
+    expect(isRelayAccountAddress(upperHex(RELAY_ADDRESS))).toBe(true);
+    expect(isRelayAccountAddress('0x00000000000000000000000000000000000000bb')).toBe(false);
+    expect(isRelayAccountAddress('relay')).toBe(false);
+  });
+});
+
 describe('relayServesChain', () => {
   it('needs the relay entry, the base URL and a wallet chain definition', () => {
     expect(relayServesChain(sepolia.id)).toBe(true);
@@ -111,6 +122,12 @@ describe('buildRelayProvider', () => {
     const feeFor = jest.fn();
     buildRelayProvider(SOURCE, sepolia.id, { feeFor });
     expect(mockCreateProvider).toHaveBeenCalledWith(expect.objectContaining({ feeFor, fee: undefined }));
+  });
+
+  it('passes the recovery claim and onSendError to the provider', () => {
+    const hooks = { recovery: { lockId: 42n }, onSendError: jest.fn() };
+    buildRelayProvider(SOURCE, sepolia.id, hooks);
+    expect(mockCreateProvider).toHaveBeenCalledWith(expect.objectContaining(hooks));
   });
 
   it('signs through the store action of the source account', async () => {

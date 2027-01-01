@@ -54,6 +54,56 @@ it('classifies vault shortfall codes and wording while keeping prefix precedence
   );
 });
 
+it('classifies empty_ignored_input_notes strictly and preserves higher-precedence classifications', () => {
+  expect(PROPOSAL_CREATE_FAMILIES).toContain('empty_ignored_input_notes');
+  const exactMessage = 'No valid input notes remain to consume; all input notes were already spent or invalid';
+  const emptyIgnored = Object.assign(new Error(exactMessage), { name: 'EmptyIgnoredInputNotesError' });
+  expect(classifyProposalCreateRejection(emptyIgnored)).toBe('empty_ignored_input_notes');
+  expect(classifyProposalCreateFailure(emptyIgnored)).toEqual({ family: 'empty_ignored_input_notes' });
+
+  // Wrong message or unexpected own code does not match.
+  expect(
+    classifyProposalCreateRejection(Object.assign(new Error('private canary'), { name: 'EmptyIgnoredInputNotesError' }))
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(exactMessage), { name: 'EmptyIgnoredInputNotesError', code: 'other' })
+    )
+  ).toBe('unmatched');
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(exactMessage), { name: 'EmptyIgnoredInputNotesError', code: undefined })
+    )
+  ).toBe('unmatched');
+
+  // Higher-precedence typed error and prefix checks win over empty_ignored_input_notes.
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(exactMessage), {
+        name: 'ConsumeNoteNotAuthenticatedError',
+        code: 'consume_notes_note_not_authenticated'
+      })
+    )
+  ).toBe('consume_note_authentication');
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error('failed to get input note: canary'), { name: 'EmptyIgnoredInputNotesError' })
+    )
+  ).toBe('sdk_input_note_read');
+
+  // EmptyIgnoredInputNotesError wins over a nested request_note_consumed cause.
+  const noteConsumedText =
+    'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed';
+  expect(
+    classifyProposalCreateRejection(
+      Object.assign(new Error(exactMessage, { cause: new Error(noteConsumedText) }), {
+        name: 'EmptyIgnoredInputNotesError'
+      })
+    )
+  ).toBe('empty_ignored_input_notes');
+  expect(classifyProposalCreateRejection(new Error('outer', { cause: emptyIgnored }))).toBe('unmatched');
+});
+
 it('classifies request_note_consumed only after typed errors, prefixes, and vault shortfall, excluding poisoned chains and opaque tails', () => {
   expect(PROPOSAL_CREATE_FAMILIES).toContain('request_note_consumed');
   const noteConsumedText =

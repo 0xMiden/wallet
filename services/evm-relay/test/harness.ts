@@ -243,6 +243,7 @@ export class TestSenders {
     return {
       get: async id => sender.get(id),
       refresh: id => sender.refresh(id),
+      recoveryRetryAfter: async address => sender.recoveryRetryAfter(address),
       submit: job => sender.submit(job)
     };
   };

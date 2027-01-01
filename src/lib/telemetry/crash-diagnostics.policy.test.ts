@@ -657,6 +657,8 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     'offscreenGuardianErrorClass',
     'offscreenGuardianSignReason',
     'offscreenGuardianSubmitGateReason',
+    'proposalCreateApi',
+    ...PROPOSAL_CREATE_APIS,
     ...PROPOSAL_CREATE_WIRE_FAMILIES,
     ...PROPOSAL_CREATE_NOTE_VERIFY_REASONS,
     ...SWAP_SETTLE_KINDS,

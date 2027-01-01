@@ -141,4 +141,15 @@ describe('buildEpochWalletClient', () => {
     expect(methods).toEqual(['wagmi:eth_chainId']);
     expect(mockBuildRelayProvider).not.toHaveBeenCalled();
   });
+
+  it('throws relay not_configured instead of falling back when relayHooks is supplied and relay is gone', async () => {
+    mockFindRelaySource.mockReturnValue(null);
+    mockIsNative.mockReturnValue(true);
+
+    await expect(
+      buildEpochWalletClient(RELAY, { chainOverride: 11155111, relayHooks: { recovery: { lockId: 42n } } })
+    ).rejects.toMatchObject({ name: 'RelayUnavailableError', reason: 'not_configured' });
+    expect(mockBuildNative).not.toHaveBeenCalled();
+    expect(mockGetWalletClient).not.toHaveBeenCalled();
+  });
 });
