@@ -493,11 +493,11 @@ describe('guardian-manager', () => {
       expect(mockMultisigServiceInit).not.toHaveBeenCalled();
     });
 
-    it('returns undefined without initializing when hotPublicKey is missing or the service cache is cold or stale', async () => {
+    it('returns skip without initializing when hotPublicKey is missing or the service cache is cold or stale', async () => {
       await expect(
         guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, hotPublicKey: undefined }]))(GUARDIAN_PK)
-      ).resolves.toBeUndefined();
-      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBeUndefined();
+      ).resolves.toBe('skip');
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBe('skip');
       expect(mockMultisigServiceInit).not.toHaveBeenCalled();
 
       const notesClaimedByAccount = jest.fn(async () => new Set(['abcd']));
@@ -512,12 +512,12 @@ describe('guardian-manager', () => {
         guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, guardianEndpoint: 'https://other.test' }]))(
           GUARDIAN_PK
         )
-      ).resolves.toBeUndefined();
+      ).resolves.toBe('skip');
       await expect(
         guardianClaimedNotesReader(makeProvider([{ ...guardianAccount, hotPublicKey: 'rotated-hot-pk' }]))(GUARDIAN_PK)
-      ).resolves.toBeUndefined();
+      ).resolves.toBe('skip');
       bumpWasmClientGeneration();
-      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBeUndefined();
+      await expect(guardianClaimedNotesReader(makeProvider([guardianAccount]))(GUARDIAN_PK)).resolves.toBe('skip');
       expect(notesClaimedByAccount).not.toHaveBeenCalled();
       expect(mockMultisigServiceInit).toHaveBeenCalledTimes(1);
     });

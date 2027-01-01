@@ -607,9 +607,10 @@ describe('releasing a kept Guardian candidate (#1081)', () => {
     expect(abandon).not.toHaveBeenCalled();
   });
 
-  it('defers spent_elsewhere diagnostic reads until after schedule save, candidate release, and pass completion', async () => {
+  it('defers spent_elsewhere diagnostic reads until after schedule save without blocking candidate release', async () => {
     const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
     report.mockClear();
+    const events: string[] = [];
     const noteId = hex(41);
     const nullifier = hex(30);
     await Repo.transactions.put(
@@ -632,9 +633,23 @@ describe('releasing a kept Guardian candidate (#1081)', () => {
     const gate = new Promise<ReadonlySet<string>>(resolve => {
       resolveGate = resolve;
     });
-    const readClaimedNotes = jest.fn(() => gate);
-    const storage = memoryStorage();
-    const { release, abandon } = releaseAnswering(['abandoned']);
+    const readClaimedNotes = jest.fn(() => {
+      events.push('read-claimed-notes');
+      return gate;
+    });
+    const baseStorage = memoryStorage();
+    const storage = {
+      ...baseStorage,
+      set: async (items: Record<string, unknown>) => {
+        events.push('schedule-set');
+        await baseStorage.set(items);
+      }
+    };
+    const status = jest.fn(async (_timeoutMs: number): Promise<AbandonStatus> => 'abandoned');
+    const abandon = jest.fn(async (_accountId: string, _nonce: number, _attemptId: string) => {
+      events.push('abandon');
+      return { status };
+    });
 
     await reconcileUnconfirmedTransactions({
       storage,
@@ -642,18 +657,61 @@ describe('releasing a kept Guardian candidate (#1081)', () => {
       now,
       nowMono,
       sleep,
-      release,
+      release: { abandon },
       readClaimedNotes
     });
 
-    expect((storage.data[SCHEDULE_KEY] as Record<string, unknown>)?.['second-row']).toBeDefined();
+    expect((baseStorage.data[SCHEDULE_KEY] as Record<string, unknown>)?.['second-row']).toBeDefined();
     expect(abandon).toHaveBeenCalledTimes(1);
     expect(readClaimedNotes).toHaveBeenCalledWith('mtst1acct_s');
+    expect(events.indexOf('schedule-set')).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf('schedule-set')).toBeLessThan(events.indexOf('read-claimed-notes'));
+    expect(events).toContain('abandon');
     expect(report).not.toHaveBeenCalled();
 
     resolveGate(new Set([noteId.slice(2)]));
     await new Promise(resolve => setTimeout(resolve, 0));
 
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('self_canonical_history');
+  });
+
+  it('still flushes deferred spent_elsewhere reports when storage.set rejects', async () => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    report.mockClear();
+    const noteId = hex(43);
+    await Repo.transactions.put(
+      row('spent-storage-fail', {
+        type: 'consume',
+        noteId,
+        submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+      })
+    );
+    const spentNode: NodeReads = {
+      blockCommitment: async () => HEADER,
+      account: async () => ({ ok: true, state: { blockNum: 150, commitment: INITIAL } }),
+      noteInclusions: async () => new Map(),
+      nullifierHeight: async () => 140
+    };
+    const failingStorage = {
+      ...memoryStorage(),
+      set: async () => {
+        throw new Error('synthetic quota error');
+      }
+    };
+    const readClaimedNotes = jest.fn(async () => new Set([noteId.slice(2)]));
+
+    await reconcileUnconfirmedTransactions({
+      storage: failingStorage,
+      createReads: async () => spentNode,
+      now,
+      nowMono,
+      sleep,
+      readClaimedNotes
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(readClaimedNotes).toHaveBeenCalledWith('mtst1acct_s');
     expect(report).toHaveBeenCalledTimes(1);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('self_canonical_history');
   });

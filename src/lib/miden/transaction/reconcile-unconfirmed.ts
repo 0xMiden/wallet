@@ -46,7 +46,7 @@ import { adoptLandedConsume } from '../activity/bridge-in';
 import { ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
 import { claimNoteKeys } from '../guardian/claims-elsewhere';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
-import { sameWalletAccountId } from '../sdk/helpers';
+import { canonicalWalletAccountId, sameWalletAccountId } from '../sdk/helpers';
 import { normalizeHex, privateOutputNoteIdsOf } from '../sdk/submit-evidence';
 import { isPrivateSwapOrder } from '../swap/order-note-type';
 
@@ -522,34 +522,82 @@ async function writeLanding(
  * and the entries' evidence (the seen fields aside), so a late stamp voids it. Sentry records the definitive failure;
  * no product event or notice is raised for a verdict that can arrive long after.
  */
+const HEX_NOTE_KEY = /^[0-9a-f]+$/;
+
+const spentElsewhereNoteKeysOf = (row: Pick<ITransaction, 'noteIds' | 'noteId'>): string[] | undefined => {
+  if (row.noteIds !== undefined) {
+    if (!Array.isArray(row.noteIds)) return undefined;
+    const keys: string[] = [];
+    let sawBlank = false;
+    for (const raw of row.noteIds) {
+      if (typeof raw !== 'string') return undefined;
+      const [normalized = ''] = claimNoteKeys([raw]);
+      if (normalized.length === 0) {
+        sawBlank = true;
+        continue;
+      }
+      if (!HEX_NOTE_KEY.test(normalized)) return undefined;
+      keys.push(normalized);
+    }
+    if (keys.length > 0) return sawBlank ? undefined : [...new Set(keys)];
+  }
+  if (typeof row.noteId !== 'string') return undefined;
+  const [fallback = ''] = claimNoteKeys([row.noteId]);
+  return HEX_NOTE_KEY.test(fallback) ? [fallback] : undefined;
+};
+
 const resolveSpentElsewhereActor = (
   noteKeys: readonly string[],
   claimed: ReadonlySet<string> | 'skip' | undefined
 ): SpentElsewhereActor | undefined => {
-  if (claimed === 'skip') return undefined;
-  if (claimed === undefined) return 'read_failed';
-  return noteKeys.every(noteKey => claimed.has(noteKey)) ? 'self_canonical_history' : 'external_or_unlisted';
+  if (noteKeys.length === 0 || claimed === 'skip') return undefined;
+  if (claimed == null || typeof claimed.has !== 'function') return 'read_failed';
+  try {
+    return noteKeys.every(noteKey => claimed.has(noteKey)) ? 'self_canonical_history' : 'external_or_unlisted';
+  } catch {
+    return 'read_failed';
+  }
 };
 
 /**
  * Resolves deferred spent_elsewhere diagnostic reads outside verdict locks and reconciler passes.
- * Every deferred failure is reported exactly once, even if readClaimedNotes rejects.
+ * Coalesces concurrent lookups per canonical account id and reports every deferred failure once.
  */
 export async function flushSpentElsewhereReports(
   reports: readonly DeferredSpentElsewhereReport[],
   readClaimedNotes: ReadClaimedNotes
 ): Promise<void> {
+  const readsByAccount = new Map<string, Promise<ReadonlySet<string> | 'skip' | undefined>>();
+  const readFor = (accountId: string): Promise<ReadonlySet<string> | 'skip' | undefined> => {
+    let key: string;
+    try {
+      key = canonicalWalletAccountId(accountId);
+    } catch {
+      return Promise.resolve(undefined);
+    }
+    const existing = readsByAccount.get(key);
+    if (existing !== undefined) return existing;
+    const pending = (async () => {
+      try {
+        return await readClaimedNotes(accountId);
+      } catch {
+        return undefined;
+      }
+    })();
+    readsByAccount.set(key, pending);
+    return pending;
+  };
   await Promise.allSettled(
     reports.map(async ({ accountId, noteKeys, failure }) => {
-      let claimed: ReadonlySet<string> | 'skip' | undefined;
       try {
-        claimed = await readClaimedNotes(accountId);
-      } catch {
-        claimed = undefined;
+        if (noteKeys.length > 0) {
+          const claimed = await readFor(accountId);
+          const actor = resolveSpentElsewhereActor(noteKeys, claimed);
+          if (actor !== undefined) annotateSpentElsewhereActor(failure, actor);
+        }
+      } finally {
+        reportTransactionFailure(failure);
       }
-      const actor = resolveSpentElsewhereActor(noteKeys, claimed);
-      if (actor !== undefined) annotateSpentElsewhereActor(failure, actor);
-      reportTransactionFailure(failure);
     })
   );
 }
@@ -651,14 +699,8 @@ async function writeNeverCommitted(
     };
     if (judgement.neverCommittedBy === 'expired') annotateProofWaitAvailability(failure, availability);
     if (deferSpentElsewhereReport && judgement.neverCommittedBy === 'spent_elsewhere' && failed.type === 'consume') {
-      const explicitKeys = [...claimNoteKeys(storedNoteIds(failed.noteIds))].filter(noteKey => noteKey.length > 0);
-      const noteKeys =
-        explicitKeys.length > 0
-          ? explicitKeys
-          : typeof failed.noteId === 'string'
-            ? [...claimNoteKeys([failed.noteId])].filter(noteKey => noteKey.length > 0)
-            : [];
-      if (noteKeys.length > 0) {
+      const noteKeys = spentElsewhereNoteKeysOf(failed);
+      if (noteKeys !== undefined) {
         return { wrote, deferredSpentElsewhere: { accountId: failed.accountId, noteKeys, failure } };
       }
     }
@@ -1029,55 +1071,61 @@ async function runPass(deps: ReconcileDeps): Promise<void> {
       if (entry !== undefined) schedule[row.id] = entry;
     }
     const due = rows.filter(row => isDue(schedule[row.id], startedMs));
-    if (due.length > 0) {
-      const node = await (deps.createReads ?? createNodeReads)();
-      const failures: Record<string, unknown> = {};
-      for (const row of due) {
-        try {
-          const turn = await inVerdictTurn(
-            row.id,
-            () =>
-              judgeAndWrite(row.id, {
-                node,
-                nowSec: Math.floor(now() / 1000),
-                cadenceMs: observedCadenceMs(),
-                deferSpentElsewhereReport: deps.readClaimedNotes !== undefined
-              }),
-            { ifAvailable: true }
-          );
-          if (!turn.ran) continue;
-          const outcome = turn.value;
-          if (outcome.kind === 'pending' || outcome.kind === 'landing-pending') {
-            schedule[row.id] = nextScheduleEntry(
-              schedule[row.id],
-              row,
-              applyEntryWrites(outcome.judgement.judgedEntries, outcome.judgement),
-              outcome.judgement.tipBlock,
-              now(),
-              observedCadenceMs()
+    try {
+      if (due.length > 0) {
+        const node = await (deps.createReads ?? createNodeReads)();
+        const failures: Record<string, unknown> = {};
+        for (const row of due) {
+          try {
+            const turn = await inVerdictTurn(
+              row.id,
+              () =>
+                judgeAndWrite(row.id, {
+                  node,
+                  nowSec: Math.floor(now() / 1000),
+                  cadenceMs: observedCadenceMs(),
+                  deferSpentElsewhereReport: deps.readClaimedNotes !== undefined
+                }),
+              { ifAvailable: true }
             );
-          } else {
-            delete schedule[row.id];
-            if (outcome.kind === 'never-committed') {
-              released.push({
-                accountId: row.accountId,
-                rowId: row.id,
-                entries: applyEntryWrites(outcome.judgement.judgedEntries, outcome.judgement)
-              });
-              if (outcome.deferredSpentElsewhere !== undefined) {
-                deferredReports.push(outcome.deferredSpentElsewhere);
+            if (!turn.ran) continue;
+            const outcome = turn.value;
+            if (outcome.kind === 'pending' || outcome.kind === 'landing-pending') {
+              schedule[row.id] = nextScheduleEntry(
+                schedule[row.id],
+                row,
+                applyEntryWrites(outcome.judgement.judgedEntries, outcome.judgement),
+                outcome.judgement.tipBlock,
+                now(),
+                observedCadenceMs()
+              );
+            } else {
+              delete schedule[row.id];
+              if (outcome.kind === 'never-committed') {
+                if (outcome.deferredSpentElsewhere !== undefined) {
+                  deferredReports.push(outcome.deferredSpentElsewhere);
+                }
+                released.push({
+                  accountId: row.accountId,
+                  rowId: row.id,
+                  entries: applyEntryWrites(outcome.judgement.judgedEntries, outcome.judgement)
+                });
               }
             }
+          } catch (error) {
+            // No reachable read throws, so this is a fault: it backs off like a pass with no verdict, never every lap.
+            schedule[row.id] = nextScheduleEntry(schedule[row.id], row, [], undefined, now(), observedCadenceMs());
+            failures[row.id] = error;
           }
-        } catch (error) {
-          // No reachable read throws, so this is a fault: it backs off like a pass with no verdict, never every lap.
-          schedule[row.id] = nextScheduleEntry(schedule[row.id], row, [], undefined, now(), observedCadenceMs());
-          failures[row.id] = error;
         }
+        if (Object.keys(failures).length > 0) console.warn('[reconcile] could not judge these transactions', failures);
       }
-      if (Object.keys(failures).length > 0) console.warn('[reconcile] could not judge these transactions', failures);
+      if (JSON.stringify(raw) !== JSON.stringify(schedule)) await storage.set({ [SCHEDULE_KEY]: schedule });
+    } finally {
+      if (deferredReports.length > 0 && deps.readClaimedNotes !== undefined) {
+        void flushSpentElsewhereReports(deferredReports, deps.readClaimedNotes);
+      }
     }
-    if (JSON.stringify(raw) !== JSON.stringify(schedule)) await storage.set({ [SCHEDULE_KEY]: schedule });
     // After the schedule is saved, so a slow Guardian never costs a row its next check time.
     if (deps.release !== undefined) {
       for (const { accountId, rowId, entries } of released) {
@@ -1090,9 +1138,6 @@ async function runPass(deps: ReconcileDeps): Promise<void> {
           deps.sleep ?? delay
         );
       }
-    }
-    if (deferredReports.length > 0 && deps.readClaimedNotes !== undefined) {
-      void flushSpentElsewhereReports(deferredReports, deps.readClaimedNotes);
     }
   } catch (error) {
     console.warn('[reconcile] the unconfirmed reconcile pass failed', error);

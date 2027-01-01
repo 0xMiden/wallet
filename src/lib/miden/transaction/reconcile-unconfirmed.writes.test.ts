@@ -16,10 +16,17 @@ import {
 } from './reconcile-unconfirmed';
 import { INoteDeliveryState, ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
 
-jest.mock('../sdk/helpers', () => ({
-  ...jest.requireActual('../sdk/helpers'),
-  sameWalletAccountId: (a: string, b: string) => a.split('_')[0] === b.split('_')[0]
-}));
+let mockCanonicalWalletAccountId: ((id: string) => string) | undefined;
+
+jest.mock('../sdk/helpers', () => {
+  const actual = jest.requireActual('../sdk/helpers');
+  return {
+    ...actual,
+    sameWalletAccountId: (a: string, b: string) => a.split('_')[0] === b.split('_')[0],
+    canonicalWalletAccountId: (id: string) =>
+      mockCanonicalWalletAccountId ? mockCanonicalWalletAccountId(id) : actual.canonicalWalletAccountId(id)
+  };
+});
 jest.mock('lib/telemetry/report-operation', () => ({ reportOperation: jest.fn() }));
 jest.mock('lib/telemetry/transaction-failure', () => ({
   reportTransactionFailure: jest.fn(),
@@ -1303,5 +1310,103 @@ describe('the account that created an execute`s attempt note (#2147)', () => {
     expect(expired.kind === 'never-committed' ? expired.deferredSpentElsewhere : undefined).toBeUndefined();
     expect(report).toHaveBeenCalledTimes(1);
     expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
+  });
+
+  it('omits spentElsewhereActor for mixed, non-string, blank, or non-hex note identifiers', async () => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    const spentNode: NodeReads = {
+      ...node({ blockNum: 150, commitment: INITIAL }),
+      nullifierHeight: async () => 140
+    };
+    const cases: Array<[string, Partial<ITransaction>]> = [
+      ['mixed-blank', { noteIds: [hex(51), '0x'] }],
+      ['mixed-non-string', { noteIds: [hex(51), 123] as unknown as string[] }],
+      ['blank-and-non-string', { noteIds: ['0x', 123] as unknown as string[], noteId: hex(51) }],
+      ['whitespace-note-ids', { noteIds: ['   '] }],
+      ['non-hex-note-id', { noteIds: undefined, noteId: 'not-hex' }],
+      ['non-array-note-ids', { noteIds: {} as unknown as string[], noteId: hex(51) }]
+    ];
+    for (const [id, overrides] of cases) {
+      report.mockClear();
+      await Repo.transactions.put(
+        unconfirmed({
+          id,
+          type: 'consume',
+          consumeEntryPoint: 'arcade_gc_purchase',
+          ...overrides,
+          submitEvidence: [entry({ outputNoteIds: [], nullifiers: [hex(30)] })]
+        })
+      );
+      const outcome = await judgeAndWrite(id, { ...context(spentNode), deferSpentElsewhereReport: true });
+      expect(outcome.kind).toBe('never-committed');
+      expect(outcome.kind === 'never-committed' ? outcome.deferredSpentElsewhere : undefined).toBeUndefined();
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
+    }
+  });
+
+  it('coalesces bare and composite account reads and always reports once on empty noteKeys or malformed sets', async () => {
+    const report = jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure as jest.Mock;
+    report.mockClear();
+    const noteA = hex(71).slice(2);
+    const noteB = hex(72).slice(2);
+    const readClaimedNotes = jest.fn(async () => new Set([noteA]));
+    await flushSpentElsewhereReports(
+      [
+        { accountId: 'mtst1acct', noteKeys: [noteA], failure: { type: 'consume', reason: 'never_committed' } },
+        { accountId: 'mtst1acct_s', noteKeys: [noteB], failure: { type: 'consume', reason: 'never_committed' } }
+      ],
+      readClaimedNotes
+    );
+    expect(readClaimedNotes).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledTimes(2);
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('self_canonical_history');
+    expect(snapshotSpentElsewhereActor(report.mock.calls[1][0])).toBe('external_or_unlisted');
+
+    report.mockClear();
+    readClaimedNotes.mockClear();
+    await flushSpentElsewhereReports(
+      [{ accountId: 'mtst1acct', noteKeys: [], failure: { type: 'consume', reason: 'never_committed' } }],
+      readClaimedNotes
+    );
+    expect(readClaimedNotes).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBeUndefined();
+
+    report.mockClear();
+    await flushSpentElsewhereReports(
+      [{ accountId: 'mtst1acct', noteKeys: [noteA], failure: { type: 'consume', reason: 'never_committed' } }],
+      async () => null as unknown as ReadonlySet<string>
+    );
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('read_failed');
+
+    report.mockClear();
+    const throwingSet = {
+      has: () => {
+        throw new Error('synthetic set failure');
+      }
+    } as unknown as ReadonlySet<string>;
+    await flushSpentElsewhereReports(
+      [{ accountId: 'mtst1acct', noteKeys: [noteA], failure: { type: 'consume', reason: 'never_committed' } }],
+      async () => throwingSet
+    );
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('read_failed');
+
+    report.mockClear();
+    mockCanonicalWalletAccountId = () => {
+      throw new Error('synthetic wasm trap');
+    };
+    try {
+      await flushSpentElsewhereReports(
+        [{ accountId: 'mtst1acct', noteKeys: [noteA], failure: { type: 'consume', reason: 'never_committed' } }],
+        readClaimedNotes
+      );
+    } finally {
+      mockCanonicalWalletAccountId = undefined;
+    }
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(snapshotSpentElsewhereActor(report.mock.calls[0][0])).toBe('read_failed');
   });
 });
