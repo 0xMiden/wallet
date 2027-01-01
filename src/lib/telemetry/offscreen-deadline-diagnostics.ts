@@ -229,16 +229,18 @@ function classifyTransportMessageText(raw: string): OffscreenTransportMessageSha
   const trimmed = raw.slice(0, MAX_TIMEOUT_TEXT_LENGTH).trim();
   if (trimmed.length === 0) return 'empty';
   const lower = trimmed.toLowerCase();
-  if (
-    (lower.includes('port') || lower.includes('channel')) &&
-    (lower.includes('closed') || lower.includes('disconnected'))
-  ) {
+  if (/\b(?:port|channel)\b/.test(lower) && (lower.includes('closed') || lower.includes('disconnected'))) {
     return 'port_or_channel';
   }
   if (lower.includes('context invalidated')) return 'context_invalidated';
-  if (lower.includes('receiving end') || lower.includes('does not exist')) return 'no_receiver';
-  if (lower.includes('exceeded') || lower.includes('maximum') || lower.includes('too large')) return 'message_size';
-  if (lower.includes('frame') && lower.includes('removed')) return 'frame_removed';
+  if (lower.includes('receiving end')) return 'no_receiver';
+  if (
+    (lower.includes('message') || lower.includes('payload')) &&
+    (lower.includes('exceeded') || lower.includes('maximum') || lower.includes('too large'))
+  ) {
+    return 'message_size';
+  }
+  if (/\bframe\b/.test(lower) && /\bremoved\b/.test(lower)) return 'frame_removed';
   if (lower.includes('could not be cloned') || lower.includes('structured clone')) return 'clone_error';
   return 'unrecognized_text';
 }

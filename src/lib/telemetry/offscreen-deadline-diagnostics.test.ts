@@ -274,4 +274,31 @@ it('classifies transport error kinds and message shapes without leaking raw text
     offscreenTransportErrorKind: 'dom_exception',
     offscreenTransportMessageShape: 'accessor_or_non_own'
   });
+  expect(
+    classifyOffscreenTransportError(
+      new Error('Could not establish connection. Receiving end does not exist.'),
+      'async_reject'
+    ).offscreenTransportMessageShape
+  ).toBe('no_receiver');
+  expect(
+    classifyOffscreenTransportError('receiving end does not exist', 'async_reject').offscreenTransportMessageShape
+  ).toBe('no_receiver');
+  expect(
+    classifyOffscreenTransportError('Response payload too large', 'sync_throw').offscreenTransportMessageShape
+  ).toBe('message_size');
+  for (const [err, expectedKind] of [
+    [new RangeError('Maximum call stack size exceeded'), 'range_error'],
+    ['QuotaExceededError', 'string'],
+    ['Storage quota exceeded', 'string'],
+    ['Account does not exist', 'string'],
+    ['Note too large', 'string'],
+    ['support ticket closed', 'string'],
+    ['timeframe removed', 'string']
+  ] as const) {
+    expect(classifyOffscreenTransportError(err, 'async_reject')).toEqual({
+      offscreenTransportCallSite: 'async_reject',
+      offscreenTransportErrorKind: expectedKind,
+      offscreenTransportMessageShape: 'unrecognized_text'
+    });
+  }
 });
