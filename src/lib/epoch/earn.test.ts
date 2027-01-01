@@ -101,7 +101,7 @@ beforeEach(() => {
  */
 describe('resolveEarnIntentOutcome', () => {
   it('is done only when the destination leg reports terminal success', () => {
-    const { outcome, destination, failedLeg } = resolveEarnIntentOutcome(
+    const { outcome, destination } = resolveEarnIntentOutcome(
       [
         { chainId: MIDEN_CHAIN, status: 'pending' },
         { chainId: SEPOLIA, status: 'completed', transactionHash: '0xdest' }
@@ -109,7 +109,6 @@ describe('resolveEarnIntentOutcome', () => {
       SEPOLIA
     );
     expect(outcome).toBe('done');
-    expect(failedLeg).toBeUndefined();
     expect(destination?.transactionHash).toBe('0xdest');
   });
 
@@ -117,7 +116,7 @@ describe('resolveEarnIntentOutcome', () => {
     // The old code read "any leg done ⇒ done", which settled the row on the
     // source leg alone. The destination entry here is the LAST entry too, so a
     // last-entry fallback would also have been wrong.
-    const { outcome, failedLeg } = resolveEarnIntentOutcome(
+    const { outcome } = resolveEarnIntentOutcome(
       [
         { chainId: MIDEN_CHAIN, status: 'completed' },
         { chainId: SEPOLIA, status: 'pending' }
@@ -125,21 +124,16 @@ describe('resolveEarnIntentOutcome', () => {
       SEPOLIA
     );
     expect(outcome).toBe('pending');
-    expect(failedLeg).toBeUndefined();
   });
 
   it('stays pending when the destination leg has not appeared yet', () => {
-    const { outcome, destination, failedLeg } = resolveEarnIntentOutcome(
-      [{ chainId: MIDEN_CHAIN, status: 'completed' }],
-      SEPOLIA
-    );
+    const { outcome, destination } = resolveEarnIntentOutcome([{ chainId: MIDEN_CHAIN, status: 'completed' }], SEPOLIA);
     expect(outcome).toBe('pending');
-    expect(failedLeg).toBeUndefined();
     expect(destination).toBeUndefined();
   });
 
   it('fails on a destination-leg failure', () => {
-    const { outcome, failedLeg } = resolveEarnIntentOutcome(
+    const { outcome } = resolveEarnIntentOutcome(
       [
         { chainId: MIDEN_CHAIN, status: 'completed' },
         { chainId: SEPOLIA, status: 'reverted' }
@@ -147,31 +141,17 @@ describe('resolveEarnIntentOutcome', () => {
       SEPOLIA
     );
     expect(outcome).toBe('failed');
-    expect(failedLeg).toBe('destination');
   });
 
-  it('fails on a terminal failure of ANY leg -- a reverted source can never be filled', () => {
-    const { outcome, failedLeg } = resolveEarnIntentOutcome(
+  it('fails on a terminal failure of ANY leg — a reverted source can never be filled', () => {
+    const { outcome } = resolveEarnIntentOutcome(
       [
-        { chainId: MIDEN_CHAIN, status: 'expired' },
+        { chainId: MIDEN_CHAIN, status: 'failed' },
         { chainId: SEPOLIA, status: 'pending' }
       ],
       SEPOLIA
     );
     expect(outcome).toBe('failed');
-    expect(failedLeg).toBe('source');
-  });
-
-  it('attributes a failed duplicate destination entry to destination', () => {
-    const { outcome, failedLeg } = resolveEarnIntentOutcome(
-      [
-        { chainId: SEPOLIA, status: 'pending' },
-        { chainId: SEPOLIA, status: 'failed' }
-      ],
-      SEPOLIA
-    );
-    expect(outcome).toBe('failed');
-    expect(failedLeg).toBe('destination');
   });
 
   it('matches statuses case-insensitively and treats an empty result set as pending', () => {

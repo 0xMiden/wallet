@@ -76,21 +76,16 @@ jest.mock('./earn', () => {
   const FAILED = new Set(['failed']);
   return {
     EARN_DONE_STATUSES: DONE,
+    EARN_FAILED_STATUSES: FAILED,
     // Mirrors the real destination-gated helper, which is unit-tested in earn.test.ts.
     resolveEarnIntentOutcome: (results: MockLeg[], destinationChainId: number) => {
       const destination = results.find(entry => entry.chainId === destinationChainId);
       const source = results.find(entry => entry.chainId !== destinationChainId);
       const status = (destination?.status ?? '').toLowerCase();
       if (DONE.has(status)) return { outcome: 'done', destination, source };
-      if (FAILED.has(status)) return { outcome: 'failed', failedLeg: 'destination', destination, source };
-      const failedEntry = results.find(entry => FAILED.has((entry.status ?? '').toLowerCase()));
-      if (failedEntry !== undefined) {
-        return {
-          outcome: 'failed',
-          failedLeg: failedEntry.chainId === destinationChainId ? 'destination' : 'source',
-          destination,
-          source
-        };
+      if (FAILED.has(status)) return { outcome: 'failed', destination, source };
+      if (results.some(entry => FAILED.has((entry.status ?? '').toLowerCase()))) {
+        return { outcome: 'failed', destination, source };
       }
       return { outcome: 'pending', destination, source };
     }
