@@ -1,15 +1,35 @@
-import { annotateCrash, type ServiceAccountReadOutcome } from 'lib/telemetry/crash-diagnostics';
+import { rootDiagnosticStore } from 'lib/telemetry/closed-root-diagnostics';
+import {
+  annotateCrash,
+  SERVICE_ACCOUNT_READ_OUTCOMES,
+  type ServiceAccountReadOutcome
+} from 'lib/telemetry/crash-diagnostics';
 
 import { boundedCauseChain, classifySdkFaultLink } from './sdk-error-code';
 import { isWasmClientPoisonedError } from './wasm-client-poison';
 import { isOperationAbortedError } from '../back/offscreen-codec';
+
+export type ServiceAccountReadErrorOutcome = Exclude<ServiceAccountReadOutcome, 'missing_local'>;
+
+export function validateServiceAccountReadErrorOutcome(value: unknown): ServiceAccountReadErrorOutcome | undefined {
+  if (value === 'missing_local') return undefined;
+  return SERVICE_ACCOUNT_READ_OUTCOMES.find(
+    (outcome): outcome is ServiceAccountReadErrorOutcome => outcome !== 'missing_local' && outcome === value
+  );
+}
+
+const serviceAccountReadOutcomeStore = rootDiagnosticStore<ServiceAccountReadErrorOutcome>(
+  validateServiceAccountReadErrorOutcome
+);
+export const annotateServiceAccountReadOutcome = serviceAccountReadOutcomeStore.annotate;
+export const snapshotServiceAccountReadOutcome = serviceAccountReadOutcomeStore.snapshot;
 
 /**
  * Classify a rejected `service_account_read` operation strictly into a closed outcome without
  * returning raw error text, identifiers, URLs, or stack frames. `missing_local` is emitted only
  * where `getAccount` resolves empty, never inferred from error text.
  */
-export function classifyServiceAccountReadError(error: unknown): Exclude<ServiceAccountReadOutcome, 'missing_local'> {
+export function classifyServiceAccountReadError(error: unknown): ServiceAccountReadErrorOutcome {
   try {
     const chain = boundedCauseChain(error);
 
@@ -21,6 +41,9 @@ export function classifyServiceAccountReadError(error: unknown): Exclude<Service
         // Ignore hostile link accessors and continue inspecting the chain.
       }
     }
+
+    const fromOffscreen = snapshotServiceAccountReadOutcome(error);
+    if (fromOffscreen !== undefined && fromOffscreen !== 'read_rejected') return fromOffscreen;
 
     for (const link of chain) {
       const fault = classifySdkFaultLink(link);

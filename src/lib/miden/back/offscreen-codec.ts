@@ -14,6 +14,7 @@
 // imports below are TYPE-ONLY — erased at compile time, so they pull no module
 // into either bundle and the zero-runtime-dependency rule still holds.
 
+import type { ServiceAccountReadOutcome } from 'lib/telemetry/crash-diagnostics';
 import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
 import type { TimeoutOrigin } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import type {
@@ -258,6 +259,7 @@ export type OffscreenCallResponse =
       errorStaleProof?: StaleProofDiagnostics;
       errorVaultShortfall?: VaultShortfallDiagnostics;
       errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
+      errorServiceAccountReadOutcome?: Exclude<ServiceAccountReadOutcome, 'missing_local'>;
       errorKernelProgram?: KernelProgramDiagnostics;
       errorOffscreenGuardian?: OffscreenGuardianDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;

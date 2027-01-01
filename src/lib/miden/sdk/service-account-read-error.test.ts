@@ -1,6 +1,11 @@
 import { OperationAbortedError } from '../back/offscreen-codec';
 import { StorageStalledError, WalletStorageUnavailableError } from '../storage-health';
-import { classifyServiceAccountReadError } from './service-account-read-error';
+import {
+  annotateServiceAccountReadOutcome,
+  classifyServiceAccountReadError,
+  snapshotServiceAccountReadOutcome,
+  validateServiceAccountReadErrorOutcome
+} from './service-account-read-error';
 import { WasmClientPoisonedError } from './wasm-client-poison';
 
 describe('classifyServiceAccountReadError', () => {
@@ -70,5 +75,70 @@ describe('classifyServiceAccountReadError', () => {
     };
     expect(classifyServiceAccountReadError(makeDeep())).toBe('read_rejected');
     expect(depth).toBeLessThanOrEqual(64);
+  });
+
+  it('validates and consumes closed offscreen outcomes on root errors only', () => {
+    const allowed = [
+      'lock_evicted',
+      'offscreen_aborted',
+      'storage_unavailable',
+      'storage_stalled',
+      'client_terminated',
+      'wasm_trap',
+      'read_rejected'
+    ] as const;
+    for (const outcome of allowed) {
+      expect(validateServiceAccountReadErrorOutcome(outcome)).toBe(outcome);
+      const err = new Error(`Offscreen call 'getAccount' failed: details`);
+      annotateServiceAccountReadOutcome(err, outcome);
+      expect(snapshotServiceAccountReadOutcome(err)).toBe(outcome);
+      expect(classifyServiceAccountReadError(err)).toBe(outcome);
+    }
+
+    expect(validateServiceAccountReadErrorOutcome('missing_local')).toBeUndefined();
+    expect(validateServiceAccountReadErrorOutcome('unknown')).toBeUndefined();
+    expect(validateServiceAccountReadErrorOutcome(null)).toBeUndefined();
+    expect(validateServiceAccountReadErrorOutcome({ toString: () => 'wasm_trap' })).toBeUndefined();
+
+    const overwritten = new Error('offscreen');
+    annotateServiceAccountReadOutcome(overwritten, 'wasm_trap');
+    annotateServiceAccountReadOutcome(overwritten, 'missing_local');
+    expect(snapshotServiceAccountReadOutcome(overwritten)).toBeUndefined();
+    expect(classifyServiceAccountReadError(overwritten)).toBe('read_rejected');
+
+    const root = new Error('offscreen trap');
+    annotateServiceAccountReadOutcome(root, 'wasm_trap');
+    const inherited = Object.create(root) as Error;
+    expect(snapshotServiceAccountReadOutcome(inherited)).toBeUndefined();
+    expect(classifyServiceAccountReadError(inherited)).toBe('read_rejected');
+    const wrapped = new Error('outer wrapper', { cause: root });
+    expect(snapshotServiceAccountReadOutcome(wrapped)).toBeUndefined();
+    expect(classifyServiceAccountReadError(wrapped)).toBe('read_rejected');
+
+    // Local kill wrappers take precedence over an attached offscreen outcome.
+    const poisoned = new WasmClientPoisonedError('watchdog');
+    annotateServiceAccountReadOutcome(poisoned, 'wasm_trap');
+    expect(classifyServiceAccountReadError(poisoned)).toBe('lock_evicted');
+
+    const aborted = new OperationAbortedError('op-3', 'deadline');
+    annotateServiceAccountReadOutcome(aborted, 'client_terminated');
+    expect(classifyServiceAccountReadError(aborted)).toBe('offscreen_aborted');
+
+    const poisonedCause = new Error('outer', { cause: new WasmClientPoisonedError('watchdog') });
+    annotateServiceAccountReadOutcome(poisonedCause, 'wasm_trap');
+    expect(classifyServiceAccountReadError(poisonedCause)).toBe('lock_evicted');
+
+    // A generic offscreen read_rejected does not mask a structural fault link.
+    const storageError = new WalletStorageUnavailableError();
+    annotateServiceAccountReadOutcome(storageError, 'read_rejected');
+    expect(classifyServiceAccountReadError(storageError)).toBe('storage_unavailable');
+
+    const stalledCause = new Error('outer', { cause: new StorageStalledError() });
+    annotateServiceAccountReadOutcome(stalledCause, 'read_rejected');
+    expect(classifyServiceAccountReadError(stalledCause)).toBe('storage_stalled');
+
+    // Primitives are safely ignored.
+    annotateServiceAccountReadOutcome('primitive', 'wasm_trap');
+    expect(snapshotServiceAccountReadOutcome('primitive')).toBeUndefined();
   });
 });

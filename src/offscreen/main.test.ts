@@ -1500,7 +1500,12 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
 
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("call 'getAccount' failed"), expect.any(Error));
     const resp = sendResponse.mock.calls[0][0];
-    expect(resp).toEqual({ ok: false, op_id: 'op-abc', error: 'store read boom' });
+    expect(resp).toEqual({
+      ok: false,
+      op_id: 'op-abc',
+      error: 'store read boom',
+      errorServiceAccountReadOutcome: 'read_rejected'
+    });
   });
 
   it('imports a recovered P2IDE output under the offscreen WASM lock', async () => {
@@ -9147,6 +9152,81 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         errorBeforeSubmit: true,
         errorPreflightSyncErrorClass: 'other'
       });
+    } finally {
+      G.__off.clientSyncState = previousSync;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
+
+  it('emits closed errorServiceAccountReadOutcome on getAccount failures and omits it on other methods', async () => {
+    await loadModule();
+    const { StorageStalledError } = await import('lib/miden/storage-health');
+    const request = (method: string, argsB64: string[], op_id: string, endpoints?: unknown) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      ...(endpoints === undefined ? {} : { endpoints })
+    });
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string, endpoints?: unknown) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(request(method, argsB64, op_id, endpoints), {}, resp =>
+          resolve(resp as Record<string, unknown>)
+        );
+      });
+    const previousSync = G.__off.clientSyncState;
+    const previousGetAccount = G.__off.clientGetAccount;
+    try {
+      G.__off.clientSyncState = jest.fn(async () => {
+        throw new WebAssembly.RuntimeError('unreachable');
+      });
+      const syncReply = await dispatchAndAwait('syncState', [], 'op-sync-no-read-outcome', SW_ENDPOINTS);
+      expect(syncReply.errorServiceAccountReadOutcome).toBeUndefined();
+
+      const missingEndpointsSync = await dispatchAndAwait('syncState', [], 'op-sync-missing-ep-no-read-outcome');
+      expect(missingEndpointsSync.errorServiceAccountReadOutcome).toBeUndefined();
+
+      const missingEndpointsGetAccount = await dispatchAndAwait(
+        'getAccount',
+        [encodeArg('acct')],
+        'op-read-missing-ep'
+      );
+      expect(missingEndpointsGetAccount).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorServiceAccountReadOutcome: 'read_rejected'
+      });
+
+      const cases: Array<{ label: string; error: () => unknown; expected: string }> = [
+        { label: 'client-terminated', error: () => new Error('Client terminated'), expected: 'client_terminated' },
+        {
+          label: 'webclient-terminated',
+          error: () => new Error('WebClient terminated'),
+          expected: 'client_terminated'
+        },
+        { label: 'storage-stalled', error: () => new StorageStalledError(), expected: 'storage_stalled' },
+        { label: 'plain-error', error: () => new Error('account read failed'), expected: 'read_rejected' },
+        {
+          label: 'wasm-trap',
+          error: () => new WebAssembly.RuntimeError('unreachable'),
+          expected: 'wasm_trap'
+        }
+      ];
+      for (const { label, error, expected } of cases) {
+        G.__off.clientGetAccount = jest.fn(async () => {
+          throw error();
+        });
+        const tryReply = await dispatchAndAwait('tryGetAccount', [encodeArg('acct')], `op-try-${label}`, SW_ENDPOINTS);
+        expect(tryReply.errorServiceAccountReadOutcome).toBeUndefined();
+
+        const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], `op-read-${label}`, SW_ENDPOINTS);
+        expect(readReply).toMatchObject({
+          ok: false,
+          errorServiceAccountReadOutcome: expected
+        });
+      }
     } finally {
       G.__off.clientSyncState = previousSync;
       G.__off.clientGetAccount = previousGetAccount;
