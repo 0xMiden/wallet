@@ -167,6 +167,7 @@ import {
   WALLET_STORAGE_FAILURE_SITES,
   WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
   WALLET_STORAGE_RECOVERY_CAUSES,
+  WALLET_STORAGE_RECOVERY_JOURNAL_STEPS,
   WALLET_STORAGE_RECOVERY_STAGES
 } from './storage-recovery-contract';
 import {
@@ -505,7 +506,8 @@ it.each<[string, readonly string[]]>([
   ['storageGenerationMismatchKind', WALLET_STORAGE_GENERATION_MISMATCH_KINDS],
   ['storageRecoveryStage', WALLET_STORAGE_RECOVERY_STAGES],
   ['storageRecoveryHasJournal', ['true', 'false']],
-  ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES]
+  ['storageRecoveryCause', WALLET_STORAGE_RECOVERY_CAUSES],
+  ['storageRecoveryJournalStep', WALLET_STORAGE_RECOVERY_JOURNAL_STEPS]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   const lists = allListedAfter(crashReportPolicy(), field);
   expect(lists.length).toBeGreaterThan(0);
@@ -575,6 +577,7 @@ it('sends the closed submit report under names and values the default scrub leav
     'storageRecoveryStage',
     'storageRecoveryHasJournal',
     'storageRecoveryCause',
+    'storageRecoveryJournalStep',
     'perpsOrderSubmitOrigin',
     'perpsOrderErrorCode',
     'bridgeRelayError',
@@ -644,6 +647,7 @@ it('sends the closed submit report under names and values the default scrub leav
     ...WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
     ...WALLET_STORAGE_RECOVERY_STAGES,
     ...WALLET_STORAGE_RECOVERY_CAUSES,
+    ...WALLET_STORAGE_RECOVERY_JOURNAL_STEPS,
     ...PERPS_ORDER_SUBMIT_ORIGINS,
     ...PERPS_ORDER_ERROR_CODES,
     ...BRIDGE_RELAY_ERRORS,

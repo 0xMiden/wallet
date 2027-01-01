@@ -256,3 +256,119 @@ it('tags retain_readback_mismatch on slot or head verification mismatch', async 
   expect(readSubmitGateRecordFailureReason(headErr)).toBe('retain_readback_mismatch');
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', headErr);
 });
+
+it('reports all 8 mapped recovery steps through onFailureStep and skips change or assertCurrent throws', async () => {
+  const onFailureStep = jest.fn();
+
+  // 1. journal_lock
+  const lockErr = new Error('lock failed');
+  mockInStorageTurn.mockRejectedValueOnce(lockErr);
+  await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBe(lockErr);
+  expect(onFailureStep).toHaveBeenLastCalledWith('journal_lock');
+
+  // 2. journal_read
+  const readErr = new Error('read failed');
+  mockGetEffectiveNetworkName.mockImplementationOnce(() => {
+    throw readErr;
+  });
+  await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBe(readErr);
+  expect(onFailureStep).toHaveBeenLastCalledWith('journal_read');
+
+  // 3. network_changed
+  await expect(
+    journal.retain(
+      data => {
+        mockNetwork = 'testnet';
+        return { ...data, notes: ['n'] };
+      },
+      noop,
+      onFailureStep
+    )
+  ).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+  expect(onFailureStep).toHaveBeenLastCalledWith('network_changed');
+  mockNetwork = 'mainnet';
+
+  // 4. journal_capacity
+  await expect(
+    journal.retain(data => ({ ...data, notes: ['x'.repeat(2 * 1024 * 1024)] }), noop, onFailureStep)
+  ).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+  expect(onFailureStep).toHaveBeenLastCalledWith('journal_capacity');
+
+  // 5. journal_validate
+  await expect(
+    journal.retain(data => ({ ...data, notes: [123 as unknown as string] }), noop, onFailureStep)
+  ).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+  expect(onFailureStep).toHaveBeenLastCalledWith('journal_validate');
+
+  // 6. journal_encrypt
+  const encryptErr = new Error('encrypt failed');
+  mockEncryptJson.mockRejectedValueOnce(encryptErr);
+  await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBe(encryptErr);
+  expect(onFailureStep).toHaveBeenLastCalledWith('journal_encrypt');
+
+  // 7. storage_write
+  const writeErr = new Error('write failed');
+  mockSet.mockRejectedValueOnce(writeErr);
+  await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBe(writeErr);
+  expect(onFailureStep).toHaveBeenLastCalledWith('storage_write');
+
+  // 8. readback_mismatch (slot and head)
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
+  mockGet.mockResolvedValueOnce({ miden_recovery_v1_mainnet_slot1: { dt: 'bad', iv: 'bad' } });
+  await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBeInstanceOf(
+    WalletStorageUnavailableError
+  );
+  expect(onFailureStep).toHaveBeenLastCalledWith('readback_mismatch');
+
+  for (const key of Object.keys(mockValues)) delete mockValues[key];
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
+  mockGet.mockImplementationOnce(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(key => key in mockValues).map(key => [key, mockValues[key]]))
+  );
+  mockGet.mockResolvedValueOnce({ miden_recovery_v1_mainnet_head: 42 });
+  await expect(journal.retain(data => ({ ...data, notes: ['n'] }), noop, onFailureStep)).rejects.toBeInstanceOf(
+    WalletStorageUnavailableError
+  );
+  expect(onFailureStep).toHaveBeenLastCalledWith('readback_mismatch');
+  expect(onFailureStep).toHaveBeenCalledTimes(9);
+
+  // change and assertCurrent throws must not invoke onFailureStep
+  onFailureStep.mockClear();
+  const callbackErr = new Error('change failed');
+  await expect(
+    journal.retain(
+      () => {
+        throw callbackErr;
+      },
+      noop,
+      onFailureStep
+    )
+  ).rejects.toBe(callbackErr);
+  const currentErr = new Error('session changed');
+  await expect(
+    journal.retain(
+      data => ({ ...data, notes: ['n'] }),
+      () => {
+        throw currentErr;
+      },
+      onFailureStep
+    )
+  ).rejects.toBe(currentErr);
+  expect(onFailureStep).not.toHaveBeenCalled();
+});
+
+it('does not let a throwing onFailureStep mask the original error or skip markWalletStorageUnavailable', async () => {
+  const writeErr = new Error('storage write failed');
+  mockSet.mockRejectedValueOnce(writeErr);
+  const throwingCallback = jest.fn(() => {
+    throw new Error('callback boom');
+  });
+
+  await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop, throwingCallback)).rejects.toBe(writeErr);
+  expect(throwingCallback).toHaveBeenCalledWith('storage_write');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', writeErr);
+});

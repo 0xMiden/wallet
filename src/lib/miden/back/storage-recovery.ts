@@ -10,6 +10,7 @@ import { markSubmitGateRecordFailure } from 'lib/telemetry/offscreen-guardian-di
 import {
   reportWalletStorageRecoveryFailed,
   type WalletStorageRecoveryCause,
+  type WalletStorageRecoveryJournalStep,
   type WalletStorageRecoveryStage
 } from 'lib/telemetry/storage-recovery-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
@@ -279,55 +280,65 @@ async function retainCapturedSnapshot(
   capturedNotes: readonly string[],
   confirmedConsumed: ReadonlySet<string>,
   assertCurrent: () => void,
-  setCause?: (cause: WalletStorageRecoveryCause) => void
+  setCause?: (cause: WalletStorageRecoveryCause) => void,
+  setJournalStep?: (step: WalletStorageRecoveryJournalStep) => void
 ): Promise<number> {
   const accountIds = new Set(capturedAccounts.map(entry => entry.id));
   const spentSince = Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
   let savedNoteCount = 0;
-  await vault.storageJournal.retain(async (previous: RecoveryData) => {
-    if (previous.walletStoreGeneration && previous.walletStoreGeneration !== walletStoreGeneration) {
-      await markWalletStorageUnavailable('generation_mismatch', undefined, {
-        site: 'retain_generation_check',
-        generationMismatchKind: 'journal_changed_during_retain'
-      });
-      setCause?.('storage_error');
-      throw new WalletStorageUnavailableError();
-    }
-    const [recent, spending, limits] = await Promise.all([
-      Repo.transactions.orderBy('initiatedAt').reverse().limit(64).toArray(),
-      Repo.transactions
-        .where('initiatedAt')
-        .aboveOrEqual(spentSince)
-        .filter(row => row.spentUsd !== undefined && accountIds.has(canonicalWalletAccountId(row.accountId)))
-        .toArray(),
-      Repo.spendingLimits.toArray()
-    ]);
-    const recentById = Object.fromEntries(
-      [...recent, ...spending]
-        .filter(row => accountIds.has(canonicalWalletAccountId(row.accountId)))
-        .map(row => [row.id, serializeCapturedTransfer(previous.transfers[row.id], row)])
-    );
-    const unresolved = Object.entries(previous.transfers).filter(([, value]) => {
-      const transaction = JSON.parse(value);
-      return (
-        accountIds.has(canonicalWalletAccountId(transaction.accountId)) &&
-        transaction.restoredFromBackup !== true &&
-        transaction.mayHaveSubmitted === true &&
-        transaction.status !== ITransactionStatus.Completed &&
-        transaction.neverCommittedAt === undefined
+  await vault.storageJournal.retain(
+    async (previous: RecoveryData) => {
+      if (previous.walletStoreGeneration && previous.walletStoreGeneration !== walletStoreGeneration) {
+        await markWalletStorageUnavailable('generation_mismatch', undefined, {
+          site: 'retain_generation_check',
+          generationMismatchKind: 'journal_changed_during_retain'
+        });
+        setCause?.('storage_error');
+        setJournalStep?.('generation_mismatch');
+        throw new WalletStorageUnavailableError();
+      }
+      setJournalStep?.('dexie_read');
+      const [recent, spending, limits] = await Promise.all([
+        Repo.transactions.orderBy('initiatedAt').reverse().limit(64).toArray(),
+        Repo.transactions
+          .where('initiatedAt')
+          .aboveOrEqual(spentSince)
+          .filter(row => row.spentUsd !== undefined && accountIds.has(canonicalWalletAccountId(row.accountId)))
+          .toArray(),
+        Repo.spendingLimits.toArray()
+      ]);
+      setJournalStep?.('serialize');
+      const recentById = Object.fromEntries(
+        [...recent, ...spending]
+          .filter(row => accountIds.has(canonicalWalletAccountId(row.accountId)))
+          .map(row => [row.id, serializeCapturedTransfer(previous.transfers[row.id], row)])
       );
-    });
-    const notes = mergeRecoveredNotes(previous.notes, capturedNotes, confirmedConsumed);
-    savedNoteCount = notes.length;
-    return {
-      ...previous,
-      walletStoreGeneration,
-      limits,
-      accounts: capturedAccounts,
-      notes,
-      transfers: { ...Object.fromEntries(unresolved), ...recentById }
-    };
-  }, assertCurrent);
+      const unresolved = Object.entries(previous.transfers).filter(([, value]) => {
+        const transaction = JSON.parse(value);
+        return (
+          accountIds.has(canonicalWalletAccountId(transaction.accountId)) &&
+          transaction.restoredFromBackup !== true &&
+          transaction.mayHaveSubmitted === true &&
+          transaction.status !== ITransactionStatus.Completed &&
+          transaction.neverCommittedAt === undefined
+        );
+      });
+      setJournalStep?.('note_parse');
+      const notes = mergeRecoveredNotes(previous.notes, capturedNotes, confirmedConsumed);
+      setJournalStep?.('unknown');
+      savedNoteCount = notes.length;
+      return {
+        ...previous,
+        walletStoreGeneration,
+        limits,
+        accounts: capturedAccounts,
+        notes,
+        transfers: { ...Object.fromEntries(unresolved), ...recentById }
+      };
+    },
+    assertCurrent,
+    setJournalStep
+  );
   return savedNoteCount;
 }
 
@@ -655,6 +666,10 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
   return inStorageTurn('miden-wallet-storage-rebuild', async () => {
     let stage: WalletStorageRecoveryStage = 'precheck';
     let cause: WalletStorageRecoveryCause = 'unknown';
+    let journalStep: WalletStorageRecoveryJournalStep = 'unknown';
+    const setJournalStep = (step: WalletStorageRecoveryJournalStep) => {
+      journalStep = step;
+    };
     let hasRetainedJournal = false;
     let reportFailure = false;
     try {
@@ -831,6 +846,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
           }
           await Repo.writeWalletStoreGeneration(generation);
           stage = 'journal_write';
+          journalStep = 'unknown';
           const savedNoteCount = await retainCapturedSnapshot(
             vault,
             generation,
@@ -838,9 +854,11 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
             liveScan.notes,
             new Set(),
             assertCurrent,
-            setCause
+            setCause,
+            setJournalStep
           );
           assertCurrent();
+          journalStep = 'unknown';
           stage = 'clear_failure';
           await clearVerifiedStorageFailure(failure, assertCurrent);
           return {
@@ -890,16 +908,26 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
           verifiedTransfers
         });
         stage = 'journal_write';
+        journalStep = 'unknown';
         await vault.storageJournal.retain(
-          data => ({
-            ...data,
-            walletStoreGeneration: generation,
-            limits: restored.limits,
-            transfers: Object.fromEntries(restored.transfers.map(row => [row.id, Repo.serializeRecoveryTransfer(row)]))
-          }),
-          assertCurrent
+          data => {
+            journalStep = 'serialize';
+            const transfers = Object.fromEntries(
+              restored.transfers.map(row => [row.id, Repo.serializeRecoveryTransfer(row)])
+            );
+            journalStep = 'unknown';
+            return {
+              ...data,
+              walletStoreGeneration: generation,
+              limits: restored.limits,
+              transfers
+            };
+          },
+          assertCurrent,
+          setJournalStep
         );
         assertCurrent();
+        journalStep = 'unknown';
         stage = 'clear_failure';
         await clearVerifiedStorageFailure(failure, assertCurrent);
         return {
@@ -913,7 +941,11 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
       if (reportFailure) {
         const finalCause: WalletStorageRecoveryCause =
           cause !== 'unknown' ? cause : isWasmTrap(error) ? 'wasm_error' : 'unknown';
-        reportWalletStorageRecoveryFailed(stage, hasRetainedJournal, finalCause);
+        if ((stage as WalletStorageRecoveryStage) === 'journal_write') {
+          reportWalletStorageRecoveryFailed(stage, hasRetainedJournal, finalCause, journalStep);
+        } else {
+          reportWalletStorageRecoveryFailed(stage, hasRetainedJournal, finalCause);
+        }
       }
       throw error;
     }

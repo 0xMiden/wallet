@@ -11,9 +11,11 @@ import {
   isWalletStorageFailureSite,
   isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
+  isWalletStorageRecoveryJournalStep,
   isWalletStorageRecoveryStage,
   type WalletStorageFailureReason,
   type WalletStorageRecoveryCause,
+  type WalletStorageRecoveryJournalStep,
   type WalletStorageRecoveryStage,
   type WalletStorageUnavailableDetails
 } from './storage-recovery-contract';
@@ -25,6 +27,7 @@ export {
   WALLET_STORAGE_FAILURE_SITES,
   WALLET_STORAGE_GENERATION_MISMATCH_KINDS,
   WALLET_STORAGE_RECOVERY_CAUSES,
+  WALLET_STORAGE_RECOVERY_JOURNAL_STEPS,
   WALLET_STORAGE_RECOVERY_STAGES,
   isWalletStorageFailureKind,
   isWalletStorageFailurePhase,
@@ -32,6 +35,7 @@ export {
   isWalletStorageFailureSite,
   isWalletStorageGenerationMismatchKind,
   isWalletStorageRecoveryCause,
+  isWalletStorageRecoveryJournalStep,
   isWalletStorageRecoveryStage,
   type WalletStorageFailureKind,
   type WalletStorageFailurePhase,
@@ -39,6 +43,7 @@ export {
   type WalletStorageFailureSite,
   type WalletStorageGenerationMismatchKind,
   type WalletStorageRecoveryCause,
+  type WalletStorageRecoveryJournalStep,
   type WalletStorageRecoveryStage,
   type WalletStorageUnavailableDetails
 } from './storage-recovery-contract';
@@ -114,7 +119,8 @@ export function reportWalletStorageUnavailable(
 export function reportWalletStorageRecoveryFailed(
   stage: WalletStorageRecoveryStage = 'unknown',
   hasRetainedJournal = false,
-  cause?: WalletStorageRecoveryCause
+  cause?: WalletStorageRecoveryCause,
+  journalStep?: WalletStorageRecoveryJournalStep
 ): void {
   try {
     const safeStage: WalletStorageRecoveryStage = isWalletStorageRecoveryStage(stage) ? stage : 'unknown';
@@ -127,6 +133,9 @@ export function reportWalletStorageRecoveryFailed(
     };
     if (cause !== undefined) {
       annotation.storageRecoveryCause = isWalletStorageRecoveryCause(cause) ? cause : 'unknown';
+    }
+    if (safeStage === 'journal_write' && journalStep !== undefined) {
+      annotation.storageRecoveryJournalStep = isWalletStorageRecoveryJournalStep(journalStep) ? journalStep : 'unknown';
     }
     const report = new Error(`Wallet storage recovery failed: ${safeStage}; retained ${safeHasJournal ? 'yes' : 'no'}`);
     report.name = 'WalletStorageDiagnostic';

@@ -4,6 +4,7 @@ import {
   markSubmitGateRecordFailure,
   type OffscreenGuardianSubmitGateFailureReason
 } from 'lib/telemetry/offscreen-guardian-diagnostics';
+import type { WalletStorageRecoveryJournalStep } from 'lib/telemetry/storage-recovery-contract';
 
 import { inStorageTurn } from '../front/storage';
 import { decryptJson, encryptJson, type EncryptedPayload } from '../passworder';
@@ -12,6 +13,29 @@ import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../
 
 const TURN = 'miden_recovery_v1';
 const MAX_BYTES = 1536 * 1024;
+
+type StorageJournalRetainReason = Extract<
+  OffscreenGuardianSubmitGateFailureReason,
+  | 'retain_journal_lock'
+  | 'retain_journal_read'
+  | 'retain_network_changed'
+  | 'retain_journal_capacity'
+  | 'retain_journal_validate'
+  | 'retain_journal_encrypt'
+  | 'retain_storage_write'
+  | 'retain_readback_mismatch'
+>;
+
+const RETAIN_STEP_TO_RECOVERY_STEP: Readonly<Record<StorageJournalRetainReason, WalletStorageRecoveryJournalStep>> = {
+  retain_journal_lock: 'journal_lock',
+  retain_journal_read: 'journal_read',
+  retain_network_changed: 'network_changed',
+  retain_journal_capacity: 'journal_capacity',
+  retain_journal_validate: 'journal_validate',
+  retain_journal_encrypt: 'journal_encrypt',
+  retain_storage_write: 'storage_write',
+  retain_readback_mismatch: 'readback_mismatch'
+};
 
 export interface RecoveryAccount {
   id: string;
@@ -111,10 +135,11 @@ export class StorageJournal {
 
   async retain(
     change: (old: RecoveryData) => RecoveryData | Promise<RecoveryData>,
-    assertCurrent: () => void
+    assertCurrent: () => void,
+    onFailureStep?: (step: WalletStorageRecoveryJournalStep) => void
   ): Promise<void> {
     let failureReason: 'journal_read_failed' | 'journal_write_failed' | null = 'journal_read_failed';
-    let stepFailureReason: OffscreenGuardianSubmitGateFailureReason | null = 'retain_journal_lock';
+    let stepFailureReason: StorageJournalRetainReason | null = 'retain_journal_lock';
     try {
       await inStorageTurn(TURN, async () => {
         stepFailureReason = 'retain_journal_read';
@@ -185,7 +210,12 @@ export class StorageJournal {
         assertSession();
       });
     } catch (error) {
-      if (stepFailureReason) markSubmitGateRecordFailure(error, stepFailureReason);
+      if (stepFailureReason) {
+        markSubmitGateRecordFailure(error, stepFailureReason);
+        try {
+          onFailureStep?.(RETAIN_STEP_TO_RECOVERY_STEP[stepFailureReason]);
+        } catch {}
+      }
       if (failureReason) await markWalletStorageUnavailable(failureReason, error);
       throw error;
     }
