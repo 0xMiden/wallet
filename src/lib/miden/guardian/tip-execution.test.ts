@@ -522,7 +522,7 @@ describe('prepareGuardianTipExecution diagnostics', () => {
         _client: unknown,
         _sync: () => Promise<unknown>,
         assertLive: () => void,
-        onPhase?: (next: string) => void
+        onPhase?: (next: string | undefined) => void
       ) => {
         onPhase?.('sync_chain');
         assertLive();
