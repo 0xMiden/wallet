@@ -5231,6 +5231,64 @@ it('sends closed chainSyncTimeoutOwner and tipPreparation diagnostics without ch
   }
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('sends closed send_request_build, send_request_persist, and send_p2id diagnostics without changing grouping or leaking text', async () => {
+  consentOn();
+  const secretSuffix = `${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`;
+  const buildError = new Error(`invalid send request ${secretSuffix}`);
+  const buildPlain = new Error(`invalid send request ${secretSuffix}`);
+  const persistError = new Error(`invalid persist request ${secretSuffix}`);
+  const sendProposalError = new Error(`invalid proposal ${secretSuffix}`);
+  const sendProposalPlain = new Error(`invalid proposal ${secretSuffix}`);
+
+  annotateCrash(buildError, { proposalStep: 'send_request_build' });
+  annotateCrash(persistError, { proposalStep: 'send_request_persist' });
+  observeProposalCreateRejection(sendProposalError, 'send_p2id');
+  annotateCrash(sendProposalError, { proposalStep: 'proposal_create' });
+
+  for (const error of [buildError, buildPlain, persistError, sendProposalError, sendProposalPlain]) {
+    reportTransactionFailure({
+      type: 'send',
+      stage: 'creating-proposal',
+      delegateTransaction: true,
+      error
+    });
+  }
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(5);
+  const [buildEvent, buildPlainEvent, persistEvent, sendPropEvent, sendPropPlainEvent] = events;
+  if (!buildEvent || !buildPlainEvent || !persistEvent || !sendPropEvent || !sendPropPlainEvent) {
+    throw new Error('Expected five Sentry events');
+  }
+
+  expect(buildEvent.fingerprint).toEqual(buildPlainEvent.fingerprint);
+  expect(objectAt(buildEvent, 'exception')).toEqual(objectAt(buildPlainEvent, 'exception'));
+  expect(objectAt(buildEvent, 'tags')).toEqual(objectAt(buildPlainEvent, 'tags'));
+  expect(objectAt(objectAt(buildEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({ proposalStep: 'send_request_build' })
+  );
+  expect(objectAt(objectAt(persistEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({ proposalStep: 'send_request_persist' })
+  );
+
+  expect(sendPropEvent.fingerprint).toEqual(sendPropPlainEvent.fingerprint);
+  expect(objectAt(sendPropEvent, 'exception')).toEqual(objectAt(sendPropPlainEvent, 'exception'));
+  expect(objectAt(sendPropEvent, 'tags')).toEqual(objectAt(sendPropPlainEvent, 'tags'));
+  expect(objectAt(objectAt(sendPropEvent, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proposalStep: 'proposal_create',
+      proposalCreateApi: 'send_p2id',
+      proposalCreateFamily: 'unmatched'
+    })
+  );
+
+  for (const needle of [POISON.noteId, POISON.addressMainnet, POISON.amount, POISON.rpcUrlWithCredentials]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
+});
 it('sends only closed spentElsewhereActor in walletDiagnostics without changing tags, message, or grouping', async () => {
   consentOn();
   const baseFailure: TransactionFailure = {

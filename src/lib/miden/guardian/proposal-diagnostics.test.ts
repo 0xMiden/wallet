@@ -6,7 +6,7 @@ import { u8ToB64 } from 'lib/shared/helpers';
 import { annotateCrash, snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 import { snapshotChainSyncTimeout, snapshotSigningTimeout } from 'lib/telemetry/signing-timeout-diagnostics';
 
-import { MultisigService, ProposalChainSyncError } from './index';
+import { MultisigService, ProposalChainSyncError, type ProposalSyncPhase } from './index';
 import { GuardianRequestTimeoutError } from './native-http';
 
 const hold = {};
@@ -24,7 +24,9 @@ const mockAssertHold = jest.fn((_hold: object, _label: string) => {});
 const mockRetireTrap = jest.fn();
 const mockBuildReclaim = jest.fn(async (..._args: unknown[]) => new Uint8Array([3, 4]));
 const mockConsumeProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-proposal', nonce: 7 }));
+const mockSendProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-send-proposal', nonce: 9 }));
 const mockReclaimProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-reclaim-proposal', nonce: 8 }));
+const mockSwitchProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-switch-proposal', nonce: 10 }));
 const mockSignProposal = jest.fn(async (..._args: unknown[]) => ({ metadata: { proposalType: 'consume_notes' } }));
 const mockPrepareCustom = jest.fn(async (..._args: unknown[]) => ({}));
 const mockCreateRequest = jest.fn(async (..._args: unknown[]) => 'private-request');
@@ -37,6 +39,9 @@ const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   prepareCustomExecution: (...args: unknown[]) => mockPrepareCustom(...args),
   createTransactionProposalRequest: (...args: unknown[]) => mockCreateRequest(...args),
   createConsumeNotesProposal: (...args: unknown[]) => mockConsumeProposal(...args),
+  createP2idProposal: (...args: unknown[]) => mockSendProposal(...args),
+  createSwitchGuardianProposal: (...args: unknown[]) => mockSwitchProposal(...args),
+  exportProposalToJson: () => '{}',
   createProposal: (...args: unknown[]) => mockReclaimProposal(...args),
   syncState: () => mockSyncState(),
   getOnChainCommitment: () => mockGetOnChainCommitment(),
@@ -64,6 +69,7 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
 }));
 jest.mock('../sdk/helpers', () => ({
   ...jest.requireActual('../sdk/helpers'),
+  accountRefToSdk: (id: string) => ({ toString: () => id }),
   feeAwareRequestBuilder: (...args: unknown[]) => mockFeeBuilder(...args),
   randomFeeSalt: () => ({})
 }));
@@ -894,5 +900,105 @@ describe('chain_sync timeout owner diagnostics', () => {
       await expect(loaded.adoptGuardianStateOnce(undefined, phase)).rejects.toBe(adoptSyncRaw);
       expect(snapshotChainSyncTimeout(adoptSyncRaw)).toBeUndefined();
     }
+  });
+
+  it('tracks and restores phase.chainSyncTimeoutOwner across rotation, adopt, and withChainSyncedHold', async () => {
+    const loaded = await service();
+    const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+    const seen: Array<{ syncing: boolean; owner: ProposalSyncPhase['chainSyncTimeoutOwner'] }> = [];
+    const record = () => seen.push({ syncing: phase.syncing, owner: phase.chainSyncTimeoutOwner });
+    mockProxySyncState.mockImplementationOnce(async () => {
+      record();
+    });
+    const multisigInternals = loaded.multisig as unknown as {
+      getOnChainCommitment: (accountId: string) => Promise<string>;
+      syncChain: () => Promise<void>;
+    };
+    mockSyncState.mockImplementationOnce(async () => {
+      await multisigInternals.getOnChainCommitment('private-account');
+      await multisigInternals.syncChain();
+      return { source: 'local' as const };
+    });
+    mockGetOnChainCommitment.mockImplementationOnce(async () => {
+      record();
+      return '0x0';
+    });
+    mockMultisigSyncChain.mockImplementationOnce(async () => {
+      record();
+    });
+    await (
+      loaded as unknown as {
+        syncBeforeRotationBuild: (label: string, syncPhase: ProposalSyncPhase) => Promise<void>;
+      }
+    ).syncBeforeRotationBuild('switch-guardian-sync', phase);
+    expect(seen).toEqual([
+      { syncing: true, owner: 'switch_guardian_sync_state' },
+      { syncing: true, owner: 'adopt_commitment_read' },
+      { syncing: true, owner: 'adopt_sync_chain' }
+    ]);
+    expect(phase).toEqual({ syncing: false, abandoned: false });
+    expect(Object.prototype.hasOwnProperty.call(phase, 'chainSyncTimeoutOwner')).toBe(false);
+
+    const holdSeen: Array<{ syncing: boolean; owner: ProposalSyncPhase['chainSyncTimeoutOwner'] }> = [];
+    const recordHold = () => holdSeen.push({ syncing: phase.syncing, owner: phase.chainSyncTimeoutOwner });
+    mockSyncPhaseOverride.current = 'sync_chain';
+    mockChainSync.mockImplementationOnce(async () => {
+      recordHold();
+    });
+    await (
+      loaded as unknown as {
+        withChainSyncedHold: <T>(label: string, body: () => Promise<T>, syncPhase?: ProposalSyncPhase) => Promise<T>;
+      }
+    ).withChainSyncedHold('switch-guardian proposal', async () => 'ok', phase);
+    mockSyncPhaseOverride.current = 'fee_faucet_read';
+    mockChainSync.mockImplementationOnce(async () => {
+      recordHold();
+    });
+    await (
+      loaded as unknown as {
+        withChainSyncedHold: <T>(label: string, body: () => Promise<T>, syncPhase?: ProposalSyncPhase) => Promise<T>;
+      }
+    ).withChainSyncedHold('switch-guardian proposal', async () => 'ok', phase);
+    expect(holdSeen).toEqual([
+      { syncing: true, owner: 'proposal_sync_chain' },
+      { syncing: true, owner: 'proposal_fee_faucet_read' }
+    ]);
+    expect(phase).toEqual({ syncing: false, abandoned: false });
+    expect(Object.prototype.hasOwnProperty.call(phase, 'chainSyncTimeoutOwner')).toBe(false);
+
+    const nestedPhase: ProposalSyncPhase = {
+      syncing: true,
+      abandoned: false,
+      chainSyncTimeoutOwner: 'proposal_sync_chain'
+    };
+    mockProxySyncState.mockRejectedValueOnce(new Error('syncState timed out'));
+    await expect(
+      (
+        loaded as unknown as {
+          syncBeforeRotationBuild: (label: string, syncPhase: ProposalSyncPhase) => Promise<void>;
+        }
+      ).syncBeforeRotationBuild('switch-guardian-sync', nestedPhase)
+    ).rejects.toBeInstanceOf(ProposalChainSyncError);
+    expect(nestedPhase).toEqual({
+      syncing: true,
+      abandoned: false,
+      chainSyncTimeoutOwner: 'proposal_sync_chain'
+    });
+  });
+
+  it('observes send_p2id proposalCreateFamily for non-shortfall validation rejections without leaking text', async () => {
+    const error = new Error(
+      'invalid recipient private-account 0xabcdef1234 amount 987654321 https://private-boundary.example/path'
+    );
+    mockSendProposal.mockRejectedValueOnce(error);
+    const loaded = await service();
+    await expect(loaded.createSendProposal('private-recipient', 'private-faucet', 100n, 0 as never)).rejects.toBe(
+      error
+    );
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      proposalStep: 'proposal_create',
+      proposalCreateApi: 'send_p2id',
+      proposalCreateFamily: 'unmatched'
+    });
   });
 });

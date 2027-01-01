@@ -1120,7 +1120,11 @@ describe('MultisigService', () => {
       {
         label: 'send',
         sdk: 'createP2idProposal',
-        expected: { proposalStep: 'proposal_create' },
+        expected: {
+          proposalStep: 'proposal_create',
+          proposalCreateApi: 'send_p2id',
+          proposalCreateFamily: 'unmatched'
+        },
         create: (service: MultisigService) => service.createSendProposal('rec', 'fauc', 1000n, 'Private' as never)
       },
       {
@@ -7060,7 +7064,7 @@ describe('MultisigService', () => {
         proposalCreateFamily: 'vault_shortfall'
       });
 
-      // createSendProposal non-shortfall does not invoke observeProposalCreateRejection
+      // createSendProposal non-shortfall also observes send_p2id and proposalCreateFamily
       mockObserveProposalCreateRejection.mockClear();
       const sendOther = new Error('proposal refused');
       const sendOtherService = new MultisigService(
@@ -7071,8 +7075,12 @@ describe('MultisigService', () => {
       await expect(sendOtherService.createSendProposal('rec', 'fauc', 1000n, 'Private' as never)).rejects.toBe(
         sendOther
       );
-      expect(mockObserveProposalCreateRejection).not.toHaveBeenCalled();
-      expect(snapshotCrashDiagnostics(sendOther)).toEqual({ proposalStep: 'proposal_create' });
+      expect(mockObserveProposalCreateRejection).toHaveBeenCalledTimes(1);
+      expect(snapshotCrashDiagnostics(sendOther)).toEqual({
+        proposalStep: 'proposal_create',
+        proposalCreateApi: 'send_p2id',
+        proposalCreateFamily: 'unmatched'
+      });
     });
   });
 });

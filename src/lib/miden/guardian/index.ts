@@ -514,7 +514,27 @@ export function assertProposalIdIsCommitment(proposal: Proposal, expectedCommitm
  * awaiting the attempt sets `abandoned` in whatever phase it is, and from then on the hold starts no sync and makes no
  * proposal.
  */
-export type ProposalSyncPhase = { syncing: boolean; abandoned: boolean };
+export type ProposalSyncPhase = {
+  syncing: boolean;
+  abandoned: boolean;
+  chainSyncTimeoutOwner?: ChainSyncTimeoutOwner;
+};
+
+function setPhaseSyncing(
+  phase: ProposalSyncPhase,
+  syncing: boolean,
+  chainSyncTimeoutOwner: ChainSyncTimeoutOwner | undefined
+): void {
+  phase.syncing = syncing;
+  if (chainSyncTimeoutOwner === undefined) delete phase.chainSyncTimeoutOwner;
+  else phase.chainSyncTimeoutOwner = chainSyncTimeoutOwner;
+}
+
+function chainSyncTimeoutOwnerOfPhase(syncPhase: FeeFaucetSyncPhase | undefined): ChainSyncTimeoutOwner | undefined {
+  if (syncPhase === 'sync_chain') return 'proposal_sync_chain';
+  if (syncPhase === 'fee_faucet_read') return 'proposal_fee_faucet_read';
+  return undefined;
+}
 
 /**
  * `reRegisterCurrentStateOnGuardian` refused to push (#1233): this device's copy of the account is
@@ -1044,9 +1064,7 @@ export class MultisigService {
           'proposal_create',
           () => this.withProposalExecutionMode(modeAtCreate, create),
           undefined,
-          error => {
-            if (isVaultShortfallErrorValue(error)) observeProposalCreateRejection(error, 'send_p2id');
-          }
+          error => observeProposalCreateRejection(error, 'send_p2id')
         );
         if (modeAtCreate === 'guardian_executable' && this.executionMode === 'guardian_executable') {
           this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
@@ -2574,7 +2592,7 @@ export class MultisigService {
         if (phase) {
           const existing = activeAdoptSyncs.get(target);
           if (existing && existing.phase !== phase) {
-            existing.phase.syncing = false;
+            setPhaseSyncing(existing.phase, false, undefined);
           }
           const saved = existing?.saved ?? {};
           activeEntry = { phase, hold, saved };
@@ -2592,7 +2610,10 @@ export class MultisigService {
                 return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
               }
               const wasSyncing = activeAtCall.phase.syncing;
-              activeAtCall.phase.syncing = true;
+              const previousOwner = activeAtCall.phase.chainSyncTimeoutOwner;
+              const owner: ChainSyncTimeoutOwner =
+                methodName === 'getOnChainCommitment' ? 'adopt_commitment_read' : 'adopt_sync_chain';
+              setPhaseSyncing(activeAtCall.phase, true, owner);
               try {
                 return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
               } catch (error) {
@@ -2600,15 +2621,12 @@ export class MultisigService {
                 const failed = new ProposalChainSyncError(error);
                 annotateCrash(failed, { proposalStep: 'chain_sync' });
                 if (isChainSyncTimeoutError(error)) {
-                  annotateChainSyncTimeout(failed, {
-                    chainSyncTimeoutOwner:
-                      methodName === 'getOnChainCommitment' ? 'adopt_commitment_read' : 'adopt_sync_chain'
-                  });
+                  annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner: owner });
                 }
                 throw failed;
               } finally {
                 if (activeAdoptSyncs.get(target) === activeAtCall) {
-                  activeAtCall.phase.syncing = wasSyncing;
+                  setPhaseSyncing(activeAtCall.phase, wasSyncing, previousOwner);
                 }
               }
             };
@@ -3228,15 +3246,18 @@ export class MultisigService {
       const { client } = await getMidenClient();
       assertWasmHoldCurrent(hold, `${label}: before the chain sync`);
       assertNotAbandoned('during the client build');
-      if (phase) phase.syncing = true;
+      const wasSyncing = phase?.syncing ?? false;
+      const previousOwner = phase?.chainSyncTimeoutOwner;
+      if (phase) setPhaseSyncing(phase, true, undefined);
       let syncPhase: FeeFaucetSyncPhase | undefined;
       try {
         await syncAndRecordFeeFaucet(
           client,
           () => client.syncChain(),
           () => assertWasmHoldCurrent(hold, `${label}: chain sync`),
-          phase => {
-            syncPhase = phase;
+          innerPhase => {
+            syncPhase = innerPhase;
+            if (phase) setPhaseSyncing(phase, true, chainSyncTimeoutOwnerOfPhase(innerPhase));
           }
         );
       } catch (error) {
@@ -3249,18 +3270,13 @@ export class MultisigService {
         if (isPipelineKillLink(error)) throw error;
         const failed = new ProposalChainSyncError(error);
         annotateCrash(failed, { proposalStep: 'chain_sync' });
-        const chainSyncTimeoutOwner: ChainSyncTimeoutOwner | undefined =
-          syncPhase === 'sync_chain'
-            ? 'proposal_sync_chain'
-            : syncPhase === 'fee_faucet_read'
-              ? 'proposal_fee_faucet_read'
-              : undefined;
+        const chainSyncTimeoutOwner = chainSyncTimeoutOwnerOfPhase(syncPhase);
         if (chainSyncTimeoutOwner !== undefined && isChainSyncTimeoutError(error)) {
           annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner });
         }
         throw failed;
       } finally {
-        if (phase) phase.syncing = false;
+        if (phase) setPhaseSyncing(phase, wasSyncing, previousOwner);
       }
       assertNotAbandoned('during the chain sync');
       return body(hold, client);
@@ -3295,7 +3311,9 @@ export class MultisigService {
           if (phase.abandoned) {
             throw new Error(`${abandonLabel}: abandoned by its caller while waiting for chain sync`);
           }
-          phase.syncing = true;
+          const wasSyncing = phase.syncing;
+          const previousOwner = phase.chainSyncTimeoutOwner;
+          setPhaseSyncing(phase, true, 'switch_guardian_sync_state');
           try {
             await midenClientProxy.syncState();
           } catch (error) {
@@ -3307,7 +3325,7 @@ export class MultisigService {
             }
             throw failed;
           } finally {
-            phase.syncing = false;
+            setPhaseSyncing(phase, wasSyncing, previousOwner);
           }
         },
         { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label }

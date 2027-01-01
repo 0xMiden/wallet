@@ -154,6 +154,7 @@ import {
   type OffscreenGuardianSubmitGateFailureReason
 } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
+import { annotateChainSyncTimeout, isChainSyncTimeoutError } from 'lib/telemetry/signing-timeout-diagnostics';
 import {
   annotateStateConflictReport,
   snapshotStateConflictReport,
@@ -4067,7 +4068,13 @@ const ensureGuardianRecallableSendRequestBytes = async (
   // `hash(CONVERSION_INFO || SALT)` into the auth arg itself. The salt is serialized
   // with the request, and these bytes are built once and persisted, so the co-signed
   // summary reproduces. Rebuilt only when nothing was broadcast; see PRE_SUBMIT_STAGES.
-  const feeSalt = randomFeeSalt();
+  let feeSalt: ReturnType<typeof randomFeeSalt>;
+  try {
+    feeSalt = randomFeeSalt();
+  } catch (error) {
+    annotateCrash(error, { proposalStep: 'send_request_build' });
+    throw error;
+  }
   const requestBytes = await withWasmClientLock(async hold => {
     // Routed through `midenClientProxy` (issue #260, slice 7a) so flag-ON the height
     // is read from the OFFSCREEN client that owns the canonical sync state; flag-OFF
@@ -4076,7 +4083,7 @@ const ensureGuardianRecallableSendRequestBytes = async (
     // The plain read can park on the inline path, and an eviction ABANDONS this callback
     // rather than stopping it - re-check ownership before the next WASM call. Strictly
     // pre-submit (the bytes haven't even been built), so failing here costs one retry.
-    const syncHeight = await midenClientProxy.getSyncHeight();
+    const syncHeight = await withProposalStep('send_request_build', () => midenClientProxy.getSyncHeight());
     assertWasmHoldCurrent(hold, 'guardian P2IDE build: after the height read');
     // The sender's local account supplies the outgoing asset's vault key
     // (callback flag included) - see `buildSendTransactionRequest`.
@@ -4100,45 +4107,53 @@ const ensureGuardianRecallableSendRequestBytes = async (
     // Passed as canonical hex: `walletAccountIdToSdk` strips the composite
     // `<address>_<suffix>` form, and the SDK's `resolveAccountRef` takes `0x…`
     // directly, so neither id shape can be rejected here.
-    const account = await midenClientProxy.getAccount(walletAccountIdToSdk(transaction.accountId).toString());
+    const account = await withProposalStep('send_request_build', async () =>
+      midenClientProxy.getAccount(walletAccountIdToSdk(transaction.accountId).toString())
+    );
     // The returned Account is a borrow of the client's RefCell - the request
     // build reads its vault, so touching it past an eviction IS the double
     // borrow, not merely a stale read.
     assertWasmHoldCurrent(hold, 'guardian P2IDE build: after the account read');
-    const baseBuilder = await feeAwareRequestBuilder(
-      (await getMidenClient()).client,
-      walletAccountIdToSdk(transaction.accountId).toString(),
-      feeSalt
+    const baseBuilder = await withProposalStep('send_request_build', async () =>
+      feeAwareRequestBuilder(
+        (await getMidenClient()).client,
+        walletAccountIdToSdk(transaction.accountId).toString(),
+        feeSalt
+      )
     );
     assertWasmHoldCurrent(hold, 'guardian P2IDE build: after the fee-aware builder');
-    const request = buildSendTransactionRequest(
-      account ?? undefined,
-      walletAccountIdToSdk(transaction.accountId),
-      // The recipient is parsed as permissively as the non-guardian path rather
-      // than bech32-only: an id the SDK's own `resolveAccountRef` accepts must
-      // not be rejected just because the account holds a guardian.
-      accountRefToSdk(recipientId),
-      faucetId,
-      amount,
-      noteType,
-      expirationDelta,
-      resolveSendReclaimHeight(syncHeight, recallBlocks, calendarRecallTarget),
-      baseBuilder
-    );
-    // Serialization is its own step: a wasm-bindgen panic arrives as a bare
-    // `RuntimeError: unreachable`, and the labelled steps INSIDE the builder already
-    // ruled themselves out, so this has to be distinguishable from "somewhere later
-    // in the guardian pipeline".
-    try {
-      return request.serialize();
-    } catch (err) {
-      throw new Error('guardian P2IDE build: request.serialize() failed', { cause: err });
-    }
+    return withProposalStep('send_request_build', async () => {
+      const request = buildSendTransactionRequest(
+        account ?? undefined,
+        walletAccountIdToSdk(transaction.accountId),
+        // The recipient is parsed as permissively as the non-guardian path rather
+        // than bech32-only: an id the SDK's own `resolveAccountRef` accepts must
+        // not be rejected just because the account holds a guardian.
+        accountRefToSdk(recipientId),
+        faucetId,
+        amount,
+        noteType,
+        expirationDelta,
+        resolveSendReclaimHeight(syncHeight, recallBlocks, calendarRecallTarget),
+        baseBuilder
+      );
+      // Serialization is its own step: a wasm-bindgen panic arrives as a bare
+      // `RuntimeError: unreachable`, and the labelled steps INSIDE the builder already
+      // ruled themselves out, so this has to be distinguishable from "somewhere later
+      // in the guardian pipeline".
+      try {
+        return request.serialize();
+      } catch (err) {
+        throw new Error('guardian P2IDE build: request.serialize() failed', { cause: err });
+      }
+    });
   });
   transaction.requestBytes = requestBytes;
-  await Repo.transactions.where({ id: transaction.id }).modify(t => {
-    t.requestBytes = requestBytes;
-  });
+  await withProposalStep('send_request_persist', () =>
+    Repo.transactions.where({ id: transaction.id }).modify(t => {
+      t.requestBytes = requestBytes;
+    })
+  );
   return requestBytes;
 };
 
@@ -6126,7 +6141,12 @@ const generateGuardianTransaction = async (
         // anything else there is the node keeping the attempt waiting, not the Guardian.
         if (syncPhase?.syncing) {
           if (isKilledPipeline(error)) throw error;
-          throw new ProposalChainSyncError(error);
+          const failed = new ProposalChainSyncError(error);
+          annotateCrash(failed, { proposalStep: 'chain_sync' });
+          if (syncPhase.chainSyncTimeoutOwner !== undefined && isChainSyncTimeoutError(error)) {
+            annotateChainSyncTimeout(failed, { chainSyncTimeoutOwner: syncPhase.chainSyncTimeoutOwner });
+          }
+          throw failed;
         }
         // The node failed, not the Guardian: a direct switch would replace a coordinated proposal against a
         // possibly healthy Guardian with a fresh on-chain write.
