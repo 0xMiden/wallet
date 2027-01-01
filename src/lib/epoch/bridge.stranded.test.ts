@@ -1,3 +1,4 @@
+import { markReownAbsenceReason, walletRaised } from 'lib/telemetry/bridge-receive-failure';
 import { markReownNativeFailure } from 'lib/walletconnect/native-request-failure';
 
 import { buildEVMToMidenIntent } from './bridge';
@@ -67,6 +68,25 @@ it('keeps a marked SDK solve rejection diagnostic-only without repeating the sol
   expect(solveIntent).toHaveBeenCalledTimes(1);
   expect(intent.error).toBe(cause.message);
   expect(console.error).toHaveBeenCalledWith('[EpochBridge] EVM→Miden solveIntent failed:', cause);
+  expect(intent).not.toHaveProperty('nativeFailure');
+});
+
+it.each([
+  ['unmarked Error', new Error('failed for 0x00000000000000000000000000000000000000aa'), 'unmarked_object'],
+  ['walletRaised Error', walletRaised(new Error('wallet raised')), 'wallet_raised'],
+  [
+    'marked terms_changed Error',
+    markReownAbsenceReason(walletRaised(new Error('terms changed')), 'terms_changed'),
+    'terms_changed'
+  ],
+  ['non-object rejection', null, 'non_object_rejection'],
+  ['string rejection', 'raw rejection text 0x1234', 'string_rejection']
+])('preserves closed errorAbsenceReason for %s without adding nativeFailure', async (_label, thrown, expected) => {
+  const solveIntent = jest.fn().mockRejectedValue(thrown);
+
+  const intent = await buildEVMToMidenIntent({ getTaskData, solveIntent }, params);
+
+  expect(intent.errorAbsenceReason).toBe(expected);
   expect(intent).not.toHaveProperty('nativeFailure');
 });
 

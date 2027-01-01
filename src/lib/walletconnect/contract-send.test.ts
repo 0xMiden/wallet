@@ -1,5 +1,7 @@
 import { encodeFunctionData, parseAbi, type Hash } from 'viem';
 
+import { classifyReownAbsenceReason } from 'lib/telemetry/bridge-receive-failure';
+
 import { sendEvmContractTransaction } from './contract-send';
 import { readNativeFeeFields } from './fees';
 import { NativeReown } from './native';
@@ -249,5 +251,6 @@ describe('sendEvmContractTransaction', () => {
     expect(thrown).toBeInstanceOf(Error);
     expect((thrown as Error).message).toBe('The wallet returned no transaction hash.');
     expect(Reflect.get(thrown as object, WALLET_RAISED)).toBe(true);
+    expect(classifyReownAbsenceReason(thrown)).toBe('invalid_tx_hash');
   });
 });

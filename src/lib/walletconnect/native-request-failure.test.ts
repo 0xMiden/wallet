@@ -97,6 +97,8 @@ it('requires exact prefix and mandatory enums', () => {
     'rpc_unavailable',
     'transaction_rejected',
     'rpc_limited',
+    'execution_reverted',
+    'rpc_server_error',
     'other'
   ]);
   expect(REOWN_REQUEST_AGES).toEqual(['under_30s', '30_to_120s', '120_to_300s', 'over_300s', 'unknown']);
@@ -462,7 +464,9 @@ it.each([
   'request_invalid',
   'rpc_unavailable',
   'transaction_rejected',
-  'rpc_limited'
+  'rpc_limited',
+  'execution_reverted',
+  'rpc_server_error'
 ])('retains the closed native wallet response category %s without raw fields', category => {
   const { decodeReownNativeFailureCode } =
     jest.requireActual<typeof import('./native-request-failure')>('./native-request-failure');
