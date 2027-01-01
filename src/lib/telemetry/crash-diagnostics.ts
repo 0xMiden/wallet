@@ -72,6 +72,11 @@ import {
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
 import {
+  annotateSigningTimeout,
+  snapshotSigningTimeout,
+  type SigningTimeoutDiagnostics
+} from './signing-timeout-diagnostics';
+import {
   snapshotStateConflictReport,
   TX_GUARDIAN_ACTIONS,
   type StateConflictReportDiagnostics
@@ -259,6 +264,7 @@ export type CrashDiagnostics = Partial<
     ProofFreshnessUnknownDiagnostics &
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
+    SigningTimeoutDiagnostics &
     VaultShortfallDiagnostics &
     StateConflictReportDiagnostics &
     TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
@@ -467,6 +473,7 @@ function annotateCrashAtBoundary(
     if (!preserveInner && (suppliedStep !== undefined || suppliedCompletionStep !== undefined)) {
       annotateGuardianProving(error, undefined);
       annotateOffscreenGuardian(error, undefined);
+      annotateSigningTimeout(error, undefined);
     }
     if (
       !preserveInner &&
@@ -898,6 +905,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'staleProofReexecutions',
     'staleProofPace',
     'purchaseBuildReason',
+    'signingTimeoutSource',
+    'signingStepWaitBucket',
     'vaultShortfallKind',
     'vaultBalanceState',
     'hasPendingSend',
@@ -956,6 +965,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenGuardian(error));
+  Object.assign(snapshot, snapshotSigningTimeout(error));
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));

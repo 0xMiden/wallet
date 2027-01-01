@@ -52,6 +52,11 @@ import {
   proposalCreateApiOfType,
   type ProposalCreateApi
 } from 'lib/telemetry/proposal-create-diagnostics';
+import {
+  annotateSigningTimeout,
+  classifySigningTimeoutSource,
+  signingStepWaitBucketOf
+} from 'lib/telemetry/signing-timeout-diagnostics';
 import type { AccountCommitmentRelation } from 'lib/telemetry/state-conflict-diagnostics';
 import { isVaultShortfallErrorValue, type VaultShortfallNoteCount } from 'lib/telemetry/vault-shortfall-diagnostics';
 
@@ -2470,43 +2475,80 @@ export class MultisigService {
     beforeSign?: () => void
   ): Promise<TransactionRequest> {
     this.preSubmitAccountSnapshot = undefined;
-    return withProposalStep('sign_lock', () =>
-      withWasmClientLock(async hold => {
-        let requestMultisig = this.multisig;
-        const proposal = await this.proposalStep('proposal_sign', () => {
-          if (!beforeSign) return requestMultisig.signProposal(id);
-          const check = () => {
-            assertWasmHoldCurrent(hold, 'before signing the reviewed Guardian proposal');
-            beforeSign();
-          };
-          check();
-          if (!this.requestSigner) throw new Error('Missing reviewed Guardian signer');
-          requestMultisig = reviewedMultisig(requestMultisig, id, check);
-          return this.requestSigner.withApprovalGuard(id, check, () => requestMultisig.signProposal(id));
-        });
-        assertWasmHoldCurrent(hold, 'guardian request: after proposal signing');
-        if (proposal.metadata.proposalType === 'custom') {
-          if (!requestBytes) {
-            throw new Error('Request Bytes are required for custom execution');
-          }
-          const advice = await withProposalStep('custom_advice', () =>
-            requestMultisig.prepareCustomExecution(id, requestBytes)
+    let stepStartedAt = monotonicNowMs();
+    const observeTimeout = (startedAt: number) => (error: unknown) => {
+      const signingTimeoutSource = classifySigningTimeoutSource(error);
+      if (signingTimeoutSource === undefined) return;
+      annotateSigningTimeout(error, {
+        signingTimeoutSource,
+        signingStepWaitBucket: signingStepWaitBucketOf(monotonicNowMs() - startedAt)
+      });
+    };
+    return withProposalStep(
+      'sign_lock',
+      () =>
+        withWasmClientLock(async hold => {
+          let requestMultisig = this.multisig;
+          const signStartedAt = monotonicNowMs();
+          stepStartedAt = signStartedAt;
+          const proposal = await this.proposalStep(
+            'proposal_sign',
+            () => {
+              if (!beforeSign) return requestMultisig.signProposal(id);
+              const check = () => {
+                assertWasmHoldCurrent(hold, 'before signing the reviewed Guardian proposal');
+                beforeSign();
+              };
+              check();
+              if (!this.requestSigner) throw new Error('Missing reviewed Guardian signer');
+              requestMultisig = reviewedMultisig(requestMultisig, id, check);
+              return this.requestSigner.withApprovalGuard(id, check, () => requestMultisig.signProposal(id));
+            },
+            undefined,
+            observeTimeout(signStartedAt)
           );
-          assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
+          assertWasmHoldCurrent(hold, 'guardian request: after proposal signing');
+          if (proposal.metadata.proposalType === 'custom') {
+            if (!requestBytes) {
+              throw new Error('Request Bytes are required for custom execution');
+            }
+            const adviceStartedAt = monotonicNowMs();
+            stepStartedAt = adviceStartedAt;
+            const advice = await withProposalStep(
+              'custom_advice',
+              () => requestMultisig.prepareCustomExecution(id, requestBytes),
+              undefined,
+              observeTimeout(adviceStartedAt)
+            );
+            assertWasmHoldCurrent(hold, 'guardian request: after custom advice preparation');
+            this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
+            const buildStartedAt = monotonicNowMs();
+            stepStartedAt = buildStartedAt;
+            return withProposalStep(
+              'custom_request_build',
+              async () => {
+                const request = TransactionRequest.deserialize(requestBytes);
+                return request.extendAdviceMap(advice);
+              },
+              undefined,
+              observeTimeout(buildStartedAt)
+            );
+          }
+          const requestStartedAt = monotonicNowMs();
+          stepStartedAt = requestStartedAt;
+          const request = await withProposalStep(
+            'proposal_request',
+            () => requestMultisig.createTransactionProposalRequest(id),
+            undefined,
+            observeTimeout(requestStartedAt)
+          );
+          assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
           this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
-          return withProposalStep('custom_request_build', async () => {
-            const request = TransactionRequest.deserialize(requestBytes);
-            return request.extendAdviceMap(advice);
-          });
-        }
-        const request = await withProposalStep('proposal_request', () =>
-          requestMultisig.createTransactionProposalRequest(id)
-        );
-        assertWasmHoldCurrent(hold, 'guardian request: after proposal request preparation');
-        this.preSubmitAccountSnapshot = readLocalAccountSnapshot(this.multisig.account);
-        if (proposal.metadata.proposalType === 'switch_guardian') this.switchProposalId = id;
-        return request;
-      }, lockOptions)
+          if (proposal.metadata.proposalType === 'switch_guardian') this.switchProposalId = id;
+          return request;
+        }, lockOptions),
+      undefined,
+      error => observeTimeout(stepStartedAt)(error)
     );
   }
 

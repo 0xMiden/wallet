@@ -78,6 +78,11 @@ import type {
   ReapTrigger
 } from './reap-start-diagnostics';
 import {
+  annotateSigningTimeout,
+  isSigningTimeoutProposalStep,
+  snapshotSigningTimeout
+} from './signing-timeout-diagnostics';
+import {
   ACCOUNT_COMMITMENT_RELATIONS,
   annotateStateConflictReport,
   CONCURRENT_ACTIVE_TX_STATES,
@@ -1399,6 +1404,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
     if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
+    if (isSigningTimeoutProposalStep(inherited.proposalStep)) {
+      annotateSigningTimeout(report, snapshotSigningTimeout(failure.error));
+    }
     if (realm === 'offscreen') annotateOffscreenGuardian(report, snapshotOffscreenGuardian(failure.error));
     if (hotKeyHardware !== undefined) annotateHotKeyHardware(report, hotKeyHardware);
     if (reason === undefined && identity === `${coined('transaction_execution_failed')}; cause kernel_program`) {

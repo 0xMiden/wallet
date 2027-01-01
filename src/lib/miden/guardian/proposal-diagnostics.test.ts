@@ -2,10 +2,12 @@ import { Account } from '@miden-sdk/miden-sdk/lazy';
 
 import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
+import { RpcTimeoutError } from 'lib/miden-chain/rpc-timeout';
 import { u8ToB64 } from 'lib/shared/helpers';
 import { annotateCrash, snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import { MultisigService, ProposalChainSyncError } from './index';
+import { GuardianRequestTimeoutError } from './native-http';
 
 const hold = {};
 const mockChainSync = jest.fn(async () => {});
@@ -16,16 +18,21 @@ const mockGetMidenClient = jest.fn(async () => ({
   }
 }));
 const mockLockAdmission = jest.fn(async () => {});
+let mockLockEviction: Promise<never> | undefined;
+let mockMonotonicNowMs: (() => number) | undefined;
 const mockAssertHold = jest.fn((_hold: object, _label: string) => {});
 const mockRetireTrap = jest.fn();
 const mockBuildReclaim = jest.fn(async (..._args: unknown[]) => new Uint8Array([3, 4]));
 const mockConsumeProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-proposal', nonce: 7 }));
 const mockReclaimProposal = jest.fn(async (..._args: unknown[]) => ({ id: 'private-reclaim-proposal', nonce: 8 }));
 const mockSignProposal = jest.fn(async (..._args: unknown[]) => ({ metadata: { proposalType: 'consume_notes' } }));
+const mockPrepareCustom = jest.fn(async (..._args: unknown[]) => ({}));
+const mockCreateRequest = jest.fn(async (..._args: unknown[]) => 'private-request');
 const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   accountId: 'private-account',
   signProposal: (...args: unknown[]) => mockSignProposal(...args),
-  createTransactionProposalRequest: async () => 'private-request',
+  prepareCustomExecution: (...args: unknown[]) => mockPrepareCustom(...args),
+  createTransactionProposalRequest: (...args: unknown[]) => mockCreateRequest(...args),
   createConsumeNotesProposal: (...args: unknown[]) => mockConsumeProposal(...args),
   createProposal: (...args: unknown[]) => mockReclaimProposal(...args),
   getEffectiveThreshold: () => 1
@@ -68,12 +75,23 @@ jest.mock('./signer', () => ({
   ...jest.requireActual('./signer'),
   WalletSigner: class {}
 }));
-jest.mock('./native-http', () => ({ registerGuardianOrigin: () => {} }));
+jest.mock('./native-http', () => ({
+  ...jest.requireActual('./native-http'),
+  registerGuardianOrigin: () => {}
+}));
+jest.mock('../sync-backoff', () => ({
+  ...jest.requireActual('../sync-backoff'),
+  monotonicNowMs: () =>
+    mockMonotonicNowMs ? mockMonotonicNowMs() : jest.requireActual('../sync-backoff').monotonicNowMs()
+}));
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: () => mockGetMidenClient(),
   withWasmClientLock: async <T>(body: (held: object) => Promise<T>) => {
     await mockLockAdmission();
-    return body(hold);
+    if (!mockLockEviction) return body(hold);
+    const running = body(hold);
+    running.catch(() => {});
+    return Promise.race([running, mockLockEviction]);
   },
   getCurrentWasmLockHold: () => hold,
   assertWasmHoldCurrent: (...args: [object, string]) => mockAssertHold(...args),
@@ -490,3 +508,150 @@ it.each(['proposal_sign', 'proposal_create'] as const)(
     expect(mockConsumeProposal).toHaveBeenCalledTimes(1);
   }
 );
+
+describe('signing timeout diagnostics in signAndCreateTransactionRequest', () => {
+  const fakeUrl = 'https://private-guardian.invalid/delta?id=secret';
+  const fakeSecrets = 'mtst1qfake000000000000000000000000 0x' + 'cd'.repeat(32) + ' amount 987654321 ' + fakeUrl;
+  let nowMs = 1_000;
+
+  beforeEach(() => {
+    nowMs = 1_000;
+    mockMonotonicNowMs = () => nowMs;
+    mockLockEviction = undefined;
+  });
+
+  afterEach(() => {
+    mockMonotonicNowMs = undefined;
+    mockLockEviction = undefined;
+  });
+
+  it('annotates closed source and wait bucket for proposal_sign timeout without altering the rejection', async () => {
+    const loaded = await service();
+    const error = new GuardianRequestTimeoutError(fakeUrl, 60_000);
+    mockLockAdmission.mockImplementationOnce(async () => {
+      nowMs += 5_000;
+    });
+    mockSignProposal.mockImplementationOnce(async () => {
+      nowMs += 60_000;
+      throw error;
+    });
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal')).rejects.toBe(error);
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      proposalStep: 'proposal_sign',
+      signingTimeoutSource: 'guardian_request_timeout',
+      signingStepWaitBucket: '60_to_120s'
+    });
+  });
+
+  it('annotates sign_lock wait bucket from lock entry when lock admission times out', async () => {
+    const loaded = await service();
+    const error = new Error(`lock wait timed out ${fakeSecrets}`);
+    mockLockAdmission.mockImplementationOnce(async () => {
+      nowMs += 15_000;
+      throw error;
+    });
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal')).rejects.toBe(error);
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      proposalStep: 'sign_lock',
+      signingTimeoutSource: 'other_timeout',
+      signingStepWaitBucket: '10_to_30s'
+    });
+  });
+
+  it('annotates watchdog eviction from withWasmClientLock using the active step start time', async () => {
+    const loaded = await service();
+    const error = new WasmClientPoisonedError('watchdog');
+    let evict!: (reason: unknown) => void;
+    mockLockEviction = new Promise<never>((_resolve, reject) => {
+      evict = reject;
+    });
+    mockLockAdmission.mockImplementationOnce(async () => {
+      nowMs += 40_000;
+    });
+    mockSignProposal.mockImplementationOnce(
+      () =>
+        new Promise(() => {
+          nowMs += 125_000;
+          evict(error);
+        })
+    );
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal')).rejects.toBe(error);
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      proposalStep: 'sign_lock',
+      signingTimeoutSource: 'wasm_lock_watchdog',
+      signingStepWaitBucket: 'over_120s'
+    });
+  });
+
+  it('annotates proposal_request watchdog error with the active step start time', async () => {
+    const loaded = await service();
+    const error = new WasmClientPoisonedError('watchdog');
+    mockLockAdmission.mockImplementationOnce(async () => {
+      nowMs += 40_000;
+    });
+    mockSignProposal.mockImplementationOnce(async () => {
+      nowMs += 1_000;
+      return { metadata: { proposalType: 'send' } };
+    });
+    mockCreateRequest.mockImplementationOnce(async () => {
+      nowMs += 125_000;
+      throw error;
+    });
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal')).rejects.toBe(error);
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      proposalStep: 'proposal_request',
+      signingTimeoutSource: 'wasm_lock_watchdog',
+      signingStepWaitBucket: 'over_120s'
+    });
+  });
+
+  it('annotates custom_advice and custom_request_build timeouts and clears reused errors on later boundaries', async () => {
+    const loaded = await service();
+    const adviceError = new RpcTimeoutError(`advice ${fakeSecrets}`, 15_000);
+    mockSignProposal.mockResolvedValueOnce({ metadata: { proposalType: 'custom' } });
+    mockPrepareCustom.mockImplementationOnce(async () => {
+      nowMs += 12_000;
+      throw adviceError;
+    });
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal', new Uint8Array([1]))).rejects.toBe(
+      adviceError
+    );
+    expect(snapshotCrashDiagnostics(adviceError)).toEqual({
+      proposalStep: 'custom_advice',
+      signingTimeoutSource: 'rpc_timeout',
+      signingStepWaitBucket: '10_to_30s'
+    });
+
+    const buildError = new OperationAbortedError(`op-${fakeSecrets}`, 'deadline', { started: true });
+    mockSignProposal.mockResolvedValueOnce({ metadata: { proposalType: 'custom' } });
+    mockPrepareCustom.mockResolvedValueOnce({});
+    mockRequestDeserialize.mockImplementationOnce(() => {
+      nowMs += 31_000;
+      throw buildError;
+    });
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal', new Uint8Array([1]))).rejects.toBe(
+      buildError
+    );
+    expect(snapshotCrashDiagnostics(buildError)).toEqual({
+      proposalStep: 'custom_request_build',
+      signingTimeoutSource: 'offscreen_deadline',
+      signingStepWaitBucket: '30_to_60s'
+    });
+
+    mockConsumeProposal.mockRejectedValueOnce(buildError);
+    await expect(loaded.createConsumeNotesProposal(['private-note'])).rejects.toBe(buildError);
+    expect(snapshotCrashDiagnostics(buildError)).toEqual({
+      proposalStep: 'proposal_create',
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'unmatched'
+    });
+  });
+
+  it('does not annotate non-timeout errors during signing', async () => {
+    const loaded = await service();
+    const error = privateFailure();
+    mockSignProposal.mockRejectedValueOnce(error);
+    await expect(loaded.signAndCreateTransactionRequest('private-proposal')).rejects.toBe(error);
+    expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'proposal_sign' });
+  });
+});

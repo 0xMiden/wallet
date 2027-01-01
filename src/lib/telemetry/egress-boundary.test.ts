@@ -52,6 +52,7 @@ import { __resetRelayDiagnosticsForTest, recordRelaySurface } from './relay-diag
 import { beginFlow, classifyError } from './report-flow';
 import { __resetRunForTest } from './run';
 import { WIRE_KEYS } from './serialize';
+import { annotateSigningTimeout } from './signing-timeout-diagnostics';
 import { sendEvent } from './sink';
 import {
   _resetStorageRecoveryTelemetryForTest,
@@ -4863,4 +4864,74 @@ it('sends only closed deadletterNoteReason diagnostics in walletDiagnostics with
     );
     expect(leaksIn(wireText())).toEqual([]);
   }
+});
+
+it('sends closed signingTimeoutSource and signingStepWaitBucket diagnostics without changing grouping or leaking text', async () => {
+  consentOn();
+  const baseError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+  const plainError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+  const createError = new Error(
+    `Guardian request timed out for ${POISON.noteId} ${POISON.addressMainnet} amount=${POISON.amount} ${POISON.rpcUrlWithCredentials}`
+  );
+
+  annotateCrash(baseError, { proposalStep: 'proposal_sign' });
+  annotateSigningTimeout(baseError, {
+    signingTimeoutSource: 'guardian_request_timeout',
+    signingStepWaitBucket: '60_to_120s'
+  });
+  annotateCrash(plainError, { proposalStep: 'proposal_sign' });
+  annotateCrash(createError, { proposalStep: 'proposal_create' });
+  annotateSigningTimeout(createError, {
+    signingTimeoutSource: 'guardian_request_timeout',
+    signingStepWaitBucket: '60_to_120s'
+  });
+
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'signing-proposal',
+    delegateTransaction: true,
+    error: baseError
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'signing-proposal',
+    delegateTransaction: true,
+    error: plainError
+  });
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    delegateTransaction: true,
+    error: createError
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [withTimeout, withoutTimeout, wrongStep] = events;
+  if (!withTimeout || !withoutTimeout || !wrongStep) throw new Error('Expected three Sentry events');
+
+  expect(withTimeout.fingerprint).toEqual(withoutTimeout.fingerprint);
+  expect(objectAt(withTimeout, 'exception')).toEqual(objectAt(withoutTimeout, 'exception'));
+  expect(objectAt(withTimeout, 'tags')).toEqual(objectAt(withoutTimeout, 'tags'));
+  expect(objectAt(objectAt(withTimeout, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      proposalStep: 'proposal_sign',
+      signingTimeoutSource: 'guardian_request_timeout',
+      signingStepWaitBucket: '60_to_120s'
+    })
+  );
+  expect(objectAt(objectAt(withoutTimeout, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
+  expect(objectAt(objectAt(withoutTimeout, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
+  expect(objectAt(objectAt(wrongStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingTimeoutSource');
+  expect(objectAt(objectAt(wrongStep, 'extra'), 'walletDiagnostics')).not.toHaveProperty('signingStepWaitBucket');
+
+  for (const needle of [POISON.noteId, POISON.addressMainnet, POISON.amount, POISON.rpcUrlWithCredentials]) {
+    expect(wireText()).not.toContain(needle);
+  }
+  expect(leaksIn(wireText())).toEqual([]);
 });
