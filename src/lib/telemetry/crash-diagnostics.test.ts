@@ -1352,7 +1352,11 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     staleProofReason: 'budget_exceeded',
     staleProofPhase: 'before_gate',
     staleProofReexecutions: '1',
-    staleProofPace: 'over_48s'
+    staleProofPace: 'over_48s',
+    staleProofPassProver: 'local_forced',
+    staleProofFallbackReason: 'timeout',
+    staleProofDominantLeg: 'prove_local',
+    staleProofPriorPhase: 'before_gate'
   } as const;
   annotateStaleProof(staleError, staleDiag);
   expect(snapshotCrashDiagnostics(staleError)).toEqual(staleDiag);
@@ -1367,6 +1371,10 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     proofFreshnessReexecution: '2',
     proofFreshnessUnsettledTipReads: '3',
     staleProofReason: 'max_reexecutions',
+    staleProofPassProver: 'delegated',
+    staleProofFallbackReason: 'none',
+    staleProofDominantLeg: 'prove_delegated',
+    staleProofPriorPhase: 'before_gate',
     stateConflictKind: 'account_state',
     concurrentActiveTx: 'same_note',
     recentStateConflict: 'same_note',

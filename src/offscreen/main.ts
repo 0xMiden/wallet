@@ -114,6 +114,7 @@ import {
 } from 'lib/miden/sdk/miden-client';
 import {
   clearSdkRecoveryStorePin,
+  isDelegatedProveTimeoutError,
   MidenClientInterface,
   remoteProver,
   useSdkRecoveryStore,
@@ -154,6 +155,7 @@ import {
 } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
+import { runningNow } from 'lib/mobile/background-time';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { isKernelProgramOffscreenMethod } from 'lib/telemetry/kernel-program-diagnostics';
@@ -1574,16 +1576,19 @@ const DISPATCH: Record<string, DispatchFn> = {
         const executeAndProve = async ({
           reexecuting,
           proveLocally,
-          delegatedProveFailed
+          delegatedProveFailed,
+          recordLeg
         }: ProofPass): Promise<GuardianLeafAttempt> => {
           const pass: OffscreenGuardianPass = reexecuting ? 'reexecution' : 'initial';
           latestPass = pass;
           recordProveTiming('guardianPipeline preparing current tip');
+          const prepareTipStartedAt = runningNow();
           await runAsync('prepare_tip', pass, () =>
             prepareGuardianTipExecution(client.client, tr, () =>
               assertWasmHoldCurrent(hold, 'in the guardian pipeline while preparing tip execution')
             )
           );
+          recordLeg('prepare_tip', runningNow() - prepareTipStartedAt);
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before executing at the tip');
           const canarySubmitDeadline = await runAsync('request_guard', pass, () =>
             assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind ?? undefined)
@@ -1595,6 +1600,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           );
           context.lastSignFailure = undefined;
           let executedTx;
+          const executeStartedAt = runningNow();
           try {
             executedTx = await client.client.transactions.executeRequest(accountId, tr);
           } catch (error) {
@@ -1604,6 +1610,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           } finally {
             context.lastSignFailure = undefined;
           }
+          recordLeg('execute_request', runningNow() - executeStartedAt);
           recordProveTiming('guardianPipeline executeRequest returned; proving');
           // `executeRequest` is a network round trip on the NORMAL ceiling (the pause
           // brackets below cover proving, not this), so a node that accepts and never
@@ -1631,8 +1638,10 @@ const DISPATCH: Record<string, DispatchFn> = {
             recordProveTiming('guardianPipeline proving in the prove worker');
             // Unbounded like every local prove: `proveInWorker` relaxes the watchdog under
             // this hold, and an eviction cancels the worker (#775, #945).
+            const localProveLegStartedAt = runningNow();
             try {
               const proof = await proveInWorker(txResult, hold);
+              recordLeg('prove_local', runningNow() - localProveLegStartedAt);
               proven = proof;
               submit = () => client.client.transactions.submitProven(proof, txResult);
               reportProve({ startedAt: proveStartedAt, step: 'prove_local' });
@@ -1642,6 +1651,8 @@ const DISPATCH: Record<string, DispatchFn> = {
               throw proveError;
             }
           } else {
+            let delegatedProver: ReturnType<typeof remoteProver> = undefined;
+            const delegatedProveLegStartedAt = runningNow();
             try {
               // Explicit remote prover rather than `prove({})`, and BOUNDED: the same fix
               // the inline `runGuardianPipeline` (transaction/index.ts) and
@@ -1665,7 +1676,7 @@ const DISPATCH: Record<string, DispatchFn> = {
               // `proveDelegated`'s freeze retry: the extension never starts the running-time
               // clock (`initBackgroundTimeTracking` runs only at mobile startup), so `frozenMs()`
               // never grows in this realm and a retry could never fire.
-              const delegatedProver = remoteProver();
+              delegatedProver = remoteProver();
               recordProveTiming(
                 `guardianPipeline delegated prove, remoteProver=${delegatedProver ? 'set' : 'unavailable'}`
               );
@@ -1673,11 +1684,13 @@ const DISPATCH: Record<string, DispatchFn> = {
                 executedTx.prove(delegatedProver ? { prover: delegatedProver } : {}),
                 'Delegated guardian prove'
               );
+              recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
               proven = provenTx.proof;
               submit = () => provenTx.submit();
               reportProve({ startedAt: proveStartedAt, step: 'prove_delegate' });
               clearConnectivityIssue('prover');
             } catch (proveError) {
+              recordLeg('prove_delegated', runningNow() - delegatedProveLegStartedAt);
               // Same rule as the inline pipeline: the delegated prove was this hold's
               // longest parking await, and the fallback is a WASM call on `executedTx`,
               // itself a borrow of the client's RefCell. An eviction while the delegated
@@ -1692,7 +1705,9 @@ const DISPATCH: Record<string, DispatchFn> = {
                 throw proveError;
               }
               console.warn(`${TAG} delegated guardian prove failed; retrying with local prover`, proveError);
-              delegatedProveFailed();
+              delegatedProveFailed(
+                !delegatedProver ? 'remote_unavailable' : isDelegatedProveTimeoutError(proveError) ? 'timeout' : 'error'
+              );
               // Marked HERE, in the realm that watched the prove fail, and not left to
               // the worker's catch. That catch gates its own `markConnectivityIssue`
               // on the row's stage being `proving`, which only the inline leaf ever
@@ -1705,8 +1720,10 @@ const DISPATCH: Record<string, DispatchFn> = {
               // than a start with no end.
               if (isLikelyNetworkError(proveError)) markConnectivityIssue('prover');
               recordProveTiming(`guardianPipeline delegated prove FAILED (${String(proveError)}); re-proving locally`);
+              const fallbackProveLegStartedAt = runningNow();
               try {
                 const proof = await proveInWorker(txResult, hold);
+                recordLeg('prove_local', runningNow() - fallbackProveLegStartedAt);
                 proven = proof;
                 submit = () => client.client.transactions.submitProven(proof, txResult);
                 reportProve({ startedAt: proveStartedAt, step: 'prove_fallback' });
@@ -1757,6 +1774,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           getUnsettledTipReads: getUnsettledChainTipReadCount,
           assertLive: () => assertWasmHoldCurrent(hold, 'in the guardian pipeline after reading the chain tip'),
           budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+          preferDelegated: Boolean(delegateTransaction),
           submitGate: {
             commit: async proven => {
               if (oneClickRequired) {

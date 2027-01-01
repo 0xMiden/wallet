@@ -3385,12 +3385,30 @@ export class MidenClientInterface {
  * transport deadline `remoteProver` gives the SDK equals this budget; that one is a plain
  * timer a freeze can still expire, which is what {@link proveDelegated} answers.
  */
+const delegatedProveTimeoutErrors = new WeakSet<object>();
+
+/**
+ * True when an error was rejected by {@link withDelegatedProveTimeout}'s timeout callback
+ * or carries a timeout/deadline message from the remote prover transport.
+ */
+export function isDelegatedProveTimeoutError(error: unknown): boolean {
+  try {
+    if (typeof error === 'object' && error !== null && delegatedProveTimeoutErrors.has(error)) return true;
+    return error instanceof Error && /timed?\s*out|deadline/i.test(error.message);
+  } catch {
+    return false;
+  }
+}
+
 export function withDelegatedProveTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const cancel = setRunningTimeout(
-      () => reject(new Error(`${label} timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms waiting for the remote prover`)),
-      DELEGATED_PROVE_TIMEOUT_MS
-    );
+    const cancel = setRunningTimeout(() => {
+      const timeoutError = new Error(
+        `${label} timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms waiting for the remote prover`
+      );
+      delegatedProveTimeoutErrors.add(timeoutError);
+      reject(timeoutError);
+    }, DELEGATED_PROVE_TIMEOUT_MS);
     promise.then(
       value => {
         cancel();

@@ -1701,5 +1701,165 @@ describe('withFreshProof', () => {
         staleProofPace: 'under_16s'
       });
     });
+
+    it('emits 8-field stale_proof diagnostics with prover, fallback reason, dominant leg, and prior phase when preferDelegated is set', async () => {
+      jest.useFakeTimers();
+
+      // 1. local_preferred across before_gate -> after_gate -> max_reexecutions, with accumulated read_tip.
+      let tip = TIP;
+      let passNum = 0;
+      const localPreferredErr = await withFreshProof({
+        preferDelegated: false,
+        executeAndProve: async ({ recordLeg }) => {
+          passNum += 1;
+          recordLeg('prepare_tip', 50);
+          recordLeg('execute_request', 100);
+          recordLeg('prove_local', passNum === 3 ? 0 : 200);
+          recordLeg('prove_local', Number.NaN);
+          recordLeg('prove_local', -5);
+          recordLeg('prove_local', Number.POSITIVE_INFINITY);
+          if (passNum === 1) return { expirationBlock: STALE };
+          return { expirationBlock: tip + SUBMIT_EXPIRY_MARGIN_BLOCKS + 10 };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => {
+          jest.advanceTimersByTime(passNum === 3 ? 400 : 10);
+          return tip;
+        },
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async () => {
+            tip += 20;
+          },
+          retract: async () => {}
+        }
+      }).catch((err: unknown) => err);
+      expect(snapshotStaleProof(localPreferredErr)).toEqual({
+        staleProofReason: 'max_reexecutions',
+        staleProofPhase: 'after_gate',
+        staleProofReexecutions: '2',
+        staleProofPace: 'under_16s',
+        staleProofPassProver: 'local_preferred',
+        staleProofFallbackReason: 'none',
+        staleProofDominantLeg: 'read_tip',
+        staleProofPriorPhase: 'after_gate'
+      });
+
+      // 2. delegated with dominant leg tie-breaking (prove_local > prove_delegated > execute_request > prepare_tip > read_tip).
+      const delegatedErr = await withFreshProof({
+        preferDelegated: true,
+        executeAndProve: async ({ recordLeg }) => {
+          jest.advanceTimersByTime(50_000);
+          recordLeg('read_tip', 300);
+          recordLeg('prepare_tip', 300);
+          recordLeg('execute_request', 300);
+          recordLeg('prove_delegated', 300);
+          return { expirationBlock: STALE };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => TIP,
+        assertLive: () => {},
+        budgetMs: 80_000
+      }).catch((err: unknown) => err);
+      expect(snapshotStaleProof(delegatedErr)).toEqual({
+        staleProofReason: 'budget_exceeded',
+        staleProofPhase: 'before_gate',
+        staleProofReexecutions: '0',
+        staleProofPace: 'over_48s',
+        staleProofPassProver: 'delegated',
+        staleProofFallbackReason: 'none',
+        staleProofDominantLeg: 'prove_delegated',
+        staleProofPriorPhase: 'none'
+      });
+
+      // 3. delegated_fallback on pass 0 keeps first fallback reason and prefers prove_local on tie.
+      const fallbackErr = await withFreshProof({
+        preferDelegated: true,
+        executeAndProve: async ({ delegatedProveFailed, recordLeg }) => {
+          delegatedProveFailed('timeout');
+          delegatedProveFailed('error');
+          jest.advanceTimersByTime(50_000);
+          recordLeg('prove_delegated', 500);
+          recordLeg('prove_local', 500);
+          return { expirationBlock: STALE };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => TIP,
+        assertLive: () => {},
+        budgetMs: 80_000
+      }).catch((err: unknown) => err);
+      expect(snapshotStaleProof(fallbackErr)).toEqual({
+        staleProofReason: 'budget_exceeded',
+        staleProofPhase: 'before_gate',
+        staleProofReexecutions: '0',
+        staleProofPace: 'over_48s',
+        staleProofPassProver: 'delegated_fallback',
+        staleProofFallbackReason: 'timeout',
+        staleProofDominantLeg: 'prove_local',
+        staleProofPriorPhase: 'none'
+      });
+
+      // 4. local_forced on pass 1 after prior fallback defaults undefined reason to 'error', unavailable leg when no positive durations.
+      let forcedPass = 0;
+      let forcedTip = TIP;
+      const forcedErr = await withFreshProof({
+        preferDelegated: true,
+        executeAndProve: async ({ delegatedProveFailed }) => {
+          forcedPass += 1;
+          if (forcedPass === 1) {
+            delegatedProveFailed();
+            return { expirationBlock: STALE };
+          }
+          return { expirationBlock: forcedTip + SUBMIT_EXPIRY_MARGIN_BLOCKS + 10 };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => forcedTip,
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async () => {
+            forcedTip += 20;
+          },
+          retract: async () => {
+            throw new Error('retract refused');
+          }
+        }
+      }).catch((err: unknown) => err);
+      expect(snapshotStaleProof(forcedErr)).toEqual({
+        staleProofReason: 'retract_failed',
+        staleProofPhase: 'after_gate',
+        staleProofReexecutions: '1',
+        staleProofPace: 'under_16s',
+        staleProofPassProver: 'local_forced',
+        staleProofFallbackReason: 'error',
+        staleProofDominantLeg: 'unavailable',
+        staleProofPriorPhase: 'before_gate'
+      });
+
+      // 5. local_forced on pass 1 after slow pass with no fallback retains fallbackReason 'none'.
+      const slowForcedErr = await withFreshProof({
+        preferDelegated: true,
+        executeAndProve: async ({ recordLeg }) => {
+          jest.advanceTimersByTime(MAINNET_PROOF_WINDOW_MS);
+          recordLeg('prepare_tip', 250);
+          return { expirationBlock: STALE };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => TIP,
+        assertLive: () => {},
+        budgetMs: 120_000
+      }).catch((err: unknown) => err);
+      expect(snapshotStaleProof(slowForcedErr)).toEqual({
+        staleProofReason: 'budget_exceeded',
+        staleProofPhase: 'before_gate',
+        staleProofReexecutions: '1',
+        staleProofPace: 'over_48s',
+        staleProofPassProver: 'local_forced',
+        staleProofFallbackReason: 'none',
+        staleProofDominantLeg: 'prepare_tip',
+        staleProofPriorPhase: 'before_gate'
+      });
+    });
   });
 });

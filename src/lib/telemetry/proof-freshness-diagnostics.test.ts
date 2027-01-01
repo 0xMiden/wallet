@@ -12,8 +12,12 @@ import {
   PROOF_FRESHNESS_UNSETTLED_TIP_READS,
   snapshotProofFreshnessUnknown,
   snapshotStaleProof,
+  STALE_PROOF_DOMINANT_LEGS,
+  STALE_PROOF_FALLBACK_REASONS,
   STALE_PROOF_PACES,
+  STALE_PROOF_PASS_PROVERS,
   STALE_PROOF_PHASES,
+  STALE_PROOF_PRIOR_PHASES,
   STALE_PROOF_REASONS,
   STALE_PROOF_REEXECUTIONS,
   validateProofFreshnessUnknownDiagnostics,
@@ -57,6 +61,17 @@ describe('proof-freshness-diagnostics', () => {
     expect(STALE_PROOF_PHASES).toEqual(['before_gate', 'after_gate']);
     expect(STALE_PROOF_REEXECUTIONS).toEqual(['0', '1', '2']);
     expect(STALE_PROOF_PACES).toEqual(['under_16s', '16_to_48s', 'over_48s']);
+    expect(STALE_PROOF_PASS_PROVERS).toEqual(['delegated', 'delegated_fallback', 'local_forced', 'local_preferred']);
+    expect(STALE_PROOF_FALLBACK_REASONS).toEqual(['none', 'remote_unavailable', 'timeout', 'error']);
+    expect(STALE_PROOF_DOMINANT_LEGS).toEqual([
+      'prepare_tip',
+      'execute_request',
+      'prove_delegated',
+      'prove_local',
+      'read_tip',
+      'unavailable'
+    ]);
+    expect(STALE_PROOF_PRIOR_PHASES).toEqual(['none', 'before_gate', 'after_gate']);
 
     const sensitive = /auth|token|secret|password|passwd|pwd|credential|api_?key|private_?key|bearer|session/i;
     const allTokens = [
@@ -73,6 +88,10 @@ describe('proof-freshness-diagnostics', () => {
       'staleProofPhase',
       'staleProofReexecutions',
       'staleProofPace',
+      'staleProofPassProver',
+      'staleProofFallbackReason',
+      'staleProofDominantLeg',
+      'staleProofPriorPhase',
       ...PROOF_FRESHNESS_REASONS,
       ...PROOF_FRESHNESS_PHASES,
       ...PROOF_FRESHNESS_ATTEMPTS,
@@ -85,7 +104,11 @@ describe('proof-freshness-diagnostics', () => {
       ...STALE_PROOF_REASONS,
       ...STALE_PROOF_PHASES,
       ...STALE_PROOF_REEXECUTIONS,
-      ...STALE_PROOF_PACES
+      ...STALE_PROOF_PACES,
+      ...STALE_PROOF_PASS_PROVERS,
+      ...STALE_PROOF_FALLBACK_REASONS,
+      ...STALE_PROOF_DOMINANT_LEGS,
+      ...STALE_PROOF_PRIOR_PHASES
     ];
     expect(allTokens.filter(token => sensitive.test(token))).toEqual([]);
   });
@@ -387,6 +410,100 @@ describe('proof-freshness-diagnostics', () => {
     const withGetter = { ...valid };
     Object.defineProperty(withGetter, 'staleProofPace', { enumerable: true, get: () => 'under_16s' });
     expect(validateStaleProofDiagnostics(withGetter)).toBeUndefined();
+
+    const validDetails0 = {
+      staleProofReason: 'budget_exceeded',
+      staleProofPhase: 'before_gate',
+      staleProofReexecutions: '0',
+      staleProofPace: 'over_48s',
+      staleProofPassProver: 'delegated',
+      staleProofFallbackReason: 'none',
+      staleProofDominantLeg: 'prove_delegated',
+      staleProofPriorPhase: 'none'
+    };
+    const validFallback0 = {
+      ...validDetails0,
+      staleProofPassProver: 'delegated_fallback',
+      staleProofFallbackReason: 'timeout',
+      staleProofDominantLeg: 'prove_local'
+    };
+    const validLocalPreferred0 = {
+      ...validDetails0,
+      staleProofPassProver: 'local_preferred',
+      staleProofFallbackReason: 'none',
+      staleProofDominantLeg: 'execute_request'
+    };
+    const validLocalForcedNoFallback = {
+      staleProofReason: 'retract_failed',
+      staleProofPhase: 'after_gate',
+      staleProofReexecutions: '1',
+      staleProofPace: '16_to_48s',
+      staleProofPassProver: 'local_forced',
+      staleProofFallbackReason: 'none',
+      staleProofDominantLeg: 'prepare_tip',
+      staleProofPriorPhase: 'before_gate'
+    };
+    const validLocalForcedAfterFallback = {
+      staleProofReason: 'max_reexecutions',
+      staleProofPhase: 'after_gate',
+      staleProofReexecutions: '2',
+      staleProofPace: 'under_16s',
+      staleProofPassProver: 'local_forced',
+      staleProofFallbackReason: 'remote_unavailable',
+      staleProofDominantLeg: 'read_tip',
+      staleProofPriorPhase: 'after_gate'
+    };
+    const validLocalForcedError = {
+      ...validLocalForcedAfterFallback,
+      staleProofFallbackReason: 'error',
+      staleProofDominantLeg: 'unavailable'
+    };
+    expect(validateStaleProofDiagnostics(validDetails0)).toEqual(validDetails0);
+    expect(validateStaleProofDiagnostics(validFallback0)).toEqual(validFallback0);
+    expect(validateStaleProofDiagnostics(validLocalPreferred0)).toEqual(validLocalPreferred0);
+    expect(validateStaleProofDiagnostics(validLocalForcedNoFallback)).toEqual(validLocalForcedNoFallback);
+    expect(validateStaleProofDiagnostics(validLocalForcedAfterFallback)).toEqual(validLocalForcedAfterFallback);
+    expect(validateStaleProofDiagnostics(validLocalForcedError)).toEqual(validLocalForcedError);
+
+    // Partial detail sets, invalid detail values, explicit undefined, extra keys, and accessors rejected.
+    expect(validateStaleProofDiagnostics({ ...valid, staleProofPassProver: 'local_preferred' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...valid, staleProofFallbackReason: 'none' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...valid, staleProofDominantLeg: 'prove_local' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...valid, staleProofPriorPhase: 'before_gate' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...validDetails0, staleProofPriorPhase: undefined })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...validDetails0, staleProofDominantLeg: 'submit' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...validDetails0, extra: 'x' })).toBeUndefined();
+    const withDetailGetter = { ...validDetails0 };
+    Object.defineProperty(withDetailGetter, 'staleProofPassProver', { enumerable: true, get: () => 'delegated' });
+    expect(validateStaleProofDiagnostics(withDetailGetter)).toBeUndefined();
+
+    // Cross-field invariants for 8-field stale_proof diagnostics.
+    expect(validateStaleProofDiagnostics({ ...validDetails0, staleProofPriorPhase: 'before_gate' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...validDetails0, staleProofPriorPhase: 'after_gate' })).toBeUndefined();
+    expect(
+      validateStaleProofDiagnostics({ ...validLocalForcedNoFallback, staleProofPriorPhase: 'none' })
+    ).toBeUndefined();
+    expect(
+      validateStaleProofDiagnostics({ ...validLocalForcedAfterFallback, staleProofPriorPhase: 'none' })
+    ).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...validDetails0, staleProofPassProver: 'local_forced' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...validDetails0, staleProofFallbackReason: 'timeout' })).toBeUndefined();
+    expect(
+      validateStaleProofDiagnostics({ ...validLocalPreferred0, staleProofFallbackReason: 'error' })
+    ).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...validFallback0, staleProofFallbackReason: 'none' })).toBeUndefined();
+    const throwingProxy = new Proxy(
+      {},
+      {
+        has() {
+          throw new Error('proxy trap');
+        },
+        getOwnPropertyDescriptor() {
+          throw new Error('proxy trap');
+        }
+      }
+    );
+    expect(validateStaleProofDiagnostics(throwingProxy)).toBeUndefined();
   });
 
   it('stores diagnostics per root error without leaking across cause chains and clears on invalid updates', () => {

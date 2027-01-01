@@ -2439,16 +2439,31 @@ describe('MidenClientInterface', () => {
 
     it('rejects with the same message once DELEGATED_PROVE_TIMEOUT_MS of visible time pass', async () => {
       const withDelegatedProveTimeout = await loadWithTracking();
+      const { isDelegatedProveTimeoutError } = await import('./miden-client-interface');
       const outcome = recordOutcome(withDelegatedProveTimeout(new Promise<never>(() => {}), 'Delegated send prove'));
 
       await jest.advanceTimersByTimeAsync(DELEGATED_PROVE_TIMEOUT_MS - 1);
       expect(outcome()).toBeUndefined();
       await jest.advanceTimersByTimeAsync(1);
-      expect(outcome()).toEqual({
+      const settled = outcome() as { error: unknown };
+      expect(settled).toEqual({
         error: new Error(
           `Delegated send prove timed out after ${DELEGATED_PROVE_TIMEOUT_MS}ms waiting for the remote prover`
         )
       });
+      expect(isDelegatedProveTimeoutError(settled.error)).toBe(true);
+      expect(isDelegatedProveTimeoutError(new Error('request timed out'))).toBe(true);
+      expect(isDelegatedProveTimeoutError(new Error('deadline exceeded'))).toBe(true);
+      expect(isDelegatedProveTimeoutError(new Error('prover unavailable'))).toBe(false);
+      expect(isDelegatedProveTimeoutError('timeout')).toBe(false);
+      expect(isDelegatedProveTimeoutError(null)).toBe(false);
+      const hostile = new Error('safe');
+      Object.defineProperty(hostile, 'message', {
+        get() {
+          throw new Error('throwing message');
+        }
+      });
+      expect(isDelegatedProveTimeoutError(hostile)).toBe(false);
     });
 
     it('a prove that fails before the deadline cancels it', async () => {

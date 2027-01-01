@@ -346,7 +346,11 @@ jest.mock('lib/miden/sdk/miden-client-interface', () => {
     withDelegatedProveTimeout: (p: Promise<unknown>) => {
       g.__off.guardianProveBounded = true;
       return p;
-    }
+    },
+    isDelegatedProveTimeoutError: (error: unknown) =>
+      g.__off.isDelegatedProveTimeoutError
+        ? g.__off.isDelegatedProveTimeoutError(error)
+        : error instanceof Error && /timed?\s*out|deadline/i.test(error.message)
   };
 });
 
@@ -6145,7 +6149,10 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
           staleProofReason: 'max_reexecutions',
           staleProofPhase: 'before_gate',
           staleProofReexecutions: '2',
-          staleProofPace: 'under_16s'
+          staleProofPace: 'under_16s',
+          staleProofPassProver: 'local_preferred',
+          staleProofFallbackReason: 'none',
+          staleProofPriorPhase: 'before_gate'
         }
       });
       expect(events).toEqual(['executing', 'execute', 'proving', 'execute', 'execute']);
@@ -6493,7 +6500,10 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
           staleProofReason: 'retract_failed',
           staleProofPhase: 'after_gate',
           staleProofReexecutions: '0',
-          staleProofPace: 'under_16s'
+          staleProofPace: 'under_16s',
+          staleProofPassProver: 'local_preferred',
+          staleProofFallbackReason: 'none',
+          staleProofPriorPhase: 'none'
         }
       });
       expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract-refused']);
@@ -6501,6 +6511,68 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
       expect(G.__off.guardianSubmitted).toBe(false);
     });
+
+    it.each([
+      ['remote_unavailable', undefined, new Error('remote failed')],
+      ['timeout', { prove: true }, new Error('Delegated guardian prove timed out after 30000ms')],
+      ['error', { prove: true }, new Error('transport refused')]
+    ] as const)(
+      'records delegated fallback reason %s and dominant leg on stale delegated guardian proof',
+      async (expectedReason, proverValue, proveError) => {
+        await arrange([1_000], 1_100);
+        let now = 1_000;
+        const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+        G.__off.remoteProver = jest.fn(() => proverValue);
+        G.__off.clientSyncChain = jest.fn(async () => {
+          now += 20;
+        });
+        G.__off.guardianExecuteRequest = jest.fn(async () => {
+          now += 40;
+          return {
+            result: retryableResult(),
+            id: { toHex: () => '0xlanded' },
+            prove: jest.fn(async () => {
+              now += 30_000;
+              throw proveError;
+            })
+          };
+        });
+        mockProveTransport.prove.mockImplementation(async () => {
+          now += 35_000;
+          return { proven: new Uint8Array([1]), durationMs: 35_000 };
+        });
+        G.__off.deserializeProof = jest.fn(() => proofOnBlock(1_000));
+        const sendResponse = jest.fn();
+        try {
+          capturedListener!(
+            callReq({
+              method: 'guardianPipeline',
+              argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(true)]
+            }),
+            {},
+            sendResponse
+          );
+          await waitForReply(sendResponse);
+        } finally {
+          nowSpy.mockRestore();
+        }
+
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({
+          ok: false,
+          errorName: 'StaleProofError',
+          errorBeforeSubmit: true,
+          errorStaleProof: {
+            staleProofReason: 'max_reexecutions',
+            staleProofPhase: 'before_gate',
+            staleProofReexecutions: '2',
+            staleProofPassProver: 'local_forced',
+            staleProofFallbackReason: expectedReason,
+            staleProofDominantLeg: 'prove_local',
+            staleProofPriorPhase: 'before_gate'
+          }
+        });
+      }
+    );
 
     it('never enters submit gate when oneClickDeadline is already expired (#2325)', async () => {
       const { events, gates } = await arrange([1_000], 1_000);
