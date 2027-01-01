@@ -1625,7 +1625,7 @@ async function requeueTransactionForRetry(
   // intact - the exact state this clear exists to prevent, and self-perpetuating
   // once the row is picked up again. `updateTransactionStatus` Object.assigns
   // `otherValues`, so the undefined lands in the same transaction as the status.
-  return Repo.db.transaction('rw', Repo.transactions, async () => {
+  const { requeued, pendingCacheUpdate } = await Repo.db.transaction('rw', Repo.transactions, async () => {
     const row = await Repo.transactions.where({ id: txId }).first();
     const clearRequestBytes = txType === 'send' && row?.mayHaveSubmitted !== true;
     // The unauthorized and claimed-elsewhere budgets are wall clocks, so time this row
@@ -1702,33 +1702,26 @@ async function requeueTransactionForRetry(
                 : currentCandidateGen
           };
     const mergedCandidateAbandon = mergeCandidateAbandonState(priorCandidateAbandon, nextCandidateAbandon);
+    const isCurrentCandidateGen =
+      mergedCandidateAbandon !== undefined && mergedCandidateAbandon.gen === currentCandidateGen;
     const storedCandidateAbandonOutcome = !canBindDeferral
       ? undefined
       : storedBackpressureReason === 'conflict_pending_delta'
-        ? (mergedCandidateAbandon?.outcome ?? 'unavailable')
-        : isOneShotCandidateAbandonOutcome(mergedCandidateAbandon?.outcome)
+        ? isCurrentCandidateGen
+          ? mergedCandidateAbandon.outcome
+          : 'unavailable'
+        : isCurrentCandidateGen && isOneShotCandidateAbandonOutcome(mergedCandidateAbandon.outcome)
           ? mergedCandidateAbandon.outcome
           : undefined;
-    if (
-      canBindDeferral &&
-      mergedCandidateAbandon !== undefined &&
-      isOneShotCandidateAbandonOutcome(mergedCandidateAbandon.outcome) &&
-      mergedCandidateAbandon.gen === currentCandidateGen
-    ) {
-      lastOneShotAbandonByTx.delete(txId);
-      if (lastOneShotAbandonByTx.size >= MAX_ONE_SHOT_ABANDON_ENTRIES) {
-        const oldest = lastOneShotAbandonByTx.keys().next().value;
-        if (oldest !== undefined) lastOneShotAbandonByTx.delete(oldest);
-      }
-      lastOneShotAbandonByTx.set(txId, {
-        outcome: mergedCandidateAbandon.outcome,
-        gen: mergedCandidateAbandon.gen,
-        deferralAt: rowInitiatedAt,
-        deferralSeq: rowQueuedSeq
-      });
-    } else {
-      lastOneShotAbandonByTx.delete(txId);
-    }
+    const pendingCacheUpdate =
+      canBindDeferral && isCurrentCandidateGen && isOneShotCandidateAbandonOutcome(mergedCandidateAbandon.outcome)
+        ? {
+            outcome: mergedCandidateAbandon.outcome,
+            gen: mergedCandidateAbandon.gen,
+            deferralAt: rowInitiatedAt,
+            deferralSeq: rowQueuedSeq
+          }
+        : undefined;
     await updateTransactionStatus(txId, ITransactionStatus.Queued, {
       processingStartedAt: undefined,
       attemptId: undefined,
@@ -1754,8 +1747,19 @@ async function requeueTransactionForRetry(
       ...carriedDeadline,
       ...rowExtraValues
     });
-    return { initiatedAt: row?.initiatedAt, nextEligibleAt };
+    return { requeued: { initiatedAt: row?.initiatedAt, nextEligibleAt }, pendingCacheUpdate };
   });
+  if (pendingCacheUpdate !== undefined) {
+    lastOneShotAbandonByTx.delete(txId);
+    if (lastOneShotAbandonByTx.size >= MAX_ONE_SHOT_ABANDON_ENTRIES) {
+      const oldest = lastOneShotAbandonByTx.keys().next().value;
+      if (oldest !== undefined) lastOneShotAbandonByTx.delete(oldest);
+    }
+    lastOneShotAbandonByTx.set(txId, pendingCacheUpdate);
+  } else {
+    lastOneShotAbandonByTx.delete(txId);
+  }
+  return requeued;
 }
 
 /**

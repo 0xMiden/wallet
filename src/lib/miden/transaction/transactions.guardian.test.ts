@@ -13601,6 +13601,67 @@ describe('generateTransaction - Guardian routing', () => {
         }
       });
 
+      it('stores unavailable instead of stale no_prior_candidate when a newer candidate is recorded mid-proposal', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          const service = busyService();
+          service.createSendProposal.mockImplementationOnce(async () => {
+            // Simulates startup handBackInterruptedCandidate inserting a candidate while proposal creation awaits.
+            recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 9, ...proposedNow() });
+            throw PENDING_DELTA_409;
+          });
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-mid-proposal-insert', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).backpressureReason).toBe('conflict_pending_delta');
+          expect(stored(row.id).candidateAbandonOutcome).toBe('unavailable');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
+      it('does not discard a committed one-shot outcome when a follow-up requeue write rejects', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.useFakeTimers();
+        try {
+          recordGuardianCandidate('guardian-acc', { endpoint: GUARDIAN, nonce: 7, ...proposedNow(), abandon: true });
+          const service = busyService();
+          service.abandonCandidate.mockResolvedValue(undefined);
+          service.priorCandidateState.mockResolvedValue('unknown');
+          service.createSendProposal.mockRejectedValue(PENDING_DELTA_409);
+          mockGetOrCreateMultisigService.mockResolvedValue(service);
+          arrangeClient();
+          const row = queueRow('abandon-outcome-failed-requeue-write', SEND);
+
+          await runPastInlineRetry(row);
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+
+          // Force the second requeue to see a mismatched queuedSeq and fail its DB write before committing.
+          const origSeq = stored(row.id).queuedSeq;
+          stored(row.id).queuedSeq = 99;
+          const helper = require('./helper');
+          const spy = jest
+            .spyOn(helper, 'updateTransactionStatus')
+            .mockImplementationOnce(helper.updateTransactionStatus)
+            .mockRejectedValueOnce(new Error('db write failed'));
+          try {
+            await runPastInlineRetry({ ...stored(row.id) }).catch(() => {});
+          } finally {
+            spy.mockRestore();
+            stored(row.id).queuedSeq = origSeq;
+          }
+
+          // Third attempt sees abandon_not_marked at the same candidate gen and must still preserve abandon_succeeded.
+          await runPastInlineRetry({ ...stored(row.id) });
+          expect(stored(row.id).candidateAbandonOutcome).toBe('abandon_succeeded');
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
       it('an abandon refused because the write landed is cleared by the gate, and the send proposes', async () => {
         jest.spyOn(console, 'warn').mockImplementation(() => {});
         jest.spyOn(console, 'error').mockImplementation(() => {});
