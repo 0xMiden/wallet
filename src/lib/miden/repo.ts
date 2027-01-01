@@ -1444,11 +1444,11 @@ const verifyPushesDone = (row: ITransaction): boolean => {
   return !Number.isFinite(stored) || stored >= VERIFY_DELAYS_SECONDS.length;
 };
 
-const isUnresolvedRecoveryCrossing = (row: ITransaction): boolean =>
-  row.restoredFromBackup !== true &&
-  row.mayHaveSubmitted === true &&
-  row.status !== ITransactionStatus.Completed &&
-  row.neverCommittedAt === undefined;
+export const isUnresolvedRecoveryCrossing = (row: object): boolean =>
+  Reflect.get(row, 'restoredFromBackup') !== true &&
+  Reflect.get(row, 'mayHaveSubmitted') === true &&
+  Reflect.get(row, 'status') !== ITransactionStatus.Completed &&
+  Reflect.get(row, 'neverCommittedAt') === undefined;
 
 const hasRequeueableRequestBytes = (row: ITransaction): boolean => {
   switch (row.type) {
@@ -1515,7 +1515,7 @@ export type RecoveryLanding = NonNullable<RowJudgement['landed']> & {
   savedOrder?: Awaited<ReturnType<typeof orderFromSavedRequest>>;
 };
 
-const hasDifferentRecoveryIdentity = (current: ITransaction, retained: ITransaction): boolean =>
+export const hasDifferentRecoveryIdentity = (current: ITransaction, retained: ITransaction): boolean =>
   current.accountId !== retained.accountId ||
   current.type !== retained.type ||
   current.initiatedAt !== retained.initiatedAt ||

@@ -110,20 +110,26 @@ jest.mock('../note-quarantine', () => ({
   getQuarantinedNoteIds: () => mockGetQuarantinedNoteIds(),
   getQuarantinedNoteCommitments: () => mockGetQuarantinedNoteCommitments()
 }));
-jest.mock('../repo', () => ({
-  checkRecoveryStoreCompatibility: jest.fn(),
-  deserializeRecoveryTransfers: jest.fn(),
-  restoreRecoveryTransfers: jest.fn(),
-  serializeRecoveryTransfer: jest.fn(),
-  transactions: {
-    get: (id: string) => mockGetTransaction(id),
-    orderBy: () => ({ reverse: () => ({ limit: () => ({ toArray: async () => [] }) }) }),
-    where: () => ({ aboveOrEqual: () => ({ filter: () => mockSpendingHistory }) })
-  },
-  spendingLimits: { toArray: () => mockListSpendingLimits() },
-  readWalletStoreGeneration: jest.fn(),
-  writeWalletStoreGeneration: jest.fn()
-}));
+jest.mock('../repo', () => {
+  const actual = jest.requireActual<typeof Repo>('../repo');
+  return {
+    checkRecoveryStoreCompatibility: jest.fn(),
+    deserializeRecoveryTransfers: jest.fn(),
+    hasDifferentRecoveryIdentity: actual.hasDifferentRecoveryIdentity,
+    isUnresolvedRecoveryCrossing: actual.isUnresolvedRecoveryCrossing,
+    restoreRecoveryTransfers: jest.fn(),
+    serializeRecoveryTransfer: jest.fn(),
+    transactions: {
+      get: (id: string) => mockGetTransaction(id),
+      bulkGet: (ids: string[]) => mockBulkGetTransactions(ids),
+      orderBy: () => ({ reverse: () => ({ limit: () => ({ toArray: async () => [] }) }) }),
+      where: () => ({ aboveOrEqual: () => ({ filter: () => mockSpendingHistory }) })
+    },
+    spendingLimits: { toArray: () => mockListSpendingLimits() },
+    readWalletStoreGeneration: jest.fn(),
+    writeWalletStoreGeneration: jest.fn()
+  };
+});
 const mockGetMidenClient = jest.fn(async () => ({ client: mockClient }));
 const mockWithWasmClientLock = jest.fn((run: (hold: number) => Promise<unknown>) => run(1));
 jest.mock('../sdk/miden-client', () => ({
@@ -162,6 +168,7 @@ const mockReloadOffscreenClient = jest.fn<Promise<boolean>, [recoveryStore?: Sdk
 const mockGetQuarantinedNoteIds = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetQuarantinedNoteCommitments = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetTransaction = jest.fn<Promise<ITransaction | undefined>, [string]>();
+const mockBulkGetTransactions = jest.fn<Promise<Array<ITransaction | undefined>>, [string[]]>();
 const mockListSpendingLimits = jest.fn<Promise<unknown[]>, []>(async () => []);
 const mockBlockCommitment = jest.fn<Promise<string>, [number]>();
 const mockNullifierHeight = jest.fn<Promise<number | undefined>, [string, number, number]>();
@@ -206,6 +213,7 @@ const noteDetailsFile = { noteType: () => 'NoteDetails', noteId: () => undefined
 let captureWalletAccounts: typeof import('./storage-recovery').captureWalletAccounts;
 let fitRecoveryDataToBudget: typeof import('./storage-recovery').fitRecoveryDataToBudget;
 let rebuildWalletStorage: typeof import('./storage-recovery').rebuildWalletStorage;
+let retainSpendingLimits: typeof import('./storage-recovery').retainSpendingLimits;
 let retainWalletNotes: typeof import('./storage-recovery').retainWalletNotes;
 let retainWalletTransfer: typeof import('./storage-recovery').retainWalletTransfer;
 let readSubmitGateRecordFailureReason: typeof import('lib/telemetry/offscreen-guardian-diagnostics').readSubmitGateRecordFailureReason;
@@ -219,6 +227,7 @@ beforeAll(() => {
       captureWalletAccounts,
       fitRecoveryDataToBudget,
       rebuildWalletStorage,
+      retainSpendingLimits,
       retainWalletNotes,
       retainWalletTransfer
     } = require('./storage-recovery'));
@@ -258,6 +267,7 @@ beforeEach(() => {
   mockGetQuarantinedNoteIds.mockResolvedValue(new Set());
   mockGetQuarantinedNoteCommitments.mockResolvedValue(new Set());
   mockListSpendingLimits.mockResolvedValue([]);
+  mockBulkGetTransactions.mockImplementation(ids => Promise.all(ids.map(id => mockGetTransaction(id))));
   mockWriteStorage.mockImplementation(async (key, value) => {
     mockStorage.set(key, value);
   });
@@ -1906,6 +1916,7 @@ it('reports journal_write sub-steps across no-journal and retained rebuild failu
       free: jest.fn()
     });
     mockListSpendingLimits.mockResolvedValue([]);
+    mockBulkGetTransactions.mockImplementation(ids => Promise.all(ids.map(id => mockGetTransaction(id))));
     mockSpendingHistory.toArray.mockResolvedValue([]);
     mockProxyListRecoveryNoteFilesPage.mockImplementationOnce(async () => ({
       files: [],
@@ -1921,18 +1932,22 @@ it('reports journal_write sub-steps across no-journal and retained rebuild failu
   await expect(rebuildWalletStorage()).rejects.toThrow('dexie limits read failed');
   expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'unknown', 'dexie_read');
 
-  // serialize (JSON.parse on malformed previous transfer entry)
+  // serialize (serializeRecoveryTransfer failure on captured transfer row)
   setupNoJournal(async (update, assertCurrent) => {
     assertCurrent();
     return update({
       ...retained,
       notes: [],
-      transfers: { 'bad-tx': '{not-json' },
+      transfers: {},
       limits: [],
       walletStoreGeneration: undefined
     });
   });
-  await expect(rebuildWalletStorage()).rejects.toThrow(SyntaxError);
+  mockSpendingHistory.toArray.mockResolvedValueOnce([{ id: 'bad-tx', accountId } as ITransaction]);
+  jest.mocked(Repo.serializeRecoveryTransfer).mockImplementationOnce(() => {
+    throw new Error('no-journal serialize failed');
+  });
+  await expect(rebuildWalletStorage()).rejects.toThrow('no-journal serialize failed');
   expect(mockReportWalletStorageRecoveryFailed).toHaveBeenCalledWith('journal_write', false, 'unknown', 'serialize');
 
   // note_parse
@@ -3113,35 +3128,35 @@ describe('storage recovery capacity fitting', () => {
         type: 'send',
         accountId,
         status: ITransactionStatus.Completed,
-        initiatedAt: now - 200_000,
+        initiatedAt: now - 1_800,
         displayIcon: 'SEND',
-        displayMessage: pad(550_000)
+        displayMessage: pad(300_000)
       }),
       'drop-newer-send': codec.serializeRecoveryTransfer({
         id: 'drop-newer-send',
         type: 'send',
         accountId,
         status: ITransactionStatus.Completed,
-        initiatedAt: now - 150_000,
+        initiatedAt: now - 900,
         displayIcon: 'SEND',
-        displayMessage: pad(550_000)
+        displayMessage: pad(650_000)
       }),
       'keep-swap-order-note': codec.serializeRecoveryTransfer({
         id: 'keep-swap-order-note',
         type: 'swap',
         accountId,
         status: ITransactionStatus.Completed,
-        initiatedAt: now - 300_000,
+        initiatedAt: now - 5_000,
         displayIcon: 'SWAP',
         extraInputs: { orderNoteBytes: new Uint8Array([1, 2, 3, 4]) },
-        displayMessage: pad(350_000)
+        displayMessage: pad(400_000)
       }),
       'keep-unresolved': codec.serializeRecoveryTransfer({
         id: 'keep-unresolved',
         type: 'send',
         accountId,
         status: ITransactionStatus.Failed,
-        initiatedAt: now - 250_000,
+        initiatedAt: now - 3_700,
         displayIcon: 'SEND',
         mayHaveSubmitted: true
       }),
@@ -3150,7 +3165,7 @@ describe('storage recovery capacity fitting', () => {
         type: 'send',
         accountId,
         status: ITransactionStatus.Queued,
-        initiatedAt: now - 10,
+        initiatedAt: now - 4_000,
         displayIcon: 'SEND'
       }),
       'keep-generating': codec.serializeRecoveryTransfer({
@@ -3158,7 +3173,7 @@ describe('storage recovery capacity fitting', () => {
         type: 'send',
         accountId,
         status: ITransactionStatus.GeneratingTransaction,
-        initiatedAt: now - 5,
+        initiatedAt: now - 3_900,
         displayIcon: 'SEND'
       }),
       'keep-unconfirmed': codec.serializeRecoveryTransfer({
@@ -3166,7 +3181,7 @@ describe('storage recovery capacity fitting', () => {
         type: 'send',
         accountId,
         status: ITransactionStatus.Unconfirmed,
-        initiatedAt: now - 2,
+        initiatedAt: now - 3_800,
         displayIcon: 'SEND'
       }),
       'keep-active-spend': codec.serializeRecoveryTransfer({
@@ -3174,21 +3189,22 @@ describe('storage recovery capacity fitting', () => {
         type: 'send',
         accountId,
         status: ITransactionStatus.Completed,
-        initiatedAt: now - 60,
+        initiatedAt: now - 3_600,
         displayIcon: 'SEND',
         spentUsd: 50_000_000n,
-        displayMessage: pad(300_000)
+        displayMessage: pad(650_000)
       })
     };
     const previous = { ...retained, transfers };
-    expect(byteSize(previous)).toBeGreaterThan(maxBytes);
+    const dropOldestBytes = new TextEncoder().encode(transfers['drop-oldest-send']!).byteLength;
+    expect(byteSize(previous) - maxBytes).toBeGreaterThan(dropOldestBytes);
 
     const newRow: ITransaction = {
       id: 'tx-required',
       type: 'send',
       accountId,
-      status: ITransactionStatus.Unconfirmed,
-      initiatedAt: now,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 4_100,
       displayIcon: 'SEND',
       mayHaveSubmitted: true
     };
@@ -3202,7 +3218,7 @@ describe('storage recovery capacity fitting', () => {
     expect(saved).toBeDefined();
     expect(byteSize(saved!)).toBeLessThanOrEqual(maxBytes);
     expect(saved!.transfers['drop-oldest-send']).toBeUndefined();
-    expect(saved!.transfers['drop-newer-send']).toBeDefined();
+    expect(saved!.transfers['drop-newer-send']).toBeUndefined();
     expect(saved!.transfers['keep-swap-order-note']).toBeDefined();
     expect(saved!.transfers['keep-unresolved']).toBeDefined();
     expect(saved!.transfers['keep-queued']).toBeDefined();
@@ -3225,39 +3241,39 @@ describe('storage recovery capacity fitting', () => {
       spentUsd: 10_000_000n,
       displayIcon: 'SEND',
       mayHaveSubmitted: true,
-      displayMessage: 'm'.repeat(750_000)
+      displayMessage: 'm'.repeat(650_000)
     };
     const staleNeverCommitted: ITransaction = {
       id: 'stale-never',
       type: 'send',
       accountId,
       status: ITransactionStatus.Unconfirmed,
-      initiatedAt: now - 200_000,
+      initiatedAt: now - 190_000,
       amount: 200n,
       displayIcon: 'SEND',
       mayHaveSubmitted: true,
-      displayMessage: 'n'.repeat(750_000)
+      displayMessage: 'n'.repeat(650_000)
     };
     const staleMissing: ITransaction = {
       id: 'stale-missing',
       type: 'send',
       accountId,
       status: ITransactionStatus.Unconfirmed,
-      initiatedAt: now - 200_000,
+      initiatedAt: now - 250_000,
       displayIcon: 'SEND',
       mayHaveSubmitted: true,
-      displayMessage: 'q'.repeat(100_000)
+      displayMessage: 'q'.repeat(400_000)
     };
     const staleMismatch: ITransaction = {
       id: 'stale-mismatch',
       type: 'send',
       accountId,
       status: ITransactionStatus.Unconfirmed,
-      initiatedAt: now - 200_000,
+      initiatedAt: now - 240_000,
       amount: 300n,
       displayIcon: 'SEND',
       mayHaveSubmitted: true,
-      displayMessage: 'r'.repeat(100_000)
+      displayMessage: 'r'.repeat(400_000)
     };
     const previous = {
       ...retained,
@@ -3279,6 +3295,7 @@ describe('storage recovery capacity fitting', () => {
       displayIcon: 'SEND',
       mayHaveSubmitted: true
     };
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(retained.walletStoreGeneration);
     mockGetTransaction.mockImplementation(async (id: string) => {
       if (id === newRow.id) return newRow;
       if (id === staleCompleted.id) {
@@ -3304,6 +3321,12 @@ describe('storage recovery capacity fitting', () => {
     });
 
     await retainWalletTransfer(newRow.id);
+    expect(mockBulkGetTransactions).toHaveBeenCalledWith([
+      staleCompleted.id,
+      staleNeverCommitted.id,
+      staleMissing.id,
+      staleMismatch.id
+    ]);
     expect(saved).toBeDefined();
     expect(byteSize(saved!)).toBeLessThanOrEqual(maxBytes);
     expect(saved!.transfers[staleCompleted.id]).toBeUndefined();
@@ -3328,7 +3351,7 @@ describe('storage recovery capacity fitting', () => {
       amount: 50n,
       spentUsd: 25_000_000n,
       displayIcon: 'SEND',
-      displayMessage: 's'.repeat(900_000)
+      displayMessage: 's'.repeat(maxBytes + 1024)
     };
     const consumeSpend: ITransaction = {
       id: 'spend-consume',
@@ -3341,7 +3364,7 @@ describe('storage recovery capacity fitting', () => {
       displayIcon: 'RECEIVE',
       extraInputs: {
         gcPurchase: { orderId: 'ord-1' },
-        unusedBlob: 'c'.repeat(900_000)
+        unusedBlob: 'c'.repeat(maxBytes + 1024)
       }
     };
     const input = {
@@ -3354,8 +3377,7 @@ describe('storage recovery capacity fitting', () => {
     expect(byteSize(input)).toBeGreaterThan(maxBytes);
 
     const fitted = fitRecoveryDataToBudget(input, 'mainnet', {
-      spentSince: now - 86_400,
-      maxBytes
+      spentSince: now - 86_400
     });
     expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
     const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, id => id === accountId);
@@ -3447,9 +3469,394 @@ describe('storage recovery capacity fitting', () => {
         })
       }
     };
-    const unfitted = fitRecoveryDataToBudget(protectedOverflow, 'mainnet', { maxBytes });
+    const unfitted = fitRecoveryDataToBudget(protectedOverflow, 'mainnet');
     expect(unfitted.notes).toEqual(protectedOverflow.notes);
     expect(unfitted.transfers['still-unresolved']).toBeDefined();
     expect(byteSize(unfitted)).toBeGreaterThan(maxBytes);
+  });
+
+  it('Pass 3a preserves small swap orderNoteBytes, active send noteDelivery, and tracking fields while stopping at budget', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const orderNoteBytes = Uint8Array.from({ length: 64 }, (_, i) => (i * 7 + 1) % 256);
+    const smallSwap: ITransaction = {
+      id: 'small-swap',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 120,
+      completedAt: now - 100,
+      spentUsd: 10_000_000n,
+      noteType: NoteTypeEnum.Private,
+      displayIcon: 'SWAP',
+      extraInputs: {
+        orderNoteBytes,
+        orderId: 'order-1',
+        expiresAt: now + 3600,
+        solverPost: { state: 'pending', failures: 0, nextAttemptAt: now + 10 }
+      }
+    };
+    const activeSend: ITransaction = {
+      id: 'active-send',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 110,
+      completedAt: now - 90,
+      spentUsd: 5_000_000n,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      relayNoteIds: ['0xnote1'],
+      secondaryAccountId: 'recipient-1',
+      transactionId: '0xtx1',
+      faucetId: '0xfaucet1',
+      finalAccountCommitment: '0xcommit1'
+    };
+    const bloatedSpend: ITransaction = {
+      id: 'bloated-spend',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      completedAt: now - 50,
+      spentUsd: 20_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 'b'.repeat(maxBytes + 1024)
+    };
+    const input: RecoveryData = {
+      ...retained,
+      transfers: {
+        [smallSwap.id]: codec.serializeRecoveryTransfer(smallSwap),
+        [activeSend.id]: codec.serializeRecoveryTransfer(activeSend),
+        [bloatedSpend.id]: codec.serializeRecoveryTransfer(bloatedSpend)
+      }
+    };
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    const decodedSwap = decoded.find(r => r.id === smallSwap.id);
+    expect(decodedSwap?.extraInputs?.orderNoteBytes).toEqual(orderNoteBytes);
+    expect(decodedSwap?.extraInputs?.orderId).toBe('order-1');
+    expect(decodedSwap?.extraInputs?.expiresAt).toBe(now + 3600);
+    expect(decodedSwap?.noteType).toBe(NoteTypeEnum.Private);
+    const decodedSend = decoded.find(r => r.id === activeSend.id);
+    expect(decodedSend?.noteDelivery).toBe('pending');
+    expect(decodedSend?.relayNoteIds).toEqual(['0xnote1']);
+    expect(decodedSend?.secondaryAccountId).toBe('recipient-1');
+    expect(decodedSend?.transactionId).toBe('0xtx1');
+    expect(decodedSend?.faucetId).toBe('0xfaucet1');
+    expect(decodedSend?.finalAccountCommitment).toBe('0xcommit1');
+    const decodedBloated = decoded.find(r => r.id === bloatedSpend.id);
+    expect(decodedBloated?.displayMessage).toBeUndefined();
+  });
+
+  it('protects spending rows with negative safe-integer initiatedAt from Step 2 eviction', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const input: RecoveryData = {
+      ...retained,
+      transfers: {
+        'negative-spend': codec.serializeRecoveryTransfer({
+          id: 'negative-spend',
+          type: 'send',
+          accountId,
+          status: ITransactionStatus.Completed,
+          initiatedAt: -1,
+          spentUsd: 10_000_000n,
+          displayIcon: 'SEND',
+          displayMessage: 'x'.repeat(200_000)
+        }),
+        'droppable-big': codec.serializeRecoveryTransfer({
+          id: 'droppable-big',
+          type: 'send',
+          accountId,
+          status: ITransactionStatus.Completed,
+          initiatedAt: now - 10,
+          displayIcon: 'SEND',
+          displayMessage: 'd'.repeat(maxBytes + 1024)
+        })
+      }
+    };
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    expect(fitted.transfers['negative-spend']).toBeDefined();
+    expect(fitted.transfers['droppable-big']).toBeUndefined();
+  });
+
+  it('Pass 3b strips delegated delivery bytes before swap orderNoteBytes and stops once under budget', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const delegatedBytes = new Uint8Array(400_000).fill(5);
+    const orderNoteBytes = new Uint8Array(128).fill(9);
+    const delegatedSend: ITransaction = {
+      id: 'delegated-big',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 100,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      delegatedNoteFileBytes: delegatedBytes
+    };
+    const swapWithOrder: ITransaction = {
+      id: 'swap-keep-order',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 90,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SWAP',
+      extraInputs: { orderNoteBytes, orderId: 'ord-keep', expiresAt: now + 3600 }
+    };
+    const filler: ITransaction = {
+      id: 'filler-spend',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 80,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      transactionId: '0xfiller'
+    };
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 100_000)],
+      transfers: {
+        [delegatedSend.id]: codec.serializeRecoveryTransfer(delegatedSend),
+        [swapWithOrder.id]: codec.serializeRecoveryTransfer(swapWithOrder),
+        [filler.id]: codec.serializeRecoveryTransfer(filler)
+      }
+    };
+    // Ensure input exceeds budget even after disposable fields are absent.
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    expect(decoded.find(r => r.id === delegatedSend.id)?.delegatedNoteFileBytes).toBeUndefined();
+    expect(decoded.find(r => r.id === swapWithOrder.id)?.extraInputs?.orderNoteBytes).toEqual(orderNoteBytes);
+    expect(decoded.find(r => r.id === filler.id)?.transactionId).toBe('0xfiller');
+  });
+
+  it('compacts multi-byte UTF-8 payloads by UTF-8 byte length and strips swap orderNoteBytes in Pass 3b when still over budget', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    // 250k CJK chars = 250k UTF-16 code units, 750k UTF-8 bytes; 400k ASCII chars = 400k UTF-16, 400k UTF-8 bytes.
+    const utf8Heavy: ITransaction = {
+      id: 'utf8-heavy',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 100,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: '\u4e2d'.repeat(250_000)
+    };
+    const asciiLighter: ITransaction = {
+      id: 'ascii-lighter',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 90,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 'a'.repeat(400_000)
+    };
+    const utf8Input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 450_000)],
+      transfers: {
+        [utf8Heavy.id]: codec.serializeRecoveryTransfer(utf8Heavy),
+        [asciiLighter.id]: codec.serializeRecoveryTransfer(asciiLighter)
+      }
+    };
+    expect(byteSize(utf8Input)).toBeGreaterThan(maxBytes);
+    const utf8Fitted = fitRecoveryDataToBudget(utf8Input, 'mainnet');
+    expect(byteSize(utf8Fitted)).toBeLessThanOrEqual(maxBytes);
+    const utf8Decoded = codec.deserializeRecoveryTransfers(utf8Fitted.transfers, () => true);
+    expect(utf8Decoded.find(r => r.id === utf8Heavy.id)?.displayMessage).toBeUndefined();
+    expect(utf8Decoded.find(r => r.id === asciiLighter.id)?.displayMessage).toBe(asciiLighter.displayMessage);
+
+    // When still over budget after Pass 3a and delegated stripping, Pass 3b strips swap orderNoteBytes and tracking fields.
+    const orderNoteBytes = new Uint8Array(2048).fill(3);
+    const swapHeavy: ITransaction = {
+      id: 'swap-strip-3b',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 80,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SWAP',
+      transactionId: '0xswaptx',
+      extraInputs: { orderNoteBytes, orderId: 'ord-strip', expiresAt: now + 3600 }
+    };
+    const swapInput: RecoveryData = {
+      ...retained,
+      notes: ['p'.repeat(maxBytes - 1500)],
+      transfers: { [swapHeavy.id]: codec.serializeRecoveryTransfer(swapHeavy) }
+    };
+    expect(byteSize(swapInput)).toBeGreaterThan(maxBytes);
+    const swapFitted = fitRecoveryDataToBudget(swapInput, 'mainnet');
+    expect(byteSize(swapFitted)).toBeLessThanOrEqual(maxBytes);
+    const swapDecoded = codec.deserializeRecoveryTransfers(swapFitted.transfers, () => true);
+    const decodedSwap = swapDecoded.find(r => r.id === swapHeavy.id);
+    expect(decodedSwap?.spentUsd).toBe(10_000_000n);
+    expect(decodedSwap?.transactionId).toBeUndefined();
+    expect(decodedSwap?.extraInputs?.orderNoteBytes).toBeUndefined();
+    expect(decodedSwap?.extraInputs?.orderId).toBeUndefined();
+  });
+
+  it('rejects unsafe stale-crossing refreshes and refreshes across sibling writers with fail-closed JSON parse', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const baseEvidence: NonNullable<ITransaction['submitEvidence']> = [
+      { attemptId: 'att-1', capturedAt: now - 200_000, source: 'stage', raisedFlag: true }
+    ];
+    const mkPending = (id: string, extra?: Partial<ITransaction>): ITransaction => ({
+      id,
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now - 200_000,
+      amount: 100n,
+      attemptId: 'att-1',
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true,
+      submitEvidence: baseEvidence,
+      displayMessage: 'm'.repeat(350_000),
+      ...extra
+    });
+    const rBackup = mkPending('r-backup');
+    const rIdMismatch = mkPending('r-id-mismatch');
+    const rBadStatus = mkPending('r-bad-status');
+    const rNonFinite = mkPending('r-non-finite');
+    const rEvDrop = mkPending('r-ev-drop');
+    const rAttMismatch = mkPending('r-att-mismatch');
+    const rFlagDiff = mkPending('r-flag-diff', { displayMessage: 'f'.repeat(800_000) });
+
+    const previous: RecoveryData = {
+      ...retained,
+      walletStoreGeneration: 'gen-expected',
+      transfers: Object.fromEntries(
+        [rBackup, rIdMismatch, rBadStatus, rNonFinite, rEvDrop, rAttMismatch, rFlagDiff].map(r => [
+          r.id,
+          codec.serializeRecoveryTransfer(r)
+        ])
+      )
+    };
+    const newRow: ITransaction = {
+      id: 'tx-guard-check',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true
+    };
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue('gen-expected');
+    mockGetTransaction.mockImplementation(async (id: string) => {
+      if (id === newRow.id) return newRow;
+      if (id === rBackup.id) return { ...rBackup, status: ITransactionStatus.Completed, restoredFromBackup: true };
+      if (id === rIdMismatch.id) return { ...rIdMismatch, id: 'other-id', status: ITransactionStatus.Completed };
+      if (id === rBadStatus.id) {
+        return { ...rBadStatus, status: ITransactionStatus.Unconfirmed, neverCommittedAt: now - 100 };
+      }
+      if (id === rNonFinite.id) {
+        return { ...rNonFinite, status: ITransactionStatus.Failed, neverCommittedAt: Number.NaN };
+      }
+      if (id === rEvDrop.id) {
+        return { ...rEvDrop, status: ITransactionStatus.Completed, submitEvidence: [] };
+      }
+      if (id === rAttMismatch.id) {
+        return {
+          ...rAttMismatch,
+          status: ITransactionStatus.Failed,
+          attemptId: 'att-other',
+          neverCommittedAt: now - 100
+        };
+      }
+      if (id === rFlagDiff.id) {
+        return {
+          ...rFlagDiff,
+          status: ITransactionStatus.Completed,
+          completedAt: now - 100,
+          submitEvidence: [{ attemptId: 'att-1', capturedAt: now - 200_000, source: 'stage' }]
+        };
+      }
+      return undefined;
+    });
+
+    let saved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      saved = await update(previous);
+    });
+    await retainWalletTransfer(newRow.id);
+    expect(saved).toBeDefined();
+    for (const kept of [rBackup, rIdMismatch, rBadStatus, rNonFinite, rEvDrop, rAttMismatch]) {
+      expect(JSON.parse(saved!.transfers[kept.id]!).status).toBe(ITransactionStatus.Unconfirmed);
+    }
+    expect(saved!.transfers[rFlagDiff.id]).toBeUndefined();
+
+    // Sibling writer: retainWalletNotes refreshes stale resolved crossings on overflow.
+    const staleOld = mkPending('stale-for-notes', { displayMessage: 'z'.repeat(maxBytes + 100) });
+    const prevNotes: RecoveryData = {
+      ...retained,
+      walletStoreGeneration: 'gen-expected',
+      transfers: { [staleOld.id]: codec.serializeRecoveryTransfer(staleOld) }
+    };
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue('gen-expected');
+    mockGetTransaction.mockImplementation(async (id: string) =>
+      id === staleOld.id ? { ...staleOld, status: ITransactionStatus.Completed, completedAt: now - 100 } : undefined
+    );
+    let notesSaved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      notesSaved = await update(prevNotes);
+    });
+    await retainWalletNotes([u8ToB64(Uint8Array.of(7, 8))], 'https://node.invalid');
+    expect(notesSaved).toBeDefined();
+    expect(byteSize(notesSaved!)).toBeLessThanOrEqual(maxBytes);
+    expect(notesSaved!.transfers[staleOld.id]).toBeUndefined();
+
+    // Sibling writer: retainSpendingLimits refreshes stale resolved crossings on overflow.
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue('gen-expected');
+    let limitsSaved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      limitsSaved = await update(prevNotes);
+    });
+    await retainSpendingLimits();
+    expect(limitsSaved).toBeDefined();
+    expect(byteSize(limitsSaved!)).toBeLessThanOrEqual(maxBytes);
+    expect(limitsSaved!.transfers[staleOld.id]).toBeUndefined();
+
+    // Sibling writer: retainCapturedSnapshot refreshes stale resolved crossings and survives malformed JSON.
+    jest
+      .mocked(NoteFile.deserialize)
+      .mockReset()
+      .mockReturnValue(noteFile as unknown as NoteFile);
+    const prevCapture: RecoveryData = {
+      ...retained,
+      walletStoreGeneration: 'gen-expected',
+      transfers: {
+        [staleOld.id]: codec.serializeRecoveryTransfer(staleOld),
+        corrupt: '{not-valid-json'
+      }
+    };
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue('gen-expected');
+    mockJournal.read.mockResolvedValueOnce(prevCapture);
+    mockSpendingHistory.toArray.mockResolvedValueOnce([]);
+    mockProxyListRecoveryNoteFilesPage.mockResolvedValueOnce({ files: [], consumed: [], nextCursor: null });
+    let captureSaved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      captureSaved = await update(prevCapture);
+    });
+    await captureWalletAccounts(
+      mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+      mockSession.accounts,
+      () => {}
+    );
+    expect(captureSaved).toBeDefined();
+    expect(captureSaved!.transfers[staleOld.id]).toBeUndefined();
+    expect(captureSaved!.transfers.corrupt).toBe('{not-valid-json');
   });
 });

@@ -22,14 +22,17 @@ export function getStorageJournalMaxBytes(): number {
 
 const textEncoder = new TextEncoder();
 
-export function recoverySnapshotByteLength(data: RecoveryData, network: string, generation: number): number {
-  const snapshot: Snapshot = {
+export function serializedSnapshotByteLength(snapshot: Snapshot): number {
+  return textEncoder.encode(JSON.stringify(snapshot)).byteLength;
+}
+
+export function recoverySnapshotByteLength(data: RecoveryData, network: string): number {
+  return serializedSnapshotByteLength({
     ...data,
     version: 1,
     network,
-    generation
-  };
-  return textEncoder.encode(JSON.stringify(snapshot)).byteLength;
+    generation: Number.MAX_SAFE_INTEGER
+  });
 }
 
 type StorageJournalRetainReason = Extract<
@@ -120,7 +123,7 @@ function validate(snapshot: Snapshot, { capacityError }: { capacityError?: () =>
   ) {
     throw new WalletStorageUnavailableError();
   }
-  if (new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > getStorageJournalMaxBytes()) {
+  if (serializedSnapshotByteLength(snapshot) > getStorageJournalMaxBytes()) {
     throw capacityError ? capacityError() : new WalletStorageUnavailableError();
   }
   return snapshot;
