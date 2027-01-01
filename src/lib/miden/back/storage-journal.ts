@@ -1,4 +1,5 @@
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import {
   markSubmitGateRecordFailure,
@@ -12,7 +13,22 @@ import type { PersistedSpendingLimit } from '../spending-limits/types';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
 const TURN = 'miden_recovery_v1';
-const MAX_BYTES = 1536 * 1024;
+export const DEFAULT_JOURNAL_MAX_BYTES = 1536 * 1024;
+export const EXTENSION_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
+
+export function getStorageJournalMaxBytes(): number {
+  return isExtension() ? EXTENSION_JOURNAL_MAX_BYTES : DEFAULT_JOURNAL_MAX_BYTES;
+}
+
+export function recoverySnapshotByteLength(data: RecoveryData, network: string, generation: number): number {
+  const snapshot: Snapshot = {
+    ...data,
+    version: 1,
+    network,
+    generation
+  };
+  return new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
+}
 
 type StorageJournalRetainReason = Extract<
   OffscreenGuardianSubmitGateFailureReason,
@@ -102,7 +118,7 @@ function validate(snapshot: Snapshot, { capacityError }: { capacityError?: () =>
   ) {
     throw new WalletStorageUnavailableError();
   }
-  if (new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > MAX_BYTES) {
+  if (new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > getStorageJournalMaxBytes()) {
     throw capacityError ? capacityError() : new WalletStorageUnavailableError();
   }
   return snapshot;

@@ -30,6 +30,7 @@ import {
   CLAIM_PACKETS_V4_STORE,
   createSchemaFor,
   db,
+  deserializeRecoveryTransfers,
   exportDb,
   hasSentToRecipient,
   importDb,
@@ -4178,5 +4179,170 @@ describe('recipient history evidence', () => {
     }
     expect(inReadTransaction).toBe(true);
     await packetsTable.clear();
+  });
+});
+
+describe('recovery transfer compact serialization', () => {
+  const baseRow = (overrides: Partial<ITransaction> = {}): ITransaction => ({
+    id: 'tx-compact',
+    accountId: 'account-1',
+    type: 'send',
+    status: ITransactionStatus.Completed,
+    initiatedAt: 1_720_000_000,
+    displayIcon: 'SEND',
+    ...overrides
+  });
+
+  it('strips delegated blobs and unneeded requestBytes while preserving requestBytes on unresolved swaps', () => {
+    const requestBytes = new Uint8Array(64).fill(7);
+    const delegatedNoteFileBytes = new Uint8Array(64).fill(9);
+    const delegatedOutputNotes = ['b64-note-1'];
+
+    for (const row of [
+      baseRow({
+        type: 'send',
+        status: ITransactionStatus.Completed,
+        requestBytes,
+        delegatedNoteFileBytes,
+        delegatedOutputNotes
+      }),
+      baseRow({
+        type: 'send',
+        status: ITransactionStatus.Failed,
+        mayHaveSubmitted: true,
+        neverCommittedAt: 1_720_000_100,
+        requestBytes,
+        delegatedNoteFileBytes,
+        delegatedOutputNotes
+      }),
+      baseRow({
+        type: 'send',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'execute',
+        displayIcon: 'DEFAULT',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'consume',
+        displayIcon: 'RECEIVE',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'swap',
+        displayIcon: 'SWAP',
+        status: ITransactionStatus.Completed,
+        mayHaveSubmitted: true,
+        requestBytes
+      }),
+      baseRow({
+        type: 'swap',
+        displayIcon: 'SWAP',
+        status: ITransactionStatus.Failed,
+        mayHaveSubmitted: true,
+        neverCommittedAt: 1_720_000_100,
+        requestBytes
+      }),
+      baseRow({
+        type: 'swap',
+        displayIcon: 'SWAP',
+        status: ITransactionStatus.Unconfirmed,
+        mayHaveSubmitted: true,
+        restoredFromBackup: true,
+        requestBytes
+      })
+    ]) {
+      const parsed = JSON.parse(serializeRecoveryTransfer(row));
+      expect(parsed.delegatedNoteFileBytes).toBeUndefined();
+      expect(parsed.delegatedOutputNotes).toBeUndefined();
+      expect(parsed.requestBytes).toBeUndefined();
+    }
+
+    for (const status of [ITransactionStatus.Unconfirmed, ITransactionStatus.GeneratingTransaction]) {
+      const swapRow = baseRow({
+        type: 'swap',
+        displayIcon: 'SWAP',
+        status,
+        mayHaveSubmitted: true,
+        requestBytes,
+        delegatedNoteFileBytes,
+        delegatedOutputNotes
+      });
+      const raw = serializeRecoveryTransfer(swapRow);
+      const parsed = JSON.parse(raw);
+      expect(parsed.delegatedNoteFileBytes).toBeUndefined();
+      expect(parsed.delegatedOutputNotes).toBeUndefined();
+      expect(typeof parsed.requestBytes).toBe('string');
+      const [decoded] = deserializeRecoveryTransfers({ [swapRow.id]: raw }, () => true);
+      expect(decoded?.requestBytes).toEqual(requestBytes);
+    }
+  });
+
+  it('encodes BYTE_FIELDS as compact base64 and decodes both base64 and legacy number arrays', () => {
+    const requestBytes = Uint8Array.from({ length: 256 }, (_, i) => (i * 37) % 256);
+    const orderNoteBytes = Uint8Array.from({ length: 128 }, (_, i) => (i * 13 + 5) % 256);
+    const swapRow = baseRow({
+      type: 'swap',
+      displayIcon: 'SWAP',
+      status: ITransactionStatus.Unconfirmed,
+      mayHaveSubmitted: true,
+      requestBytes,
+      extraInputs: { orderNoteBytes }
+    });
+
+    const compactRaw = serializeRecoveryTransfer(swapRow);
+    const compactParsed = JSON.parse(compactRaw);
+    expect(typeof compactParsed.requestBytes).toBe('string');
+    expect(typeof compactParsed.extraInputs.orderNoteBytes).toBe('string');
+
+    const legacyRaw = JSON.stringify({
+      ...compactParsed,
+      requestBytes: Array.from(requestBytes),
+      extraInputs: { orderNoteBytes: Array.from(orderNoteBytes) }
+    });
+    expect(compactRaw.length).toBeLessThan(legacyRaw.length / 2);
+
+    const [fromCompact] = deserializeRecoveryTransfers({ [swapRow.id]: compactRaw }, () => true);
+    const [fromLegacy] = deserializeRecoveryTransfers({ [swapRow.id]: legacyRaw }, () => true);
+    expect(fromCompact?.requestBytes).toEqual(requestBytes);
+    expect(fromCompact?.extraInputs.orderNoteBytes).toEqual(orderNoteBytes);
+    expect(fromLegacy?.requestBytes).toEqual(requestBytes);
+    expect(fromLegacy?.extraInputs.orderNoteBytes).toEqual(orderNoteBytes);
+  });
+
+  it('rejects invalid and non-canonical base64 strings in deserializeRecoveryTransfers', () => {
+    const row = baseRow({ type: 'swap', displayIcon: 'SWAP' });
+    const withRequestBytes = (requestBytes: string) => JSON.stringify({ ...row, requestBytes });
+    // 'AB==' has non-zero unused padding bits (decodes to [0x00] whose canonical base64 is 'AA==').
+    for (const bad of ['not-base64!', 'AAA', 'AB==', 'A=AA']) {
+      expect(() => deserializeRecoveryTransfers({ [row.id]: withRequestBytes(bad) }, () => true)).toThrow(/base64/);
+    }
+    const valid = JSON.stringify({ ...row, extraInputs: { orderNoteBytes: 'AB==' } });
+    expect(() => deserializeRecoveryTransfers({ [row.id]: valid }, () => true)).toThrow(/canonical base64/);
+  });
+
+  it('keeps exportDb/importDb using number arrays and does not decode base64 byte fields', async () => {
+    await transactions.clear();
+    await transactions.add(
+      baseRow({
+        id: 'tx-export-format',
+        requestBytes: new Uint8Array([4, 5, 6])
+      })
+    );
+    const dump = await exportDb();
+    const parsed = JSON.parse(dump);
+    expect(parsed[Table.Transactions][0].requestBytes).toEqual([4, 5, 6]);
+
+    parsed[Table.Transactions][0].requestBytes = 'BAUG';
+    await importDb(JSON.stringify(parsed));
+    const imported = await transactions.get('tx-export-format');
+    expect(imported?.requestBytes).toBe('BAUG');
   });
 });

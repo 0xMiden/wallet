@@ -4,6 +4,7 @@ import { u8ToB64 } from 'lib/shared/helpers';
 import type { WalletAccount } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
+import type { RecoveryData } from './storage-journal';
 import { ITransactionStatus, type ITransaction } from '../db/types';
 import { readAccountChainStates } from '../guardian/recovery-verification';
 import { WalletSigner } from '../guardian/signer';
@@ -63,6 +64,11 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 jest.mock('lib/telemetry/storage-recovery-diagnostics', () => ({
   reportWalletStorageRecoveryFailed: (...args: unknown[]) => mockReportWalletStorageRecoveryFailed(...args),
   reportWalletStorageUnavailable: (...args: unknown[]) => mockReportWalletStorageUnavailable(...args)
+}));
+let mockIsExtension = false;
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isExtension: () => mockIsExtension
 }));
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
@@ -198,6 +204,7 @@ const noteFile = { noteType: () => 'NoteWithProof', noteId: () => 'file-note-id'
 const noteDetailsFile = { noteType: () => 'NoteDetails', noteId: () => undefined, free: jest.fn() };
 
 let captureWalletAccounts: typeof import('./storage-recovery').captureWalletAccounts;
+let fitRecoveryDataToBudget: typeof import('./storage-recovery').fitRecoveryDataToBudget;
 let rebuildWalletStorage: typeof import('./storage-recovery').rebuildWalletStorage;
 let retainWalletNotes: typeof import('./storage-recovery').retainWalletNotes;
 let retainWalletTransfer: typeof import('./storage-recovery').retainWalletTransfer;
@@ -210,6 +217,7 @@ beforeAll(() => {
   jest.isolateModules(() => {
     ({
       captureWalletAccounts,
+      fitRecoveryDataToBudget,
       rebuildWalletStorage,
       retainWalletNotes,
       retainWalletTransfer
@@ -227,6 +235,7 @@ beforeEach(() => {
   mockRunsWasmInThisRealm = true;
   mockNetworkName = 'mainnet';
   mockRpcUrl = 'https://node.invalid';
+  mockIsExtension = false;
   mockFetchSeedPhraseStatus.mockResolvedValue('stored');
   mockSignWord.mockResolvedValue('0xsig');
   jest.mocked(WalletSigner).mockImplementation(() => ({}) as WalletSigner);
@@ -3019,5 +3028,428 @@ describe('retainWalletTransfer submit-gate failure tags', () => {
       mockNetworkName = 'mainnet';
       mockRpcUrl = 'https://node.invalid';
     }
+  });
+});
+
+describe('storage recovery capacity fitting', () => {
+  const codec = jest.requireActual<typeof Repo>('../repo');
+  const maxBytes = 1536 * 1024;
+  const legacySerialize = (row: ITransaction) =>
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(row).map(([k, v]) => {
+          if (typeof v === 'bigint') return [k, { $bigint: v.toString() }];
+          if (v instanceof Uint8Array) return [k, Array.from(v)];
+          return [k, v];
+        })
+      )
+    );
+  const byteSize = (data: RecoveryData) =>
+    new TextEncoder().encode(
+      JSON.stringify({ ...data, version: 1, network: 'mainnet', generation: Number.MAX_SAFE_INTEGER })
+    ).byteLength;
+
+  const installRealCodec = () => {
+    jest.mocked(Repo.serializeRecoveryTransfer).mockImplementation(codec.serializeRecoveryTransfer);
+    jest.mocked(Repo.deserializeRecoveryTransfers).mockImplementation(codec.deserializeRecoveryTransfers);
+  };
+
+  it('self-heals a legacy bloated journal in place during retainWalletTransfer', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const bloatedBlob = new Uint8Array(220_000).fill(123);
+    const legacyTransfers: Record<string, string> = {};
+    for (let i = 0; i < 3; i++) {
+      legacyTransfers[`legacy-${i}`] = legacySerialize({
+        id: `legacy-${i}`,
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Completed,
+        initiatedAt: now - 1000 + i,
+        completedAt: now - 900 + i,
+        displayIcon: 'SEND',
+        requestBytes: bloatedBlob,
+        delegatedNoteFileBytes: bloatedBlob,
+        delegatedOutputNotes: ['n'.repeat(20_000)]
+      });
+    }
+    const previous = { ...retained, transfers: legacyTransfers };
+    expect(byteSize(previous)).toBeGreaterThan(maxBytes);
+
+    const newRow: ITransaction = {
+      id: 'tx-new-crossing',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true
+    };
+    mockGetTransaction.mockResolvedValueOnce(newRow);
+    let saved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      saved = await update(previous);
+    });
+
+    await retainWalletTransfer(newRow.id);
+    expect(saved).toBeDefined();
+    expect(byteSize(saved!)).toBeLessThanOrEqual(maxBytes);
+    expect(Object.keys(saved!.transfers)).toEqual(['legacy-0', 'legacy-1', 'legacy-2', newRow.id]);
+    for (let i = 0; i < 3; i++) {
+      const parsed = JSON.parse(saved!.transfers[`legacy-${i}`]!);
+      expect(parsed.requestBytes).toBeUndefined();
+      expect(parsed.delegatedNoteFileBytes).toBeUndefined();
+      expect(parsed.delegatedOutputNotes).toBeUndefined();
+    }
+  });
+
+  it('evicts oldest droppable completed history while protecting required, unresolved, non-terminal, active spend, and swap order notes', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const pad = (size: number) => 'p'.repeat(size);
+    const transfers: Record<string, string> = {
+      'drop-oldest-send': codec.serializeRecoveryTransfer({
+        id: 'drop-oldest-send',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Completed,
+        initiatedAt: now - 200_000,
+        displayIcon: 'SEND',
+        displayMessage: pad(550_000)
+      }),
+      'drop-newer-send': codec.serializeRecoveryTransfer({
+        id: 'drop-newer-send',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Completed,
+        initiatedAt: now - 150_000,
+        displayIcon: 'SEND',
+        displayMessage: pad(550_000)
+      }),
+      'keep-swap-order-note': codec.serializeRecoveryTransfer({
+        id: 'keep-swap-order-note',
+        type: 'swap',
+        accountId,
+        status: ITransactionStatus.Completed,
+        initiatedAt: now - 300_000,
+        displayIcon: 'SWAP',
+        extraInputs: { orderNoteBytes: new Uint8Array([1, 2, 3, 4]) },
+        displayMessage: pad(350_000)
+      }),
+      'keep-unresolved': codec.serializeRecoveryTransfer({
+        id: 'keep-unresolved',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Failed,
+        initiatedAt: now - 250_000,
+        displayIcon: 'SEND',
+        mayHaveSubmitted: true
+      }),
+      'keep-queued': codec.serializeRecoveryTransfer({
+        id: 'keep-queued',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Queued,
+        initiatedAt: now - 10,
+        displayIcon: 'SEND'
+      }),
+      'keep-generating': codec.serializeRecoveryTransfer({
+        id: 'keep-generating',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.GeneratingTransaction,
+        initiatedAt: now - 5,
+        displayIcon: 'SEND'
+      }),
+      'keep-unconfirmed': codec.serializeRecoveryTransfer({
+        id: 'keep-unconfirmed',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Unconfirmed,
+        initiatedAt: now - 2,
+        displayIcon: 'SEND'
+      }),
+      'keep-active-spend': codec.serializeRecoveryTransfer({
+        id: 'keep-active-spend',
+        type: 'send',
+        accountId,
+        status: ITransactionStatus.Completed,
+        initiatedAt: now - 60,
+        displayIcon: 'SEND',
+        spentUsd: 50_000_000n,
+        displayMessage: pad(300_000)
+      })
+    };
+    const previous = { ...retained, transfers };
+    expect(byteSize(previous)).toBeGreaterThan(maxBytes);
+
+    const newRow: ITransaction = {
+      id: 'tx-required',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true
+    };
+    mockGetTransaction.mockResolvedValueOnce(newRow);
+    let saved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      saved = await update(previous);
+    });
+
+    await retainWalletTransfer(newRow.id);
+    expect(saved).toBeDefined();
+    expect(byteSize(saved!)).toBeLessThanOrEqual(maxBytes);
+    expect(saved!.transfers['drop-oldest-send']).toBeUndefined();
+    expect(saved!.transfers['drop-newer-send']).toBeDefined();
+    expect(saved!.transfers['keep-swap-order-note']).toBeDefined();
+    expect(saved!.transfers['keep-unresolved']).toBeDefined();
+    expect(saved!.transfers['keep-queued']).toBeDefined();
+    expect(saved!.transfers['keep-generating']).toBeDefined();
+    expect(saved!.transfers['keep-unconfirmed']).toBeDefined();
+    expect(saved!.transfers['keep-active-spend']).toBeDefined();
+    expect(saved!.transfers['tx-required']).toBeDefined();
+  });
+
+  it('slow-path refreshes stale resolved crossings from Dexie and fails closed on missing or mismatched identity', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const staleCompleted: ITransaction = {
+      id: 'stale-completed',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now - 200_000,
+      amount: 100n,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true,
+      displayMessage: 'm'.repeat(750_000)
+    };
+    const staleNeverCommitted: ITransaction = {
+      id: 'stale-never',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now - 200_000,
+      amount: 200n,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true,
+      displayMessage: 'n'.repeat(750_000)
+    };
+    const staleMissing: ITransaction = {
+      id: 'stale-missing',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now - 200_000,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true,
+      displayMessage: 'q'.repeat(100_000)
+    };
+    const staleMismatch: ITransaction = {
+      id: 'stale-mismatch',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now - 200_000,
+      amount: 300n,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true,
+      displayMessage: 'r'.repeat(100_000)
+    };
+    const previous = {
+      ...retained,
+      transfers: {
+        [staleCompleted.id]: codec.serializeRecoveryTransfer(staleCompleted),
+        [staleNeverCommitted.id]: codec.serializeRecoveryTransfer(staleNeverCommitted),
+        [staleMissing.id]: codec.serializeRecoveryTransfer(staleMissing),
+        [staleMismatch.id]: codec.serializeRecoveryTransfer(staleMismatch)
+      }
+    };
+    expect(byteSize(previous)).toBeGreaterThan(maxBytes);
+
+    const newRow: ITransaction = {
+      id: 'tx-fresh',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true
+    };
+    mockGetTransaction.mockImplementation(async (id: string) => {
+      if (id === newRow.id) return newRow;
+      if (id === staleCompleted.id) {
+        return { ...staleCompleted, status: ITransactionStatus.Completed, completedAt: now - 190_000 };
+      }
+      if (id === staleNeverCommitted.id) {
+        return {
+          ...staleNeverCommitted,
+          status: ITransactionStatus.Failed,
+          neverCommittedAt: now - 190_000
+        };
+      }
+      if (id === staleMissing.id) return undefined;
+      if (id === staleMismatch.id) {
+        return { ...staleMismatch, amount: 999n, status: ITransactionStatus.Completed };
+      }
+      return undefined;
+    });
+
+    let saved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      saved = await update(previous);
+    });
+
+    await retainWalletTransfer(newRow.id);
+    expect(saved).toBeDefined();
+    expect(byteSize(saved!)).toBeLessThanOrEqual(maxBytes);
+    expect(saved!.transfers[staleCompleted.id]).toBeUndefined();
+    const refreshedNever = JSON.parse(saved!.transfers[staleNeverCommitted.id]!);
+    expect(refreshedNever.status).toBe(ITransactionStatus.Failed);
+    expect(refreshedNever.neverCommittedAt).toBe(now - 190_000);
+    expect(JSON.parse(saved!.transfers[staleMissing.id]!).status).toBe(ITransactionStatus.Unconfirmed);
+    expect(JSON.parse(saved!.transfers[staleMismatch.id]!).status).toBe(ITransactionStatus.Unconfirmed);
+    expect(saved!.transfers[newRow.id]).toBeDefined();
+  });
+
+  it('compacts bloated protected 24h spending rows while preserving exact assessSpendingLimit totals and gcPurchase', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const sendSpend: ITransaction = {
+      id: 'spend-send',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 120,
+      completedAt: now - 100,
+      amount: 50n,
+      spentUsd: 25_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 's'.repeat(900_000)
+    };
+    const consumeSpend: ITransaction = {
+      id: 'spend-consume',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      completedAt: now - 50,
+      spentUsd: 15_000_000n,
+      displayIcon: 'RECEIVE',
+      extraInputs: {
+        gcPurchase: { orderId: 'ord-1' },
+        unusedBlob: 'c'.repeat(900_000)
+      }
+    };
+    const input = {
+      ...retained,
+      transfers: {
+        [sendSpend.id]: codec.serializeRecoveryTransfer(sendSpend),
+        [consumeSpend.id]: codec.serializeRecoveryTransfer(consumeSpend)
+      }
+    };
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet', {
+      spentSince: now - 86_400,
+      maxBytes
+    });
+    expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, id => id === accountId);
+    expect(decoded).toHaveLength(2);
+    const config = {
+      accountId,
+      limit: 30_000_000n,
+      revision: 'rev-1',
+      createdAt: now - 3600,
+      updatedAt: now - 3600
+    };
+    const proposal = { accountId, usdAmount: 1n, now };
+    const before = assessSpendingLimit(config, [sendSpend, consumeSpend], proposal);
+    const after = assessSpendingLimit(config, decoded, proposal);
+    expect(after).toEqual(before);
+    expect(after.breach?.spent).toBe(40_000_000n);
+    const decodedConsume = decoded.find(r => r.id === consumeSpend.id);
+    expect(decodedConsume?.extraInputs?.gcPurchase).toEqual({ orderId: 'ord-1' });
+    expect(decodedConsume?.extraInputs?.unusedBlob).toBeUndefined();
+  });
+
+  it('fits oversized transfer history in retainCapturedSnapshot and rebuildWalletStorage and keeps protected overflow intact', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const hugeCompleted = (id: string, initiatedAt: number): ITransaction => ({
+      id,
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt,
+      displayIcon: 'SEND',
+      displayMessage: 'h'.repeat(900_000)
+    });
+
+    // retainCapturedSnapshot via captureWalletAccounts
+    jest
+      .mocked(NoteFile.deserialize)
+      .mockReset()
+      .mockReturnValue(noteFile as unknown as NoteFile);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(retained.walletStoreGeneration);
+    mockJournal.read.mockResolvedValueOnce(retained);
+    mockSpendingHistory.toArray.mockResolvedValueOnce([
+      hugeCompleted('cap-old', now - 200_000),
+      hugeCompleted('cap-new', now - 150_000)
+    ]);
+    mockProxyListRecoveryNoteFilesPage.mockResolvedValueOnce({ files: [], consumed: [], nextCursor: null });
+    let capturedSaved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      capturedSaved = await update(retained);
+    });
+    await captureWalletAccounts(
+      mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+      mockSession.accounts,
+      () => {}
+    );
+    expect(capturedSaved).toBeDefined();
+    expect(byteSize(capturedSaved!)).toBeLessThanOrEqual(maxBytes);
+    expect(capturedSaved!.transfers['cap-old']).toBeUndefined();
+    expect(capturedSaved!.transfers['cap-new']).toBeDefined();
+
+    // rebuildWalletStorage retained journal write
+    jest.mocked(Repo.restoreRecoveryTransfers).mockResolvedValueOnce({
+      limits: retained.limits,
+      transfers: [hugeCompleted('reb-old', now - 200_000), hugeCompleted('reb-new', now - 150_000)]
+    });
+    let rebuildSaved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => RecoveryData) => {
+      rebuildSaved = update(retained);
+    });
+    await rebuildWalletStorage();
+    expect(rebuildSaved).toBeDefined();
+    expect(byteSize(rebuildSaved!)).toBeLessThanOrEqual(maxBytes);
+    expect(rebuildSaved!.transfers['reb-old']).toBeUndefined();
+    expect(rebuildSaved!.transfers['reb-new']).toBeDefined();
+
+    // Protected notes exceeding maxBytes stay untouched so StorageJournal.validate fails closed.
+    const protectedOverflow = {
+      ...retained,
+      notes: ['z'.repeat(maxBytes + 1024)],
+      transfers: {
+        'still-unresolved': codec.serializeRecoveryTransfer({
+          id: 'still-unresolved',
+          type: 'send',
+          accountId,
+          status: ITransactionStatus.Unconfirmed,
+          initiatedAt: now,
+          displayIcon: 'SEND',
+          mayHaveSubmitted: true
+        })
+      }
+    };
+    const unfitted = fitRecoveryDataToBudget(protectedOverflow, 'mainnet', { maxBytes });
+    expect(unfitted.notes).toEqual(protectedOverflow.notes);
+    expect(unfitted.transfers['still-unresolved']).toBeDefined();
+    expect(byteSize(unfitted)).toBeGreaterThan(maxBytes);
   });
 });

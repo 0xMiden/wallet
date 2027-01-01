@@ -11,6 +11,7 @@ import Dexie, {
 } from 'dexie';
 
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import {
   annotateCrash,
   snapshotCrashDiagnostics,
@@ -1242,12 +1243,35 @@ const bytesFromArray = (value: unknown[], key: string): Uint8Array => {
   return Uint8Array.from(value);
 };
 
-const toSerializable = (value: unknown, key?: string, depth = 0, withinBridgeOperation = false): unknown => {
+const CANONICAL_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+const bytesFromBase64 = (value: string, key: string): Uint8Array => {
+  if (!CANONICAL_BASE64.test(value)) {
+    throw new Error(`importDb: ${key} is not valid base64`);
+  }
+  const decoded = b64ToU8(value);
+  if (u8ToB64(decoded) !== value) {
+    throw new Error(`importDb: ${key} is not canonical base64`);
+  }
+  return decoded;
+};
+
+const toSerializable = (
+  value: unknown,
+  key?: string,
+  depth = 0,
+  withinBridgeOperation = false,
+  bytesAsBase64 = false
+): unknown => {
   const bridgeOperation = withinBridgeOperation || key === 'bridgeOperation';
   if (depth > MAX_WALK_DEPTH) throw new Error('exportDb: transaction row nested too deeply');
   if (typeof value === 'bigint') return { [BIGINT_TAG]: value.toString() };
-  if (value instanceof Uint8Array) return Array.from(value);
-  if (Array.isArray(value)) return value.map(entry => toSerializable(entry, undefined, depth + 1, bridgeOperation));
+  if (value instanceof Uint8Array) {
+    return bytesAsBase64 && key !== undefined && BYTE_FIELDS.has(key) ? u8ToB64(value) : Array.from(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(entry => toSerializable(entry, undefined, depth + 1, bridgeOperation, bytesAsBase64));
+  }
   if (typeof value === 'object' && value !== null) {
     // Native asset scopes contain the private wallet RPC too; export history, never local source authority.
     const mapped = Object.fromEntries(
@@ -1261,7 +1285,10 @@ const toSerializable = (value: unknown, key?: string, depth = 0, withinBridgeOpe
                 (key === 'nativeAsset' && entryKey === 'scope')
               ))
         )
-        .map(([entryKey, entry]) => [entryKey, toSerializable(entry, entryKey, depth + 1, bridgeOperation)])
+        .map(([entryKey, entry]) => [
+          entryKey,
+          toSerializable(entry, entryKey, depth + 1, bridgeOperation, bytesAsBase64)
+        ])
     );
     const sole = soleKeyOf(mapped);
     // Real data wearing the tag's shape, escaped so the import walk gives it
@@ -1274,22 +1301,25 @@ const toSerializable = (value: unknown, key?: string, depth = 0, withinBridgeOpe
   return value;
 };
 
-const fromSerializable = (value: unknown, key?: string, depth = 0): unknown => {
+const fromSerializable = (value: unknown, key?: string, depth = 0, allowBase64Bytes = false): unknown => {
   if (depth > MAX_WALK_DEPTH) throw new Error('importDb: dump nested too deeply');
   const isByteField = key !== undefined && BYTE_FIELDS.has(key);
+  if (allowBase64Bytes && isByteField && typeof value === 'string') return bytesFromBase64(value, key);
   if (Array.isArray(value)) {
     // Legacy dumps stored byte arrays untagged, so they are restored by name.
     if (isByteField) return bytesFromArray(value, key);
-    return value.map(entry => fromSerializable(entry, undefined, depth + 1));
+    return value.map(entry => fromSerializable(entry, undefined, depth + 1, allowBase64Bytes));
   }
   if (typeof value === 'object' && value !== null) {
     if (isTaggedBigInt(value)) return BigInt(value[BIGINT_TAG]);
     if (isByteField) throw new Error(`importDb: ${key} is not a byte array`);
     const sole = soleKeyOf(value);
     if (sole !== undefined && ESCAPED_BIGINT_TAG.test(sole)) {
-      return { [sole.slice(0, -1)]: fromSerializable(Reflect.get(value, sole), undefined, depth + 1) };
+      return {
+        [sole.slice(0, -1)]: fromSerializable(Reflect.get(value, sole), undefined, depth + 1, allowBase64Bytes)
+      };
     }
-    return mapValues(value, (entry, entryKey) => fromSerializable(entry, entryKey, depth + 1));
+    return mapValues(value, (entry, entryKey) => fromSerializable(entry, entryKey, depth + 1, allowBase64Bytes));
   }
   return value;
 };
@@ -1401,8 +1431,22 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
 };
 
 export function serializeRecoveryTransfer(row: ITransaction): string {
-  const { dappOrigins: _origins, resultBytes: _result, ...rest } = row;
-  return JSON.stringify(mapValues(rest, toSerializable));
+  const retainRequestBytes =
+    row.type === 'swap' &&
+    row.restoredFromBackup !== true &&
+    row.mayHaveSubmitted === true &&
+    row.status !== ITransactionStatus.Completed &&
+    row.neverCommittedAt === undefined;
+  const {
+    dappOrigins: _origins,
+    resultBytes: _result,
+    delegatedNoteFileBytes: _delegatedNoteFile,
+    delegatedOutputNotes: _delegatedOutputNotes,
+    requestBytes,
+    ...rest
+  } = row;
+  const compact = retainRequestBytes && requestBytes !== undefined ? { ...rest, requestBytes } : rest;
+  return JSON.stringify(mapValues(compact, (value, key) => toSerializable(value, key, 0, false, true)));
 }
 
 export function deserializeRecoveryTransfers(
@@ -1410,7 +1454,9 @@ export function deserializeRecoveryTransfers(
   canRestore: (accountId: string) => boolean
 ): ITransaction[] {
   return Object.entries(transfers).map(([id, value]) => {
-    const row = mapValues(JSON.parse(value), fromSerializable) as unknown as ITransaction;
+    const row = mapValues(JSON.parse(value), (entry, key) =>
+      fromSerializable(entry, key, 0, true)
+    ) as unknown as ITransaction;
     if (row.id !== id || typeof row.accountId !== 'string' || !canRestore(row.accountId)) {
       throw new Error('Invalid retained transfer');
     }

@@ -2,7 +2,7 @@ import { webcrypto } from 'node:crypto';
 
 import { readSubmitGateRecordFailureReason } from 'lib/telemetry/offscreen-guardian-diagnostics';
 
-import { StorageJournal } from './storage-journal';
+import { DEFAULT_JOURNAL_MAX_BYTES, EXTENSION_JOURNAL_MAX_BYTES, StorageJournal } from './storage-journal';
 import { importVaultKey } from '../passworder';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
@@ -17,7 +17,11 @@ const mockEncryptJson = jest.fn((...args: Parameters<typeof import('../passworde
   jest.requireActual<typeof import('../passworder')>('../passworder').encryptJson(...args)
 );
 let mockNetwork = 'mainnet';
+let mockIsExtension = false;
 
+jest.mock('lib/platform', () => ({
+  isExtension: () => mockIsExtension
+}));
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
     get: (keys: string[]) => mockGet(keys),
@@ -55,6 +59,7 @@ afterAll(() => {
 beforeEach(async () => {
   for (const key of Object.keys(mockValues)) delete mockValues[key];
   mockNetwork = 'mainnet';
+  mockIsExtension = false;
   jest.clearAllMocks();
   journal = new StorageJournal(await importVaultKey(new Uint8Array(32)));
 });
@@ -371,4 +376,31 @@ it('does not let a throwing onFailureStep mask the original error or skip markWa
   await expect(journal.retain(data => ({ ...data, notes: ['first'] }), noop, throwingCallback)).rejects.toBe(writeErr);
   expect(throwingCallback).toHaveBeenCalledWith('storage_write');
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', writeErr);
+});
+
+it('raises the journal byte budget to 8 MiB on extension while keeping 1.5 MiB elsewhere', async () => {
+  expect(DEFAULT_JOURNAL_MAX_BYTES).toBe(1536 * 1024);
+  expect(EXTENSION_JOURNAL_MAX_BYTES).toBe(8 * 1024 * 1024);
+
+  const twoMiBNotes = ['x'.repeat(2 * 1024 * 1024)];
+  const defaultErr = await journal.retain(data => ({ ...data, notes: twoMiBNotes }), noop).catch((e: unknown) => e);
+  expect(defaultErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(defaultErr)).toBe('retain_journal_capacity');
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
+
+  mockIsExtension = true;
+  await expect(journal.retain(data => ({ ...data, notes: twoMiBNotes }), noop)).resolves.toBeUndefined();
+  expect(await journal.read()).toMatchObject({ generation: 1, notes: twoMiBNotes });
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
+
+  const onFailureStep = jest.fn();
+  const overEightMiBNotes = ['y'.repeat(EXTENSION_JOURNAL_MAX_BYTES + 1024)];
+  const extErr = await journal
+    .retain(data => ({ ...data, notes: overEightMiBNotes }), noop, onFailureStep)
+    .catch((e: unknown) => e);
+  expect(extErr).toBeInstanceOf(WalletStorageUnavailableError);
+  expect(readSubmitGateRecordFailureReason(extErr)).toBe('retain_journal_capacity');
+  expect(onFailureStep).toHaveBeenCalledWith('journal_capacity');
+  expect(await journal.read()).toMatchObject({ generation: 1, notes: twoMiBNotes });
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });

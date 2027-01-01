@@ -17,7 +17,12 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { midenClientProxy, reloadOffscreenEndpointOverrides, runsWasmInThisRealm } from './miden-client-proxy';
 import { errorNameOf } from './offscreen-codec';
-import type { RecoveryAccount, RecoveryData } from './storage-journal';
+import {
+  getStorageJournalMaxBytes,
+  recoverySnapshotByteLength,
+  type RecoveryAccount,
+  type RecoveryData
+} from './storage-journal';
 import { withUnlocked, store } from './store';
 import type { Vault } from './vault';
 import { ITransactionStatus, type ITransaction } from '../db/types';
@@ -136,6 +141,161 @@ async function confirmConsumedNotes(candidates: ReadonlyMap<string, string>): Pr
   return confirmed;
 }
 
+function hasSerializedOrderNoteBytes(row: Record<string, unknown>): boolean {
+  const extraInputs = row.extraInputs;
+  if (!extraInputs || typeof extraInputs !== 'object') return false;
+  const bytes: unknown = Reflect.get(extraInputs, 'orderNoteBytes');
+  if (bytes instanceof Uint8Array) return bytes.byteLength > 0;
+  if (typeof bytes === 'string') return bytes.length > 0;
+  return Array.isArray(bytes) && bytes.length > 0;
+}
+
+function sameRecoveryIdentity(current: ITransaction, retained: ITransaction): boolean {
+  return (
+    current.accountId === retained.accountId &&
+    current.type === retained.type &&
+    current.initiatedAt === retained.initiatedAt &&
+    current.amount === retained.amount &&
+    current.spentUsd === retained.spentUsd
+  );
+}
+
+export function fitRecoveryDataToBudget(
+  data: RecoveryData,
+  network: string,
+  options?: { requiredTransferIds?: ReadonlySet<string>; spentSince?: number; maxBytes?: number }
+): RecoveryData {
+  const maxBytes = options?.maxBytes ?? getStorageJournalMaxBytes();
+  if (recoverySnapshotByteLength(data, network, Number.MAX_SAFE_INTEGER) <= maxBytes) return data;
+  if (Object.keys(data.transfers).length === 0) return data;
+
+  const spentSince = options?.spentSince ?? Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
+  const required = options?.requiredTransferIds;
+  const transfers: Record<string, string> = { ...data.transfers };
+  const parsedMap = new Map<string, ITransaction>();
+
+  // Step 1: Re-compact existing transfers in place to heal bloated pre-fix journals.
+  for (const [id, raw] of Object.entries(transfers)) {
+    let parsedRow: ITransaction | undefined;
+    try {
+      const parsed = Repo.deserializeRecoveryTransfers({ [id]: raw }, () => true);
+      if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === 'object') {
+        parsedRow = parsed[0];
+        parsedMap.set(id, parsedRow);
+      }
+    } catch {
+      // Keep raw entry untouched if deserialization fails.
+    }
+    if (parsedRow) {
+      try {
+        const compacted = Repo.serializeRecoveryTransfer(parsedRow);
+        if (typeof compacted === 'string' && compacted.length < raw.length) {
+          transfers[id] = compacted;
+        }
+      } catch {
+        // Keep raw entry untouched if compaction fails.
+      }
+    }
+  }
+  const afterCompact: RecoveryData = { ...data, transfers };
+  if (recoverySnapshotByteLength(afterCompact, network, Number.MAX_SAFE_INTEGER) <= maxBytes) return afterCompact;
+
+  // Step 2: Evict droppable terminal history oldest-first, preserving order notes longest.
+  const droppable: Array<{ id: string; raw: string; hasOrderNote: boolean; initiatedAt: number }> = [];
+  for (const [id, raw] of Object.entries(transfers)) {
+    let row: Record<string, unknown> | undefined = parsedMap.get(id) as unknown as Record<string, unknown> | undefined;
+    if (!row) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') row = parsed as Record<string, unknown>;
+      } catch {
+        row = undefined;
+      }
+    }
+    if (!row || typeof row !== 'object' || required?.has(id) === true) continue;
+    const isProtected =
+      (row.status !== ITransactionStatus.Completed && row.status !== ITransactionStatus.Failed) ||
+      (row.restoredFromBackup !== true &&
+        row.mayHaveSubmitted === true &&
+        row.status !== ITransactionStatus.Completed &&
+        row.neverCommittedAt === undefined) ||
+      (row.spentUsd !== undefined &&
+        (row.restoredFromBackup !== true || row.retainedRecoverySpend === true) &&
+        (typeof row.initiatedAt !== 'number' ||
+          !Number.isSafeInteger(row.initiatedAt) ||
+          row.initiatedAt >= spentSince));
+    if (isProtected) continue;
+    droppable.push({
+      id,
+      raw,
+      hasOrderNote: hasSerializedOrderNoteBytes(row),
+      initiatedAt: typeof row.initiatedAt === 'number' && Number.isFinite(row.initiatedAt) ? row.initiatedAt : 0
+    });
+  }
+  droppable.sort((a, b) => {
+    if (a.hasOrderNote !== b.hasOrderNote) return a.hasOrderNote ? 1 : -1;
+    if (a.initiatedAt !== b.initiatedAt) return a.initiatedAt - b.initiatedAt;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+
+  const encoder = new TextEncoder();
+  let excess = recoverySnapshotByteLength(afterCompact, network, Number.MAX_SAFE_INTEGER) - maxBytes;
+  let index = 0;
+  while (excess > 0 && index < droppable.length) {
+    while (excess > 0 && index < droppable.length) {
+      const entry = droppable[index++]!;
+      delete transfers[entry.id];
+      excess -=
+        encoder.encode(JSON.stringify(entry.id)).byteLength + encoder.encode(JSON.stringify(entry.raw)).byteLength + 2;
+    }
+    if (excess <= 0) {
+      excess = recoverySnapshotByteLength({ ...data, transfers }, network, Number.MAX_SAFE_INTEGER) - maxBytes;
+    }
+  }
+  if (excess <= 0) return { ...data, transfers };
+
+  // Step 3: Compact protected terminal resolved rows only if still over budget.
+  for (const [id, raw] of Object.entries(transfers)) {
+    if (required?.has(id)) continue;
+    const row = parsedMap.get(id);
+    if (!row) continue;
+    const terminalResolved =
+      row.status === ITransactionStatus.Completed ||
+      (row.status === ITransactionStatus.Failed &&
+        (row.neverCommittedAt !== undefined || row.mayHaveSubmitted !== true));
+    if (!terminalResolved) continue;
+    const gcPurchase: unknown =
+      row.type === 'consume' && row.extraInputs && typeof row.extraInputs === 'object'
+        ? Reflect.get(row.extraInputs, 'gcPurchase')
+        : undefined;
+    const compact: ITransaction = {
+      id: row.id,
+      type: row.type,
+      accountId: row.accountId,
+      status: row.status,
+      initiatedAt: row.initiatedAt,
+      displayIcon: row.displayIcon,
+      ...(row.completedAt !== undefined && { completedAt: row.completedAt }),
+      ...(row.amount !== undefined && { amount: row.amount }),
+      ...(row.spentUsd !== undefined && { spentUsd: row.spentUsd }),
+      ...(row.restoredFromBackup !== undefined && { restoredFromBackup: row.restoredFromBackup }),
+      ...(row.retainedRecoverySpend !== undefined && { retainedRecoverySpend: row.retainedRecoverySpend }),
+      ...(row.mayHaveSubmitted !== undefined && { mayHaveSubmitted: row.mayHaveSubmitted }),
+      ...(row.neverCommittedAt !== undefined && { neverCommittedAt: row.neverCommittedAt }),
+      ...(gcPurchase !== undefined && { extraInputs: { gcPurchase } })
+    };
+    try {
+      const compacted = Repo.serializeRecoveryTransfer(compact);
+      if (typeof compacted === 'string' && compacted.length < raw.length) {
+        transfers[id] = compacted;
+      }
+    } catch {
+      // Keep existing entry untouched if compaction fails.
+    }
+  }
+  return { ...data, transfers };
+}
+
 export async function retainWalletNotes(notes: readonly string[], rpc: string, expectedVault?: Vault): Promise<void> {
   return withUnlocked(async ({ vault }) => {
     const assertCurrent = () => {
@@ -152,8 +312,9 @@ export async function retainWalletNotes(notes: readonly string[], rpc: string, e
     assertCurrent();
     const durableNotes = notes.filter(bytes => !parseRecoveryNote(bytes).idOnly);
     if (!durableNotes.length) return;
+    const network = getEffectiveNetworkName();
     await vault.storageJournal.retain(
-      data => ({ ...data, notes: [...new Set([...data.notes, ...durableNotes])] }),
+      data => fitRecoveryDataToBudget({ ...data, notes: [...new Set([...data.notes, ...durableNotes])] }, network),
       assertCurrent
     );
   });
@@ -228,7 +389,69 @@ export async function retainWalletTransfer(id: string): Promise<void> {
             markSubmitGateRecordFailure(err, 'retain_serialize');
             throw err;
           }
-          return { ...data, limits, transfers: { ...data.transfers, [id]: serialized } };
+          const nextData: RecoveryData = { ...data, limits, transfers: { ...data.transfers, [id]: serialized } };
+          if (recoverySnapshotByteLength(nextData, network, Number.MAX_SAFE_INTEGER) <= getStorageJournalMaxBytes()) {
+            return nextData;
+          }
+          const refreshedTransfers: Record<string, string> = { ...nextData.transfers };
+          const candidateIds: string[] = [];
+          for (const [otherId, raw] of Object.entries(data.transfers)) {
+            if (otherId === id) continue;
+            try {
+              const parsed: unknown = JSON.parse(raw);
+              if (
+                parsed &&
+                typeof parsed === 'object' &&
+                Reflect.get(parsed, 'restoredFromBackup') !== true &&
+                Reflect.get(parsed, 'mayHaveSubmitted') === true &&
+                Reflect.get(parsed, 'status') !== ITransactionStatus.Completed &&
+                Reflect.get(parsed, 'neverCommittedAt') === undefined
+              ) {
+                candidateIds.push(otherId);
+              }
+            } catch {
+              // Keep unparseable entries untouched so they fail closed.
+            }
+          }
+          if (candidateIds.length > 0) {
+            let liveRows: Array<ITransaction | undefined> | undefined;
+            try {
+              liveRows =
+                typeof Repo.transactions.bulkGet === 'function'
+                  ? await Repo.transactions.bulkGet(candidateIds)
+                  : await Promise.all(candidateIds.map(cid => Repo.transactions.get(cid)));
+            } catch {
+              liveRows = undefined;
+            }
+            assertCurrent();
+            if (liveRows) {
+              for (let i = 0; i < candidateIds.length; i++) {
+                const cid = candidateIds[i]!;
+                const liveRow = liveRows[i];
+                if (!liveRow) continue;
+                if (liveRow.status !== ITransactionStatus.Completed && liveRow.neverCommittedAt === undefined) {
+                  continue;
+                }
+                let journalRow: ITransaction | undefined;
+                try {
+                  const parsed = Repo.deserializeRecoveryTransfers({ [cid]: refreshedTransfers[cid]! }, () => true);
+                  journalRow = Array.isArray(parsed) ? parsed[0] : undefined;
+                } catch {
+                  continue;
+                }
+                if (!journalRow || !sameRecoveryIdentity(liveRow, journalRow)) continue;
+                try {
+                  const updated = Repo.serializeRecoveryTransfer(liveRow);
+                  if (typeof updated === 'string') refreshedTransfers[cid] = updated;
+                } catch {
+                  // Fail closed by keeping the existing journal entry untouched.
+                }
+              }
+            }
+          }
+          return fitRecoveryDataToBudget({ ...nextData, transfers: refreshedTransfers }, network, {
+            requiredTransferIds: new Set([id])
+          });
         }, assertCurrent);
       } catch (err) {
         markSubmitGateRecordFailure(err, 'retain_failed');
@@ -246,8 +469,9 @@ export async function retainWalletTransfer(id: string): Promise<void> {
 export async function retainSpendingLimits(): Promise<void> {
   await withUnlocked(async ({ vault }) => {
     const rpc = getEffectiveRpcUrl();
+    const network = getEffectiveNetworkName();
     await vault.storageJournal.retain(
-      async data => ({ ...data, limits: await Repo.spendingLimits.toArray() }),
+      async data => fitRecoveryDataToBudget({ ...data, limits: await Repo.spendingLimits.toArray() }, network),
       () => {
         if (store.getState().vault !== vault || getEffectiveRpcUrl() !== rpc) throw new WalletStorageUnavailableError();
       }
@@ -285,6 +509,7 @@ async function retainCapturedSnapshot(
 ): Promise<number> {
   const accountIds = new Set(capturedAccounts.map(entry => entry.id));
   const spentSince = Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
+  const network = getEffectiveNetworkName();
   let savedNoteCount = 0;
   await vault.storageJournal.retain(
     async (previous: RecoveryData) => {
@@ -325,16 +550,21 @@ async function retainCapturedSnapshot(
       });
       setJournalStep?.('note_parse');
       const notes = mergeRecoveredNotes(previous.notes, capturedNotes, confirmedConsumed);
+      const fitted = fitRecoveryDataToBudget(
+        {
+          ...previous,
+          walletStoreGeneration,
+          limits,
+          accounts: capturedAccounts,
+          notes,
+          transfers: { ...Object.fromEntries(unresolved), ...recentById }
+        },
+        network,
+        { spentSince }
+      );
       setJournalStep?.('unknown');
       savedNoteCount = notes.length;
-      return {
-        ...previous,
-        walletStoreGeneration,
-        limits,
-        accounts: capturedAccounts,
-        notes,
-        transfers: { ...Object.fromEntries(unresolved), ...recentById }
-      };
+      return fitted;
     },
     assertCurrent,
     setJournalStep
@@ -909,19 +1139,25 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         });
         stage = 'journal_write';
         journalStep = 'unknown';
+        const network = getEffectiveNetworkName();
         await vault.storageJournal.retain(
           data => {
             journalStep = 'serialize';
             const transfers = Object.fromEntries(
               restored.transfers.map(row => [row.id, Repo.serializeRecoveryTransfer(row)])
             );
+            const fitted = fitRecoveryDataToBudget(
+              {
+                ...data,
+                walletStoreGeneration: generation,
+                limits: restored.limits,
+                transfers
+              },
+              network,
+              { spentSince: spendingSince }
+            );
             journalStep = 'unknown';
-            return {
-              ...data,
-              walletStoreGeneration: generation,
-              limits: restored.limits,
-              transfers
-            };
+            return fitted;
           },
           assertCurrent,
           setJournalStep
