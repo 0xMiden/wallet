@@ -3982,4 +3982,76 @@ describe('reown absence diagnostics', () => {
     });
     expectNoTransactionData(report.message);
   });
+
+  it('snapshots offscreen abort facts once as own data without invoking getters or reading prototypes', async () => {
+    const factsGetter = jest.fn(() => ({
+      started: true,
+      deadline: { owner: 'own', timer: 'started', killer: 'write' }
+    }));
+    const hostileFactsAbort = new OperationAbortedError(OP_ID, 'deadline');
+    Object.defineProperty(hostileFactsAbort, 'facts', { get: factsGetter });
+
+    const startedGetter = jest.fn(() => true);
+    const deadlineGetter = jest.fn(() => ({ owner: 'own', timer: 'started', killer: 'write' }));
+    const nestedFacts = {};
+    Object.defineProperty(nestedFacts, 'started', { get: startedGetter });
+    Object.defineProperty(nestedFacts, 'deadline', { get: deadlineGetter });
+    const hostileNestedAbort = new OperationAbortedError(OP_ID, 'deadline');
+    Object.defineProperty(hostileNestedAbort, 'facts', { value: nestedFacts });
+
+    const ownerGetter = jest.fn(() => 'own');
+    const timerGetter = jest.fn(() => 'started');
+    const killerGetter = jest.fn(() => 'write');
+    const hostileDeadline = {};
+    Object.defineProperty(hostileDeadline, 'owner', { get: ownerGetter });
+    Object.defineProperty(hostileDeadline, 'timer', { get: timerGetter });
+    Object.defineProperty(hostileDeadline, 'killer', { get: killerGetter });
+    const hostileDeadlineFieldsAbort = new OperationAbortedError(OP_ID, 'deadline', {
+      started: true,
+      deadline: hostileDeadline as never
+    });
+
+    const inheritedDeadline = Object.create({ owner: 'own', timer: 'started', killer: 'write' });
+    const inheritedFacts = Object.assign(Object.create({ started: true }), { deadline: inheritedDeadline });
+    const inheritedAbort = new OperationAbortedError(OP_ID, 'deadline', inheritedFacts as never);
+
+    const inheritedTransportFacts = Object.create({ started: true, transportReason: 'no_receiver' });
+    const inheritedTransportAbort = new OperationAbortedError(OP_ID, 'transport', inheritedTransportFacts as never);
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: hostileFactsAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: hostileNestedAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: hostileDeadlineFieldsAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: inheritedAbort });
+    reportTransactionFailure({ type: 'send', stage: 'sending', error: inheritedTransportAbort });
+    await settle();
+
+    expect(factsGetter).not.toHaveBeenCalled();
+    expect(startedGetter).not.toHaveBeenCalled();
+    expect(deadlineGetter).not.toHaveBeenCalled();
+    expect(ownerGetter).not.toHaveBeenCalled();
+    expect(timerGetter).not.toHaveBeenCalled();
+    expect(killerGetter).not.toHaveBeenCalled();
+
+    const reports = jest.mocked(captureCrash).mock.calls.map(([error]) => error as Error);
+    expect(reports).toHaveLength(5);
+    const unavailableDeadline =
+      'offscreen_aborted_deadline; deadline owner unavailable; deadline timer unavailable; deadline op unavailable; op start reported unavailable';
+    expect(reports[0]?.message).toContain(`; point pipeline; ${unavailableDeadline}. `);
+    expect(reports[1]?.message).toContain(`; point pipeline; ${unavailableDeadline}. `);
+    expect(reports[2]?.message).toContain(
+      '; point pipeline; offscreen_aborted_deadline; deadline owner unavailable; deadline timer unavailable; deadline op unavailable; op start reported yes. '
+    );
+    expect(reports[3]?.message).toContain(`; point pipeline; ${unavailableDeadline}. `);
+    expect(reports[4]?.message).toContain(
+      '; point pipeline; offscreen_aborted_transport; op start reported unavailable; transport reason unknown. '
+    );
+    for (let i = 0; i < 4; i++) {
+      expect(snapshotCrashDiagnostics(reports[i])).toMatchObject({
+        offscreenDeadlineOwner: 'unavailable',
+        offscreenDeadlineKiller: 'unavailable',
+        offscreenDeadlineTimer: 'unavailable'
+      });
+    }
+  });
 });

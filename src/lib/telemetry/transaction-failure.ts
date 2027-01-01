@@ -791,26 +791,19 @@ type KillResolution = {
   offscreenTransportLink?: unknown;
 };
 
-// The facts are read field by field off the thrown value, so a value from another realm or a hostile accessor
-// degrades each one to `unavailable` rather than dropping the abort's name.
+// The facts are read once as own data off the thrown value, so a value from another realm or a hostile accessor
+// degrades each one to `unavailable` rather than dropping the abort's name or reading torn/getter values.
 function offscreenAbortFacts(link: unknown, kill: PipelineKill): KillResolution {
-  const field = (owner: () => unknown, name: string) => () => {
-    const value = owner();
-    return typeof value === 'object' && value !== null ? Reflect.get(value, name) : undefined;
-  };
-  const facts = field(() => link, 'facts');
-  const startedValue = field(facts, 'started');
+  const facts = safeOwnDiagnosticData(link, 'facts');
+  const startedValue = safeOwnDiagnosticData(facts, 'started');
   const started = closedFact(
-    () => {
-      const value = startedValue();
-      return value === true ? 'yes' : value === false ? 'no' : undefined;
-    },
+    () => (startedValue === true ? 'yes' : startedValue === false ? 'no' : undefined),
     OFFSCREEN_OP_STARTED,
     'unavailable'
   );
   if (kill === 'offscreen_aborted_transport') {
     const transportReason = closedFact(
-      () => safeOwnDiagnosticData(safeOwnDiagnosticData(link, 'facts'), 'transportReason'),
+      () => safeOwnDiagnosticData(facts, 'transportReason'),
       OFFSCREEN_TRANSPORT_REASONS,
       'unknown'
     );
@@ -822,10 +815,10 @@ function offscreenAbortFacts(link: unknown, kill: PipelineKill): KillResolution 
   if (kill !== 'offscreen_aborted_deadline' && kill !== 'offscreen_aborted_deadline_no_kill') {
     return { identity: `${kill}; op start reported ${started}` };
   }
-  const deadline = field(facts, 'deadline');
-  const owner = closedFact(field(deadline, 'owner'), OFFSCREEN_DEADLINE_OWNERS, 'unavailable');
-  const timer = closedFact(field(deadline, 'timer'), OFFSCREEN_DEADLINE_TIMERS, 'unavailable');
-  const killer = closedFact(field(deadline, 'killer'), OFFSCREEN_DEADLINE_KILLERS, 'unavailable');
+  const deadline = safeOwnDiagnosticData(facts, 'deadline');
+  const owner = closedFact(() => safeOwnDiagnosticData(deadline, 'owner'), OFFSCREEN_DEADLINE_OWNERS, 'unavailable');
+  const timer = closedFact(() => safeOwnDiagnosticData(deadline, 'timer'), OFFSCREEN_DEADLINE_TIMERS, 'unavailable');
+  const killer = closedFact(() => safeOwnDiagnosticData(deadline, 'killer'), OFFSCREEN_DEADLINE_KILLERS, 'unavailable');
   return {
     identity: `${kill}; deadline owner ${owner}; deadline timer ${timer}; deadline op ${killer}; op start reported ${started}`,
     offscreenDeadlineFacts: {
