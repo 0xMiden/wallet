@@ -609,30 +609,36 @@ function inspectCause(error: unknown): {
       }
     }
     if (precheck === undefined) precheck = SESSION_PRECHECKS.get(current);
-    if (readLinks && nativeFailure === undefined) nativeFailure = readReownNativeFailure(current);
+    if (nativeFailure === undefined) nativeFailure = readReownNativeFailure(current);
     if (readLinks && absenceMark === undefined) absenceMark = REOWN_ABSENCE_MARKS.get(current);
+    let raised = false;
     try {
-      const raised = Reflect.get(current, WALLET_RAISED) === true;
+      raised = Reflect.get(current, WALLET_RAISED) === true;
       if (readLinks && !raised) chain.push(readLink(current));
-      const next: unknown = Reflect.get(current, 'cause');
-      if (stillUnwrapping) {
-        if (raised) {
-          absenceLeaf = 'wallet_raised';
-          if (next === undefined) stillUnwrapping = false;
-        } else {
-          absenceLeaf = 'unmarked_object';
-          stillUnwrapping = false;
-        }
-      }
-      current = next;
     } catch {
-      // A throwing accessor ends the chain, not the report.
+      // A throwing display or marker accessor skips this link without hiding an inner cause mark.
+    }
+    let next: unknown;
+    try {
+      next = Reflect.get(current, 'cause');
+    } catch {
+      // A throwing cause accessor ends the chain, not the report.
       if (stillUnwrapping) {
-        absenceLeaf = 'unmarked_object';
+        absenceLeaf = raised ? 'wallet_raised' : 'unmarked_object';
         stillUnwrapping = false;
       }
       break;
     }
+    if (stillUnwrapping) {
+      if (raised) {
+        absenceLeaf = 'wallet_raised';
+        if (next === undefined) stillUnwrapping = false;
+      } else {
+        absenceLeaf = 'unmarked_object';
+        stillUnwrapping = false;
+      }
+    }
+    current = next;
   }
   return { chain, precheck, nativeFailure, reownAbsenceReason: absenceMark ?? absenceLeaf ?? 'unmarked_object' };
 }

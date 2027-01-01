@@ -1303,5 +1303,47 @@ describe('reown absence reason classification', () => {
       }
     );
     expect(classifyReownAbsenceReason(hostile)).toBe('unmarked_object');
+
+    const innerMarked = new Error('inner native');
+    markReownNativeFailure(innerMarked, nativeSnapshot);
+    const throwingMessage = Object.defineProperty({ cause: innerMarked }, 'message', {
+      get() {
+        throw new Error('throwing message');
+      }
+    });
+    expect(bridgeReceiveNativeFailure(throwingMessage)).toEqual(nativeSnapshot);
+    expect(
+      describeBridgeReceiveFailure({
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'native_reown',
+        cause: throwingMessage
+      }).nativeFailure
+    ).toEqual(nativeSnapshot);
+
+    const throwingRaised = Object.defineProperty(
+      { cause: innerMarked },
+      Symbol.for('miden.bridge-receive.wallet-raised'),
+      {
+        get() {
+          throw new Error('throwing wallet raised');
+        }
+      }
+    );
+    expect(bridgeReceiveNativeFailure(throwingRaised)).toEqual(nativeSnapshot);
+    expect(
+      describeBridgeReceiveFailure({
+        route: 'usdcx',
+        step: 'wallet_deposit',
+        requestClient: 'native_reown',
+        cause: throwingRaised
+      }).nativeFailure
+    ).toEqual(nativeSnapshot);
+
+    const markedFn = () => undefined;
+    markReownNativeFailure(markedFn, nativeSnapshot);
+    expect(bridgeReceiveNativeFailure(markedFn)).toEqual(nativeSnapshot);
+    const wrappingFn = Object.assign(() => undefined, { cause: innerMarked });
+    expect(bridgeReceiveNativeFailure(wrappingFn)).toEqual(nativeSnapshot);
   });
 });
