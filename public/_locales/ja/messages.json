@@ -19092,5 +19092,1123 @@
   "shieldSweepPendingSettlement": {
     "message": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。",
     "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
+  },
+  "borrowTripEthLocked": {
+    "message": "融資のためのETH",
+    "englishSource": "ETH for a loan"
+  },
+  "borrowTripMoreEth": {
+    "message": "融資のための追加のETH",
+    "englishSource": "More ETH for a loan"
+  },
+  "borrowTripRepayment": {
+    "message": "ローンの返済",
+    "englishSource": "Loan repayment"
+  },
+  "borrowTripBorrowed": {
+    "message": "借り入れたUSDC",
+    "englishSource": "Borrowed USDC"
+  },
+  "borrowTripEthBack": {
+    "message": "ローンからのETHの返還",
+    "englishSource": "ETH back from a loan"
+  },
+  "borrowTripUsdcBack": {
+    "message": "ローンからのUSDCの返還",
+    "englishSource": "USDC back from a loan"
+  },
+  "borrowTripNext": {
+    "message": "ローンページに、次の手順が表示されています。",
+    "englishSource": "Your loan page shows the next steps."
+  },
+  "borrowViewLoan": {
+    "message": "ローンを表示",
+    "englishSource": "View loan"
+  },
+  "borrowLoan": {
+    "message": "ローン",
+    "englishSource": "Loan"
+  },
+  "borrowSendingEth": {
+    "message": "ETHの送金",
+    "englishSource": "Sending ETH"
+  },
+  "borrowSendingRepayment": {
+    "message": "返済の送金",
+    "englishSource": "Sending repayment"
+  },
+  "borrowAlertLowTitle": {
+    "message": "ローンには注意が必要です",
+    "englishSource": "Your loan needs attention"
+  },
+  "borrowAlertLowBody": {
+    "message": "ETHはあなたの売却価格に近い水準にあります。",
+    "englishSource": "ETH is close to your sale price."
+  },
+  "borrowAlertUrgentTitle": {
+    "message": "今すぐ行動して、あなたのETHを守りましょう",
+    "englishSource": "Act now to keep your ETH"
+  },
+  "borrowAlertUrgentBody": {
+    "message": "ETHは、あなたの売却価格に非常に近い水準にあります。",
+    "englishSource": "ETH is very close to your sale price."
+  },
+  "borrowAlertSaleTitle": {
+    "message": "一部のETHが売却されました",
+    "englishSource": "Some of your ETH was sold"
+  },
+  "borrowAlertSaleBody": {
+    "message": "今回の売却により、ローンの一部が返済されました。残高を確認するには、アカウントを開いてください。",
+    "englishSource": "The sale paid a part of your loan. Open it to see what is left."
+  },
+  "borrowTabBorrow": {
+    "message": "借入",
+    "englishSource": "Borrow"
+  },
+  "borrowTabLabel": {
+    "message": "獲得または借入",
+    "englishSource": "Earn or borrow"
+  },
+  "borrowAlertNear": {
+    "message": "ETHはあと$percent$しか下落しない",
+    "englishSource": "ETH can fall only $percent$ more",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowIntroUpTo": {
+    "message": "最大で",
+    "englishSource": "You can borrow up to"
+  },
+  "borrowIntroWith": {
+    "message": "$eth$に対して",
+    "englishSource": "Against your $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowIntroRiskBody": {
+    "message": "返済が完了するまで、あなたのETHはロックされた状態になります。価格が大幅に下落した場合、Aaveはローンの返済のためにそれを売却します。",
+    "englishSource": "Your ETH is locked until you pay back. If its price falls too far, Aave sells it to pay the loan."
+  },
+  "borrowIntroAction": {
+    "message": "USDCを借りる",
+    "englishSource": "Borrow USDC"
+  },
+  "borrowIntroNoEth": {
+    "message": "Midenで借り入れを行うには、ETHが必要です。",
+    "englishSource": "You need ETH on Miden to borrow."
+  },
+  "borrowIntroGetEth": {
+    "message": "ETHを入手する",
+    "englishSource": "Get ETH"
+  },
+  "borrowIntroNoPrice": {
+    "message": "新規のローンは、Breadが再びETH価格を取得するまで待機します。",
+    "englishSource": "New loans wait until Bread has the ETH price again."
+  },
+  "borrowNotAvailable": {
+    "message": "現在、借入機能は利用できません。",
+    "englishSource": "Borrowing is not available right now."
+  },
+  "borrowStale": {
+    "message": "これらの値は最新のものではありません。",
+    "englishSource": "These values are not up to date."
+  },
+  "borrowNewLoan": {
+    "message": "新規ローン",
+    "englishSource": "New loan"
+  },
+  "borrowMarketOn": {
+    "message": "$market$上の$chain$",
+    "englishSource": "$market$ on $chain$",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowMarketTitle": {
+    "message": "借入先",
+    "englishSource": "Where to borrow"
+  },
+  "borrowMarketClosed": {
+    "message": "現在、新規の融資は受け付けておりません",
+    "englishSource": "No new loans now"
+  },
+  "borrowPoolClosed": {
+    "message": "$chain$上のAaveは現在、新規の融資を行っていません。",
+    "englishSource": "Aave on $chain$ gives no new loans now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLabel": {
+    "message": "つまり、",
+    "englishSource": "You get"
+  },
+  "borrowAmountUpTo": {
+    "message": "最大$amount$",
+    "englishSource": "Up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountTooMuch": {
+    "message": "お持ちのETHは最大$amount$までカバーされます",
+    "englishSource": "Your ETH covers up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountRouteMax": {
+    "message": "1件のローンは現在、最大$amount$まで可能です",
+    "englishSource": "One loan can be up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountPoolMax": {
+    "message": "Aaveでは現在、最大$amount$まで貸し出しが可能です",
+    "englishSource": "Aave can lend up to $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowAmountLock": {
+    "message": "ロックする",
+    "englishSource": "You lock"
+  },
+  "borrowAmountLockSlider": {
+    "message": "ロックするETH",
+    "englishSource": "ETH to lock"
+  },
+  "borrowAmountLeast": {
+    "message": "最小ETH",
+    "englishSource": "Least ETH"
+  },
+  "borrowAmountMost": {
+    "message": "ETHが増えれば、より安全になります",
+    "englishSource": "More ETH, safer"
+  },
+  "borrowAmountAll": {
+    "message": "このローンには、お手持ちのETHをすべて充当する必要があります。",
+    "englishSource": "This loan needs all your ETH."
+  },
+  "borrowEthNow": {
+    "message": "ETHは現在",
+    "englishSource": "ETH now"
+  },
+  "borrowSellsBelow": {
+    "message": "Aaveは以下で売却しています",
+    "englishSource": "Aave sells below"
+  },
+  "borrowReviewTitle": {
+    "message": "ローンの確認",
+    "englishSource": "Review loan"
+  },
+  "borrowReviewSaleValue": {
+    "message": "$price$ (−$percent$)",
+    "englishSource": "$price$ (−$percent$)",
+    "placeholders": {
+      "price": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewLoss": {
+    "message": "$eth$を失う",
+    "englishSource": "You lose $eth$",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewInterest": {
+    "message": "利息",
+    "englishSource": "Interest"
+  },
+  "borrowReviewInterestValue": {
+    "message": "年率$rate$",
+    "englishSource": "$rate$ a year",
+    "placeholders": {
+      "rate": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReviewSummary": {
+    "message": "$market$上の$chain$ · 公開 · 期限なし",
+    "englishSource": "$market$ on $chain$ · Public · No due date",
+    "placeholders": {
+      "market": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowReviewMonth": {
+    "message": "月利",
+    "englishSource": "Interest a month"
+  },
+  "borrowReviewFees": {
+    "message": "手数料",
+    "englishSource": "Fees"
+  },
+  "borrowReviewLeast": {
+    "message": "少なくとも",
+    "englishSource": "You get at least"
+  },
+  "borrowReviewDue": {
+    "message": "返済",
+    "englishSource": "Pay back"
+  },
+  "borrowReviewDueValue": {
+    "message": "いかなる場合でも",
+    "englishSource": "Any time"
+  },
+  "borrowReviewSeen": {
+    "message": "閲覧権限",
+    "englishSource": "Who can see it"
+  },
+  "borrowReviewSeenValue": {
+    "message": "皆さん",
+    "englishSource": "Everyone"
+  },
+  "borrowReviewSwipe": {
+    "message": "スワイプして借りる",
+    "englishSource": "Swipe to borrow"
+  },
+  "borrowReviewStale": {
+    "message": "ETHの価格が変動しました。戻って、金額を再度選択してください。",
+    "englishSource": "The ETH price changed. Go back and choose the amount again."
+  },
+  "borrowAbout": {
+    "message": "$amount$について",
+    "englishSource": "About $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowConfirmOpen": {
+    "message": "このローンを確認する",
+    "englishSource": "Confirm this loan"
+  },
+  "borrowConfirmChange": {
+    "message": "この変更を確認してください",
+    "englishSource": "Confirm this change"
+  },
+  "borrowConfirmReturn": {
+    "message": "この回答を確認する",
+    "englishSource": "Confirm this return"
+  },
+  "borrowSignFailed": {
+    "message": "処理に失敗し、何も送信されませんでした。もう一度お試しください。",
+    "englishSource": "That did not work, and nothing was sent. Try again."
+  },
+  "borrowSignAgain": {
+    "message": "ローンアドレスが変更されました。もう一度スワイプしてください。",
+    "englishSource": "The loan address changed. Swipe again."
+  },
+  "borrowTryAgain": {
+    "message": "うまくいきませんでした。もう一度試してください。",
+    "englishSource": "That did not work. Try again."
+  },
+  "borrowQuoteAboveLimit": {
+    "message": "これは、1回の旅行で処理できるETHの量を超えています。量を減らしてください。",
+    "englishSource": "This is more ETH than one trip can take now. Choose less."
+  },
+  "borrowQuoteTooSmall": {
+    "message": "この金額では手数料に見合わない。",
+    "englishSource": "This amount is too small for its fees."
+  },
+  "borrowQuoteNoRoute": {
+    "message": "現在、この金額を$chain$に送金する手段はありません。",
+    "englishSource": "There is no route to $chain$ for this amount now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowQuoteFeeHigh": {
+    "message": "$chain$の手数料は現在高すぎます：$fee$。",
+    "englishSource": "The fee on $chain$ is too high now: $fee$.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "fee": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowQuoteUnavailable": {
+    "message": "Breadは現在、手数料を受け取ることができません。",
+    "englishSource": "Bread cannot get the fees now."
+  },
+  "borrowQuoteChanged": {
+    "message": "価格が変更されました。金額を再度選択してください。",
+    "englishSource": "The price changed. Choose the amount again."
+  },
+  "borrowQuoteUseOther": {
+    "message": "$chain$を使用してください",
+    "englishSource": "Use $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningTitle": {
+    "message": "ローンの開設",
+    "englishSource": "Opening your loan"
+  },
+  "borrowOpeningClose": {
+    "message": "Breadを閉じることは可能です",
+    "englishSource": "You can close Bread"
+  },
+  "borrowOpeningCloseBody": {
+    "message": "署名しました。あとは自動的に処理されます。",
+    "englishSource": "You signed. The rest runs without you."
+  },
+  "borrowOpeningLate": {
+    "message": "あなたのETHは遅延しています",
+    "englishSource": "Your ETH is late"
+  },
+  "borrowOpeningLateBody": {
+    "message": "まだ届いていません。お支払いの義務はありません。",
+    "englishSource": "It has not arrived yet. You owe nothing."
+  },
+  "borrowOpeningSummary": {
+    "message": "$usdc$対$eth$",
+    "englishSource": "$usdc$ against $eth$",
+    "placeholders": {
+      "usdc": {
+        "content": "$1"
+      },
+      "eth": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowOpeningStepSend": {
+    "message": "ETHは$chain$へ送金されます",
+    "englishSource": "ETH goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowOpeningStepLoan": {
+    "message": "Aaveはそれをロックし、USDCを貸し出します",
+    "englishSource": "Aave locks it and lends USDC"
+  },
+  "borrowOpeningStepReturn": {
+    "message": "USDCがMidenに登場",
+    "englishSource": "USDC comes to Miden"
+  },
+  "borrowRouteLoan": {
+    "message": "$chain$でのローン",
+    "englishSource": "Your loan on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBackToEarn": {
+    "message": "「Earn」に戻る",
+    "englishSource": "Back to Earn"
+  },
+  "borrowArrivedTitle": {
+    "message": "お客様のUSDCはMidenに保管されています",
+    "englishSource": "Your USDC is on Miden"
+  },
+  "borrowRefusedTitle": {
+    "message": "ローンは開設されませんでした",
+    "englishSource": "Your loan did not open"
+  },
+  "borrowNotOpened": {
+    "message": "あなたのETHはローンに充てられたわけではありません。あなたは何も借りていません。",
+    "englishSource": "Your ETH did not go to the loan. You owe nothing."
+  },
+  "borrowNotOpenedSent": {
+    "message": "あなたのETHはローンに到達していません。債務は一切ありません。「アクティビティ」でETHの動向を確認してください。",
+    "englishSource": "Your ETH did not reach the loan. You owe nothing. Follow your ETH in Activity."
+  },
+  "borrowRefusedPrice": {
+    "message": "ETHは途中で大幅に下落しました。あなたは何も支払う必要はありません。",
+    "englishSource": "ETH fell too far on the way. You owe nothing."
+  },
+  "borrowRefusedPool": {
+    "message": "Aaveは現在、この規模の融資を行っていません。あなたに借金は一切ありません。",
+    "englishSource": "Aave gives no loans of this size now. You owe nothing."
+  },
+  "borrowRefusedLittle": {
+    "message": "このローンに必要なETHよりも少ない金額が届きました。あなたは何も支払う必要はありません。",
+    "englishSource": "Less ETH arrived than this loan needs. You owe nothing."
+  },
+  "borrowRefusedFee": {
+    "message": "ネットワーク手数料が上限額を超えました。お支払いの必要はありません。",
+    "englishSource": "The network fee went above your limit. You owe nothing."
+  },
+  "borrowRefusedLate": {
+    "message": "あなたのETHの到着が遅すぎたため、ローンは自動的に成立しませんでした。あなたは何も支払う必要はありません。",
+    "englishSource": "Your ETH came too late, so the loan did not open by itself. You owe nothing."
+  },
+  "borrowRefusedOther": {
+    "message": "Aaveはローンを組んだわけではありません。あなたに返済義務はありません。",
+    "englishSource": "Aave did not take the loan. You owe nothing."
+  },
+  "borrowRefusedWaits": {
+    "message": "ローンアドレスでの待機",
+    "englishSource": "Waits at your loan address"
+  },
+  "borrowRefusedRetry": {
+    "message": "今すぐ$amount$を借りる",
+    "englishSource": "Borrow $amount$ now",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowBringBack": {
+    "message": "元に戻す",
+    "englishSource": "Bring it back"
+  },
+  "borrowReturnTitle": {
+    "message": "Midenに戻す",
+    "englishSource": "Bring it back to Miden"
+  },
+  "borrowReturnSwipe": {
+    "message": "スワイプして元に戻す",
+    "englishSource": "Swipe to bring back"
+  },
+  "borrowReturnParts": {
+    "message": "$count$個のパーツに分けて到着します",
+    "englishSource": "Arrives in $count$ parts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnSmall": {
+    "message": "$amount$は返送するには少なすぎます。",
+    "englishSource": "$amount$ is too small to send back.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowReturnLater": {
+    "message": "あなたのETHは戻ってきました。今すぐUSDCも返してください。",
+    "englishSource": "Your ETH is back. Bring the USDC back now."
+  },
+  "borrowReturnStopped": {
+    "message": "戻る道は途絶えた",
+    "englishSource": "The way back stopped"
+  },
+  "borrowReturnStoppedBody": {
+    "message": "お客様の資金は、ローンアドレス上で安全に保管されています。",
+    "englishSource": "Your money is safe at your loan address."
+  },
+  "borrowReturningTitle": {
+    "message": "Midenの話に戻ります",
+    "englishSource": "Coming back to Miden"
+  },
+  "borrowArrives": {
+    "message": "Midenに上場",
+    "englishSource": "Arrives on Miden"
+  },
+  "borrowIdle": {
+    "message": "$amount$が、あなたのローンアドレスで待機しています。",
+    "englishSource": "$amount$ waits at your loan address.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowStopped": {
+    "message": "前回の変更は反映されませんでした。お客様の資金は安全です。",
+    "englishSource": "Your last change did not go through. Your money is safe."
+  },
+  "borrowStoppedFee": {
+    "message": "ネットワーク手数料が上限を超えたため、直近の変更が停止しました。",
+    "englishSource": "The network fee went above your limit, so your last change stopped."
+  },
+  "borrowStoppedSale": {
+    "message": "ETHが下落したため、一度に売却できる量が減りました。何も売却されていません。",
+    "englishSource": "ETH fell, so you can sell less at one time now. Nothing was sold."
+  },
+  "borrowStoppedPool": {
+    "message": "Aaveは現在その金額を貸し出すことができないため、あなたの最後の変更は停止しました。",
+    "englishSource": "Aave cannot lend that amount now, so your last change stopped."
+  },
+  "borrowLoanTitle": {
+    "message": "ローンについて",
+    "englishSource": "Your loan"
+  },
+  "borrowLoanOwe": {
+    "message": "あなたは～を支払う義務があります",
+    "englishSource": "You owe"
+  },
+  "borrowLoanLocked": {
+    "message": "ローンにおける$eth$",
+    "englishSource": "$eth$ in the loan",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanGrows": {
+    "message": "1日あたり約$amount$増加する",
+    "englishSource": "Grows about $amount$ a day",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowLoanNoDebt": {
+    "message": "あなたは何も支払う必要はありません",
+    "englishSource": "You owe nothing"
+  },
+  "borrowLoanNoDebtBody": {
+    "message": "必要な時にいつでもETHを引き出してください。",
+    "englishSource": "Take your ETH out when you want."
+  },
+  "borrowLevelCalm": {
+    "message": "十分な余地",
+    "englishSource": "Plenty of room"
+  },
+  "borrowLevelWatch": {
+    "message": "スペースを節約",
+    "englishSource": "Less room"
+  },
+  "borrowLevelAct": {
+    "message": "今すぐ行動してください",
+    "englishSource": "Act now"
+  },
+  "borrowRoomCalm": {
+    "message": "AaveがあなたのETHを売却する前に、ETHは$percent$下落する可能性があります",
+    "englishSource": "ETH can fall $percent$ before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomWatch": {
+    "message": "AaveがあなたのETHを売却する前に、ETHはさらに$percent$下落する可能性があります",
+    "englishSource": "ETH can fall $percent$ more before Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomAct": {
+    "message": "ETHがさらに$percent$下落した場合、Aaveはあなたの資産を売却します",
+    "englishSource": "If ETH falls $percent$ more, Aave sells yours",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActWhole": {
+    "message": "Aaveは、ローン全額に加え、$percent$を支払うのに十分なETHを売却します。",
+    "englishSource": "Aave would sell enough ETH to pay the whole loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowRoomActPart": {
+    "message": "Aaveは、ローンの最大半分に$percent$を加えた金額を支払うためにETHを売却します。",
+    "englishSource": "Aave would sell ETH to pay up to half of the loan, plus $percent$.",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowGroupFast": {
+    "message": "ローンに関して",
+    "englishSource": "Right from the loan"
+  },
+  "borrowGroupFastSub": {
+    "message": "Faster",
+    "englishSource": "Faster"
+  },
+  "borrowGroupSlow": {
+    "message": "Midenの残高から",
+    "englishSource": "From your Miden balance"
+  },
+  "borrowGroupSlowSub": {
+    "message": "時間がかかる",
+    "englishSource": "Takes longer"
+  },
+  "borrowActMore": {
+    "message": "さらに借りる",
+    "englishSource": "Borrow more"
+  },
+  "borrowActTake": {
+    "message": "ETHを引き出す",
+    "englishSource": "Take ETH out"
+  },
+  "borrowActSell": {
+    "message": "ETHを売却してローンを返済する",
+    "englishSource": "Sell ETH to pay the loan"
+  },
+  "borrowActSellShort": {
+    "message": "ETHを売却する",
+    "englishSource": "Sell ETH"
+  },
+  "borrowActSellSub": {
+    "message": "これを行うのにUSDCは必要ありません",
+    "englishSource": "You need no USDC for this"
+  },
+  "borrowActRepay": {
+    "message": "USDCで返済する",
+    "englishSource": "Repay with USDC"
+  },
+  "borrowActRepayShort": {
+    "message": "返済",
+    "englishSource": "Repay"
+  },
+  "borrowActRepaySub": {
+    "message": "ETHを取り戻すための、一部またはすべての手順",
+    "englishSource": "A part, or all to get your ETH back"
+  },
+  "borrowActAdd": {
+    "message": "ETHを追加",
+    "englishSource": "Add ETH"
+  },
+  "borrowActAddSub": {
+    "message": "より広い余地が生まれます",
+    "englishSource": "Gives you more room"
+  },
+  "borrowActNoRoom": {
+    "message": "このETH価格では余裕がない",
+    "englishSource": "No room at this ETH price"
+  },
+  "borrowActNoPrice": {
+    "message": "ETHの価格を待つ",
+    "englishSource": "Waits for the ETH price"
+  },
+  "borrowActWait": {
+    "message": "最後の変更は最初に完了しなければならない",
+    "englishSource": "The last change must finish first"
+  },
+  "borrowActNone": {
+    "message": "Midenには該当する項目なし",
+    "englishSource": "None on Miden"
+  },
+  "borrowDetailLocked": {
+    "message": "ローンにおけるETH",
+    "englishSource": "ETH in the loan"
+  },
+  "borrowDetailInterest": {
+    "message": "これまでの関心",
+    "englishSource": "Interest so far"
+  },
+  "borrowDetailAddress": {
+    "message": "$chain$上のローンアドレス",
+    "englishSource": "Loan address on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPriceUnknownTitle": {
+    "message": "BreadはETHの価格を取得できません",
+    "englishSource": "Bread cannot get the ETH price"
+  },
+  "borrowPriceUnknownBody": {
+    "message": "ローン契約は継続します。変更は価格の決定を待ちます。",
+    "englishSource": "Your loan stays open. Changes wait for a price."
+  },
+  "borrowSaleTitle": {
+    "message": "AaveはあなたのETHの一部を売却しました",
+    "englishSource": "Aave sold a part of your ETH"
+  },
+  "borrowSaleSold": {
+    "message": "売却されたETH",
+    "englishSource": "ETH sold"
+  },
+  "borrowSalePaid": {
+    "message": "ローンを完済しました",
+    "englishSource": "Paid off your loan"
+  },
+  "borrowSalePenalty": {
+    "message": "ペナルティ",
+    "englishSource": "Penalty"
+  },
+  "borrowSalePenaltyValue": {
+    "message": "$amount$（$percent$）",
+    "englishSource": "$amount$ ($percent$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "percent": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowSaleKept": {
+    "message": "引き続きご参考まで",
+    "englishSource": "Still yours"
+  },
+  "borrowEndedTitle": {
+    "message": "ローンの契約が終了しました",
+    "englishSource": "Your loan ended"
+  },
+  "borrowEndedBody": {
+    "message": "ETHの価格が大幅に下落しました。ETHを売却したことで、ローンを全額返済することができました。",
+    "englishSource": "ETH fell too far. A sale of your ETH paid off the whole loan."
+  },
+  "borrowEndedNothing": {
+    "message": "ETHの価格が大幅に下落しました。売却によりあなたのETHはすべて売却され、未払い金は一切ありません。",
+    "englishSource": "ETH fell too far. The sale took all your ETH, and you owe nothing."
+  },
+  "borrowEndedPaid": {
+    "message": "あなたはローンを全額返済しました。",
+    "englishSource": "You paid back the whole loan."
+  },
+  "borrowEndedWaits": {
+    "message": "$chain$にて、引き続き皆様へ",
+    "englishSource": "Still yours, on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowEndedKeep": {
+    "message": "あなたは",
+    "englishSource": "You keep"
+  },
+  "borrowEndedKeepValue": {
+    "message": "借り入れたUSDC",
+    "englishSource": "The USDC you borrowed"
+  },
+  "borrowEndedCard": {
+    "message": "あなたは何も支払う必要はありません。$eth$は、$chain$上で依然としてあなたのものです。",
+    "englishSource": "You owe nothing. $eth$ is still yours, on $chain$.",
+    "placeholders": {
+      "eth": {
+        "content": "$1"
+      },
+      "chain": {
+        "content": "$2"
+      }
+    }
+  },
+  "borrowEndedCardNone": {
+    "message": "あなたに支払う義務は一切ありません。売却によりETHはすべて引き落とされました。",
+    "englishSource": "You owe nothing. The sale took all the ETH."
+  },
+  "borrowPendingMore": {
+    "message": "$amount$を借りる",
+    "englishSource": "Borrowing $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTake": {
+    "message": "$amount$を引き出す",
+    "englishSource": "Taking $amount$ out",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingSell": {
+    "message": "$amount$を売却する",
+    "englishSource": "Selling $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingRepay": {
+    "message": "$amount$の返済",
+    "englishSource": "Repaying $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingAdd": {
+    "message": "$amount$を追加する",
+    "englishSource": "Adding $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingFast": {
+    "message": "$chain$ 上の 1 つのトランザクション",
+    "englishSource": "One transaction on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingTravel": {
+    "message": "Midenからの送信中です。Breadを閉じても構いません。",
+    "englishSource": "On its way from Miden. You can close Bread."
+  },
+  "borrowPendingArrive": {
+    "message": "$chain$上にあります。Aaveが現在これを受け入れています。",
+    "englishSource": "It is on $chain$. Aave takes it now.",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowPendingBack": {
+    "message": "Midenへ向かっています。Breadを閉じても構いません。",
+    "englishSource": "On its way to Miden. You can close Bread."
+  },
+  "borrowDoneMore": {
+    "message": "USDCはMiden上にあります",
+    "englishSource": "The USDC is on Miden"
+  },
+  "borrowDoneTake": {
+    "message": "ETHはMiden上にあります",
+    "englishSource": "The ETH is on Miden"
+  },
+  "borrowDoneSell": {
+    "message": "売却完了。これで負債が減少しました。",
+    "englishSource": "Sold. You owe less now"
+  },
+  "borrowDoneRepay": {
+    "message": "支払済み。現在、あなたの債務は減少しています。",
+    "englishSource": "Paid. You owe less now"
+  },
+  "borrowDoneAdd": {
+    "message": "追加しました。これで余裕ができました",
+    "englishSource": "Added. You have more room now"
+  },
+  "borrowActionSell": {
+    "message": "ETHを売却する",
+    "englishSource": "Sell some ETH"
+  },
+  "borrowActionRoom": {
+    "message": "ETHは下落する可能性があります",
+    "englishSource": "ETH can fall"
+  },
+  "borrowActionLoss": {
+    "message": "売却では損失を被ります",
+    "englishSource": "You lose in a sale"
+  },
+  "borrowActionHave": {
+    "message": "$amount$をお持ちです",
+    "englishSource": "You have $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOver": {
+    "message": "現在の最大額は$amount$です",
+    "englishSource": "The most now is $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverHave": {
+    "message": "最大$amount$まで送金できます",
+    "englishSource": "You can send up to $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionOverFees": {
+    "message": "手数料を含めると、これは$amount$以上になります。",
+    "englishSource": "With the fees, this is more than your $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionRoomChip": {
+    "message": "$percent$ルーム",
+    "englishSource": "$percent$ room",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionHalf": {
+    "message": "Half",
+    "englishSource": "Half"
+  },
+  "borrowActionSellPart": {
+    "message": "今すぐ$amount$を売却できます。その後、さらに売却することも可能です。",
+    "englishSource": "You can sell $amount$ now. Sell again after that for more.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowActionShort": {
+    "message": "お持ちのUSDCは、ローン全額をカバーするものではありません。",
+    "englishSource": "Your USDC does not cover the whole loan."
+  },
+  "borrowSwipeTake": {
+    "message": "スワイプして引き出す",
+    "englishSource": "Swipe to take out"
+  },
+  "borrowSwipeSell": {
+    "message": "スワイプして売却",
+    "englishSource": "Swipe to sell"
+  },
+  "borrowSwipeRepay": {
+    "message": "スワイプして返済",
+    "englishSource": "Swipe to repay"
+  },
+  "borrowSwipeAll": {
+    "message": "スワイプして閉じる",
+    "englishSource": "Swipe to close"
+  },
+  "borrowSwipeAdd": {
+    "message": "スワイプして追加",
+    "englishSource": "Swipe to add"
+  },
+  "borrowClosingTitle": {
+    "message": "ローンの完済",
+    "englishSource": "Closing your loan"
+  },
+  "borrowClosingStepSend": {
+    "message": "USDCは$chain$に送金されます",
+    "englishSource": "USDC goes to $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowClosingStepPay": {
+    "message": "ローンは返済されます",
+    "englishSource": "The loan is paid back"
+  },
+  "borrowClosingStepTake": {
+    "message": "AaveはあなたのETHを解放します",
+    "englishSource": "Aave frees your ETH"
+  },
+  "borrowClosingStepReturn": {
+    "message": "ETHがMidenに登場",
+    "englishSource": "ETH comes to Miden"
+  },
+  "borrowStepUnlock": {
+    "message": "あなたのETHは$chain$で待機しています",
+    "englishSource": "Your ETH waits on $chain$",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      }
+    }
+  },
+  "borrowUnlockBody": {
+    "message": "この処理は安全ですが、通常より時間がかかります。お客様が何かを行う必要はありません。",
+    "englishSource": "It is safe, and takes longer than usual. You have nothing to do."
+  },
+  "borrowClosedTitle": {
+    "message": "あなたのETHが戻ってきました",
+    "englishSource": "Your ETH is back"
+  },
+  "borrowClosedPlain": {
+    "message": "お客様のローンは完済されました",
+    "englishSource": "Your loan is closed"
+  },
+  "borrowClosedBack": {
+    "message": "Midenに戻る",
+    "englishSource": "Back on Miden"
+  },
+  "borrowClosedBorrowed": {
+    "message": "あなたは借りた",
+    "englishSource": "You borrowed"
+  },
+  "borrowClosedInterest": {
+    "message": "支払った利息",
+    "englishSource": "Interest you paid"
+  },
+  "borrowClosedOpen": {
+    "message": "営業日",
+    "englishSource": "Days open"
+  },
+  "borrowClosedToday": {
+    "message": "1未満",
+    "englishSource": "Less than 1"
+  },
+  "borrowClosedAgain": {
+    "message": "再度借りる",
+    "englishSource": "Borrow again"
+  },
+  "borrowHomeOpening": {
+    "message": "開設について。Breadは閉鎖することができます。",
+    "englishSource": "Opening. You can close Bread."
+  },
+  "borrowHomeClosing": {
+    "message": "お客様のETHは返還される途中です",
+    "englishSource": "Your ETH is on its way back"
+  },
+  "borrowHomeRefused": {
+    "message": "取引は成立しませんでした。お客様のETHは安全です。",
+    "englishSource": "It did not open. Your ETH is safe."
   }
 }
