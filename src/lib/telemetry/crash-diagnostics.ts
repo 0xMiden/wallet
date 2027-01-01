@@ -55,7 +55,17 @@ import {
 } from './guardian-proving-diagnostics';
 import { snapshotHotKeyHardware, type HotKeyHardwareDiagnostics } from './hot-key-diagnostics';
 import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
-import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
+import {
+  OFFSCREEN_DEADLINE_EXTRA_KEYS,
+  snapshotOffscreenDeadlineFacts,
+  snapshotOffscreenDeadlineForCrash,
+  snapshotOffscreenTransportForCrash,
+  snapshotTimeoutOriginForCrash,
+  type OffscreenDeadlineDiagnostics,
+  type OffscreenDeadlineFacts,
+  type OffscreenTransportDiagnostics,
+  type TimeoutOrigin
+} from './offscreen-deadline-diagnostics';
 import {
   annotateOffscreenGuardian,
   snapshotOffscreenGuardian,
@@ -286,6 +296,7 @@ export type CrashDiagnostics = Partial<
     HotKeyHardwareDiagnostics &
     KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
+    OffscreenDeadlineFacts & { timeoutOrigin: TimeoutOrigin } & OffscreenTransportDiagnostics &
     ProofFreshnessUnknownDiagnostics &
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
@@ -968,6 +979,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'kernelProgramTextShape',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
+    ...OFFSCREEN_DEADLINE_EXTRA_KEYS,
     'queueAdmissionObservation',
     'queueSighting',
     'preflightSync',
@@ -1016,6 +1028,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   Object.assign(snapshot, snapshotHotKeyHardware(error));
   Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
+  Object.assign(snapshot, snapshotOffscreenDeadlineFacts(error));
+  const timeoutOrigin = snapshotTimeoutOriginForCrash(error);
+  if (timeoutOrigin !== undefined) snapshot.timeoutOrigin = timeoutOrigin;
+  Object.assign(snapshot, snapshotOffscreenTransportForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
   Object.assign(snapshot, snapshotStateConflictReport(error));
   const uiProducer = snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface);

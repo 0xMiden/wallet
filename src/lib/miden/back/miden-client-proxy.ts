@@ -109,8 +109,13 @@ import {
 } from 'lib/telemetry/kernel-program-diagnostics';
 import {
   annotateOffscreenDeadline,
+  annotateOffscreenTransport,
+  annotateTimeoutOrigin,
+  classifyOffscreenTransportError,
   OFFSCREEN_DEADLINE_METHODS,
-  type OffscreenDeadlineStage
+  validateTimeoutOrigin,
+  type OffscreenDeadlineStage,
+  type OffscreenTransportCallSite
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
   annotateOffscreenGuardian,
@@ -757,6 +762,15 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             );
             if (offscreenGuardian) annotateOffscreenGuardian(error, offscreenGuardian);
           }
+          if (
+            errorName.ownValid &&
+            (errorName.value === undefined ||
+              (typeof errorName.value === 'string' && !isOffscreenReconstructedErrorName(errorName.value))) &&
+            error.name === 'Error'
+          ) {
+            const timeoutOrigin = validateTimeoutOrigin(safeOwnDiagnosticData(resp, 'errorTimeoutOrigin'));
+            if (timeoutOrigin && timeoutOrigin !== 'unclassified') annotateTimeoutOrigin(error, timeoutOrigin);
+          }
         }
       } catch {
         /* Diagnostic reads cannot replace the operation's rejection. */
@@ -823,13 +837,14 @@ function transportReasonOf(error: unknown): OffscreenTransportReason {
 }
 
 /** Preserve the abort class for settlement, whatever caused the browser messaging failure. */
-function finishOpError(op_id: string, err: unknown): void {
+function finishOpError(op_id: string, err: unknown, callSite: OffscreenTransportCallSite = 'async_reject'): void {
   const op = takeInFlight(op_id);
   if (!op) return;
   const aborted = new OperationAbortedError(op_id, 'transport', {
     started: op.started,
     transportReason: transportReasonOf(err)
   });
+  annotateOffscreenTransport(aborted, classifyOffscreenTransportError(err, callSite));
   aborted.cause = err;
   op.reject(aborted);
 }
@@ -1105,10 +1120,10 @@ async function dispatchOp(
     try {
       Promise.resolve(chrome.runtime.sendMessage(envelope)).then(
         resp => finishOp(op_id, resp as OffscreenCallResponse | undefined),
-        err => finishOpError(op_id, err)
+        err => finishOpError(op_id, err, 'async_reject')
       );
     } catch (err) {
-      finishOpError(op_id, err);
+      finishOpError(op_id, err, 'sync_throw');
     }
   });
 }
