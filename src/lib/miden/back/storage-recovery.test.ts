@@ -20,6 +20,8 @@ const mockGetWasmOrThrow = jest.fn(async () => ({}));
 const mockGetAccountDetails = jest.fn();
 const mockRpcClientFree = jest.fn();
 let mockRunsWasmInThisRealm = true;
+let mockNetworkName = 'mainnet';
+let mockRpcUrl = 'https://node.invalid';
 const mockProxyGetAccount = jest.fn();
 const mockProxyListRecoveryNoteFilesPage = jest.fn();
 const mockProxyImportPublicAccountBytes = jest.fn();
@@ -54,7 +56,10 @@ jest.mock('lib/secure-hot-key/commitment', () => ({
   ...jest.requireActual('lib/secure-hot-key/commitment'),
   commitmentFromPublicKeyHex: async () => '0xcommitment'
 }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveRpcUrl: () => 'https://node.invalid' }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => mockNetworkName,
+  getEffectiveRpcUrl: () => mockRpcUrl
+}));
 jest.mock('lib/telemetry/storage-recovery-diagnostics', () => ({
   reportWalletStorageRecoveryFailed: (...args: unknown[]) => mockReportWalletStorageRecoveryFailed(...args),
   reportWalletStorageUnavailable: (...args: unknown[]) => mockReportWalletStorageUnavailable(...args)
@@ -109,7 +114,7 @@ jest.mock('../repo', () => ({
     orderBy: () => ({ reverse: () => ({ limit: () => ({ toArray: async () => [] }) }) }),
     where: () => ({ aboveOrEqual: () => ({ filter: () => mockSpendingHistory }) })
   },
-  spendingLimits: { toArray: async () => [] },
+  spendingLimits: { toArray: () => mockListSpendingLimits() },
   readWalletStoreGeneration: jest.fn(),
   writeWalletStoreGeneration: jest.fn()
 }));
@@ -151,6 +156,7 @@ const mockReloadOffscreenClient = jest.fn<Promise<boolean>, [recoveryStore?: Sdk
 const mockGetQuarantinedNoteIds = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetQuarantinedNoteCommitments = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetTransaction = jest.fn<Promise<ITransaction | undefined>, [string]>();
+const mockListSpendingLimits = jest.fn<Promise<unknown[]>, []>(async () => []);
 const mockBlockCommitment = jest.fn<Promise<string>, [number]>();
 const mockNullifierHeight = jest.fn<Promise<number | undefined>, [string, number, number]>();
 const testAccount: WalletAccount = {
@@ -219,6 +225,8 @@ beforeEach(() => {
   mockCanonicalWalletAccountId.mockImplementation((id: string) => id);
   mockGetWasmOrThrow.mockResolvedValue({});
   mockRunsWasmInThisRealm = true;
+  mockNetworkName = 'mainnet';
+  mockRpcUrl = 'https://node.invalid';
   mockFetchSeedPhraseStatus.mockResolvedValue('stored');
   mockSignWord.mockResolvedValue('0xsig');
   jest.mocked(WalletSigner).mockImplementation(() => ({}) as WalletSigner);
@@ -240,6 +248,7 @@ beforeEach(() => {
   mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
   mockGetQuarantinedNoteIds.mockResolvedValue(new Set());
   mockGetQuarantinedNoteCommitments.mockResolvedValue(new Set());
+  mockListSpendingLimits.mockResolvedValue([]);
   mockWriteStorage.mockImplementation(async (key, value) => {
     mockStorage.set(key, value);
   });
@@ -2770,10 +2779,104 @@ describe('retainWalletTransfer submit-gate failure tags', () => {
     expect(readSubmitGateRecordFailureReason(wrappedErr)).toBe('retain_row_unmarked');
   });
 
+  it('tags Dexie read throws as retain_dexie_read and rethrows the original error', async () => {
+    const txReadErr = new Error('transactions get failed');
+    mockGetTransaction.mockRejectedValueOnce(txReadErr);
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    await expect(retainWalletTransfer('tx-dexie-tx')).rejects.toBe(txReadErr);
+    expect(readSubmitGateRecordFailureReason(txReadErr)).toBe('retain_dexie_read');
+
+    const limitsErr = new Error('spending limits toArray failed');
+    mockGetTransaction.mockResolvedValueOnce({ id: 'tx-dexie-lim', mayHaveSubmitted: true } as ITransaction);
+    mockListSpendingLimits.mockRejectedValueOnce(limitsErr);
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    await expect(retainWalletTransfer('tx-dexie-lim')).rejects.toBe(limitsErr);
+    expect(readSubmitGateRecordFailureReason(limitsErr)).toBe('retain_dexie_read');
+  });
+
+  it('tags serializeRecoveryTransfer throws as retain_serialize and rethrows the original error', async () => {
+    const serializeErr = new TypeError('cannot serialize value');
+    mockGetTransaction.mockResolvedValueOnce({ id: 'tx-ser', mayHaveSubmitted: true } as ITransaction);
+    jest.mocked(Repo.serializeRecoveryTransfer).mockImplementationOnce(() => {
+      throw serializeErr;
+    });
+    mockJournal.retain.mockImplementationOnce(async (update: (data: unknown) => Promise<unknown>) =>
+      update({ accounts: [], notes: [], transfers: {}, limits: [] })
+    );
+    await expect(retainWalletTransfer('tx-ser')).rejects.toBe(serializeErr);
+    expect(readSubmitGateRecordFailureReason(serializeErr)).toBe('retain_serialize');
+  });
+
   it('tags other retain throws as retain_failed and rethrows the original error', async () => {
     const retainErr = new Error('quota exceeded');
     mockJournal.retain.mockRejectedValueOnce(retainErr);
     await expect(retainWalletTransfer('tx-retain-err')).rejects.toBe(retainErr);
     expect(readSubmitGateRecordFailureReason(retainErr)).toBe('retain_failed');
+  });
+
+  it('orders assertCurrent tags: wallet_locked, replaced vault, retain_network_changed, then RPC drift', async () => {
+    const origVault = mockSession.vault;
+
+    mockJournal.retain.mockImplementationOnce(async (_update: unknown, assertCurrent: () => void) => {
+      mockNetworkName = 'testnet';
+      mockRpcUrl = 'https://testnet.node.invalid';
+      assertCurrent();
+    });
+    try {
+      const networkSwitchErr = await retainWalletTransfer('tx-network-switch').catch((e: unknown) => e);
+      expect(networkSwitchErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+      expect(readSubmitGateRecordFailureReason(networkSwitchErr)).toBe('retain_network_changed');
+    } finally {
+      mockNetworkName = 'mainnet';
+      mockRpcUrl = 'https://node.invalid';
+    }
+
+    mockJournal.retain.mockImplementationOnce(async (_update: unknown, assertCurrent: () => void) => {
+      mockRpcUrl = 'https://other.node.invalid';
+      assertCurrent();
+    });
+    try {
+      const rpcDriftErr = await retainWalletTransfer('tx-rpc-drift').catch((e: unknown) => e);
+      expect(rpcDriftErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+      expect(readSubmitGateRecordFailureReason(rpcDriftErr)).toBe('storage_unavailable');
+    } finally {
+      mockRpcUrl = 'https://node.invalid';
+    }
+
+    mockJournal.retain.mockImplementationOnce(async (_update: unknown, assertCurrent: () => void) => {
+      (mockSession as { vault: typeof origVault | null }).vault = null;
+      mockNetworkName = 'testnet';
+      mockRpcUrl = 'https://testnet.node.invalid';
+      assertCurrent();
+    });
+    try {
+      const lockedAndSwitchedErr = await retainWalletTransfer('tx-lock-and-switch').catch((e: unknown) => e);
+      expect(lockedAndSwitchedErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+      expect(readSubmitGateRecordFailureReason(lockedAndSwitchedErr)).toBe('wallet_locked');
+    } finally {
+      mockSession.vault = origVault;
+      mockNetworkName = 'mainnet';
+      mockRpcUrl = 'https://node.invalid';
+    }
+
+    mockJournal.retain.mockImplementationOnce(async (_update: unknown, assertCurrent: () => void) => {
+      mockSession.vault = { ...origVault };
+      mockNetworkName = 'testnet';
+      mockRpcUrl = 'https://testnet.node.invalid';
+      assertCurrent();
+    });
+    try {
+      const replacedAndSwitchedErr = await retainWalletTransfer('tx-replace-and-switch').catch((e: unknown) => e);
+      expect(replacedAndSwitchedErr).toBeInstanceOf(storageHealth.WalletStorageUnavailableError);
+      expect(readSubmitGateRecordFailureReason(replacedAndSwitchedErr)).toBe('storage_unavailable');
+    } finally {
+      mockSession.vault = origVault;
+      mockNetworkName = 'mainnet';
+      mockRpcUrl = 'https://node.invalid';
+    }
   });
 });

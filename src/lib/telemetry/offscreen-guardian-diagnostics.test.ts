@@ -140,6 +140,20 @@ describe('offscreen guardian diagnostics', () => {
           offscreenGuardianSubmitGateReason: reason
         })
       ).toBeDefined();
+      if (reason === 'none') continue;
+      const err = new Error('retain sub-reason');
+      markSubmitGateRecordFailure(err, reason);
+      markSubmitGateRecordFailure(err, 'retain_failed');
+      expect(readSubmitGateRecordFailureReason(err)).toBe(reason);
+      const gateErr = new Error('gate refusal');
+      markSubmitGateRefusal(gateErr, toOffscreenSubmitGateFailureReason(reason));
+      expect(buildOffscreenGuardianDiagnostics(gateErr, 'submit_gate', 'initial')).toEqual({
+        offscreenGuardianSubstep: 'submit_gate',
+        offscreenGuardianPass: 'initial',
+        offscreenGuardianErrorClass: 'submit_gate_refused',
+        offscreenGuardianSignReason: 'none',
+        offscreenGuardianSubmitGateReason: reason
+      });
     }
   });
 

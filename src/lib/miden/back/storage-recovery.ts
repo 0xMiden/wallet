@@ -1,7 +1,7 @@
 import { Account, getWasmOrThrow, NoteFile } from '@miden-sdk/miden-sdk/lazy';
 import { GuardianHttpClient } from '@openzeppelin/guardian-client';
 
-import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import type { WalletAccount, WalletStorageRecoveryResult } from 'lib/shared/types';
@@ -35,6 +35,7 @@ import { ID_ONLY_NOTE_TYPE, isPublicAccountUnavailableError } from '../sdk/stora
 import { chooseSdkRecoveryStore } from '../sdk/store-name';
 import { isWasmTrap, readWasmHandle } from '../sdk/wasm-handle';
 import { MAX_WINDOW_SECONDS } from '../spending-limits/policy';
+import type { PersistedSpendingLimit } from '../spending-limits/types';
 import {
   clearVerifiedStorageFailure,
   getWalletStorageFailure,
@@ -180,23 +181,53 @@ export async function retainWalletTransfer(id: string): Promise<void> {
     return await withUnlocked(async ({ vault }) => {
       entered = true;
       const rpc = getEffectiveRpcUrl();
+      const network = getEffectiveNetworkName();
       const assertCurrent = () => {
         const currentVault = store.getState().vault;
-        if (currentVault !== vault || getEffectiveRpcUrl() !== rpc) {
+        if (currentVault === null) {
           const err = new WalletStorageUnavailableError();
-          markSubmitGateRecordFailure(err, currentVault === null ? 'wallet_locked' : 'storage_unavailable');
+          markSubmitGateRecordFailure(err, 'wallet_locked');
+          throw err;
+        }
+        if (currentVault !== vault) {
+          const err = new WalletStorageUnavailableError();
+          markSubmitGateRecordFailure(err, 'storage_unavailable');
+          throw err;
+        }
+        if (getEffectiveNetworkName() !== network) {
+          const err = new WalletStorageUnavailableError();
+          markSubmitGateRecordFailure(err, 'retain_network_changed');
+          throw err;
+        }
+        if (getEffectiveRpcUrl() !== rpc) {
+          const err = new WalletStorageUnavailableError();
+          markSubmitGateRecordFailure(err, 'storage_unavailable');
           throw err;
         }
       };
       try {
         await vault.storageJournal.retain(async data => {
-          const [row, limits] = await Promise.all([Repo.transactions.get(id), Repo.spendingLimits.toArray()]);
+          let row: ITransaction | undefined;
+          let limits: PersistedSpendingLimit[];
+          try {
+            [row, limits] = await Promise.all([Repo.transactions.get(id), Repo.spendingLimits.toArray()]);
+          } catch (err) {
+            markSubmitGateRecordFailure(err, 'retain_dexie_read');
+            throw err;
+          }
           if (!row || row.mayHaveSubmitted !== true) {
             const err = new WalletStorageUnavailableError();
             markSubmitGateRecordFailure(err, 'retain_row_unmarked');
             throw err;
           }
-          return { ...data, limits, transfers: { ...data.transfers, [id]: Repo.serializeRecoveryTransfer(row) } };
+          let serialized: string;
+          try {
+            serialized = Repo.serializeRecoveryTransfer(row);
+          } catch (err) {
+            markSubmitGateRecordFailure(err, 'retain_serialize');
+            throw err;
+          }
+          return { ...data, limits, transfers: { ...data.transfers, [id]: serialized } };
         }, assertCurrent);
       } catch (err) {
         markSubmitGateRecordFailure(err, 'retain_failed');
