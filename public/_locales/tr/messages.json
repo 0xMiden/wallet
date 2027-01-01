@@ -11307,8 +11307,8 @@
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
   "bridgeWithdrawalRelayEffectNoFee": {
-    "message": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
-    "englishSource": "(untranslated)"
+    "message": "Bu işlem, bu kilit için zorunlu para çekme özelliğini devre dışı bırakır. Halihazırda geri kazanılmış fonlar, para yatırma adresinizde kalır. Yeni bir geri kazanım talebi, yeni bir bekleme süresini başlatır.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Bağlı EVM cüzdanınızı açın ve $network$ üzerindeki işlemi onaylayın. Onay gelene kadar burada bekleyin.",

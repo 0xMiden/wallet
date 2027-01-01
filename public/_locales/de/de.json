@@ -2424,6 +2424,7 @@
   "bridgeWithdrawalDisabling": "Deaktivieren…",
   "bridgeWithdrawalEffect": "Dadurch wird die erzwungene Entnahme für diese Sperre deaktiviert. Bereits wiederhergestellte Guthaben verbleiben in Ihrer Wallet. Eine neue Wiederherstellungsanfrage löst eine neue Wartezeit aus. Für diese Transaktion fällt eine Netzwerkgebühr an.",
   "bridgeWithdrawalRelayEffect": "Dadurch wird die erzwungene Entnahme für diese Sperre deaktiviert. Bereits wiederhergestellte Guthaben verbleiben an Ihrer Einzahlungsadresse. Eine neue Wiederherstellungsanfrage löst eine neue Wartezeit aus. Das Relay übernimmt die Netzwerkgebühr für Sie.",
+  "bridgeWithdrawalRelayEffectNoFee": "Dadurch wird die erzwungene Auszahlung für diese Sperre deaktiviert. Bereits wiederhergestellte Guthaben verbleiben an Ihrer Einzahlungsadresse. Eine neue Wiederherstellungsanfrage löst eine neue Wartezeit aus.",
   "bridgeWithdrawalWalletPrompt": "Öffnen Sie Ihre verbundene EVM-Wallet und genehmigen Sie die Transaktion auf $network$. Warten Sie hier auf die Bestätigung.",
   "bridgeWithdrawalUseCircle": "Verwenden Sie stattdessen „Circle“",
   "bridgeWithdrawalUseSlow": "Verwenden Sie stattdessen „Slow Bridge“",

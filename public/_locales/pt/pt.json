@@ -2425,6 +2425,7 @@
   "bridgeWithdrawalDisabling": "Desativar…",
   "bridgeWithdrawalEffect": "Isso desativa a retirada forçada para esse bloqueio. Os fundos já recuperados permanecem na sua carteira. Uma nova solicitação de recuperação inicia um novo período de espera. Essa transação exige uma taxa de rede.",
   "bridgeWithdrawalRelayEffect": "Isso desativa a retirada forçada para esse bloqueio. Os fundos já recuperados permanecem no seu endereço de depósito. Uma nova solicitação de recuperação inicia um novo período de espera. O relé paga a taxa de rede para você.",
+  "bridgeWithdrawalRelayEffectNoFee": "Isso desativa a retirada forçada para esse bloqueio. Os fundos já recuperados permanecem no seu endereço de depósito. Uma nova solicitação de recuperação inicia um novo período de espera.",
   "bridgeWithdrawalWalletPrompt": "Abra sua carteira EVM conectada e aprove a transação na $network$. Aguarde aqui pela confirmação.",
   "bridgeWithdrawalUseCircle": "Use “Circle” em vez disso",
   "bridgeWithdrawalUseSlow": "Use “Slow bridge” em vez disso",

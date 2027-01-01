@@ -2428,6 +2428,7 @@
   "bridgeWithdrawalDisabling": "Désactiver…",
   "bridgeWithdrawalEffect": "Cela désactive le retrait forcé pour ce verrou. Les fonds déjà récupérés restent dans votre portefeuille. Une nouvelle demande de récupération déclenche une nouvelle période d’attente. Cette transaction nécessite des frais de réseau.",
   "bridgeWithdrawalRelayEffect": "Cela désactive le retrait forcé pour ce verrou. Les fonds déjà récupérés restent à votre adresse de dépôt. Une nouvelle demande de récupération déclenche une nouvelle période d’attente. Le relais prend en charge les frais de réseau à votre place.",
+  "bridgeWithdrawalRelayEffectNoFee": "Cela désactive le retrait forcé pour ce verrou. Les fonds déjà récupérés restent à votre adresse de dépôt. Une nouvelle demande de récupération déclenche une nouvelle période d’attente.",
   "bridgeWithdrawalWalletPrompt": "Ouvrez votre portefeuille EVM connecté et validez la transaction sur $network$. Attendez ici la confirmation.",
   "bridgeWithdrawalUseCircle": "Utilisez plutôt Circle",
   "bridgeWithdrawalUseSlow": "Utilisez plutôt « Slow bridge »",

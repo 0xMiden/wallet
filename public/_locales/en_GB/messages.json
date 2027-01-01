@@ -11306,7 +11306,7 @@
   },
   "bridgeWithdrawalRelayEffectNoFee": {
     "message": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
-    "englishSource": "(untranslated)"
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Open your connected EVM wallet and approve the transaction on $network$. Wait here for confirmation.",

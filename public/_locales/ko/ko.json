@@ -2434,6 +2434,7 @@
   "bridgeWithdrawalDisabling": "비활성화…",
   "bridgeWithdrawalEffect": "이렇게 하면 해당 잠금에 대한 강제 인출이 해제됩니다. 이미 복구된 자금은 지갑에 그대로 남아 있습니다. 새로운 복구 요청을 하면 새로운 대기 기간이 시작됩니다. 이 거래에는 네트워크 수수료가 필요합니다.",
   "bridgeWithdrawalRelayEffect": "이렇게 하면 해당 잠금에 대한 강제 인출이 해제됩니다. 이미 복구된 자금은 귀하의 예치 주소에 그대로 남아 있습니다. 새로운 복구 요청을 하면 새로운 대기 기간이 시작됩니다. 릴레이가 귀하를 대신해 네트워크 수수료를 지불합니다.",
+  "bridgeWithdrawalRelayEffectNoFee": "이렇게 하면 해당 잠금에 대한 강제 인출이 해제됩니다. 이미 복구된 자금은 귀하의 예치 주소에 그대로 남아 있습니다. 새로운 복구 요청을 하면 새로운 대기 기간이 시작됩니다.",
   "bridgeWithdrawalWalletPrompt": "연결된 EVM 지갑을 열고 $network$에서 거래를 승인하십시오. 여기서 확인이 완료될 때까지 기다리십시오.",
   "bridgeWithdrawalUseCircle": "대신 'Circle'을 사용하십시오.",
   "bridgeWithdrawalUseSlow": "대신 '슬로우 브리지(Slow bridge)'를 사용하십시오.",

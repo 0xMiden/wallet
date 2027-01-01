@@ -2432,6 +2432,7 @@
   "bridgeWithdrawalDisabling": "Devre dışı bırakma…",
   "bridgeWithdrawalEffect": "Bu işlem, bu kilit için zorunlu para çekme özelliğini devre dışı bırakır. Halihazırda kurtarılmış olan fonlar cüzdanınızda kalır. Yeni bir kurtarma talebi, yeni bir bekleme süresini başlatır. Bu işlem için ağ ücreti ödenmesi gerekir.",
   "bridgeWithdrawalRelayEffect": "Bu, bu kilit için zorunlu çekilme özelliğini devre dışı bırakır. Zaten geri kazanılmış fonlar, para yatırma adresinizde kalır. Yeni bir geri kazanım talebi, yeni bir bekleme süresini başlatır. Aktarıcı, ağ ücretini sizin adınıza öder.",
+  "bridgeWithdrawalRelayEffectNoFee": "Bu işlem, bu kilit için zorunlu para çekme özelliğini devre dışı bırakır. Halihazırda geri kazanılmış fonlar, para yatırma adresinizde kalır. Yeni bir geri kazanım talebi, yeni bir bekleme süresini başlatır.",
   "bridgeWithdrawalWalletPrompt": "Bağlı EVM cüzdanınızı açın ve $network$ üzerindeki işlemi onaylayın. Onay gelene kadar burada bekleyin.",
   "bridgeWithdrawalUseCircle": "Bunun yerine Circle'ı kullanın",
   "bridgeWithdrawalUseSlow": "Bunun yerine \"Slow bridge\" ifadesini kullanın",

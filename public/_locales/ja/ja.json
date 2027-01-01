@@ -2434,6 +2434,7 @@
   "bridgeWithdrawalDisabling": "無効化…",
   "bridgeWithdrawalEffect": "これにより、このロックの強制引き出しが無効になります。すでに復元された資金はウォレットに残ります。新しい復元リクエストを行うと、新たな待機期間が開始されます。この取引にはネットワーク手数料が必要です。",
   "bridgeWithdrawalRelayEffect": "これにより、このロックの強制引き出しが無効になります。すでに回復された資金は、お客様の預入アドレスに残ります。新しい回復リクエストを行うと、新たな待機期間が開始されます。中継サーバーがネットワーク手数料を代わりに支払います。",
+  "bridgeWithdrawalRelayEffectNoFee": "これにより、このロックの強制引き出しが無効になります。すでに回復された資金は、お客様の預入アドレスに残ります。新しい回復リクエストを行うと、新たな待機期間が開始されます。",
   "bridgeWithdrawalWalletPrompt": "接続済みのEVMウォレットを開き、$network$上で取引を承認してください。ここで確認が完了するまでお待ちください。",
   "bridgeWithdrawalUseCircle": "代わりに「Circle」を使用してください",
   "bridgeWithdrawalUseSlow": "代わりに「Slow bridge」を使用してください",

@@ -2434,6 +2434,7 @@
   "bridgeWithdrawalDisabling": "Disabling…",
   "bridgeWithdrawalEffect": "This turns off forced withdrawal for this lock. Funds already recovered stay in your wallet. A new recovery request starts a new waiting period. This transaction requires a network fee.",
   "bridgeWithdrawalRelayEffect": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you.",
+  "bridgeWithdrawalRelayEffectNoFee": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
   "bridgeWithdrawalWalletPrompt": "Open your connected EVM wallet and approve the transaction on $network$. Wait here for confirmation.",
   "bridgeWithdrawalUseCircle": "Use Circle instead",
   "bridgeWithdrawalUseSlow": "Use Slow bridge instead",

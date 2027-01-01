@@ -11315,8 +11315,8 @@
     "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period. The relay pays the network fee for you."
   },
   "bridgeWithdrawalRelayEffectNoFee": {
-    "message": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period.",
-    "englishSource": "(untranslated)"
+    "message": "Dadurch wird die erzwungene Auszahlung für diese Sperre deaktiviert. Bereits wiederhergestellte Guthaben verbleiben an Ihrer Einzahlungsadresse. Eine neue Wiederherstellungsanfrage löst eine neue Wartezeit aus.",
+    "englishSource": "This turns off forced withdrawal for this lock. Funds already recovered stay at your deposit address. A new recovery request starts a new waiting period."
   },
   "bridgeWithdrawalWalletPrompt": {
     "message": "Öffnen Sie Ihre verbundene EVM-Wallet und genehmigen Sie die Transaktion auf $network$. Warten Sie hier auf die Bestätigung.",

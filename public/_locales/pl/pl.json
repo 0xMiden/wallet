@@ -2429,6 +2429,7 @@
   "bridgeWithdrawalDisabling": "Wyłączanie…",
   "bridgeWithdrawalEffect": "Spowoduje to wyłączenie wymuszonej wypłaty dla tej blokady. Środki już odzyskane pozostają w Twoim portfelu. Nowe żądanie odzyskania środków rozpoczyna nowy okres oczekiwania. Ta transakcja wymaga uiszczenia opłaty sieciowej.",
   "bridgeWithdrawalRelayEffect": "Spowoduje to wyłączenie wymuszonej wypłaty dla tej blokady. Środki już odzyskane pozostają na Twoim adresie depozytowym. Nowe zgłoszenie odzyskania środków rozpoczyna nowy okres oczekiwania. Przekaźnik pokrywa opłatę sieciową w Twoim imieniu.",
+  "bridgeWithdrawalRelayEffectNoFee": "Spowoduje to wyłączenie wymuszonej wypłaty dla tej blokady. Środki już odzyskane pozostają na Twoim adresie depozytowym. Nowe zgłoszenie odzyskania środków rozpoczyna nowy okres oczekiwania.",
   "bridgeWithdrawalWalletPrompt": "Otwórz połączony portfel EVM i zatwierdź transakcję w sieci $network$. Poczekaj tutaj na potwierdzenie.",
   "bridgeWithdrawalUseCircle": "Zamiast tego używaj Circle",
   "bridgeWithdrawalUseSlow": "Zamiast tego używaj terminu „Slow bridge”",

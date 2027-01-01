@@ -2434,6 +2434,7 @@
   "bridgeWithdrawalDisabling": "禁用……",
   "bridgeWithdrawalEffect": "这将关闭该锁的强制提现功能。已恢复的资金仍保留在您的钱包中。新的恢复请求将开始新的等待期。此交易需要支付网络手续费。",
   "bridgeWithdrawalRelayEffect": "这将关闭该锁的强制提现功能。已恢复的资金将保留在您的存款地址中。新的恢复请求将启动新的等待期。中继器将为您支付网络手续费。",
+  "bridgeWithdrawalRelayEffectNoFee": "这将关闭该锁的强制提现功能。已恢复的资金将保留在您的存款地址中。新的恢复请求将开始新的等待期。",
   "bridgeWithdrawalWalletPrompt": "打开您已连接的 EVM 钱包，并在 $network$ 上批准该交易。请在此处等待确认。",
   "bridgeWithdrawalUseCircle": "请改用 Circle",
   "bridgeWithdrawalUseSlow": "请改用“Slow bridge”",
