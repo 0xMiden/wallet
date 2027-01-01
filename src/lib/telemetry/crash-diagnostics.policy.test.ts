@@ -157,6 +157,7 @@ import {
   WALLET_STORAGE_RECOVERY_STAGES
 } from './storage-recovery-contract';
 import {
+  APPROVAL_EXPIRED_REEXECUTIONS,
   BACKPRESSURE_REASONS,
   CANDIDATE_ABANDON_OUTCOMES,
   DEFERRAL_COUNT_BUCKETS,
@@ -164,6 +165,8 @@ import {
   HEAD_OF_LINE_STAGES,
   HEAD_OF_LINE_STATUSES,
   HEAD_OF_LINE_TYPES,
+  PRE_SUBMIT_DOMINANT_PHASES,
+  PRE_SUBMIT_ELAPSED_BUCKETS,
   PROOF_WINDOW_BUCKETS,
   QUEUE_HIDDEN_BUCKETS,
   QUEUE_LOOP_IDLE_REASONS,
@@ -429,6 +432,10 @@ it.each([
 it.each<[string, readonly string[]]>([
   ['submitApproachHidden', QUEUE_HIDDEN_BUCKETS],
   ['proofWindow', PROOF_WINDOW_BUCKETS],
+  ['preSubmitElapsed', PRE_SUBMIT_ELAPSED_BUCKETS],
+  ['preSubmitHidden', QUEUE_HIDDEN_BUCKETS],
+  ['preSubmitDominantPhase', PRE_SUBMIT_DOMINANT_PHASES],
+  ['approvalExpiredReexecution', APPROVAL_EXPIRED_REEXECUTIONS],
   ['submitHidden', SUBMIT_HIDDEN_ANSWERS],
   ['submitLeg', SUBMIT_LEG_BUCKETS],
   ['stateConflictKind', STATE_CONFLICT_KINDS],
@@ -475,6 +482,10 @@ it('sends the closed submit report under names and values the default scrub leav
   const sent = [
     'submitApproachHidden',
     'proofWindow',
+    'preSubmitElapsed',
+    'preSubmitHidden',
+    'preSubmitDominantPhase',
+    'approvalExpiredReexecution',
     'submitHidden',
     'submitLeg',
     'stateConflictKind',
@@ -541,6 +552,9 @@ it('sends the closed submit report under names and values the default scrub leav
     'epochSolveRevertFamily',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
+    ...PRE_SUBMIT_ELAPSED_BUCKETS,
+    ...PRE_SUBMIT_DOMINANT_PHASES,
+    ...APPROVAL_EXPIRED_REEXECUTIONS,
     ...SUBMIT_HIDDEN_ANSWERS,
     ...SUBMIT_LEG_BUCKETS,
     ...STATE_CONFLICT_KINDS,

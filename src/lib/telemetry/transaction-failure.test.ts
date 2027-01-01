@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { OFFSCREEN_TRANSPORT_REASONS, OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
+import { markFailedReexecution } from 'lib/miden/guardian/proof-freshness';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { isDesktop, isIOS } from 'lib/platform';
 import { signHotDigest } from 'lib/secure-hot-key';
@@ -4145,5 +4146,138 @@ describe('reown absence diagnostics', () => {
         offscreenDeadlineTimer: 'unavailable'
       });
     }
+  });
+});
+
+describe('ERR_MULTISIG_APPROVAL_EXPIRED pre-submit diagnostics', () => {
+  const approvalExpiredError = () =>
+    new Error(
+      `assertion failed with error code: 14711467048979633531 tx ${TX_ID} acct ${ACCOUNT} ${ACCOUNT_HEX} amount=${AMOUNT}`
+    );
+  const context = {
+    preSubmitElapsed: '9m_to_15m',
+    preSubmitHidden: 'half_or_more',
+    preSubmitDominantPhase: 'executing_to_end',
+    proofWindow: 'unavailable'
+  } as const;
+  const reported = (index = 0): unknown => jest.mocked(captureCrash).mock.calls[index]?.[0];
+
+  it('keeps the message identical and emits closed context only on ERR_MULTISIG_APPROVAL_EXPIRED', async () => {
+    const base: TransactionFailure = {
+      type: 'swap',
+      stage: 'proving',
+      delegateTransaction: true,
+      submitCrossing: 'unavailable',
+      error: approvalExpiredError()
+    };
+    reportTransactionFailure(base);
+    reportTransactionFailure({ ...base, approvalExpiredContext: context });
+    reportTransactionFailure({
+      ...base,
+      error: markFailedReexecution(approvalExpiredError()),
+      approvalExpiredContext: context
+    });
+    await settle();
+
+    expect(capturedMessage(1)).toBe(capturedMessage(0));
+    expect(capturedMessage(2)).toBe(capturedMessage(0));
+    expect(snapshotCrashDiagnostics(reported(0))).toMatchObject({
+      approvalExpiredReexecution: 'no'
+    });
+    expect(snapshotCrashDiagnostics(reported(0))).not.toHaveProperty('preSubmitElapsed');
+    expect(snapshotCrashDiagnostics(reported(1))).toMatchObject({
+      ...context,
+      approvalExpiredReexecution: 'no'
+    });
+    expect(snapshotCrashDiagnostics(reported(2))).toMatchObject({
+      ...context,
+      approvalExpiredReexecution: 'yes'
+    });
+    const sent = JSON.stringify(snapshotCrashDiagnostics(reported(1)));
+    for (const leak of [TX_ID, ACCOUNT, ACCOUNT_HEX, AMOUNT, '14711467048979633531']) {
+      expect(sent).not.toContain(leak);
+    }
+    expectNoTransactionData(capturedMessage(1));
+  });
+
+  it('emits closed context on GuardianHttpError wrapping ERR_MULTISIG_APPROVAL_EXPIRED and preserves submit proofWindow', async () => {
+    const wrapped = new GuardianHttpError(
+      500,
+      'Internal Server Error',
+      JSON.stringify({
+        code: 'INTERNAL_ERROR',
+        message: `assertion failed with error code: 14711467048979633531 ${ACCOUNT}`,
+        meta: { retryable: false }
+      })
+    );
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      error: wrapped,
+      proofWindow: '30_to_180_blocks',
+      approvalExpiredContext: context
+    });
+    await settle();
+
+    expect(snapshotCrashDiagnostics(reported(0))).toMatchObject({
+      preSubmitElapsed: '9m_to_15m',
+      preSubmitHidden: 'half_or_more',
+      preSubmitDominantPhase: 'executing_to_end',
+      approvalExpiredReexecution: 'no',
+      proofWindow: '30_to_180_blocks'
+    });
+  });
+
+  it('omits approval-expired context on unrelated errors and wallet-reason failures, and drops forged or accessor fields', async () => {
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      error: new Error(`opaque ${ACCOUNT}`),
+      approvalExpiredContext: context
+    });
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      reason: 'user_cancelled',
+      error: approvalExpiredError(),
+      approvalExpiredContext: context
+    });
+    reportTransactionFailure({
+      type: 'swap',
+      stage: 'proving',
+      error: approvalExpiredError(),
+      approvalExpiredContext: {
+        preSubmitElapsed: ACCOUNT,
+        preSubmitHidden: TX_ID,
+        preSubmitDominantPhase: AMOUNT,
+        proofWindow: ACCOUNT_HEX
+      } as never
+    });
+    const getterFailure: TransactionFailure = {
+      type: 'swap',
+      stage: 'proving',
+      error: approvalExpiredError()
+    };
+    Object.defineProperty(getterFailure, 'approvalExpiredContext', { get: () => context, enumerable: true });
+    reportTransactionFailure(getterFailure);
+    await settle();
+
+    for (const index of [0, 1]) {
+      const sent = snapshotCrashDiagnostics(reported(index));
+      expect(sent).not.toHaveProperty('preSubmitElapsed');
+      expect(sent).not.toHaveProperty('preSubmitHidden');
+      expect(sent).not.toHaveProperty('preSubmitDominantPhase');
+      expect(sent).not.toHaveProperty('approvalExpiredReexecution');
+      expect(sent).not.toHaveProperty('proofWindow');
+    }
+    for (const index of [2, 3]) {
+      const sent = snapshotCrashDiagnostics(reported(index));
+      expect(sent).not.toHaveProperty('preSubmitElapsed');
+      expect(sent).not.toHaveProperty('preSubmitHidden');
+      expect(sent).not.toHaveProperty('preSubmitDominantPhase');
+      expect(sent).not.toHaveProperty('proofWindow');
+      expect(sent).toMatchObject({ approvalExpiredReexecution: 'no' });
+    }
+    expect(JSON.stringify(snapshotCrashDiagnostics(reported(2)))).not.toContain(ACCOUNT);
   });
 });

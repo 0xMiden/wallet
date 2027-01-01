@@ -1,5 +1,6 @@
 import { isOperationAbortedError, OFFSCREEN_TRANSPORT_REASONS } from 'lib/miden/back/offscreen-codec';
 import type { ITransactionStage, ITransactionType } from 'lib/miden/db/types';
+import { isFailedReexecution } from 'lib/miden/guardian/proof-freshness';
 import { classifyKernelProgramDiagnostics } from 'lib/miden/sdk/kernel-program-error';
 import {
   causeChain,
@@ -120,6 +121,8 @@ import {
   type DeferralCountBucket,
   type HeadOfLineSnapshot,
   type PreflightSyncReport,
+  type PreSubmitDominantPhase,
+  type PreSubmitElapsedBucket,
   type ProofWindowBucket,
   type QueueHiddenBucket,
   type QueueLoopIdleReason,
@@ -522,6 +525,13 @@ export interface TransactionFailure {
   submitApproachHidden?: QueueHiddenBucket;
   /** Blocks this attempt's expiration allowed; absent on a row that never reached a submit. */
   proofWindow?: ProofWindowBucket;
+  /** Closed pre-submit context, emitted only on `ERR_MULTISIG_APPROVAL_EXPIRED` failure reports. */
+  approvalExpiredContext?: {
+    preSubmitElapsed?: PreSubmitElapsedBucket;
+    preSubmitHidden?: QueueHiddenBucket;
+    preSubmitDominantPhase?: PreSubmitDominantPhase;
+    proofWindow?: ProofWindowBucket;
+  };
   /** Whether this attempt's committed evidence shows that it reached the submit call. */
   submitCrossing?: (typeof SUBMIT_CROSSINGS)[number];
   /** Milliseconds from the submit stamp to its return; undefined when the row has no submit stamp. */
@@ -1533,6 +1543,11 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       (effectiveQueueSighting === 'not_reached' || effectiveQueueSighting === 'in_progress_gate')
         ? safeOwnDiagnosticData(failure, 'headOfLine')
         : undefined;
+    const isApprovalExpired =
+      reason === undefined &&
+      (identity === 'ERR_MULTISIG_APPROVAL_EXPIRED' || identity.endsWith('; ERR_MULTISIG_APPROVAL_EXPIRED'));
+    const approvalExpired = isApprovalExpired ? safeOwnDiagnosticData(failure, 'approvalExpiredContext') : undefined;
+    const rawProofWindow = safeOwnDiagnosticData(failure, 'proofWindow');
     annotateTerminalReport(report, {
       queueAdmissionObservation:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueAdmissionObservation') : undefined,
@@ -1566,7 +1581,18 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       reapMayHaveSubmitted: safeOwnDiagnosticData(reapFacts, 'mayHaveSubmitted'),
       // Facts of the row's own submit, which stay true whichever report ends it: `submitApproach` sets them only there.
       submitApproachHidden: safeOwnDiagnosticData(failure, 'submitApproachHidden'),
-      proofWindow: safeOwnDiagnosticData(failure, 'proofWindow'),
+      proofWindow:
+        rawProofWindow !== undefined
+          ? rawProofWindow
+          : isApprovalExpired
+            ? safeOwnDiagnosticData(approvalExpired, 'proofWindow')
+            : undefined,
+      preSubmitElapsed: isApprovalExpired ? safeOwnDiagnosticData(approvalExpired, 'preSubmitElapsed') : undefined,
+      preSubmitHidden: isApprovalExpired ? safeOwnDiagnosticData(approvalExpired, 'preSubmitHidden') : undefined,
+      preSubmitDominantPhase: isApprovalExpired
+        ? safeOwnDiagnosticData(approvalExpired, 'preSubmitDominantPhase')
+        : undefined,
+      approvalExpiredReexecution: isApprovalExpired ? (isFailedReexecution(failure.error) ? 'yes' : 'no') : undefined,
       submitHidden: refused ? submitHiddenAnswer(failure.hiddenDuringSubmit) : undefined,
       submitLeg: refused ? submitLegBucket(failure.submitLegMs) : undefined
     });

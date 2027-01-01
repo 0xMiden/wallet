@@ -110,7 +110,12 @@ import {
   queueSightingFor,
   type QueueAdmissionMember
 } from './queue-admission-diagnostics';
-import { attemptSubmitCrossing, hiddenShareBucket, submitApproach } from './submit-approach-diagnostics';
+import {
+  attemptSubmitCrossing,
+  hiddenShareBucket,
+  preSubmitApprovalContext,
+  submitApproach
+} from './submit-approach-diagnostics';
 import { hasPendingBridgeSubmit, queuedUncertainBurn } from './uncertain-burn';
 import { canAwaitVerdict, crossedCandidateNonce, isNoteHoldingRow, upsertEvidenceEntry } from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
@@ -565,6 +570,9 @@ export const cancelTransaction = async (
       hiddenDuringSubmit: hiddenDuringSubmit(committed, returnedAtMs),
       submitLegMs: submitLegMs(committed, returnedAtMs),
       ...expiryWait(committed),
+      ...(failureReason === undefined
+        ? { approvalExpiredContext: preSubmitApprovalContext(committed, returnedAtMs) }
+        : {}),
       ...submitApproach(committed)
     });
   }

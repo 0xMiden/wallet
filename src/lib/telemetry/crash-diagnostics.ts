@@ -989,6 +989,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'reapMayHaveSubmitted',
     'submitApproachHidden',
     'proofWindow',
+    'preSubmitElapsed',
+    'preSubmitHidden',
+    'preSubmitDominantPhase',
+    'approvalExpiredReexecution',
     'submitHidden',
     'submitLeg'
   ] as const)

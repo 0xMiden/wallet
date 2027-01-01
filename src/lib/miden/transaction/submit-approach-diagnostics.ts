@@ -4,7 +4,10 @@ import {
   wasRecordingHiddenTimeAt
 } from 'lib/mobile/background-time';
 import { isMobile } from 'lib/platform';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import type {
+  PreSubmitDominantPhase,
+  PreSubmitElapsedBucket,
   ProofWindowBucket,
   QueueHiddenBucket,
   TerminalReportDiagnostics
@@ -89,3 +92,100 @@ export const submitApproach = (
   reachedSubmit(row)
     ? { submitApproachHidden: submitApproachHiddenBucket(row), proofWindow: proofWindowBucket(row) }
     : {};
+
+const validPositiveMs = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+
+const preSubmitApprovalBounds = (
+  row: ITransaction,
+  returnedAtMs: number
+): { startMs: number | undefined; executingMs: number | undefined; endMs: number | undefined } => {
+  try {
+    const stamps = asRecord(safeOwnDiagnosticData(row, 'stageTimestamps'));
+    const rawCreating = stamps === undefined ? undefined : safeOwnDiagnosticData(stamps, 'creating-proposal');
+    const rawSigning = stamps === undefined ? undefined : safeOwnDiagnosticData(stamps, 'signing-locally');
+    let rawStart: unknown = rawCreating !== undefined ? rawCreating : rawSigning;
+    if (rawStart === undefined) {
+      const candidate = asRecord(safeOwnDiagnosticData(row, 'guardianCandidate'));
+      const attemptId = safeOwnDiagnosticData(row, 'attemptId');
+      if (
+        candidate !== undefined &&
+        typeof attemptId === 'string' &&
+        attemptId.length > 0 &&
+        safeOwnDiagnosticData(candidate, 'attemptId') === attemptId
+      ) {
+        rawStart = safeOwnDiagnosticData(candidate, 'proposedAt');
+      }
+    }
+    const rawSubmitting = stamps === undefined ? undefined : safeOwnDiagnosticData(stamps, 'submitting');
+    const rawEnd: unknown = rawSubmitting !== undefined ? rawSubmitting : returnedAtMs;
+    const rawExecuting = stamps === undefined ? undefined : safeOwnDiagnosticData(stamps, 'executing');
+    return {
+      startMs: validPositiveMs(rawStart),
+      executingMs: validPositiveMs(rawExecuting),
+      endMs: validPositiveMs(rawEnd)
+    };
+  } catch {
+    return { startMs: undefined, executingMs: undefined, endMs: undefined };
+  }
+};
+
+// 540_000 ms aligns with the 180-block Guardian approval window at the 3 s estimated block cadence.
+export const preSubmitElapsedBucket = (row: ITransaction, returnedAtMs: number): PreSubmitElapsedBucket => {
+  const { startMs, endMs } = preSubmitApprovalBounds(row, returnedAtMs);
+  if (startMs === undefined || endMs === undefined) return 'unavailable';
+  const spanMs = endMs - startMs;
+  if (!Number.isFinite(spanMs) || spanMs <= 0) return 'unavailable';
+  if (spanMs < 60_000) return 'under_1m';
+  if (spanMs < 300_000) return '1m_to_5m';
+  if (spanMs < 540_000) return '5m_to_9m';
+  return spanMs < 900_000 ? '9m_to_15m' : 'over_15m';
+};
+
+/** Hidden share from proposal/signing/candidate start to submit stamp or failure return for pre-submit expiry. */
+export const preSubmitHiddenBucket = (row: ITransaction, returnedAtMs: number): QueueHiddenBucket => {
+  if (!isMobile()) return 'not_measured';
+  if (!isBackgroundTimeTrackingInstalled()) return 'unobserved';
+  const { startMs, endMs } = preSubmitApprovalBounds(row, returnedAtMs);
+  if (startMs === undefined || endMs === undefined) return 'unavailable';
+  const spanMs = endMs - startMs;
+  if (!Number.isFinite(spanMs) || spanMs <= 0) return 'unavailable';
+  if (!wasRecordingHiddenTimeAt(startMs)) return 'unobserved';
+  return hiddenShareBucket(hiddenMsBetween(startMs, endMs), spanMs);
+};
+
+/** Whether the pre-submit span was spent mostly before `executing` or from `executing` to submit/failure return. */
+export const preSubmitDominantPhaseBucket = (row: ITransaction, returnedAtMs: number): PreSubmitDominantPhase => {
+  const { startMs, executingMs, endMs } = preSubmitApprovalBounds(row, returnedAtMs);
+  if (startMs === undefined || executingMs === undefined || endMs === undefined) return 'unavailable';
+  const beforeMs = executingMs - startMs;
+  const afterMs = endMs - executingMs;
+  if (!Number.isFinite(beforeMs) || !Number.isFinite(afterMs) || beforeMs < 0 || afterMs < 0) return 'unavailable';
+  if (beforeMs + afterMs <= 0) return 'unavailable';
+  return beforeMs >= afterMs ? 'before_executing' : 'executing_to_end';
+};
+
+const safeProofWindowBucket = (row: ITransaction): ProofWindowBucket => {
+  try {
+    return proofWindowBucket(row);
+  } catch {
+    return 'unavailable';
+  }
+};
+
+/** Closed pre-submit timing, hidden-app, dominant-phase, and proof-window context for approval-expiry reports. */
+export const preSubmitApprovalContext = (
+  row: ITransaction,
+  returnedAtMs: number
+): Pick<
+  TerminalReportDiagnostics,
+  'preSubmitElapsed' | 'preSubmitHidden' | 'preSubmitDominantPhase' | 'proofWindow'
+> => ({
+  preSubmitElapsed: preSubmitElapsedBucket(row, returnedAtMs),
+  preSubmitHidden: preSubmitHiddenBucket(row, returnedAtMs),
+  preSubmitDominantPhase: preSubmitDominantPhaseBucket(row, returnedAtMs),
+  proofWindow: safeProofWindowBucket(row)
+});
