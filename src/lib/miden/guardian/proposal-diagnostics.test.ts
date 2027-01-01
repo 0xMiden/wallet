@@ -43,7 +43,9 @@ const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   createSwitchGuardianProposal: (...args: unknown[]) => mockSwitchProposal(...args),
   exportProposalToJson: () => '{}',
   createProposal: (...args: unknown[]) => mockReclaimProposal(...args),
-  syncState: () => mockSyncState(),
+  syncState() {
+    return mockSyncState.call(this);
+  },
   getOnChainCommitment: () => mockGetOnChainCommitment(),
   syncChain: () => mockMultisigSyncChain(),
   getEffectiveThreshold: () => 1
@@ -794,12 +796,10 @@ describe('chain_sync timeout owner diagnostics', () => {
   it('tags adoptGuardianStateOnce hook timeouts and rotation syncState timeouts', async () => {
     const loaded = await service();
     const phase = { syncing: false, abandoned: false };
-    const multisigInternals = loaded.multisig as unknown as {
+    mockSyncState.mockImplementationOnce(async function (this: {
       getOnChainCommitment: (accountId: string) => Promise<string>;
-      syncChain: () => Promise<void>;
-    };
-    mockSyncState.mockImplementationOnce(async () => {
-      await multisigInternals.getOnChainCommitment('private-account');
+    }) {
+      await this.getOnChainCommitment('private-account');
       return { source: 'local' as const };
     });
     mockGetOnChainCommitment.mockRejectedValueOnce(new Error('commitment read timed out'));
@@ -810,8 +810,8 @@ describe('chain_sync timeout owner diagnostics', () => {
       chainSyncTimeoutOwner: 'adopt_commitment_read'
     });
 
-    mockSyncState.mockImplementationOnce(async () => {
-      await multisigInternals.syncChain();
+    mockSyncState.mockImplementationOnce(async function (this: { syncChain: () => Promise<void> }) {
+      await this.syncChain();
       return { source: 'local' as const };
     });
     mockMultisigSyncChain.mockRejectedValueOnce(new Error('syncChain timed out'));
@@ -866,10 +866,6 @@ describe('chain_sync timeout owner diagnostics', () => {
       }
     ).syncBeforeRotationBuild.bind(loaded);
     const phase = { syncing: false, abandoned: false };
-    const multisigInternals = loaded.multisig as unknown as {
-      getOnChainCommitment: (accountId: string) => Promise<string>;
-      syncChain: () => Promise<void>;
-    };
     const rawErrors = [
       () => new WebAssembly.RuntimeError('unreachable'),
       () => new OperationAbortedError('op-test', 'deadline')
@@ -883,8 +879,10 @@ describe('chain_sync timeout owner diagnostics', () => {
       expect(snapshotChainSyncTimeout(rotationRaw)).toBeUndefined();
 
       const commitmentRaw = makeError();
-      mockSyncState.mockImplementationOnce(async () => {
-        await multisigInternals.getOnChainCommitment('private-account');
+      mockSyncState.mockImplementationOnce(async function (this: {
+        getOnChainCommitment: (accountId: string) => Promise<string>;
+      }) {
+        await this.getOnChainCommitment('private-account');
         return { source: 'local' as const };
       });
       mockGetOnChainCommitment.mockRejectedValueOnce(commitmentRaw);
@@ -892,8 +890,8 @@ describe('chain_sync timeout owner diagnostics', () => {
       expect(snapshotChainSyncTimeout(commitmentRaw)).toBeUndefined();
 
       const adoptSyncRaw = makeError();
-      mockSyncState.mockImplementationOnce(async () => {
-        await multisigInternals.syncChain();
+      mockSyncState.mockImplementationOnce(async function (this: { syncChain: () => Promise<void> }) {
+        await this.syncChain();
         return { source: 'local' as const };
       });
       mockMultisigSyncChain.mockRejectedValueOnce(adoptSyncRaw);
@@ -910,13 +908,12 @@ describe('chain_sync timeout owner diagnostics', () => {
     mockProxySyncState.mockImplementationOnce(async () => {
       record();
     });
-    const multisigInternals = loaded.multisig as unknown as {
+    mockSyncState.mockImplementationOnce(async function (this: {
       getOnChainCommitment: (accountId: string) => Promise<string>;
       syncChain: () => Promise<void>;
-    };
-    mockSyncState.mockImplementationOnce(async () => {
-      await multisigInternals.getOnChainCommitment('private-account');
-      await multisigInternals.syncChain();
+    }) {
+      await this.getOnChainCommitment('private-account');
+      await this.syncChain();
       return { source: 'local' as const };
     });
     mockGetOnChainCommitment.mockImplementationOnce(async () => {

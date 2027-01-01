@@ -177,17 +177,6 @@ interface LocalAccountSnapshot {
 }
 
 type AdoptNodeHookName = 'getOnChainCommitment' | 'syncChain';
-interface SavedAdoptNodeHook {
-  hadOwn: boolean;
-  descriptor?: PropertyDescriptor;
-  original: (...args: unknown[]) => unknown;
-}
-interface ActiveAdoptSync {
-  phase: ProposalSyncPhase;
-  hold: object;
-  saved: Partial<Record<AdoptNodeHookName, SavedAdoptNodeHook>>;
-}
-const activeAdoptSyncs = new WeakMap<object, ActiveAdoptSync>();
 
 export interface AccountCommitmentSnapshot {
   localCommitment?: string;
@@ -2587,35 +2576,22 @@ export class MultisigService {
           throw new Error(`${abandonLabel}: abandoned by its caller before guardian adopt`);
         }
         const heldFrom = monotonicNowMs();
-        const target = this.multisig as unknown as Record<string, unknown>;
-        let activeEntry: ActiveAdoptSync | undefined;
+        const overrides: Partial<Record<AdoptNodeHookName, (...args: unknown[]) => unknown>> = {};
         if (phase) {
-          const existing = activeAdoptSyncs.get(target);
-          if (existing && existing.phase !== phase) {
-            setPhaseSyncing(existing.phase, false, undefined);
-          }
-          const saved = existing?.saved ?? {};
-          activeEntry = { phase, hold, saved };
-          activeAdoptSyncs.set(target, activeEntry);
           const installNodeHook = (methodName: AdoptNodeHookName) => {
-            if (methodName in saved) return;
-            const original = target[methodName];
+            const original = Reflect.get(this.multisig, methodName);
             if (typeof original !== 'function') return;
-            const hadOwn = Object.prototype.hasOwnProperty.call(target, methodName);
-            const descriptor = hadOwn ? Object.getOwnPropertyDescriptor(target, methodName) : undefined;
-            saved[methodName] = { hadOwn, descriptor, original: original as (...callArgs: unknown[]) => unknown };
-            target[methodName] = async (...args: unknown[]) => {
-              const activeAtCall = activeAdoptSyncs.get(target);
-              if (!activeAtCall || getCurrentWasmLockHold() !== activeAtCall.hold) {
-                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+            const owner: ChainSyncTimeoutOwner =
+              methodName === 'getOnChainCommitment' ? 'adopt_commitment_read' : 'adopt_sync_chain';
+            overrides[methodName] = async (...args: unknown[]) => {
+              if (phase.abandoned || getCurrentWasmLockHold() !== hold) {
+                return await Reflect.apply(original as (...callArgs: unknown[]) => unknown, this.multisig, args);
               }
-              const wasSyncing = activeAtCall.phase.syncing;
-              const previousOwner = activeAtCall.phase.chainSyncTimeoutOwner;
-              const owner: ChainSyncTimeoutOwner =
-                methodName === 'getOnChainCommitment' ? 'adopt_commitment_read' : 'adopt_sync_chain';
-              setPhaseSyncing(activeAtCall.phase, true, owner);
+              const wasSyncing = phase.syncing;
+              const previousOwner = phase.chainSyncTimeoutOwner;
+              setPhaseSyncing(phase, true, owner);
               try {
-                return await (original as (...callArgs: unknown[]) => unknown).apply(target, args);
+                return await Reflect.apply(original as (...callArgs: unknown[]) => unknown, this.multisig, args);
               } catch (error) {
                 if (isWasmTrap(error) || isPipelineKillLink(error)) throw error;
                 const failed = new ProposalChainSyncError(error);
@@ -2625,8 +2601,8 @@ export class MultisigService {
                 }
                 throw failed;
               } finally {
-                if (activeAdoptSyncs.get(target) === activeAtCall) {
-                  setPhaseSyncing(activeAtCall.phase, wasSyncing, previousOwner);
+                if (!phase.abandoned && getCurrentWasmLockHold() === hold) {
+                  setPhaseSyncing(phase, wasSyncing, previousOwner);
                 }
               }
             };
@@ -2634,26 +2610,15 @@ export class MultisigService {
           installNodeHook('getOnChainCommitment');
           installNodeHook('syncChain');
         }
+        const scoped = phase ? scopedReceiver(this.multisig, overrides) : this.multisig;
         try {
           // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
           const before = localAccountCommitment(this.multisig);
-          const result: SyncStateResult | undefined = await this.multisig.syncState();
+          const result: SyncStateResult | undefined = await Reflect.apply(this.multisig.syncState, scoped, []);
           if (phase?.abandoned || result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
           const after = localAccountCommitment(this.multisig);
           return after !== null && after !== before;
         } finally {
-          if (activeEntry && activeAdoptSyncs.get(target) === activeEntry) {
-            activeAdoptSyncs.delete(target);
-            for (const methodName of Object.keys(activeEntry.saved) as AdoptNodeHookName[]) {
-              const hook = activeEntry.saved[methodName];
-              if (!hook) continue;
-              if (hook.hadOwn && hook.descriptor) {
-                Object.defineProperty(target, methodName, hook.descriptor);
-              } else {
-                delete target[methodName];
-              }
-            }
-          }
           onHeld?.(monotonicNowMs() - heldFrom);
         }
       },
