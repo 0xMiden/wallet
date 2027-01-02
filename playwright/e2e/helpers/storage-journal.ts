@@ -34,7 +34,9 @@ export interface StoredTransactionRow {
   [key: string]: unknown;
 }
 
-type JournalAccessOperation = { mode: 'read' } | { mode: 'write'; snapshot: RecoverySnapshotData };
+type JournalAccessOperation =
+  | { mode: 'read' }
+  | { mode: 'write'; snapshot: RecoverySnapshotData; expectedHead?: number };
 
 /**
  * Access `miden_recovery_v1_<network>` under the same Web Lock as StorageJournal,
@@ -96,18 +98,18 @@ async function accessRecoveryJournal(
         return vaultKey;
       };
 
-      const run = async (): Promise<StoredJournalReadResult | StoredJournalWriteResult> => {
-        const headKey = `miden_recovery_v1_${networkName}_head`;
-        const keysToRead = op.mode === 'read' ? ['vault_key_password', headKey] : ['vault_key_password'];
-        const storage = await chrome.storage.local.get(keysToRead);
-        const encryptedVaultKey = storage.vault_key_password;
-        if (typeof encryptedVaultKey !== 'string') {
-          throw new Error('Missing vault_key_password in chrome.storage.local');
-        }
-        const vaultKey = await getVaultKey(encryptedVaultKey);
+      const headKey = `miden_recovery_v1_${networkName}_head`;
+      // Pre-derive (or reuse) the vault CryptoKey before acquiring miden_recovery_v1 so PBKDF2 never runs under lock.
+      const keyStorage = await chrome.storage.local.get(['vault_key_password']);
+      const encryptedVaultKey = keyStorage.vault_key_password;
+      if (typeof encryptedVaultKey !== 'string') {
+        throw new Error('Missing vault_key_password in chrome.storage.local');
+      }
+      const vaultKey = await getVaultKey(encryptedVaultKey);
 
+      const run = async (): Promise<StoredJournalReadResult | StoredJournalWriteResult> => {
         if (op.mode === 'read') {
-          const head = storage[headKey];
+          const head = (await chrome.storage.local.get([headKey]))[headKey];
           if (typeof head !== 'number' || !Number.isSafeInteger(head) || head < 1) {
             throw new Error(`Expected positive integer recovery head for ${headKey}, got ${String(head)}`);
           }
@@ -132,6 +134,16 @@ async function accessRecoveryJournal(
             );
           }
           return { head, snapshot, byteLength: plainBytes.byteLength };
+        }
+
+        if (op.expectedHead !== undefined) {
+          const currentHead = (await chrome.storage.local.get([headKey]))[headKey];
+          if (currentHead !== op.expectedHead) {
+            throw new Error(
+              `Recovery journal head changed before write for ${headKey}: ` +
+                `expected ${op.expectedHead}, got ${String(currentHead)}`
+            );
+          }
         }
 
         const encoded = new TextEncoder().encode(JSON.stringify(op.snapshot));
@@ -190,11 +202,13 @@ export async function writeRecoveryJournal(
   page: Page,
   network: string,
   password: string,
-  snapshot: RecoverySnapshotData
+  snapshot: RecoverySnapshotData,
+  options?: { expectedHead?: number }
 ): Promise<StoredJournalWriteResult> {
   return (await accessRecoveryJournal(page, network, password, {
     mode: 'write',
-    snapshot
+    snapshot,
+    expectedHead: options?.expectedHead
   })) as StoredJournalWriteResult;
 }
 
