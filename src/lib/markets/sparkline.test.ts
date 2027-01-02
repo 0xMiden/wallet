@@ -48,6 +48,10 @@ describe('markets sparkline helpers', () => {
     expect(formatSignedDeltaPct(5.125, 2)).toBe('+5.13%');
     expect(formatSignedDeltaPct(-3.4, 1)).toBe('-3.4%');
     expect(formatSignedDeltaPct(0, 2)).toBe('0.00%');
+    // A move that rounds to zero at the requested precision is flat, with no sign.
+    expect(formatSignedDeltaPct(-0.004, 2)).toBe('0.00%');
+    expect(formatSignedDeltaPct(0.004, 2)).toBe('0.00%');
+    expect(formatSignedDeltaPct(-0.4, 0)).toBe('0%');
 
     expect(formatPriceOrDash(undefined)).toBe(EMPTY_METRIC_DASH);
     expect(formatPriceOrDash(null as unknown as undefined)).toBe(EMPTY_METRIC_DASH);
