@@ -2374,6 +2374,8 @@
   "epochDepositLockedBody": "$amount$の入金は$network$上のThe Compactに反映されていますが、Epochがブリッジを開始しませんでした。ブリッジを再試行するか、$address$へ入金を引き出してください。",
   "epochDepositConnectSponsor": "この預金を回復するには、EVMウォレット$address$を接続してください。",
   "epochDepositWrongWallet": "この入金は、接続されたウォレットによるものではありません。$address$を接続して、資金を回復してください。",
+  "bridgeNotBridged": "ブリッジされていない",
+  "epochDepositReturnedBody": "$amount$は、$network$上のあなたの預入アドレスにあります。Midenへ送金するために、ブリッジを再試行してください。処理開始前に手数料が表示されます。",
   "epochDepositRetry": "ブリッジの再試行",
   "epochDepositRetrying": "再試行中…",
   "epochDepositWithdraw": "出金・預入",

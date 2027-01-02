@@ -2372,6 +2372,8 @@
   "epochDepositLockedBody": "$amount$ tutarındaki depozitonuz $network$ üzerindeki The Compact'ta bulunmaktadır, ancak Epoch köprüyü başlatmamıştır. Köprüyü yeniden deneyin veya depozitonuzu $address$ adresine geri çekin.",
   "epochDepositConnectSponsor": "Bu depozitoyu geri almak için $address$ adresindeki EVM cüzdanını bağlayın.",
   "epochDepositWrongWallet": "Bu para yatırma işlemi, bağlı cüzdan tarafından gerçekleştirilmedi. Geri almak için $address$ adresini bağlayın.",
+  "bridgeNotBridged": "Köprülenmemiş",
+  "epochDepositReturnedBody": "$amount$, $network$ üzerindeki para yatırma adresinizde bulunmaktadır. Miden'e göndermek için köprüyü yeniden deneyin. İşlem başlamadan önce ücretleri görebilirsiniz.",
   "epochDepositRetry": "Köprüyü yeniden dene",
   "epochDepositRetrying": "Tekrar deniyorum…",
   "epochDepositWithdraw": "Para çekme ve para yatırma",

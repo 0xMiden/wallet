@@ -2374,6 +2374,8 @@
   "epochDepositLockedBody": "您的 $amount$ 存款已存入 $network$ 上的 The Compact，但 Epoch 尚未启动跨链桥。请重试跨链桥，或将存款提回至 $address$。",
   "epochDepositConnectSponsor": "连接 EVM 钱包 $address$ 以找回这笔存款。",
   "epochDepositWrongWallet": "此次存款并非由已连接的钱包完成。请连接 $address$ 以找回资金。",
+  "bridgeNotBridged": "未桥接",
+  "epochDepositReturnedBody": "$amount$ 已存入您在 $network$ 上的存款地址。请重试跨链桥操作，将其发送至 Miden。操作开始前您会看到相关手续费。",
   "epochDepositRetry": "重试桥",
   "epochDepositRetrying": "重试中……",
   "epochDepositWithdraw": "提现/存款",

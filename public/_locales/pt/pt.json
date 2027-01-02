@@ -2365,6 +2365,8 @@
   "epochDepositLockedBody": "Seu depósito de $amount$ está no The Compact na $network$, mas a Epoch não iniciou a ponte. Tente novamente a ponte ou retire o depósito de volta para $address$.",
   "epochDepositConnectSponsor": "Conecte a carteira EVM $address$ para recuperar esse depósito.",
   "epochDepositWrongWallet": "A carteira conectada não realizou esse depósito. Conecte $address$ para recuperá-lo.",
+  "bridgeNotBridged": "Sem ponte",
+  "epochDepositReturnedBody": "$amount$ está no seu endereço de depósito na $network$. Tente novamente a ponte para enviá-lo para Miden. Você vê as taxas antes de começar.",
   "epochDepositRetry": "Tentar novamente a ponte",
   "epochDepositRetrying": "Tentando novamente…",
   "epochDepositWithdraw": "Retirar depósito",

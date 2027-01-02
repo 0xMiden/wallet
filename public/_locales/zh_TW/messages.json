@@ -10997,6 +10997,22 @@
       }
     }
   },
+  "bridgeNotBridged": {
+    "message": "未建立橋接",
+    "englishSource": "Not bridged"
+  },
+  "epochDepositReturnedBody": {
+    "message": "$amount$ 目前位於您在 $network$ 上的存款地址。請重新嘗試使用跨鏈橋將其傳送至 Miden。在開始前，您會先看到相關手續費。",
+    "englishSource": "$amount$ is at your deposit address on $network$. Retry the bridge to send it to Miden. You see the fees before it starts.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "epochDepositRetry": {
     "message": "重新嘗試橋接",
     "englishSource": "Retry bridge"

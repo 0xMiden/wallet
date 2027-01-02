@@ -10997,6 +10997,22 @@
       }
     }
   },
+  "bridgeNotBridged": {
+    "message": "ブリッジされていない",
+    "englishSource": "Not bridged"
+  },
+  "epochDepositReturnedBody": {
+    "message": "$amount$は、$network$上のあなたの預入アドレスにあります。Midenへ送金するために、ブリッジを再試行してください。処理開始前に手数料が表示されます。",
+    "englishSource": "$amount$ is at your deposit address on $network$. Retry the bridge to send it to Miden. You see the fees before it starts.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "epochDepositRetry": {
     "message": "ブリッジの再試行",
     "englishSource": "Retry bridge"

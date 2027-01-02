@@ -11004,6 +11004,22 @@
       }
     }
   },
+  "bridgeNotBridged": {
+    "message": "Без моста",
+    "englishSource": "Not bridged"
+  },
+  "epochDepositReturnedBody": {
+    "message": "$amount$ находится на вашем адресе депозита в сети $network$. Повторите попытку использования моста, чтобы отправить его в Miden. Вы увидите комиссии до начала операции.",
+    "englishSource": "$amount$ is at your deposit address on $network$. Retry the bridge to send it to Miden. You see the fees before it starts.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "epochDepositRetry": {
     "message": "Повторная попытка соединения",
     "englishSource": "Retry bridge"
