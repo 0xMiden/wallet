@@ -1,3 +1,4 @@
+import { getEnvironmentConfig } from '../config/environments';
 import { expect, test } from '../fixtures/two-wallets';
 import { snapshotTransfer, type TransferSnapshot } from '../helpers/assertions';
 import {
@@ -22,7 +23,9 @@ const TOKEN_DECIMALS = 8;
 const MINT_BASE_UNITS = 100_000_000_000n;
 const SEND_AMOUNT = '500';
 const SEND_BASE_UNITS = toBaseUnits(SEND_AMOUNT, TOKEN_DECIMALS);
-const NETWORK = 'localnet';
+const rawNetworkFlag = getEnvironmentConfig().networkFlag;
+const NETWORK = rawNetworkFlag === 'localhost' ? 'localnet' : rawNetworkFlag;
+const RECOVERY_HEAD_KEY = `miden_recovery_v1_${NETWORK}_head`;
 
 test.describe('Storage Journal Capacity', () => {
   test.describe.configure({ mode: 'serial' });
@@ -80,7 +83,7 @@ test.describe('Storage Journal Capacity', () => {
     await steps.step('inject_mixed_near_cap_journal', async () => {
       await expect
         .poll(async () => {
-          const head = (await walletA.dumpChromeStorage()).miden_recovery_v1_localnet_head;
+          const head = (await walletA.dumpChromeStorage())[RECOVERY_HEAD_KEY];
           return typeof head === 'number' && Number.isSafeInteger(head) && head >= 1 ? head : 0;
         })
         .toBeGreaterThanOrEqual(1);
