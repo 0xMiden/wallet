@@ -33,6 +33,7 @@ import {
   db,
   deserializeRecoveryTransfers,
   exportDb,
+  hasActiveNoteDelivery,
   hasSentToRecipient,
   importDb,
   prepareRecipientHistory,
@@ -4414,7 +4415,7 @@ describe('recovery transfer compact serialization', () => {
       delegatedNoteFileBytes,
       delegatedOutputNotes: ['FALLBACK']
     });
-    const activeRaw = serializeRecoveryTransfer(activeSend);
+    const activeRaw = serializeRecoveryTransfer(activeSend, 1_720_000_000);
     const activeParsed = JSON.parse(activeRaw);
     expect(activeParsed.delegatedNoteFileBytes).toEqual({ $bytes: u8ToB64(delegatedNoteFileBytes) });
     expect(activeParsed.delegatedOutputNotes).toBeUndefined();
@@ -4427,7 +4428,7 @@ describe('recovery transfer compact serialization', () => {
       noteDelivery: 'undelivered',
       delegatedOutputNotes: ['FALLBACK']
     });
-    const fallbackParsed = JSON.parse(serializeRecoveryTransfer(fallbackSend));
+    const fallbackParsed = JSON.parse(serializeRecoveryTransfer(fallbackSend, 1_720_000_000));
     expect(fallbackParsed.delegatedOutputNotes).toEqual(['FALLBACK']);
 
     const multiFallbackSend = baseRow({
@@ -4436,7 +4437,9 @@ describe('recovery transfer compact serialization', () => {
       noteDelivery: 'pending',
       delegatedOutputNotes: ['A', 'B']
     });
-    expect(JSON.parse(serializeRecoveryTransfer(multiFallbackSend)).delegatedOutputNotes).toBeUndefined();
+    expect(
+      JSON.parse(serializeRecoveryTransfer(multiFallbackSend, 1_720_000_000)).delegatedOutputNotes
+    ).toBeUndefined();
 
     for (const settled of [
       baseRow({ type: 'send', noteDelivery: 'confirmed', delegatedNoteFileBytes, delegatedOutputNotes: ['F'] }),
@@ -4473,6 +4476,28 @@ describe('recovery transfer compact serialization', () => {
     expect(() => deserializeRecoveryTransfers({ [activeSend.id]: badDelegated }, () => true)).toThrow(
       /canonical base64/
     );
+  });
+
+  it('expires active note delivery after RETRY_WINDOW_SECONDS', () => {
+    const now = 1_750_000_000;
+    const retryWindow = 72 * 60 * 60;
+    const delegatedNoteFileBytes = Uint8Array.from([1, 2, 3]);
+    const atCutoff = baseRow({
+      type: 'send',
+      noteDelivery: 'relayed',
+      outputNoteIds: ['0x1'],
+      relayAckedNoteIds: ['0x1'],
+      relayVerifyPushes: 0,
+      completedAt: now - retryWindow,
+      delegatedNoteFileBytes
+    });
+    const pastCutoff = baseRow({ ...atCutoff, completedAt: now - retryWindow - 1 });
+    expect(hasActiveNoteDelivery(atCutoff, now)).toBe(true);
+    expect(hasActiveNoteDelivery(pastCutoff, now)).toBe(false);
+    expect(JSON.parse(serializeRecoveryTransfer(pastCutoff, now)).delegatedNoteFileBytes).toBeUndefined();
+    expect(JSON.parse(serializeRecoveryTransfer(atCutoff, now)).delegatedNoteFileBytes).toEqual({
+      $bytes: u8ToB64(delegatedNoteFileBytes)
+    });
   });
 
   it('retains requestBytes on unresolved crossings for requeueable prebuilt-request types only', () => {

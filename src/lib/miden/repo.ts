@@ -42,7 +42,7 @@ import {
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 import { observeWalletStorageError, WalletStorageUnavailableError } from './storage-health';
-import { VERIFY_DELAYS_SECONDS } from './transaction/note-delivery-window';
+import { RETRY_WINDOW_SECONDS, VERIFY_DELAYS_SECONDS } from './transaction/note-delivery-window';
 import type { orderFromSavedRequest } from './transaction/pinned-replay-check';
 import type { RowJudgement } from './transaction/reconcile-judge';
 import { evidenceKey } from './transaction/verdict-rules';
@@ -1490,19 +1490,33 @@ const hasRequeueableRequestBytes = (row: ITransaction): boolean => {
   }
 };
 
-export const hasActiveNoteDelivery = (row: ITransaction): boolean =>
-  row.restoredFromBackup !== true &&
-  row.noteDelivery !== undefined &&
-  row.noteDelivery !== 'confirmed' &&
-  row.relayRetriesStopped !== true &&
-  !(row.noteDelivery === 'relayed' && allOwedAcked(row) && verifyPushesDone(row));
+export const hasActiveNoteDelivery = (
+  row: ITransaction,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): boolean => {
+  if (
+    row.restoredFromBackup === true ||
+    row.noteDelivery === undefined ||
+    row.noteDelivery === 'confirmed' ||
+    row.relayRetriesStopped === true ||
+    (row.noteDelivery === 'relayed' && allOwedAcked(row) && verifyPushesDone(row))
+  ) {
+    return false;
+  }
+  const referenceAt = row.completedAt ?? row.initiatedAt;
+  return !(
+    typeof referenceAt === 'number' &&
+    Number.isFinite(referenceAt) &&
+    nowSeconds - referenceAt > RETRY_WINDOW_SECONDS
+  );
+};
 
-export const hasActiveDelegatedDelivery = (row: ITransaction): boolean =>
-  row.type === 'send' && hasActiveNoteDelivery(row);
+export const hasActiveDelegatedDelivery = (row: ITransaction, nowSeconds?: number): boolean =>
+  row.type === 'send' && hasActiveNoteDelivery(row, nowSeconds);
 
-export function serializeRecoveryTransfer(row: ITransaction): string {
+export function serializeRecoveryTransfer(row: ITransaction, nowSeconds?: number): string {
   const retainRequestBytes = isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row);
-  const retainDelegatedDelivery = hasActiveDelegatedDelivery(row);
+  const retainDelegatedDelivery = hasActiveDelegatedDelivery(row, nowSeconds);
   const {
     dappOrigins: _origins,
     resultBytes: _result,
