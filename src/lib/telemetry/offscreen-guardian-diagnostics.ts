@@ -160,8 +160,8 @@ function findSubmitGateRecordFailureReason(error: unknown): OffscreenGuardianSub
     if (typeof current !== 'object' || current === null) return undefined;
     const tagged = submitGateRecordFailureReasons.get(current);
     if (tagged !== undefined) return tagged;
-    if (current instanceof SubmitCrossingUnrecordedError && current.reason !== undefined) {
-      return toOffscreenSubmitGateFailureReason(current.reason);
+    if (current instanceof SubmitCrossingUnrecordedError && current.gateFailureReason !== undefined) {
+      return toOffscreenSubmitGateFailureReason(current.gateFailureReason);
     }
   }
   return undefined;
