@@ -1,0 +1,247 @@
+import { expect, test } from '../fixtures/two-wallets';
+import { snapshotTransfer, type TransferSnapshot } from '../helpers/assertions';
+import {
+  fromBaseUnits,
+  toBaseUnits,
+  waitForPendingNoteTotal,
+  waitForVaultBalance,
+  waitForVaultDebit
+} from '../helpers/balance-truth';
+import { TxStatus, waitForSendRow } from '../helpers/history';
+import {
+  DEFAULT_JOURNAL_MAX_BYTES,
+  EXTENSION_JOURNAL_MAX_BYTES,
+  readRecoveryJournal,
+  snapshotWithPaddedRow,
+  writeRecoveryJournal
+} from '../helpers/storage-journal';
+import { PASSWORD } from '../helpers/wallet-page';
+
+const TOKEN = 'TST';
+const TOKEN_DECIMALS = 8;
+const MINT_BASE_UNITS = 100_000_000_000n;
+const SEND_AMOUNT = '500';
+const SEND_BASE_UNITS = toBaseUnits(SEND_AMOUNT, TOKEN_DECIMALS);
+const NETWORK = 'localnet';
+
+test.describe('Storage Journal Capacity', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  test('completes a real-node send after near-4-MiB mixed journal injection with compaction, eviction, and spend preservation', async ({
+    walletA,
+    walletB,
+    midenCli,
+    steps,
+    timeline
+  }) => {
+    test.setTimeout(900_000);
+    let addressA: string;
+    let addressB: string;
+    let beforeSend: TransferSnapshot;
+    let injectedHead = 0;
+    const orderBytes = Array.from({ length: 64 }, (_, i) => (i * 29 + 3) % 256);
+    const orderBytesB64 = Buffer.from(orderBytes).toString('base64');
+    const crossingErrors: string[] = [];
+
+    walletA.page.on('console', msg => {
+      const text = msg.text();
+      if (text.includes('SubmitCrossingUnrecordedError')) crossingErrors.push(text);
+    });
+    walletA.page.on('pageerror', error => {
+      if (String(error).includes('SubmitCrossingUnrecordedError')) crossingErrors.push(String(error));
+    });
+
+    await steps.step('create_wallets', async () => {
+      const a = await walletA.createNewWallet();
+      const b = await walletB.createNewWallet();
+      addressA = a.address;
+      addressB = b.address;
+    });
+
+    await steps.step('deploy_and_fund', async () => {
+      await midenCli.init();
+      const faucetId = await midenCli.createFaucet();
+      await midenCli.mint(faucetId, addressA!, 100_000_000_000, 'public');
+      await midenCli.sync();
+    });
+
+    await steps.step('sync_and_claim_wallet_a', async () => {
+      await waitForPendingNoteTotal(walletA.page, TOKEN, MINT_BASE_UNITS, {
+        timeoutMs: 120_000,
+        decimals: TOKEN_DECIMALS
+      });
+      await walletA.claimAllNotes(120_000);
+      await waitForVaultBalance(walletA.page, TOKEN, MINT_BASE_UNITS, {
+        timeoutMs: 120_000,
+        decimals: TOKEN_DECIMALS
+      });
+    });
+
+    await steps.step('inject_mixed_near_cap_journal', async () => {
+      await expect
+        .poll(async () => {
+          const head = (await walletA.dumpChromeStorage()).miden_recovery_v1_localnet_head;
+          return typeof head === 'number' && Number.isSafeInteger(head) && head >= 1 ? head : 0;
+        })
+        .toBeGreaterThanOrEqual(1);
+
+      // Single PBKDF2(10,310,000) key derivation for the test; cached on globalThis.
+      const current = await readRecoveryJournal(walletA.page, NETWORK, PASSWORD);
+      const accountId = current.snapshot.accounts[0]?.id;
+      expect(accountId).toEqual(expect.any(String));
+
+      const now = Math.floor(Date.now() / 1000);
+      const legacySend = {
+        id: 'legacy-bloated-send',
+        type: 'send',
+        accountId,
+        status: 2,
+        initiatedAt: now - 300_000,
+        completedAt: now - 299_900,
+        displayIcon: 'SEND',
+        requestBytes: new Array<number>(200).fill(7)
+      };
+      const legacyOrderSwap = {
+        id: 'legacy-order-swap',
+        type: 'swap',
+        accountId,
+        status: 2,
+        initiatedAt: now - 200_000,
+        completedAt: now - 199_900,
+        displayIcon: 'SWAP',
+        extraInputs: {
+          orderId: 'ord-real-node',
+          orderNoteBytes: orderBytes,
+          expiresAt: now + 3600
+        }
+      };
+      const protectedSpend = {
+        id: 'protected-24h-spend',
+        type: 'send',
+        accountId,
+        status: 2,
+        initiatedAt: now - 300,
+        completedAt: now - 240,
+        spentUsd: { $bigint: '42000000' },
+        displayIcon: 'SEND',
+        displayMessage: 'p'.repeat(2_000_000)
+      };
+      const droppableExecute = {
+        id: 'droppable-execute-old',
+        type: 'execute',
+        accountId,
+        status: 2,
+        initiatedAt: now - 400_000,
+        completedAt: now - 399_900,
+        displayIcon: 'DEFAULT',
+        displayMessage: 'e'.repeat(1_000_000)
+      };
+
+      // Strictly below the 4 MiB extension cap so StorageJournal.current() accepts the read,
+      // yet close enough that appending the real send row crosses 4 MiB and runs compaction + eviction.
+      const targetBytes = EXTENSION_JOURNAL_MAX_BYTES - 1024;
+      const built = snapshotWithPaddedRow(
+        {
+          ...current.snapshot,
+          generation: current.head + 1,
+          transfers: {
+            [legacySend.id]: JSON.stringify(legacySend),
+            [legacyOrderSwap.id]: JSON.stringify(legacyOrderSwap),
+            [protectedSpend.id]: JSON.stringify(protectedSpend),
+            [droppableExecute.id]: JSON.stringify(droppableExecute)
+          }
+        },
+        'droppable-send-newer',
+        pad => ({
+          id: 'droppable-send-newer',
+          type: 'send',
+          accountId,
+          status: 2,
+          initiatedAt: now - 250_000,
+          completedAt: now - 249_900,
+          displayIcon: 'SEND',
+          displayMessage: 's'.repeat(pad)
+        }),
+        targetBytes
+      );
+      expect(built.byteLength).toBe(targetBytes);
+      expect(built.byteLength).toBeLessThanOrEqual(EXTENSION_JOURNAL_MAX_BYTES);
+
+      const written = await writeRecoveryJournal(walletA.page, NETWORK, PASSWORD, built.snapshot);
+      injectedHead = written.head;
+    });
+
+    await steps.step('send_public_note_a_to_b', async () => {
+      beforeSend = await snapshotTransfer(
+        { page: walletA.page, label: 'A' },
+        { page: walletB.page, label: 'B' },
+        TOKEN,
+        TOKEN_DECIMALS
+      );
+      await walletA.sendTokens({
+        recipientAddress: addressB!,
+        amount: SEND_AMOUNT,
+        tokenSymbol: TOKEN,
+        isPrivate: false
+      });
+    });
+
+    await steps.step('verify_onchain_completion_and_journal_fit', async () => {
+      await waitForPendingNoteTotal(walletB.page, TOKEN, beforeSend.toPending + SEND_BASE_UNITS, {
+        timeoutMs: 180_000,
+        decimals: TOKEN_DECIMALS
+      });
+      const debited = await waitForVaultDebit(walletA.page, TOKEN, beforeSend.fromVault, SEND_BASE_UNITS, {
+        timeoutMs: 120_000,
+        decimals: TOKEN_DECIMALS
+      });
+      expect(debited, 'the transfer debit must be exactly the amount sent').toBe(SEND_BASE_UNITS);
+
+      await waitForSendRow(walletA.page, {
+        recipient: addressB!,
+        amountBaseUnits: SEND_BASE_UNITS,
+        status: TxStatus.Completed,
+        requireTransactionId: true,
+        timeoutMs: 60_000
+      });
+
+      expect(crossingErrors, 'no SubmitCrossingUnrecordedError should be raised').toEqual([]);
+
+      const after = await readRecoveryJournal(walletA.page, NETWORK, PASSWORD);
+      expect(after.head).toBeGreaterThan(injectedHead);
+      expect(after.byteLength).toBeGreaterThan(DEFAULT_JOURNAL_MAX_BYTES);
+      expect(after.byteLength).toBeLessThanOrEqual(EXTENSION_JOURNAL_MAX_BYTES);
+
+      const legacySendRaw = after.snapshot.transfers['legacy-bloated-send'];
+      expect(legacySendRaw).toBeDefined();
+      const legacySend = JSON.parse(legacySendRaw!) as Record<string, unknown>;
+      expect(legacySend.requestBytes).toBeUndefined();
+
+      const legacySwapRaw = after.snapshot.transfers['legacy-order-swap'];
+      expect(legacySwapRaw).toBeDefined();
+      const legacySwap = JSON.parse(legacySwapRaw!) as { extraInputs?: { orderNoteBytes?: unknown } };
+      expect(legacySwap.extraInputs?.orderNoteBytes).toEqual({ $bytes: orderBytesB64 });
+
+      expect(after.snapshot.transfers['droppable-execute-old']).toBeUndefined();
+      expect(after.snapshot.transfers['droppable-send-newer']).toBeDefined();
+
+      const protectedRaw = after.snapshot.transfers['protected-24h-spend'];
+      expect(protectedRaw).toBeDefined();
+      const protectedSpend = JSON.parse(protectedRaw!) as { spentUsd?: unknown };
+      expect(protectedSpend.spentUsd).toEqual({ $bigint: '42000000' });
+
+      timeline.emit({
+        category: 'blockchain_state',
+        severity: 'info',
+        message:
+          `Storage journal capacity verified after ${SEND_AMOUNT} ${TOKEN} send ` +
+          `(debited ${fromBaseUnits(debited, TOKEN_DECIMALS)} ${TOKEN}, head ${injectedHead} -> ${after.head}, ${after.byteLength} bytes)`,
+        data: {
+          injectedHead,
+          finalHead: after.head,
+          finalByteLength: after.byteLength
+        }
+      });
+    });
+  });
+});
