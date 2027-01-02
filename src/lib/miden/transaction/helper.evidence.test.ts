@@ -505,7 +505,7 @@ describe('retractSubmitCrossing (#2325)', () => {
         })
       );
       // eslint-disable-next-line no-await-in-loop
-      await fn();
+      await expect(fn()).resolves.toBe(true);
       // eslint-disable-next-line no-await-in-loop
       const raised = await Repo.transactions.where({ id }).first();
       expect(raised?.mayHaveSubmitted).toBe(true);
@@ -528,11 +528,18 @@ describe('retractSubmitCrossing (#2325)', () => {
       // eslint-disable-next-line no-await-in-loop
       await Repo.transactions.put(generating({ id, attemptId: nextAttemptId, mayHaveSubmitted: undefined }));
       // eslint-disable-next-line no-await-in-loop
-      await fn();
+      await expect(fn()).resolves.toBe(false);
       // eslint-disable-next-line no-await-in-loop
       const row = await Repo.transactions.where({ id }).first();
       expect(row?.mayHaveSubmitted).toBeUndefined();
       expect(row?.submitEvidence).toBeUndefined();
     }
+    const missingId = 'tx-stale-missing';
+    await expect(recordSubmitCrossing(missingId, undefined, attempt)).resolves.toBe(false);
+    await expect(pinGuardianCrossing(missingId, attempt)).resolves.toBe(false);
+    const matchedId = 'tx-matched-crossing';
+    await Repo.transactions.put(generating({ id: matchedId, attemptId: 'a1', mayHaveSubmitted: undefined }));
+    await expect(recordSubmitCrossing(matchedId, undefined, attempt)).resolves.toBe(true);
+    await expect(pinGuardianCrossing(matchedId, attempt)).resolves.toBe(true);
   });
 });

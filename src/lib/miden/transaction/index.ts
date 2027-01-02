@@ -857,6 +857,7 @@ const stageStampFor =
         if (detail?.reliable !== false) markSubmitGateRecordFailure(err, reason);
       };
       let crossingWritten = false;
+      let crossingAttemptMismatch = false;
       try {
         const { assertWalletStorageAvailable } = await import('../storage-health');
         try {
@@ -866,10 +867,15 @@ const stageStampFor =
           throw err;
         }
         try {
-          await (attempt === undefined
-            ? markMayHaveSubmitted(txId)
-            : recordSubmitCrossing(txId, detail?.evidence, attempt));
-          crossingWritten = true;
+          if (attempt === undefined) {
+            await markMayHaveSubmitted(txId);
+            crossingWritten = true;
+          } else {
+            const wrote = await recordSubmitCrossing(txId, detail?.evidence, attempt);
+            // Treat undefined (e.g. from test mocks) conservatively as written; only explicit false proves mismatch.
+            crossingAttemptMismatch = wrote === false;
+            crossingWritten = wrote !== false;
+          }
         } catch (err) {
           tagIfReliable(err, 'crossing_write_failed');
           throw err;
@@ -908,7 +914,12 @@ const stageStampFor =
           // so the row gets the same tag: the loop puts it back in the queue and does not fail it. Only when an
           // attempt exists and any crossing this stamp wrote is retired: without an attempt, `markMayHaveSubmitted`
           // left a row-level flag with no entry to retire.
-          if (reason === 'wallet_locked' && attempt !== undefined && crossingState !== 'unretired') {
+          if (
+            reason === 'wallet_locked' &&
+            attempt !== undefined &&
+            !crossingAttemptMismatch &&
+            crossingState !== 'unretired'
+          ) {
             tagLockedSignReason(unrecorded, 'locked');
           }
           throw unrecorded;
@@ -1634,7 +1645,8 @@ async function requeueTransactionForRetry(
   stage: ITransactionStage,
   cooldownSec: number,
   cause: ConsumeDeferralCause,
-  extraValues?: RequeueExtraValues
+  extraValues?: RequeueExtraValues,
+  expectedAttemptId?: string
 ): Promise<{ initiatedAt: number | undefined; nextEligibleAt: number }> {
   // A guardian recallable `send` freezes an ABSOLUTE reclaim height (syncHeight +
   // recallBlocks) and its asset when its bytes are first built, so a wrong callback
@@ -1677,8 +1689,16 @@ async function requeueTransactionForRetry(
   // intact - the exact state this clear exists to prevent, and self-perpetuating
   // once the row is picked up again. `updateTransactionStatus` Object.assigns
   // `otherValues`, so the undefined lands in the same transaction as the status.
-  const { requeued, pendingCacheUpdate } = await Repo.db.transaction('rw', Repo.transactions, async () => {
+  const { aborted, requeued, pendingCacheUpdate } = await Repo.db.transaction('rw', Repo.transactions, async () => {
     const row = await Repo.transactions.where({ id: txId }).first();
+    const nextEligibleAt = Math.floor(Date.now() / 1000) + cooldownSec;
+    if (expectedAttemptId !== undefined && row?.attemptId !== expectedAttemptId) {
+      return {
+        aborted: true,
+        requeued: { initiatedAt: row?.initiatedAt, nextEligibleAt },
+        pendingCacheUpdate: undefined
+      };
+    }
     const clearRequestBytes = txType === 'send' && row?.mayHaveSubmitted !== true;
     // The unauthorized and claimed-elsewhere budgets are wall clocks, so time this row
     // spends backing off for an UNRELATED reason would otherwise be charged against them.
@@ -1697,6 +1717,7 @@ async function requeueTransactionForRetry(
     };
     // Every caller requeues a pre-submit attempt, so bridge submit claims and direct-switch markers never outlive their attempt.
     await Repo.transactions.where({ id: txId }).modify(tx => {
+      if (expectedAttemptId !== undefined && tx.attemptId !== expectedAttemptId) return false;
       const ei: Record<string, unknown> | undefined = tx.extraInputs;
       if (
         ei === undefined ||
@@ -1708,7 +1729,6 @@ async function requeueTransactionForRetry(
       tx.extraInputs = rest;
       return undefined;
     });
-    const nextEligibleAt = Math.floor(Date.now() / 1000) + cooldownSec;
     const rowInitiatedAt = row !== undefined && Number.isFinite(row.initiatedAt) ? row.initiatedAt : undefined;
     const rowQueuedSeq =
       row?.queuedSeq === undefined || row.queuedSeq === null
@@ -1804,8 +1824,9 @@ async function requeueTransactionForRetry(
       ...carriedDeadline,
       ...rowExtraValues
     });
-    return { requeued: { initiatedAt: row?.initiatedAt, nextEligibleAt }, pendingCacheUpdate };
+    return { aborted: false, requeued: { initiatedAt: row?.initiatedAt, nextEligibleAt }, pendingCacheUpdate };
   });
+  if (aborted) return requeued;
   if (pendingCacheUpdate !== undefined) {
     lastOneShotAbandonByTx.delete(txId);
     if (lastOneShotAbandonByTx.size >= MAX_ONE_SHOT_ABANDON_ENTRIES) {
@@ -8125,6 +8146,7 @@ export const generateTransactionsLoop = async (
     // or a row that carries `mayHaveSubmitted`.
     if (
       !abandoned &&
+      (nextTransaction.attemptId === undefined || currentRow?.attemptId === nextTransaction.attemptId) &&
       !attemptHasCrossedOrKeptCandidate(currentRow, nextTransaction.attemptId) &&
       currentRow?.mayHaveSubmitted !== true &&
       !isSepoliaBurn(nextTransaction) &&
@@ -8147,7 +8169,8 @@ export const generateTransactionsLoop = async (
           'syncing',
           LOCKED_REQUEUE_COOLDOWN_SEC,
           'wallet_locked',
-          candidateAbandonExtra(lockedCandidateAbandon)
+          candidateAbandonExtra(lockedCandidateAbandon),
+          nextTransaction.attemptId
         );
       } catch (requeueError) {
         logger.warning('Failed to requeue locked transaction', requeueError);
