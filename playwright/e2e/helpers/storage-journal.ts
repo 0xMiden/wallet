@@ -146,7 +146,11 @@ async function accessRecoveryJournal(
       };
 
       if (typeof navigator !== 'undefined' && navigator.locks?.request) {
-        return navigator.locks.request('miden_recovery_v1', run);
+        const result = await navigator.locks.request('miden_recovery_v1', run);
+        if (result === undefined) {
+          throw new Error('Recovery journal lock returned no result');
+        }
+        return result;
       }
       return run();
     },

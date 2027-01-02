@@ -5112,7 +5112,7 @@ describe('storage recovery capacity fitting', () => {
       processingStartedAt: now - 50,
       noteId: '0xnote-fail',
       noteIds: ['0xnote-fail'],
-      consumeEntryPoint: 'history'
+      consumeEntryPoint: 'claim'
     };
 
     const rows = [
@@ -5170,7 +5170,7 @@ describe('storage recovery capacity fitting', () => {
     expect(byId.get(failedSpend.id)?.rawError).toBe('Vault balance shortfall detail');
     expect(byId.get(failedSpend.id)?.processingStartedAt).toBe(now - 50);
     expect(byId.get(failedSpend.id)?.noteId).toBe('0xnote-fail');
-    expect(byId.get(failedSpend.id)?.consumeEntryPoint).toBe('history');
+    expect(byId.get(failedSpend.id)?.consumeEntryPoint).toBe('claim');
   });
 
   it('uses strict rolling-window cutoff in Step 2, evicts Step 2b tiers in order, and expires stale note delivery past RETRY_WINDOW_SECONDS', () => {
