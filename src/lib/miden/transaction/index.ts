@@ -8141,7 +8141,7 @@ export const generateTransactionsLoop = async (
       return false;
     }
 
-    // Exclude Sepolia burns: unlock rotates `unlockId`, invalidating the burn's review.
+    // Exclude Sepolia burns (unlock rotates `unlockId`) and Epoch reviewed bridges.
     // Never requeue an attempt that already crossed submit, kept a Guardian candidate,
     // or a row that carries `mayHaveSubmitted`.
     if (
@@ -8150,6 +8150,7 @@ export const generateTransactionsLoop = async (
       !attemptHasCrossedOrKeptCandidate(currentRow, nextTransaction.attemptId) &&
       currentRow?.mayHaveSubmitted !== true &&
       !isSepoliaBurn(nextTransaction) &&
+      !hasEpochReviewedOutput(nextTransaction) &&
       isLockedError(e)
     ) {
       logger.warning('Wallet locked during tx generation; requeueing tx for retry after unlock');

@@ -12779,6 +12779,86 @@ describe('generateTransaction - Guardian routing', () => {
         expect(row.nextEligibleAt).toBeUndefined();
         expect(row.extraInputs).toEqual({ submitClaimed: true });
       });
+
+      it('fails an inline Guardian Epoch reviewed bridge on wallet_locked at retainWalletTransfer instead of requeueing it', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        const { markSubmitGateRecordFailure } = jest.requireActual<
+          typeof import('lib/telemetry/offscreen-guardian-diagnostics')
+        >('lib/telemetry/offscreen-guardian-diagnostics');
+        const { retainWalletTransfer } = await import('../back/storage-recovery');
+        const failure = new Error('vault is null');
+        markSubmitGateRecordFailure(failure, 'wallet_locked');
+        jest.mocked(retainWalletTransfer).mockRejectedValueOnce(failure);
+        const now = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValue(now);
+
+        const service = {
+          createRebasedCustomProposal: jest.fn(async (bytes: Uint8Array) => ({
+            proposal: { id: 'prop-epoch-reviewed', nonce: 19 },
+            requestBytes: bytes
+          })),
+          createSendProposal: jest.fn(),
+          signAndCreateTransactionRequest: jest.fn(async () => ({
+            serialize: () => new Uint8Array([1]),
+            authArg: () => undefined
+          })),
+          abandonCandidate: jest.fn(async () => {}),
+          sync: jest.fn(async () => {})
+        };
+        mockGetOrCreateMultisigService.mockResolvedValue(service);
+        const client = makeClientApi(makeResult());
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => {}),
+          client
+        });
+
+        const id = 'crossing-inline-guardian-epoch-reviewed-locked';
+        txStore.push({
+          id,
+          type: 'bridged-send',
+          accountId: 'guardian-acc',
+          amount: '1000',
+          secondaryAccountId: 'allocator',
+          faucetId: 'faucet',
+          noteType: 'public',
+          requestBytes: new Uint8Array([63, 64, 65]),
+          approvedOutputNoteIds: ['note:epoch-reviewed'],
+          extraInputs: {
+            provider: 'epoch',
+            destinationAddress: '0x1111111111111111111111111111111111111111',
+            destinationNetwork: 11155111,
+            sourceFaucetId: 'faucet',
+            claimStatus: 'not-applicable',
+            recallBlocks: 1200,
+            reclaimNoteId: 'note:epoch-reviewed',
+            epochReviewedOutput: {
+              minimumOutputBaseUnits: '250',
+              outputTokenAddress: '0x2222222222222222222222222222222222222222',
+              outputTokenDecimals: 6,
+              validity: { kind: 'time', expiresAt: now + 60000 },
+              walletScope: { network: getEffectiveNetworkName(), rpcUrl: getEffectiveRpcUrl() }
+            }
+          },
+          delegateTransaction: false,
+          status: ITransactionStatus.Queued,
+          initiatedAt: Math.floor(now / 1000)
+        });
+
+        await generateTransactionsLoop(
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+
+        const row = stored(id);
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(row.submitEvidence).toEqual([expect.objectContaining({ preSubmitEnd: true })]);
+        expect(row.status).toBe(ITransactionStatus.Failed);
+        expect(row.error).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
+        expect(row.lastDeferral).not.toBe('wallet_locked');
+      });
     });
 
     it('re-reads stored Sepolia bridgeOperation after stamping on the inline Guardian path and retires on mutation', async () => {
