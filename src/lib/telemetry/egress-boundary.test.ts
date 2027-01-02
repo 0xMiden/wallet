@@ -4962,6 +4962,65 @@ it('sends only closed bridge_deposit_reserve_unavailable diagnostics in walletDi
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed red_packet_copy_failed diagnostics in walletDiagnostics without leaking details', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('redPacketsCopyFailed', 'notice', {
+    kind: 'red_packet_copy_failed',
+    copyMethod: 'copy_fallback',
+    copyFailureReason: 'not_allowed',
+    documentFocused: 'no',
+    extraLeak: 'https://bread.miden.xyz/claim#v=1&p=secret 0x9a2f6A2C2b5E7D2bC1a0F4b47cCF4d5F1A0dE9b3 420.50 pack-99'
+  } as never);
+  await flushEgress();
+
+  const droppedEvent = sentryEvents()[0];
+  if (droppedEvent === undefined) throw new Error('Expected one Sentry event');
+  const droppedDiagnostics = objectAt(objectAt(droppedEvent, 'extra'), 'walletDiagnostics');
+  expect(droppedDiagnostics).toEqual(
+    expect.objectContaining({
+      userErrorId: 'redPacketsCopyFailed',
+      userErrorSurface: 'notice'
+    })
+  );
+  expect(droppedDiagnostics).not.toHaveProperty('copyMethod');
+  expect(droppedDiagnostics).not.toHaveProperty('copyFailureReason');
+  expect(droppedDiagnostics).not.toHaveProperty('documentFocused');
+  expect(wireText()).not.toContain('v=1&p=secret');
+  expect(wireText()).not.toContain('0x9a2f');
+  expect(wireText()).not.toContain('420.50');
+  expect(wireText()).not.toContain('pack-99');
+
+  captured.length = 0;
+  _resetUserVisibleErrorLimitsForTest();
+  reportUserVisibleError('redPacketsCopyFailed', 'notice', {
+    kind: 'red_packet_copy_failed',
+    copyMethod: 'copy_fallback',
+    copyFailureReason: 'not_allowed',
+    documentFocused: 'no'
+  });
+  await flushEgress();
+
+  const validEvent = sentryEvents()[0];
+  if (validEvent === undefined) throw new Error('Expected valid Sentry event');
+  const validDiagnostics = objectAt(objectAt(validEvent, 'extra'), 'walletDiagnostics');
+  expect(validDiagnostics).toMatchObject({
+    userErrorId: 'redPacketsCopyFailed',
+    userErrorSurface: 'notice',
+    copyMethod: 'copy_fallback',
+    copyFailureReason: 'not_allowed',
+    documentFocused: 'no'
+  });
+  const validTags = objectAt(validEvent, 'tags');
+  expect(validTags).not.toHaveProperty('copyMethod');
+  expect(validTags).not.toHaveProperty('copyFailureReason');
+  expect(validTags).not.toHaveProperty('documentFocused');
+  expect(validTags).not.toHaveProperty('copy_method');
+  expect(validTags).not.toHaveProperty('copy_failure_reason');
+  expect(validTags).not.toHaveProperty('document_focused');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed swapSettleKind and claimElsewhere diagnostics with zero PII or accessor leaks', async () => {
   consentOn();
   const noteId = '0x' + 'ab'.repeat(32);
