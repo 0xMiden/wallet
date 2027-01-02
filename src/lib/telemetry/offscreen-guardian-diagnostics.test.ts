@@ -1,3 +1,5 @@
+import { SubmitCrossingUnrecordedError } from 'lib/miden/sdk/sdk-error-code';
+
 import {
   OFFSCREEN_GUARDIAN_ERROR_CLASSES,
   OFFSCREEN_GUARDIAN_PASSES,
@@ -296,5 +298,23 @@ describe('offscreen guardian diagnostics', () => {
     markSubmitGateRecordFailure(taggedRoot, 'storage_unavailable');
     markSubmitGateRecordFailure(taggedRoot, 'retain_failed');
     expect(readSubmitGateRecordFailureReason(taggedRoot)).toBe('storage_unavailable');
+
+    const untaggedCause = new Error('untagged cause');
+    const withReasonField = new SubmitCrossingUnrecordedError('op-reason', untaggedCause, 'storage_unavailable');
+    expect(withReasonField.gateFailureReason).toBe('storage_unavailable');
+    expect(readSubmitGateRecordFailureReason(withReasonField)).toBe('storage_unavailable');
+    expect(readSubmitGateRecordFailureReason(untaggedCause)).toBe('record_failed');
+
+    const withoutReasonField = new SubmitCrossingUnrecordedError('op-no-reason', new Error('raw'));
+    expect(withoutReasonField.gateFailureReason).toBeUndefined();
+    expect(readSubmitGateRecordFailureReason(withoutReasonField)).toBe('record_failed');
+
+    const taggedPrecedence = new SubmitCrossingUnrecordedError(
+      'op-precedence',
+      new Error('raw'),
+      'storage_unavailable'
+    );
+    markSubmitGateRecordFailure(taggedPrecedence, 'wallet_locked');
+    expect(readSubmitGateRecordFailureReason(taggedPrecedence)).toBe('wallet_locked');
   });
 });

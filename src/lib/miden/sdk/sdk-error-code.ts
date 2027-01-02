@@ -15,7 +15,9 @@
 //
 // The imports are `wasm-client-poison`, itself a zero-dependency leaf, and
 // `offscreen-codec`, whose own imports are type-only, so this module stays
-// realm- and cycle-safe.
+// realm- and cycle-safe. The telemetry import below is type-only for the same reason.
+
+import type { OffscreenGuardianSubmitGateFailureReason } from 'lib/telemetry/offscreen-guardian-diagnostics';
 
 import { isWasmClientPoisonedError } from './wasm-client-poison';
 import { isWasmTrap, readWasmHandle } from './wasm-handle';
@@ -496,17 +498,46 @@ export function isInsideSubmitLeaf(err: unknown): boolean {
 /**
  * A reliable 'submitting' stamp whose crossing write failed (#1081). The stamp is the submit's precondition, so the
  * leaf stopped before its submit. Not a prover failure either: nothing re-proves it, marks the prover down or takes
- * the prover-outage requeue for it.
+ * the prover-outage requeue for it. `reason` is the closed code of the step that failed. It is part of the text, because
+ * text is all that an offscreen answer and a copied error report keep.
  */
 export class SubmitCrossingUnrecordedError extends Error {
   readonly errorBeforeSubmit = true;
+  readonly gateFailureReason?: OffscreenGuardianSubmitGateFailureReason;
 
-  constructor(transactionId: string, cause: unknown) {
-    super(`Transaction ${transactionId} could not record its submit crossing, so it stopped before its submit`, {
+  constructor(transactionId: string, cause: unknown, reason?: OffscreenGuardianSubmitGateFailureReason) {
+    const code = reason === undefined ? '' : ` (${reason})`;
+    super(`Transaction ${transactionId} could not record its submit crossing${code}, so it stopped before its submit`, {
       cause
     });
     this.name = 'SubmitCrossingUnrecordedError';
+    this.gateFailureReason = reason;
   }
+}
+
+export type SubmitCrossingState = 'unwritten' | 'retired' | 'unretired';
+
+const submitCrossingStates = new WeakMap<object, SubmitCrossingState>();
+
+/** Record whether a `SubmitCrossingUnrecordedError`'s crossing was unwritten, retired, or left unretired. */
+export function markSubmitCrossingState(err: unknown, state: SubmitCrossingState): void {
+  if (typeof err === 'object' && err !== null) {
+    submitCrossingStates.set(err, state);
+  }
+}
+
+/** Read the crossing retirement state recorded via {@link markSubmitCrossingState}, walking the cause chain. */
+export function readSubmitCrossingState(err: unknown): SubmitCrossingState | undefined {
+  let state: SubmitCrossingState | undefined;
+  someInCauseChain(err, link => {
+    const found = submitCrossingStates.get(link);
+    if (found !== undefined) {
+      state = found;
+      return true;
+    }
+    return false;
+  });
+  return state;
 }
 
 /** A failed crossing write anywhere in `err`'s cause chain: never a prover failure, however a caller wrapped it. */

@@ -402,6 +402,19 @@ describe('classifyError', () => {
     ).toBe('unknown');
   });
 
+  it('does not read the closed reason parenthetical of SubmitCrossingUnrecordedError as a network failure', () => {
+    const bare =
+      'Transaction tx-1 could not record its submit crossing (retain_network_changed), so it stopped before its submit';
+    const wrapped =
+      "Offscreen call 'guardianPipeline' failed: offscreen submit gate refused: op op-1 could not record its submit: " +
+      bare;
+    expect(classifyError(new Error(bare))).toBe('unknown');
+    expect(classifyError(bare)).toBe('unknown');
+    expect(classifyError(new Error(wrapped))).toBe('unknown');
+    expect(classifyError(new Error(`${bare}; network connection lost`))).toBe('network');
+    expect(classifyError(new Error(`failed to fetch: ${bare}`))).toBe('network');
+  });
+
   // As IndexedDB, the browser and Dexie word them.
   it.each([
     'QuotaExceededError',
