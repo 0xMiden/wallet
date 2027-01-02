@@ -3,7 +3,6 @@ import { Share } from '@capacitor/share';
 
 import { isIOS, isMobile } from 'lib/platform';
 import {
-  annotateRedPacketCopyFailure,
   classifyRedPacketCopyFailureReason,
   type RedPacketCopyFailureReason,
   type RedPacketDocumentFocused
@@ -20,7 +19,13 @@ type RedPacketShareMethod = RedPacketLinkShareChannel | 'copy-fallback' | 'syste
 
 type RedPacketShareResult =
   | { method: 'imessage-card'; staged: boolean }
-  | { method: RedPacketShareMethod; shared: boolean; cancelled?: boolean };
+  | {
+      method: RedPacketShareMethod;
+      shared: boolean;
+      cancelled?: boolean;
+      copyFailureReason?: RedPacketCopyFailureReason;
+      documentFocused?: RedPacketDocumentFocused;
+    };
 
 export type NativeMessengerChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal';
 
@@ -235,14 +240,13 @@ function readDocumentFocused(): RedPacketDocumentFocused {
 }
 
 function finishCopy(method: 'copy' | 'copy-fallback', copy: CopyTextResult): RedPacketShareResult {
-  const result: RedPacketShareResult = { shared: copy.ok, method };
-  if (!copy.ok) {
-    annotateRedPacketCopyFailure(result, {
-      copyFailureReason: copy.copyFailureReason,
-      documentFocused: copy.documentFocused
-    });
-  }
-  return result;
+  if (copy.ok) return { shared: true, method };
+  return {
+    shared: false,
+    method,
+    copyFailureReason: copy.copyFailureReason,
+    documentFocused: copy.documentFocused
+  };
 }
 
 async function copyText(value: string): Promise<CopyTextResult> {

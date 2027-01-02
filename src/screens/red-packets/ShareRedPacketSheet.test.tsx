@@ -37,8 +37,6 @@ jest.mock('app/icons/v2', () => ({
   IconName: { Share: 'share', Send: 'send', Globe: 'globe', Lock: 'lock', Copy: 'copy', QrScan: 'qr-scan' }
 }));
 
-import { annotateRedPacketCopyFailure } from 'lib/telemetry/ui-producer-diagnostics';
-
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 describe('ShareRedPacketSheet', () => {
@@ -402,15 +400,20 @@ describe('ShareRedPacketSheet', () => {
     );
   });
 
-  it('reports closed copy failure diagnostics for direct copy, fallback copy, unannotated, and thrown copy paths', async () => {
+  it('reports closed copy failure diagnostics for direct copy, fallback copy, omitted fields, and thrown copy paths', async () => {
     const shareUrl = 'https://bread.miden.xyz/claim#v=1&p=secret';
-    const directFail = { shared: false, method: 'copy' };
-    annotateRedPacketCopyFailure(directFail, { copyFailureReason: 'not_allowed', documentFocused: 'no' });
-    const fallbackFail = { shared: false, method: 'copy-fallback' };
-    annotateRedPacketCopyFailure(fallbackFail, {
+    const directFail = {
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'not_allowed',
+      documentFocused: 'no'
+    };
+    const fallbackFail = {
+      shared: false,
+      method: 'copy-fallback',
       copyFailureReason: 'clipboard_api_unavailable',
       documentFocused: 'yes'
-    });
+    };
 
     const { rerender } = render(
       <ShareRedPacketSheet
@@ -453,6 +456,20 @@ describe('ShareRedPacketSheet', () => {
     );
 
     mockReportUserVisibleError.mockClear();
+    mockShareRedPacket.mockResolvedValueOnce({ shared: false, method: 'copy' });
+    fireEvent.click(screen.getByTestId('share-channel-copy'));
+    await waitFor(
+      () =>
+        expect(mockReportUserVisibleError).toHaveBeenCalledWith('redPacketsCopyFailed', 'notice', {
+          kind: 'red_packet_copy_failed',
+          copyMethod: 'copy',
+          copyFailureReason: 'unavailable',
+          documentFocused: 'unavailable'
+        }),
+      { timeout: 2500 }
+    );
+
+    mockReportUserVisibleError.mockClear();
     mockShareRedPacket.mockRejectedValueOnce(new Error(`${shareUrl} 0xdeadbeef 420.50 pack-99`));
     fireEvent.click(screen.getByTestId('share-channel-copy'));
     await waitFor(
@@ -475,5 +492,5 @@ describe('ShareRedPacketSheet', () => {
     });
 
     rerender(<ShareRedPacketSheet open={false} onOpenChange={jest.fn()} shareUrls={[shareUrl]} mode="group" />);
-  });
+  }, 10000);
 });

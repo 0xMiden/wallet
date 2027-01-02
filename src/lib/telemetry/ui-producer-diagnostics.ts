@@ -5,7 +5,7 @@ import { BURN_FEE_FAILURES, type BurnFeeFailure } from 'lib/usdcx/burn-fee-failu
 
 import { BRIDGE_SOURCE_ROUTES, type BridgeSourceRoute } from './bridge-receive-failure';
 import { classifyError } from './classify';
-import { closedDiagnosticPair, ownDiagnosticData, rootDiagnosticStore } from './closed-root-diagnostics';
+import { closedDiagnosticPair, ownDiagnosticData } from './closed-root-diagnostics';
 
 export const FEATURE_UNAVAILABLE_FEATURES = [
   'earnDeposit',
@@ -969,15 +969,3 @@ export const snapshotRecipientValidation = recipients.snapshot;
 const mainnetChecks = closedErrorObservation(MAINNET_ACCESS_CHECK_FAILURES);
 export const annotateMainnetAccessCheckFailure = mainnetChecks.annotate;
 export const snapshotMainnetAccessCheckFailure = mainnetChecks.snapshot;
-
-const redPacketCopyFailures = rootDiagnosticStore<{
-  copyFailureReason: RedPacketCopyFailureReason;
-  documentFocused: RedPacketDocumentFocused;
-}>(value =>
-  closedDiagnosticPair(value, {
-    copyFailureReason: RED_PACKET_COPY_FAILURE_REASONS,
-    documentFocused: RED_PACKET_DOCUMENT_FOCUSED
-  })
-);
-export const annotateRedPacketCopyFailure = redPacketCopyFailures.annotate;
-export const snapshotRedPacketCopyFailure = redPacketCopyFailures.snapshot;

@@ -24,11 +24,9 @@ import {
   RED_PACKET_COPY_METHODS,
   RED_PACKET_DOCUMENT_FOCUSED,
   UI_FAILURE_KINDS,
-  annotateRedPacketCopyFailure,
   annotateUiProducer,
   classifyPerpsFundingQuoteFailure,
   classifyRedPacketCopyFailureReason,
-  snapshotRedPacketCopyFailure,
   snapshotUiProducer,
   toDappApprovalRequestType,
   toPerpsOrderErrorCode,
@@ -816,14 +814,4 @@ it('accepts only closed red packet copy failure diagnostics and classifies error
   }
   expect(getter).not.toHaveBeenCalled();
   expect(JSON.stringify(snapshotCrashDiagnostics(root))).not.toMatch(/bread\.miden\.xyz|0xdeadbeef|420\.50|pack-99/);
-
-  const target = { shared: false, method: 'copy' };
-  annotateRedPacketCopyFailure(target, { copyFailureReason: 'security_error', documentFocused: 'yes' });
-  expect(snapshotRedPacketCopyFailure(target)).toEqual({
-    copyFailureReason: 'security_error',
-    documentFocused: 'yes'
-  });
-  expect(snapshotRedPacketCopyFailure({ ...target })).toBeUndefined();
-  annotateRedPacketCopyFailure(target, { copyFailureReason: canary, documentFocused: 'yes' });
-  expect(snapshotRedPacketCopyFailure(target)).toBeUndefined();
 });

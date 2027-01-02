@@ -58,8 +58,6 @@ jest.mock('lib/platform', () => ({
   isIOS: () => mockIsIOS()
 }));
 
-import { snapshotRedPacketCopyFailure } from 'lib/telemetry/ui-producer-diagnostics';
-
 import { encodeClaimLinkUrl } from './payload';
 import {
   buildRedPacketShareMessage,
@@ -485,7 +483,12 @@ describe('claim-links Level-1 messenger share engine', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockWriteSecretToClipboard.mockRejectedValue(new Error(`Clipboard unavailable ${LINK}`));
 
-    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({ shared: false, method: 'copy' });
+    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'native_failed',
+      documentFocused: 'no'
+    });
     expect(mockClipboardWrite).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     expect(warn.mock.calls).toEqual([['[claim-links] native clipboard failed']]);
@@ -512,7 +515,12 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('Clipboard unavailable'));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({ shared: false, method: 'copy' });
+    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'other',
+      documentFocused: 'no'
+    });
     expect(warn.mock.calls).toEqual([['[claim-links] web clipboard failed']]);
 
     // Non-mobile Telegram fallback when window.open is missing & navigator.share missing
@@ -536,13 +544,13 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     const okResult = await shareRedPacket('copy', { url: LINK });
     expect(okResult).toEqual({ shared: true, method: 'copy' });
-    expect(snapshotRedPacketCopyFailure(okResult)).toBeUndefined();
 
     const notAllowed = Object.assign(new Error(canary), { name: 'NotAllowedError' });
     jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(notAllowed);
     const copyFailed = await shareRedPacket('copy', { url: LINK });
-    expect(copyFailed).toEqual({ shared: false, method: 'copy' });
-    expect(snapshotRedPacketCopyFailure(copyFailed)).toEqual({
+    expect(copyFailed).toEqual({
+      shared: false,
+      method: 'copy',
       copyFailureReason: 'not_allowed',
       documentFocused: 'no'
     });
@@ -554,8 +562,9 @@ describe('claim-links Level-1 messenger share engine', () => {
     });
     jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new TypeError(canary));
     const fallbackFailed = await shareRedPacket('system', { url: LINK });
-    expect(fallbackFailed).toEqual({ shared: false, method: 'copy-fallback' });
-    expect(snapshotRedPacketCopyFailure(fallbackFailed)).toEqual({
+    expect(fallbackFailed).toEqual({
+      shared: false,
+      method: 'copy-fallback',
       copyFailureReason: 'type_error',
       documentFocused: 'yes'
     });
@@ -565,8 +574,9 @@ describe('claim-links Level-1 messenger share engine', () => {
     });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     const unavailable = await shareRedPacket('copy', { url: LINK });
-    expect(unavailable).toEqual({ shared: false, method: 'copy' });
-    expect(snapshotRedPacketCopyFailure(unavailable)).toEqual({
+    expect(unavailable).toEqual({
+      shared: false,
+      method: 'copy',
       copyFailureReason: 'clipboard_api_unavailable',
       documentFocused: 'unavailable'
     });
@@ -575,8 +585,9 @@ describe('claim-links Level-1 messenger share engine', () => {
     Object.defineProperty(document, 'hasFocus', { configurable: true, value: undefined });
     try {
       const noFocusFn = await shareRedPacket('copy', { url: LINK });
-      expect(noFocusFn).toEqual({ shared: false, method: 'copy' });
-      expect(snapshotRedPacketCopyFailure(noFocusFn)).toEqual({
+      expect(noFocusFn).toEqual({
+        shared: false,
+        method: 'copy',
         copyFailureReason: 'clipboard_api_unavailable',
         documentFocused: 'unavailable'
       });
@@ -589,12 +600,14 @@ describe('claim-links Level-1 messenger share engine', () => {
     jest.spyOn(document, 'hasFocus').mockReturnValue(true);
     mockWriteSecretToClipboard.mockRejectedValueOnce(new Error(canary));
     const nativeFailed = await shareRedPacket('copy', { url: LINK });
-    expect(nativeFailed).toEqual({ shared: false, method: 'copy' });
-    expect(snapshotRedPacketCopyFailure(nativeFailed)).toEqual({
+    expect(nativeFailed).toEqual({
+      shared: false,
+      method: 'copy',
       copyFailureReason: 'native_failed',
       documentFocused: 'yes'
     });
 
+    expect(warn).toHaveBeenCalledTimes(4);
     for (const call of warn.mock.calls) {
       expect(JSON.stringify(call)).not.toMatch(/v=1&p=|0xdeadbeef|420\.50|pack-99|memo=Gift/);
     }
