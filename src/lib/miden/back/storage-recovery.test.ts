@@ -3569,6 +3569,10 @@ describe('storage recovery capacity fitting', () => {
       displayIcon: 'SEND',
       displayMessage: 'd'.repeat(50_000)
     };
+    const rawActiveExecute = JSON.stringify({
+      ...(JSON.parse(codec.serializeRecoveryTransfer(activeExecute)) as Record<string, unknown>),
+      delegatedNoteFileBytes: { $bytes: u8ToB64(Uint8Array.of(1, 2, 3)) }
+    });
     const input: RecoveryData = {
       ...retained,
       notes: ['n'.repeat(maxBytes - 10_000)],
@@ -3576,7 +3580,7 @@ describe('storage recovery capacity fitting', () => {
         [smallSwap.id]: codec.serializeRecoveryTransfer(smallSwap),
         [activeSingleSend.id]: codec.serializeRecoveryTransfer(activeSingleSend),
         [activeSend.id]: codec.serializeRecoveryTransfer(activeSend),
-        [activeExecute.id]: codec.serializeRecoveryTransfer(activeExecute),
+        [activeExecute.id]: rawActiveExecute,
         [bloatedSpend.id]: codec.serializeRecoveryTransfer(bloatedSpend)
       }
     };
@@ -4843,5 +4847,656 @@ describe('storage recovery capacity fitting', () => {
     });
     await retainWalletNotes([detailsB64], 'https://node.invalid');
     expect(savedReverse?.notes).toEqual([proofB64]);
+  });
+
+  it('preserves unexpired spendingLimitAuthorizationId and active heldNoteIds/unconfirmed safety fields in Pass 3b-2 while dropping expired auth IDs', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const spentSince = now - 86_400;
+    const makeAuthRow = (overrides: Partial<ITransaction>): ITransaction => ({
+      id: 'auth-row',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 30,
+      completedAt: now - 20,
+      displayIcon: 'SEND',
+      transactionId: '0xtx-drop-me',
+      finalAccountCommitment: '0xcommit-drop-me',
+      faucetId: '0xfaucet-drop-me',
+      secondaryAccountId: '0xsec-drop-me',
+      ...overrides
+    });
+    const completedAuth = makeAuthRow({
+      id: 'auth-completed',
+      spentUsd: 10_000n,
+      spendingLimitAuthorizationId: 'auth-completed-id'
+    });
+    const unpricedAuth = makeAuthRow({
+      id: 'auth-unpriced',
+      spendingLimitAuthorizationId: 'auth-unpriced-id'
+    });
+    const preSubmitFailedAuth = makeAuthRow({
+      id: 'auth-failed-presubmit',
+      status: ITransactionStatus.Failed,
+      spendingLimitAuthorizationId: 'auth-failed-presubmit-id'
+    });
+    const neverCommittedAuth = makeAuthRow({
+      id: 'auth-failed-never',
+      status: ITransactionStatus.Failed,
+      mayHaveSubmitted: true,
+      neverCommittedAt: now - 10,
+      spendingLimitAuthorizationId: 'auth-failed-never-id'
+    });
+    const negativeAuth = makeAuthRow({
+      id: 'auth-negative',
+      initiatedAt: -7,
+      spendingLimitAuthorizationId: 'auth-negative-id'
+    });
+    const expiredAuth = makeAuthRow({
+      id: 'auth-expired',
+      spentUsd: 5_000n,
+      initiatedAt: now - 300,
+      spendingLimitAuthorizationId: 'auth-expired-id'
+    });
+    const heldRow: ITransaction = {
+      id: 'held-active',
+      type: 'execute',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      completedAt: now - 60,
+      displayIcon: 'DEFAULT',
+      heldNoteIds: ['0xheld1'],
+      transactionId: '0xtx-drop-held',
+      finalAccountCommitment: '0xcommit-drop-held'
+    };
+    const expiredHeldRow: ITransaction = {
+      id: 'held-expired',
+      type: 'execute',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 600,
+      completedAt: now - 301,
+      displayIcon: 'DEFAULT',
+      heldNoteIds: ['0xheld-old']
+    };
+    const unconfirmedFailed: ITransaction = {
+      id: 'failed-unconfirmed',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 40,
+      completedAt: now - 30,
+      displayIcon: 'SEND',
+      error: 'Network lost',
+      rawError: 'Request timed out',
+      processingStartedAt: now - 40,
+      submitEvidence: [{ attemptId: 'att-1', capturedAt: now - 35, source: 'stage' }],
+      transactionId: '0xtx-drop-unc',
+      finalAccountCommitment: '0xcommit-drop-unc'
+    };
+
+    const transfers = Object.fromEntries(
+      [
+        completedAuth,
+        unpricedAuth,
+        preSubmitFailedAuth,
+        neverCommittedAuth,
+        negativeAuth,
+        expiredAuth,
+        heldRow,
+        expiredHeldRow,
+        unconfirmedFailed
+      ].map(r => [r.id, codec.serializeRecoveryTransfer(r)])
+    );
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 10)],
+      transfers
+    };
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet', { spentSince });
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    const byId = new Map(decoded.map(row => [row.id, row]));
+
+    expect(byId.get(completedAuth.id)?.spendingLimitAuthorizationId).toBe('auth-completed-id');
+    expect(byId.get(completedAuth.id)?.transactionId).toBeUndefined();
+    expect(byId.get(unpricedAuth.id)?.spendingLimitAuthorizationId).toBe('auth-unpriced-id');
+    expect(byId.get(preSubmitFailedAuth.id)?.spendingLimitAuthorizationId).toBe('auth-failed-presubmit-id');
+    expect(byId.get(neverCommittedAuth.id)?.spendingLimitAuthorizationId).toBe('auth-failed-never-id');
+    expect(byId.get(negativeAuth.id)?.spendingLimitAuthorizationId).toBe('auth-negative-id');
+    expect(byId.get(expiredAuth.id)?.spendingLimitAuthorizationId).toBeUndefined();
+    expect(byId.get(heldRow.id)?.heldNoteIds).toEqual(['0xheld1']);
+    expect(byId.get(heldRow.id)?.transactionId).toBeUndefined();
+    expect(byId.get(expiredHeldRow.id)).toBeUndefined();
+    expect(byId.get(unconfirmedFailed.id)?.error).toBe('Network lost');
+    expect(byId.get(unconfirmedFailed.id)?.rawError).toBe('Request timed out');
+    expect(byId.get(unconfirmedFailed.id)?.processingStartedAt).toBe(now - 40);
+    expect(byId.get(unconfirmedFailed.id)?.submitEvidence).toHaveLength(1);
+    expect(byId.get(unconfirmedFailed.id)?.transactionId).toBeUndefined();
+  });
+
+  it('preserves earn-deposit, register-name, consume (including settlement-only reclaim), switch-guardian, outputNoteIds, and failed diagnostics in Pass 3a', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const plainDrop: ITransaction = {
+      id: 'plain-drop-p3a',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 400_000,
+      displayIcon: 'SEND',
+      displayMessage: 'd'.repeat(200_000)
+    };
+    const earnDeposit: ITransaction = {
+      id: 'earn-dep-1',
+      type: 'earn-deposit',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 100,
+      spentUsd: 100n,
+      displayIcon: 'SEND',
+      displayMessage: 'e'.repeat(10_000),
+      outputNoteIds: ['0xearn-out'],
+      extraInputs: {
+        evmRecipient: '0x0000000000000000000000000000000000000001',
+        marketUid: '1delta:8453:USDC',
+        sourceFaucetId: '0xfaucet',
+        intentNonce: 'nonce-1',
+        epochStatus: 'pending',
+        recallBlocks: 40,
+        protocol: '1delta',
+        chainId: 8453
+      }
+    };
+    const registerName: ITransaction = {
+      id: 'reg-name-1',
+      type: 'register-name',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 90,
+      spentUsd: 50n,
+      displayIcon: 'DEFAULT',
+      displayMessage: 'r'.repeat(10_000),
+      extraInputs: {
+        label: 'alice',
+        network: 'testnet',
+        registrationNoteId: '0xregnote',
+        reclaimHeight: 500,
+        builtAtBlock: 400,
+        priceBaseUnits: '100',
+        networkFeeBaseUnits: '10',
+        phase: 'submitted',
+        phaseUpdatedAt: now * 1000
+      }
+    };
+    const consumeSettlementOnly: ITransaction = {
+      id: 'consume-reclaim-settlement',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 350_000,
+      displayIcon: 'RECEIVE',
+      displayMessage: 'c'.repeat(5_000),
+      extraInputs: {
+        claimPacketClaimedPackId: 'pack-claimed',
+        claimPacketReclaimSettlement: { packId: 'pack-settled', noteIds: ['0xrp-settled'] }
+      }
+    };
+    const consumeTracking: ITransaction = {
+      id: 'consume-links',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 80,
+      displayIcon: 'RECEIVE',
+      displayMessage: 'k'.repeat(5_000),
+      spentUsd: 1n,
+      extraInputs: {
+        bridgeIn: { provider: 'usdcx', bridgeReceiveTxId: 'br-1' },
+        swapOrderTxId: 'swap-1',
+        swapSettleKind: 'settle',
+        swapPaybackAmounts: { '0xpb': '12' },
+        midenNameClaim: { label: 'alice', registerTxId: 'reg-name-1' },
+        claimPacketClaim: { packId: 'p1', slotIndex: 0, noteId: '0xslot0', amount: '5' },
+        claimPacketReclaimSlots: [{ packId: 'p1', slotIndex: 1, noteId: '0xslot1', amount: '5', isReclaim: true }],
+        gcPurchase: {
+          saleNoteId: '0xsale',
+          sellerAccountId: '0xseller',
+          payFaucetId: '0xpay',
+          fillAmount: '1',
+          gcFaucetId: '0xgc',
+          expectedAmount: '2'
+        }
+      }
+    };
+    const switchGuardian: ITransaction = {
+      id: 'switch-g-1',
+      type: 'switch-guardian',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 70,
+      spentUsd: 1n,
+      displayIcon: 'DEFAULT',
+      displayMessage: 'g'.repeat(5_000),
+      extraInputs: {
+        newGuardianEndpoint: 'https://guardian.new',
+        registerFailed: true,
+        switchedDirectly: true,
+        directSwitchReason: 'unreachable',
+        commitUnconfirmed: true
+      }
+    };
+    const completedSend: ITransaction = {
+      id: 'send-output-ids',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      spentUsd: 25n,
+      displayIcon: 'SEND',
+      displayMessage: 's'.repeat(5_000),
+      outputNoteIds: ['0xout-send-1', '0xout-send-2']
+    };
+    const failedSpend: ITransaction = {
+      id: 'failed-diag',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 50,
+      spentUsd: 10n,
+      displayIcon: 'SEND',
+      displayMessage: 'f'.repeat(5_000),
+      error: 'Insufficient balance',
+      rawError: 'Vault balance shortfall detail',
+      processingStartedAt: now - 50,
+      noteId: '0xnote-fail',
+      noteIds: ['0xnote-fail'],
+      consumeEntryPoint: 'history'
+    };
+
+    const rows = [
+      plainDrop,
+      earnDeposit,
+      registerName,
+      consumeSettlementOnly,
+      consumeTracking,
+      switchGuardian,
+      completedSend,
+      failedSpend
+    ];
+    const transfers = Object.fromEntries(rows.map(r => [r.id, codec.serializeRecoveryTransfer(r)]));
+    const baseWithoutNotes = { ...retained, notes: [], transfers };
+    const padBytes = maxBytes - byteSize(baseWithoutNotes) + 210_000;
+    const input: RecoveryData = { ...baseWithoutNotes, notes: ['n'.repeat(padBytes)] };
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+    expect(fitted.transfers[plainDrop.id]).toBeUndefined();
+
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    const byId = new Map(decoded.map(row => [row.id, row]));
+    expect(byId.get(earnDeposit.id)?.outputNoteIds).toEqual(['0xearn-out']);
+    expect(byId.get(earnDeposit.id)?.extraInputs).toMatchObject({
+      marketUid: '1delta:8453:USDC',
+      intentNonce: 'nonce-1',
+      protocol: '1delta',
+      chainId: 8453
+    });
+    expect(byId.get(registerName.id)?.extraInputs).toMatchObject({
+      label: 'alice',
+      registrationNoteId: '0xregnote',
+      phase: 'submitted'
+    });
+    expect(byId.get(consumeSettlementOnly.id)?.extraInputs).toMatchObject({
+      claimPacketClaimedPackId: 'pack-claimed',
+      claimPacketReclaimSettlement: { packId: 'pack-settled', noteIds: ['0xrp-settled'] }
+    });
+    expect(byId.get(consumeTracking.id)?.extraInputs).toMatchObject({
+      bridgeIn: { provider: 'usdcx', bridgeReceiveTxId: 'br-1' },
+      swapOrderTxId: 'swap-1',
+      midenNameClaim: { label: 'alice', registerTxId: 'reg-name-1' },
+      claimPacketClaim: { packId: 'p1', slotIndex: 0 },
+      claimPacketReclaimSlots: [{ packId: 'p1', slotIndex: 1 }],
+      gcPurchase: { saleNoteId: '0xsale' }
+    });
+    expect(byId.get(switchGuardian.id)?.extraInputs).toMatchObject({
+      newGuardianEndpoint: 'https://guardian.new',
+      registerFailed: true,
+      switchedDirectly: true,
+      commitUnconfirmed: true
+    });
+    expect(byId.get(completedSend.id)?.outputNoteIds).toEqual(['0xout-send-1', '0xout-send-2']);
+    expect(byId.get(failedSpend.id)?.error).toBe('Insufficient balance');
+    expect(byId.get(failedSpend.id)?.rawError).toBe('Vault balance shortfall detail');
+    expect(byId.get(failedSpend.id)?.processingStartedAt).toBe(now - 50);
+    expect(byId.get(failedSpend.id)?.noteId).toBe('0xnote-fail');
+    expect(byId.get(failedSpend.id)?.consumeEntryPoint).toBe('history');
+  });
+
+  it('uses strict rolling-window cutoff in Step 2, evicts Step 2b tiers in order, and expires stale note delivery past RETRY_WINDOW_SECONDS', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const spentSince = now - 86_400;
+    const atCutoff: ITransaction = {
+      id: 'spend-at-cutoff',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: spentSince,
+      spentUsd: 100n,
+      displayIcon: 'SEND',
+      displayMessage: 'a'.repeat(40_000)
+    };
+    const insideWindow: ITransaction = {
+      id: 'spend-inside-window',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: spentSince + 1,
+      spentUsd: 100n,
+      displayIcon: 'SEND'
+    };
+    const staleDelivery: ITransaction = {
+      id: 'stale-delivery-72h',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 72 * 60 * 60 - 10,
+      completedAt: now - 72 * 60 * 60 - 10,
+      displayIcon: 'SEND',
+      noteDelivery: 'relayed',
+      outputNoteIds: ['0xstale'],
+      relayAckedNoteIds: ['0xstale'],
+      relayVerifyPushes: 0,
+      delegatedNoteFileBytes: Uint8Array.of(9, 8, 7)
+    };
+    const cutoffTransfers = Object.fromEntries(
+      [atCutoff, insideWindow, staleDelivery].map(r => [r.id, codec.serializeRecoveryTransfer(r, now)])
+    );
+    const cutoffFitted = fitRecoveryDataToBudget(
+      {
+        ...retained,
+        notes: ['n'.repeat(maxBytes - byteSize({ ...retained, notes: [], transfers: cutoffTransfers }) + 20_000)],
+        transfers: cutoffTransfers
+      },
+      'mainnet',
+      { spentSince }
+    );
+    expect(cutoffFitted.transfers[atCutoff.id]).toBeUndefined();
+    expect(cutoffFitted.transfers[insideWindow.id]).toBeDefined();
+    expect(cutoffFitted.transfers[staleDelivery.id]).toBeUndefined();
+
+    // Compact rows (no disposable Pass 3a bloat) verifying Step 2b eviction order:
+    // droppableActiveDelivery -> droppableRedPacketReclaim -> lostOrderNote -> liveOrderNote
+    const activeDeliv: ITransaction = {
+      id: 't1-active-delivery',
+      type: 'execute',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 200_000,
+      completedAt: now - 200_000,
+      displayIcon: 'DEFAULT',
+      noteDelivery: 'pending',
+      relayNoteIds: ['0xdeliv'],
+      relayRecipientId: 'recip'
+    };
+    const reclaimRow: ITransaction = {
+      id: 't2-red-packet-reclaim',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 300_000,
+      completedAt: now - 300_000,
+      displayIcon: 'RECEIVE',
+      extraInputs: {
+        claimPacketReclaimSettlement: { packId: 'pack-order', noteIds: ['0xrp-order'] }
+      }
+    };
+    const lostOrder: ITransaction = {
+      id: 't3-lost-order',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 250_000,
+      completedAt: now - 250_000,
+      displayIcon: 'SWAP',
+      extraInputs: {
+        orderId: 'ord-lost',
+        orderNoteBytes: new Uint8Array(64).fill(3),
+        expiresAt: now + 3600
+      }
+    };
+    const liveOrder: ITransaction = {
+      id: 't4-live-order',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 350_000,
+      completedAt: now - 350_000,
+      displayIcon: 'SWAP',
+      extraInputs: {
+        orderId: 'ord-live',
+        orderNoteBytes: new Uint8Array(64).fill(4),
+        expiresAt: now + 3600
+      }
+    };
+    const lostOrderRaw = JSON.stringify({
+      ...(JSON.parse(codec.serializeRecoveryTransfer(lostOrder, now)) as Record<string, unknown>),
+      extraInputs: {
+        orderId: 'ord-lost',
+        orderNoteBytes: { $bytes: u8ToB64(new Uint8Array(5000).fill(3)) },
+        expiresAt: now + 3600
+      }
+    });
+    const tierTransfers: Record<string, string> = {
+      [activeDeliv.id]: codec.serializeRecoveryTransfer(activeDeliv, now),
+      [reclaimRow.id]: codec.serializeRecoveryTransfer(reclaimRow, now),
+      [lostOrder.id]: lostOrderRaw,
+      [liveOrder.id]: codec.serializeRecoveryTransfer(liveOrder, now)
+    };
+    // Keep t3's oversized orderNoteBytes stripped in Pass 3a by making it > SOLVER_ORDER_MAX_BYTES (4096).
+    const baseTierBytes = byteSize({ ...retained, notes: [], transfers: tierTransfers });
+    const targetForDrop1 = maxBytes - baseTierBytes + 20;
+    const step1 = fitRecoveryDataToBudget(
+      { ...retained, notes: ['n'.repeat(targetForDrop1)], transfers: tierTransfers },
+      'mainnet',
+      { spentSince }
+    );
+    expect(step1.transfers[activeDeliv.id]).toBeDefined();
+
+    const makeTierBudget = (dropCount: number) => {
+      const noDeliv = { ...tierTransfers };
+      const lostCompact = JSON.stringify({
+        ...(JSON.parse(lostOrderRaw) as Record<string, unknown>),
+        extraInputs: { orderId: 'ord-lost', expiresAt: now + 3600 }
+      });
+      noDeliv[lostOrder.id] = lostCompact;
+      const dropIds = [activeDeliv.id, reclaimRow.id, lostOrder.id, liveOrder.id];
+      const sizeAfter = (count: number) => {
+        const remaining = { ...noDeliv };
+        for (let i = 0; i < count; i++) delete remaining[dropIds[i]!];
+        return byteSize({ ...retained, notes: [], transfers: remaining });
+      };
+      const prevSize = sizeAfter(dropCount - 1);
+      const nextSize = sizeAfter(dropCount);
+      return maxBytes - Math.floor((prevSize + nextSize) / 2);
+    };
+    const fitDrop1 = fitRecoveryDataToBudget(
+      { ...retained, notes: ['n'.repeat(makeTierBudget(1))], transfers: tierTransfers },
+      'mainnet',
+      { spentSince }
+    );
+    expect(fitDrop1.transfers[activeDeliv.id]).toBeUndefined();
+    expect(fitDrop1.transfers[reclaimRow.id]).toBeDefined();
+    expect(fitDrop1.transfers[lostOrder.id]).toBeDefined();
+    expect(fitDrop1.transfers[liveOrder.id]).toBeDefined();
+
+    const fitDrop2 = fitRecoveryDataToBudget(
+      { ...retained, notes: ['n'.repeat(makeTierBudget(2))], transfers: tierTransfers },
+      'mainnet',
+      { spentSince }
+    );
+    expect(fitDrop2.transfers[activeDeliv.id]).toBeUndefined();
+    expect(fitDrop2.transfers[reclaimRow.id]).toBeUndefined();
+    expect(fitDrop2.transfers[lostOrder.id]).toBeDefined();
+    expect(fitDrop2.transfers[liveOrder.id]).toBeDefined();
+
+    const fitDrop3 = fitRecoveryDataToBudget(
+      { ...retained, notes: ['n'.repeat(makeTierBudget(3))], transfers: tierTransfers },
+      'mainnet',
+      { spentSince }
+    );
+    expect(fitDrop3.transfers[activeDeliv.id]).toBeUndefined();
+    expect(fitDrop3.transfers[reclaimRow.id]).toBeUndefined();
+    expect(fitDrop3.transfers[lostOrder.id]).toBeUndefined();
+    expect(fitDrop3.transfers[liveOrder.id]).toBeDefined();
+  });
+
+  it('keeps protected and deferred prior transfers in retainCapturedSnapshot under budget and skips redundant note parses and full-snapshot stringify', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const oldDelivery: ITransaction = {
+      id: 'prior-active-delivery',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 10_000,
+      completedAt: now - 10_000,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      relayNoteIds: ['0xn1'],
+      relayRecipientId: 'recip-1'
+    };
+    const oldReclaim: ITransaction = {
+      id: 'prior-reclaim',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 500_000,
+      displayIcon: 'RECEIVE',
+      extraInputs: { claimPacketReclaimSettlement: { packId: 'pk', noteIds: ['0xrp'] } }
+    };
+    const oldOrder: ITransaction = {
+      id: 'prior-order',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 500_000,
+      displayIcon: 'SWAP',
+      extraInputs: { orderId: 'o1', orderNoteBytes: Uint8Array.of(1, 2, 3), expiresAt: now + 3600 }
+    };
+    const oldAuth: ITransaction = {
+      id: 'prior-auth',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 30,
+      displayIcon: 'SEND',
+      spendingLimitAuthorizationId: 'auth-prior'
+    };
+    const oldHeld: ITransaction = {
+      id: 'prior-held',
+      type: 'execute',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      completedAt: now - 60,
+      displayIcon: 'DEFAULT',
+      heldNoteIds: ['0xheld-prior']
+    };
+    const negSpend: ITransaction = {
+      id: 'prior-neg-spend',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: -10,
+      spentUsd: 42n,
+      displayIcon: 'SEND'
+    };
+    const nonTerminal: ITransaction = {
+      id: 'prior-queued',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Queued,
+      initiatedAt: now - 500_000,
+      displayIcon: 'SEND'
+    };
+    const priorTransfers: Record<string, string> = Object.fromEntries(
+      [oldDelivery, oldReclaim, oldOrder, oldAuth, oldHeld, negSpend, nonTerminal].map(r => [
+        r.id,
+        codec.serializeRecoveryTransfer(r, now)
+      ])
+    );
+    const existingNoteB64 = u8ToB64(Uint8Array.of(11, 12, 13));
+    const newNoteB64 = u8ToB64(Uint8Array.of(21, 22, 23));
+    mockJournal.read.mockResolvedValueOnce({
+      ...retained,
+      notes: [existingNoteB64],
+      transfers: priorTransfers
+    });
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(retained.walletStoreGeneration);
+    mockSpendingHistory.toArray.mockResolvedValueOnce([]);
+    mockProxyGetAccount.mockResolvedValueOnce({ serialize: () => new Uint8Array([1]), free: jest.fn() });
+    mockProxyListRecoveryNoteFilesPage.mockResolvedValueOnce({ files: [], consumed: [], nextCursor: null });
+    jest
+      .mocked(NoteFile.deserialize)
+      .mockReset()
+      .mockImplementation(
+        (bytes: Uint8Array) =>
+          ({
+            noteType: () => 'NoteDetails',
+            detailsCommitment: () => `0xnote-${bytes[0]}`,
+            noteId: () => undefined,
+            free: jest.fn()
+          }) as unknown as NoteFile
+      );
+    let capturedData: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      capturedData = await update({ ...retained, notes: [existingNoteB64], transfers: priorTransfers });
+    });
+    await captureWalletAccounts(
+      mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+      mockSession.accounts,
+      () => {}
+    );
+    for (const keptId of [
+      oldDelivery.id,
+      oldReclaim.id,
+      oldOrder.id,
+      oldAuth.id,
+      oldHeld.id,
+      negSpend.id,
+      nonTerminal.id
+    ]) {
+      expect(capturedData?.transfers[keptId]).toBeDefined();
+    }
+
+    // F9 + F10: under-budget retainWalletNotes skips full-snapshot JSON.stringify, parses new incoming notes once,
+    // and skips NoteFile.deserialize on data.notes when incoming notes already exist verbatim.
+    const deserializeSpy = jest.mocked(NoteFile.deserialize);
+    const stringifySpy = jest.spyOn(JSON, 'stringify');
+    try {
+      deserializeSpy.mockClear();
+      stringifySpy.mockClear();
+      mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+        await update({ ...retained, notes: [existingNoteB64], transfers: {} });
+      });
+      await retainWalletNotes([existingNoteB64], 'https://node.invalid');
+      // Only incoming note parsed once; existing data.notes skipped via verbatim fast path.
+      expect(deserializeSpy).toHaveBeenCalledTimes(1);
+      expect(
+        stringifySpy.mock.calls.filter(([arg]) => arg && typeof arg === 'object' && 'version' in arg)
+      ).toHaveLength(0);
+
+      deserializeSpy.mockClear();
+      mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+        await update({ ...retained, notes: [existingNoteB64], transfers: {} });
+      });
+      await retainWalletNotes([newNoteB64], 'https://node.invalid');
+      // 1 parse for incoming note (reused in merge) + 1 parse for existingNoteB64 (not 2+1).
+      expect(deserializeSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      stringifySpy.mockRestore();
+    }
   });
 });

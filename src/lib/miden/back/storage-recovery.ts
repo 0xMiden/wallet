@@ -20,6 +20,7 @@ import { errorNameOf } from './offscreen-codec';
 import {
   getStorageJournalMaxBytes,
   recoverySnapshotByteLength,
+  recoverySnapshotByteLengthUpperBound,
   type RecoveryAccount,
   type RecoveryData
 } from './storage-journal';
@@ -28,8 +29,12 @@ import type { Vault } from './vault';
 import {
   ITransactionStatus,
   type IBridgedSendExtraInputs,
+  type IConsumeExtraInputs,
+  type IEarnDepositExtraInputs,
+  type IRegisterNameExtraInputs,
   type ISendExtraInputs,
   type ISubmitEvidence,
+  type ISwitchGuardianExtraInputs,
   type ITransaction
 } from '../db/types';
 import { inStorageTurn } from '../front/storage';
@@ -56,9 +61,11 @@ import {
   WalletStorageUnavailableError
 } from '../storage-health';
 import { isPrivateSwapOrder, SOLVER_ORDER_MAX_BYTES } from '../swap/order-note-type';
+import { hasUnresolvedAttempt, isUnconfirmedFailure } from '../transaction/constants';
 import { orderFromSavedRequest, swapOpensOrderFromRead } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
 import { createNodeReads, observedCadenceMs, RPC_READ_TIMEOUT_MS } from '../transaction/reconcile-reads';
+import { COMPLETED_HOLD_GRACE_SEC } from '../transaction/verdict-rules';
 
 const PROOF_NOTE_TYPE = 'NoteWithProof';
 
@@ -147,8 +154,8 @@ async function confirmConsumedNotes(candidates: ReadonlyMap<string, string>): Pr
   return confirmed;
 }
 
-function hasSerializedOrderNoteBytes(row: Record<string, unknown>): boolean {
-  const extraInputs = row.extraInputs;
+function hasSerializedOrderNoteBytes(row: object): boolean {
+  const extraInputs: unknown = Reflect.get(row, 'extraInputs');
   if (!extraInputs || typeof extraInputs !== 'object') return false;
   const bytes: unknown = Reflect.get(extraInputs, 'orderNoteBytes');
   if (bytes instanceof Uint8Array) return bytes.byteLength > 0;
@@ -156,24 +163,46 @@ function hasSerializedOrderNoteBytes(row: Record<string, unknown>): boolean {
   return typeof bytes === 'object' && bytes !== null && Repo.isTaggedBytes(bytes);
 }
 
-function hasRedPacketReclaim(row: Record<string, unknown>): boolean {
+function hasRedPacketReclaim(row: object): boolean {
   const extraInputs: unknown = Reflect.get(row, 'extraInputs');
   if (!extraInputs || typeof extraInputs !== 'object') return false;
   const slots: unknown = Reflect.get(extraInputs, 'claimPacketReclaimSlots');
   return (
     Reflect.get(extraInputs, 'claimPacket') !== undefined ||
     Reflect.get(extraInputs, 'claimPacketReclaimMeta') !== undefined ||
+    Reflect.get(extraInputs, 'claimPacketReclaimSettlement') !== undefined ||
     (Array.isArray(slots) && slots.length > 0)
   );
 }
 
-function hasUnexpiredSpendingLimitAuth(row: Record<string, unknown>, authSince: number): boolean {
+function hasUnexpiredSpendingLimitAuth(row: object, authSince: number): boolean {
   const authId: unknown = Reflect.get(row, 'spendingLimitAuthorizationId');
   if (typeof authId !== 'string' || authId.length === 0) return false;
   const initiatedAt: unknown = Reflect.get(row, 'initiatedAt');
   return (
     typeof initiatedAt !== 'number' || !Number.isSafeInteger(initiatedAt) || initiatedAt < 0 || initiatedAt >= authSince
   );
+}
+
+function hasActiveHeldNotes(row: object, nowSec: number): boolean {
+  const heldNoteIds: unknown = Reflect.get(row, 'heldNoteIds');
+  if (!Array.isArray(heldNoteIds) || heldNoteIds.length === 0) return false;
+  if (Reflect.get(row, 'status') !== ITransactionStatus.Completed) return false;
+  const completedAt: unknown = Reflect.get(row, 'completedAt');
+  return (
+    typeof completedAt === 'number' &&
+    Number.isSafeInteger(completedAt) &&
+    nowSec - completedAt < COMPLETED_HOLD_GRACE_SEC
+  );
+}
+
+function hasInvalidSpendingTimestamp(row: object): boolean {
+  if (Reflect.get(row, 'spentUsd') === undefined) return false;
+  if (Reflect.get(row, 'restoredFromBackup') === true && Reflect.get(row, 'retainedRecoverySpend') !== true) {
+    return false;
+  }
+  const initiatedAt: unknown = Reflect.get(row, 'initiatedAt');
+  return typeof initiatedAt !== 'number' || !Number.isSafeInteger(initiatedAt) || initiatedAt < 0;
 }
 
 const textEncoder = new TextEncoder();
@@ -251,6 +280,70 @@ const SEND_PRESERVED_EXTRA_FIELDS: readonly (keyof ISendExtraInputs)[] = [
   'claimPacketReclaimSlots'
 ];
 
+const EARN_DEPOSIT_PRESERVED_EXTRA_FIELDS: readonly (keyof IEarnDepositExtraInputs)[] = [
+  'epochAllocatorUrl',
+  'evmRecipient',
+  'marketUid',
+  'sourceFaucetId',
+  'recallBlocks',
+  'intentNonce',
+  'evmTxHash',
+  'outputAmount',
+  'outputSymbol',
+  'epochStatus',
+  'protocol',
+  'chainId'
+];
+
+const REGISTER_NAME_PRESERVED_EXTRA_FIELDS: readonly (keyof IRegisterNameExtraInputs)[] = [
+  'label',
+  'network',
+  'registrationNoteId',
+  'reclaimHeight',
+  'builtAtBlock',
+  'priceBaseUnits',
+  'networkFeeBaseUnits',
+  'phase',
+  'failure',
+  'lastError',
+  'deliveryNoteId',
+  'claimTxId',
+  'claimAttempts',
+  'deliveryScanFrom',
+  'phaseUpdatedAt'
+];
+
+const CONSUME_PRESERVED_EXTRA_FIELDS: readonly Exclude<keyof IConsumeExtraInputs, 'gcPurchase'>[] = [
+  'bridgeIn',
+  'swapOrderTxId',
+  'swapSettleKind',
+  'swapSettlePartial',
+  'swapPaybackDepths',
+  'swapPaybackAmounts',
+  'midenNameClaim',
+  'midenNameClaims',
+  'claimPacketClaim',
+  'claimPacketClaimedPackId',
+  'claimPacketReclaimSlots',
+  'claimPacketReclaimSettlement'
+];
+
+const SWITCH_GUARDIAN_PRESERVED_EXTRA_FIELDS: readonly (keyof ISwitchGuardianExtraInputs)[] = [
+  'previousGuardianEndpoint',
+  'newGuardianEndpoint',
+  'registerFailed',
+  'endpointPersistFailed',
+  'switchedDirectly',
+  'directSwitchReason',
+  'commitUnconfirmed',
+  'localStateNotSaved',
+  'localStateUnrecoverable',
+  'switchProposalId',
+  'switchDeltaPushed',
+  'switchProposalNonce',
+  'nodeDiscarded'
+];
+
 function copyPreservedExtras(source: object, keys: readonly string[], target: Record<string, unknown>): void {
   for (const key of keys) {
     const value: unknown = Reflect.get(source, key);
@@ -287,7 +380,7 @@ function compactSpendingBase(row: ITransaction): ITransaction {
   };
 }
 
-function compactRowPass3a(row: ITransaction): ITransaction {
+function compactRowPass3a(row: ITransaction, nowSec: number): ITransaction {
   const base = compactSpendingBase(row);
   let extraInputs: Record<string, unknown> | undefined =
     base.extraInputs && typeof base.extraInputs === 'object' ? { ...base.extraInputs } : undefined;
@@ -307,11 +400,20 @@ function compactRowPass3a(row: ITransaction): ITransaction {
       copyPreservedExtras(row.extraInputs, BRIDGED_SEND_PRESERVED_EXTRA_FIELDS, keptExtras);
     } else if (row.type === 'send') {
       copyPreservedExtras(row.extraInputs, SEND_PRESERVED_EXTRA_FIELDS, keptExtras);
+    } else if (row.type === 'earn-deposit') {
+      copyPreservedExtras(row.extraInputs, EARN_DEPOSIT_PRESERVED_EXTRA_FIELDS, keptExtras);
+    } else if (row.type === 'register-name') {
+      copyPreservedExtras(row.extraInputs, REGISTER_NAME_PRESERVED_EXTRA_FIELDS, keptExtras);
+    } else if (row.type === 'consume') {
+      copyPreservedExtras(row.extraInputs, CONSUME_PRESERVED_EXTRA_FIELDS, keptExtras);
+    } else if (row.type === 'switch-guardian') {
+      copyPreservedExtras(row.extraInputs, SWITCH_GUARDIAN_PRESERVED_EXTRA_FIELDS, keptExtras);
     }
     if (Object.keys(keptExtras).length > 0) extraInputs = keptExtras;
   }
-  const hasActiveDelivery = Repo.hasActiveNoteDelivery(row);
+  const hasActiveDelivery = Repo.hasActiveNoteDelivery(row, nowSec);
   const hasActiveSendDelegated = row.type === 'send' && hasActiveDelivery;
+  const keepHeldNotes = row.heldNoteIds !== undefined && hasActiveHeldNotes(row, nowSec);
   return {
     ...base,
     ...(row.transactionId !== undefined && { transactionId: row.transactionId }),
@@ -322,13 +424,21 @@ function compactRowPass3a(row: ITransaction): ITransaction {
       spendingLimitAuthorizationId: row.spendingLimitAuthorizationId
     }),
     ...(row.submitEvidence !== undefined && { submitEvidence: row.submitEvidence }),
+    ...(row.outputNoteIds !== undefined && { outputNoteIds: row.outputNoteIds }),
+    ...(keepHeldNotes && { heldNoteIds: row.heldNoteIds }),
+    ...(row.status === ITransactionStatus.Failed && {
+      ...(row.error !== undefined && { error: row.error }),
+      ...(row.rawError !== undefined && { rawError: row.rawError }),
+      ...(row.processingStartedAt !== undefined && { processingStartedAt: row.processingStartedAt }),
+      ...(row.noteId !== undefined && { noteId: row.noteId }),
+      ...(row.noteIds !== undefined && { noteIds: row.noteIds }),
+      ...(row.consumeEntryPoint !== undefined && { consumeEntryPoint: row.consumeEntryPoint })
+    }),
     ...(row.type === 'swap' && row.noteType !== undefined && { noteType: row.noteType }),
     ...(row.type === 'swap' && row.recovered !== undefined && { recovered: row.recovered }),
-    ...(row.type === 'swap' && row.outputNoteIds !== undefined && { outputNoteIds: row.outputNoteIds }),
     ...(row.type === 'swap' && row.recovered === true && row.recovery !== undefined && { recovery: row.recovery }),
     ...(hasActiveDelivery && {
       noteDelivery: row.noteDelivery,
-      ...(row.outputNoteIds !== undefined && { outputNoteIds: row.outputNoteIds }),
       ...(row.relayNoteIds !== undefined && { relayNoteIds: row.relayNoteIds }),
       ...(row.relayRecipientId !== undefined && { relayRecipientId: row.relayRecipientId }),
       ...(row.relayAckedNoteIds !== undefined && { relayAckedNoteIds: row.relayAckedNoteIds }),
@@ -446,16 +556,20 @@ export function fitRecoveryDataToBudget(
       (row.status !== ITransactionStatus.Completed && row.status !== ITransactionStatus.Failed) ||
       Repo.isUnresolvedRecoveryCrossing(row) ||
       hasUnexpiredSpendingLimitAuth(row, authSince) ||
+      hasActiveHeldNotes(row, nowSec) ||
+      (parsedRow !== undefined &&
+        parsedRow.status === ITransactionStatus.Failed &&
+        (isUnconfirmedFailure(parsedRow) || hasUnresolvedAttempt(parsedRow))) ||
       (row.spentUsd !== undefined &&
         (row.restoredFromBackup !== true || row.retainedRecoverySpend === true) &&
         (typeof row.initiatedAt !== 'number' ||
           !Number.isSafeInteger(row.initiatedAt) ||
           row.initiatedAt < 0 ||
-          row.initiatedAt >= spentSince));
+          row.initiatedAt > spentSince));
     if (isProtected) continue;
     droppable.push({
       id,
-      hasActiveDelivery: parsedRow !== undefined && Repo.hasActiveNoteDelivery(parsedRow),
+      hasActiveDelivery: parsedRow !== undefined && Repo.hasActiveNoteDelivery(parsedRow, nowSec),
       hasRedPacketReclaim: hasRedPacketReclaim(row),
       hasOrderNote: hasSerializedOrderNoteBytes(row),
       initiatedAt: typeof row.initiatedAt === 'number' && Number.isFinite(row.initiatedAt) ? row.initiatedAt : 0
@@ -523,7 +637,7 @@ export function fitRecoveryDataToBudget(
   const pass3aCandidates: CompactionCandidate[] = [];
   for (const { id, row } of pass3aEligible) {
     const raw = transfers[id]!;
-    const pass3a = compactRowPass3a(row);
+    const pass3a = compactRowPass3a(row, nowSec);
     try {
       const compacted = Repo.serializeRecoveryTransfer(pass3a);
       pass3aRows.set(id, pass3a);
@@ -584,7 +698,21 @@ export function fitRecoveryDataToBudget(
   const baseCandidates: CompactionCandidate[] = [];
   for (const { id, row } of eligible) {
     const raw = transfers[id]!;
-    const base = compactSpendingBase(row);
+    const keepAuthId = row.spendingLimitAuthorizationId !== undefined && hasUnexpiredSpendingLimitAuth(row, authSince);
+    const keepHeldNotes = row.heldNoteIds !== undefined && hasActiveHeldNotes(row, nowSec);
+    const keepUnconfirmed =
+      row.status === ITransactionStatus.Failed && (isUnconfirmedFailure(row) || hasUnresolvedAttempt(row));
+    const base: ITransaction = {
+      ...compactSpendingBase(row),
+      ...(keepAuthId && { spendingLimitAuthorizationId: row.spendingLimitAuthorizationId }),
+      ...(keepHeldNotes && { heldNoteIds: row.heldNoteIds }),
+      ...(keepUnconfirmed && {
+        ...(row.error !== undefined && { error: row.error }),
+        ...(row.rawError !== undefined && { rawError: row.rawError }),
+        ...(row.processingStartedAt !== undefined && { processingStartedAt: row.processingStartedAt }),
+        ...(row.submitEvidence !== undefined && { submitEvidence: row.submitEvidence })
+      })
+    };
     try {
       const compacted = Repo.serializeRecoveryTransfer(base);
       const savings = jsonStringByteLength(raw) - jsonStringByteLength(compacted);
@@ -682,6 +810,8 @@ async function refreshStaleResolvedCrossings(
   excludeIds?: ReadonlySet<string>
 ): Promise<{ data: RecoveryData; knownByteLength?: number }> {
   const maxBytes = getStorageJournalMaxBytes();
+  const upperBound = recoverySnapshotByteLengthUpperBound(data, network);
+  if (upperBound <= maxBytes) return { data, knownByteLength: upperBound };
   const initialBytes = recoverySnapshotByteLength(data, network);
   if (initialBytes <= maxBytes) return { data, knownByteLength: initialBytes };
 
@@ -756,7 +886,8 @@ async function refreshStaleResolvedCrossings(
     }
   }
   if (!refreshedAny) return { data, knownByteLength: initialBytes };
-  return { data: { ...data, transfers: refreshedTransfers } };
+  const nextData: RecoveryData = { ...data, transfers: refreshedTransfers };
+  return { data: nextData, knownByteLength: recoverySnapshotByteLength(nextData, network) };
 }
 
 export async function retainWalletNotes(notes: readonly string[], rpc: string, expectedVault?: Vault): Promise<void> {
@@ -773,13 +904,15 @@ export async function retainWalletNotes(notes: readonly string[], rpc: string, e
     assertCurrent();
     await getWasmOrThrow();
     assertCurrent();
-    const durableNotes = notes.filter(bytes => !parseRecoveryNote(bytes).idOnly);
+    const durableNotes = notes
+      .map(bytes => ({ bytes, parsed: parseRecoveryNote(bytes) }))
+      .filter(entry => !entry.parsed.idOnly);
     if (!durableNotes.length) return;
     const network = getEffectiveNetworkName();
     await vault.storageJournal.retain(async data => {
       const nextData: RecoveryData = {
         ...data,
-        notes: mergeRecoveredNotes(data.notes, durableNotes, EMPTY_CONFIRMED_CONSUMED)
+        notes: mergeRecoveredNotes(data.notes, durableNotes, EMPTY_CONFIRMED_CONSUMED, true)
       };
       const refreshed = await refreshStaleResolvedCrossings(nextData, network, assertCurrent);
       return fitRecoveryDataToBudget(refreshed.data, network, {
@@ -790,7 +923,13 @@ export async function retainWalletNotes(notes: readonly string[], rpc: string, e
 }
 
 function journaledTransfer(previous: string | undefined): ITransaction | undefined {
-  return previous === undefined ? undefined : (JSON.parse(previous) as ITransaction);
+  if (previous === undefined) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(previous);
+    return parsed && typeof parsed === 'object' ? (parsed as ITransaction) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function serializeCapturedTransfer(priorRaw: string | undefined, row: ITransaction): string {
@@ -899,18 +1038,32 @@ const EMPTY_CONFIRMED_CONSUMED: ReadonlySet<string> = new Set();
 
 function mergeRecoveredNotes(
   previousNotes: readonly string[],
-  liveNotes: readonly string[],
-  confirmedConsumed: ReadonlySet<string>
+  liveNotes: readonly (string | { bytes: string; parsed: ParsedRecoveryNote })[],
+  confirmedConsumed: ReadonlySet<string>,
+  skipExistingIfVerbatim = false
 ): string[] {
+  if (skipExistingIfVerbatim && confirmedConsumed.size === 0) {
+    const existing = new Set(previousNotes);
+    if (liveNotes.every(entry => existing.has(typeof entry === 'string' ? entry : entry.bytes))) {
+      return [...previousNotes];
+    }
+  }
   const notes = new Map<string, { bytes: string; proof: boolean }>();
-  for (const bytes of [...previousNotes, ...liveNotes]) {
-    const parsed = parseRecoveryNote(bytes);
-    if (parsed.idOnly) continue;
-    if (parsed.identity && confirmedConsumed.has(parsed.identity)) continue;
+  const addEntry = (bytes: string, parsed: ParsedRecoveryNote) => {
+    if (parsed.idOnly) return;
+    if (parsed.identity && confirmedConsumed.has(parsed.identity)) return;
     const key = parsed.identity ?? bytes;
     const current = notes.get(key);
-    if (current?.proof && !parsed.proof) continue;
+    if (current?.proof && !parsed.proof) return;
     notes.set(key, { bytes, proof: parsed.proof });
+  };
+  for (const bytes of previousNotes) addEntry(bytes, parseRecoveryNote(bytes));
+  for (const entry of liveNotes) {
+    if (typeof entry === 'string') {
+      addEntry(entry, parseRecoveryNote(entry));
+    } else {
+      addEntry(entry.bytes, entry.parsed);
+    }
   }
   return [...notes.values()].map(note => note.bytes);
 }
@@ -926,7 +1079,9 @@ async function retainCapturedSnapshot(
   setJournalStep?: (step: WalletStorageRecoveryJournalStep) => void
 ): Promise<number> {
   const accountIds = new Set(capturedAccounts.map(entry => entry.id));
-  const spentSince = Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const spentSince = nowSec - MAX_WINDOW_SECONDS;
+  const authSince = nowSec - MAX_AUTHORIZATION_LIFETIME_SECONDS;
   const network = getEffectiveNetworkName();
   let savedNoteCount = 0;
   await vault.storageJournal.retain(
@@ -961,10 +1116,26 @@ async function retainCapturedSnapshot(
           const transaction: unknown = JSON.parse(value);
           if (!transaction || typeof transaction !== 'object') return true;
           const txAccountId: unknown = Reflect.get(transaction, 'accountId');
+          if (typeof txAccountId !== 'string' || !accountIds.has(canonicalWalletAccountId(txAccountId))) {
+            return false;
+          }
+          const txStatus: unknown = Reflect.get(transaction, 'status');
+          const notBackup = Reflect.get(transaction, 'restoredFromBackup') !== true;
+          const isNonTerminal =
+            notBackup && txStatus !== ITransactionStatus.Completed && txStatus !== ITransactionStatus.Failed;
+          const hasNoteDelivery =
+            Reflect.get(transaction, 'noteDelivery') !== undefined &&
+            Repo.hasActiveNoteDelivery(transaction as ITransaction, nowSec);
           return (
-            typeof txAccountId === 'string' &&
-            accountIds.has(canonicalWalletAccountId(txAccountId)) &&
-            Repo.isUnresolvedRecoveryCrossing(transaction)
+            Repo.isUnresolvedRecoveryCrossing(transaction) ||
+            isNonTerminal ||
+            hasInvalidSpendingTimestamp(transaction) ||
+            (notBackup &&
+              (hasUnexpiredSpendingLimitAuth(transaction, authSince) ||
+                hasActiveHeldNotes(transaction, nowSec) ||
+                hasNoteDelivery ||
+                hasRedPacketReclaim(transaction) ||
+                hasSerializedOrderNoteBytes(transaction)))
           );
         } catch {
           return true;
