@@ -31,8 +31,14 @@ export function venueDotClass(kind: MarketKind): string {
 
 export function formatSignedDeltaPct(deltaPct: number | undefined, digits = 2): string {
   if (typeof deltaPct !== 'number' || !Number.isFinite(deltaPct)) return EMPTY_METRIC_DASH;
+  const fixed = deltaPct.toFixed(digits);
+  // `toFixed` keeps the sign of a value that rounds to zero at this precision, so a
+  // tiny move printed "-0.00%" (and a tiny gain "+0.00%"). A delta that renders as
+  // zero is flat: drop the sign, matching the plain `0` case and the existing
+  // negative-zero guard in `formatPerpsDecimal`.
+  if (Number(fixed) === 0) return `${fixed.replace('-', '')}%`;
   const prefix = deltaPct > 0 ? '+' : '';
-  return `${prefix}${deltaPct.toFixed(digits)}%`;
+  return `${prefix}${fixed}%`;
 }
 
 export function formatPriceOrDash(price: number | string | undefined): string {
