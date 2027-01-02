@@ -159,6 +159,18 @@ async function accessRecoveryJournal(
 }
 
 /**
+ * Read only `miden_recovery_v1_<network>_head` without acquiring `miden_recovery_v1`
+ * or transferring multi-MiB encrypted slots over CDP.
+ */
+export async function readRecoveryJournalHead(page: Page, network: string): Promise<number> {
+  return page.evaluate(async networkName => {
+    const headKey = `miden_recovery_v1_${networkName}_head`;
+    const head = (await chrome.storage.local.get([headKey]))[headKey];
+    return typeof head === 'number' && Number.isSafeInteger(head) && head >= 1 ? head : 0;
+  }, network);
+}
+
+/**
  * Derive the AES-GCM vault CryptoKey from `vault_key_password` once per page and
  * cache it on `globalThis`, avoiding repeating PBKDF2's 10,310,000 iterations.
  */

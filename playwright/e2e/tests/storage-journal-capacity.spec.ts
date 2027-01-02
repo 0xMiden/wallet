@@ -13,8 +13,10 @@ import {
   DEFAULT_JOURNAL_MAX_BYTES,
   EXTENSION_JOURNAL_MAX_BYTES,
   readRecoveryJournal,
+  readRecoveryJournalHead,
   snapshotWithPaddedRow,
-  writeRecoveryJournal
+  writeRecoveryJournal,
+  type StoredJournalReadResult
 } from '../helpers/storage-journal';
 import { PASSWORD } from '../helpers/wallet-page';
 
@@ -25,7 +27,6 @@ const SEND_AMOUNT = '500';
 const SEND_BASE_UNITS = toBaseUnits(SEND_AMOUNT, TOKEN_DECIMALS);
 const rawNetworkFlag = getEnvironmentConfig().networkFlag;
 const NETWORK = rawNetworkFlag === 'localhost' ? 'localnet' : rawNetworkFlag;
-const RECOVERY_HEAD_KEY = `miden_recovery_v1_${NETWORK}_head`;
 
 test.describe('Storage Journal Capacity', () => {
   test.describe.configure({ mode: 'serial' });
@@ -45,11 +46,25 @@ test.describe('Storage Journal Capacity', () => {
     const orderBytes = Array.from({ length: 64 }, (_, i) => (i * 29 + 3) % 256);
     const orderBytesB64 = Buffer.from(orderBytes).toString('base64');
     const crossingErrors: string[] = [];
-
-    walletA.page.on('console', msg => {
+    const recordCrossingConsole = (msg: { text(): string }) => {
       const text = msg.text();
       if (text.includes('SubmitCrossingUnrecordedError')) crossingErrors.push(text);
-    });
+    };
+    const walletAContext = walletA.page.context();
+    const walletASwPrefix = `chrome-extension://${walletA.extensionId}/`;
+    const attachedWorkers = new Set<unknown>();
+    const attachWorkerListener = (worker: {
+      url(): string;
+      on(event: 'console', cb: typeof recordCrossingConsole): void;
+    }) => {
+      if (!worker.url().startsWith(walletASwPrefix) || attachedWorkers.has(worker)) return;
+      attachedWorkers.add(worker);
+      worker.on('console', recordCrossingConsole);
+    };
+    for (const worker of walletAContext.serviceWorkers()) attachWorkerListener(worker);
+    walletAContext.on('serviceworker', attachWorkerListener);
+
+    walletA.page.on('console', recordCrossingConsole);
     walletA.page.on('pageerror', error => {
       if (String(error).includes('SubmitCrossingUnrecordedError')) crossingErrors.push(String(error));
     });
@@ -96,12 +111,7 @@ test.describe('Storage Journal Capacity', () => {
     let syncPaused = false;
     try {
       await steps.step('inject_mixed_near_cap_journal', async () => {
-        await expect
-          .poll(async () => {
-            const head = (await walletA.dumpChromeStorage())[RECOVERY_HEAD_KEY];
-            return typeof head === 'number' && Number.isSafeInteger(head) && head >= 1 ? head : 0;
-          })
-          .toBeGreaterThanOrEqual(1);
+        await expect.poll(() => readRecoveryJournalHead(walletA.page, NETWORK)).toBeGreaterThanOrEqual(1);
 
         await setBackgroundSyncPaused(true);
         syncPaused = true;
@@ -215,31 +225,31 @@ test.describe('Storage Journal Capacity', () => {
       });
 
       await steps.step('verify_post_send_journal_fit', async () => {
-        // Poll the lightweight integer head before decrypting the full ~4 MiB journal once.
+        // Poll only the integer head key and decrypt the ~4 MiB journal at most once per head advance.
+        let lastHead = injectedHead;
+        let matched: StoredJournalReadResult | undefined;
         await expect
           .poll(
             async () => {
-              const head = (await walletA.dumpChromeStorage())[RECOVERY_HEAD_KEY];
-              return typeof head === 'number' && Number.isSafeInteger(head) ? head : 0;
-            },
-            { timeout: 300_000, intervals: [1_000] }
-          )
-          .toBeGreaterThan(injectedHead);
-
-        await expect
-          .poll(
-            async () => {
+              const head = await readRecoveryJournalHead(walletA.page, NETWORK);
+              if (head <= lastHead) return false;
               const sample = await readRecoveryJournal(walletA.page, NETWORK, PASSWORD);
+              lastHead = sample.head;
               const raw = sample.snapshot.transfers[sentRowId!];
               if (!raw) return false;
               const parsed = JSON.parse(raw) as { mayHaveSubmitted?: unknown };
-              return parsed.mayHaveSubmitted === true;
+              if (parsed.mayHaveSubmitted === true) {
+                matched = sample;
+                return true;
+              }
+              return false;
             },
             { timeout: 300_000, intervals: [1_000] }
           )
           .toBe(true);
 
-        const after = await readRecoveryJournal(walletA.page, NETWORK, PASSWORD);
+        if (!matched) throw new Error('Expected matched post-send recovery journal snapshot');
+        const after = matched;
         expect(after.head).toBeGreaterThan(injectedHead);
         const sentRaw = after.snapshot.transfers[sentRowId!];
         expect(sentRaw).toBeDefined();
@@ -269,6 +279,7 @@ test.describe('Storage Journal Capacity', () => {
         syncPaused = false;
       });
     } finally {
+      walletAContext.off('serviceworker', attachWorkerListener);
       if (syncPaused) {
         await setBackgroundSyncPaused(false).catch(() => {});
       }
