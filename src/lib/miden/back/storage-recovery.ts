@@ -28,6 +28,7 @@ import { withUnlocked, store } from './store';
 import type { Vault } from './vault';
 import {
   ITransactionStatus,
+  STRUCTURAL_GUARDIAN_TYPES,
   type IBridgedSendExtraInputs,
   type IConsumeExtraInputs,
   type IEarnDepositExtraInputs,
@@ -408,6 +409,8 @@ function compactRowPass3a(row: ITransaction, nowSec: number): ITransaction {
       copyPreservedExtras(row.extraInputs, CONSUME_PRESERVED_EXTRA_FIELDS, keptExtras);
     } else if (row.type === 'switch-guardian') {
       copyPreservedExtras(row.extraInputs, SWITCH_GUARDIAN_PRESERVED_EXTRA_FIELDS, keptExtras);
+    } else if (STRUCTURAL_GUARDIAN_TYPES.includes(row.type)) {
+      copyPreservedExtras(row.extraInputs, ['nodeDiscarded'], keptExtras);
     }
     if (Object.keys(keptExtras).length > 0) extraInputs = keptExtras;
   }
@@ -426,13 +429,18 @@ function compactRowPass3a(row: ITransaction, nowSec: number): ITransaction {
     ...(row.submitEvidence !== undefined && { submitEvidence: row.submitEvidence }),
     ...(row.outputNoteIds !== undefined && { outputNoteIds: row.outputNoteIds }),
     ...(keepHeldNotes && { heldNoteIds: row.heldNoteIds }),
+    ...((row.type === 'consume' || row.status === ITransactionStatus.Failed) && {
+      ...(row.noteId !== undefined && { noteId: row.noteId }),
+      ...(row.noteIds !== undefined && { noteIds: row.noteIds }),
+      ...(row.consumeEntryPoint !== undefined && { consumeEntryPoint: row.consumeEntryPoint })
+    }),
     ...(row.status === ITransactionStatus.Failed && {
       ...(row.error !== undefined && { error: row.error }),
       ...(row.rawError !== undefined && { rawError: row.rawError }),
       ...(row.processingStartedAt !== undefined && { processingStartedAt: row.processingStartedAt }),
-      ...(row.noteId !== undefined && { noteId: row.noteId }),
-      ...(row.noteIds !== undefined && { noteIds: row.noteIds }),
-      ...(row.consumeEntryPoint !== undefined && { consumeEntryPoint: row.consumeEntryPoint })
+      ...(row.rotationFunding !== undefined && { rotationFunding: row.rotationFunding }),
+      ...(row.attemptId !== undefined && { attemptId: row.attemptId }),
+      ...(row.guardianCandidate !== undefined && { guardianCandidate: row.guardianCandidate })
     }),
     ...(row.type === 'swap' && row.noteType !== undefined && { noteType: row.noteType }),
     ...(row.type === 'swap' && row.recovered !== undefined && { recovered: row.recovered }),
@@ -702,6 +710,10 @@ export function fitRecoveryDataToBudget(
     const keepHeldNotes = row.heldNoteIds !== undefined && hasActiveHeldNotes(row, nowSec);
     const keepUnconfirmed =
       row.status === ITransactionStatus.Failed && (isUnconfirmedFailure(row) || hasUnresolvedAttempt(row));
+    const bridgedProvider: unknown =
+      row.type === 'bridged-send' && row.extraInputs && typeof row.extraInputs === 'object'
+        ? Reflect.get(row.extraInputs, 'provider')
+        : undefined;
     const base: ITransaction = {
       ...compactSpendingBase(row),
       ...(keepAuthId && { spendingLimitAuthorizationId: row.spendingLimitAuthorizationId }),
@@ -710,7 +722,16 @@ export function fitRecoveryDataToBudget(
         ...(row.error !== undefined && { error: row.error }),
         ...(row.rawError !== undefined && { rawError: row.rawError }),
         ...(row.processingStartedAt !== undefined && { processingStartedAt: row.processingStartedAt }),
-        ...(row.submitEvidence !== undefined && { submitEvidence: row.submitEvidence })
+        ...(row.submitEvidence !== undefined && { submitEvidence: row.submitEvidence }),
+        ...(row.rotationFunding !== undefined && { rotationFunding: row.rotationFunding }),
+        ...(row.attemptId !== undefined && { attemptId: row.attemptId }),
+        ...(row.guardianCandidate !== undefined && { guardianCandidate: row.guardianCandidate }),
+        ...(row.type === 'consume' && {
+          ...(row.noteId !== undefined && { noteId: row.noteId }),
+          ...(row.noteIds !== undefined && { noteIds: row.noteIds }),
+          ...(row.consumeEntryPoint !== undefined && { consumeEntryPoint: row.consumeEntryPoint })
+        }),
+        ...(bridgedProvider !== undefined && { extraInputs: { provider: bridgedProvider } })
       })
     };
     try {
@@ -1133,6 +1154,9 @@ async function retainCapturedSnapshot(
             (notBackup &&
               (hasUnexpiredSpendingLimitAuth(transaction, authSince) ||
                 hasActiveHeldNotes(transaction, nowSec) ||
+                (txStatus === ITransactionStatus.Failed &&
+                  (isUnconfirmedFailure(transaction as ITransaction) ||
+                    hasUnresolvedAttempt(transaction as ITransaction))) ||
                 hasNoteDelivery ||
                 hasRedPacketReclaim(transaction) ||
                 hasSerializedOrderNoteBytes(transaction)))

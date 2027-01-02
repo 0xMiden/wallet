@@ -11,6 +11,7 @@ import { WalletSigner } from '../guardian/signer';
 import * as Repo from '../repo';
 import type { SdkRecoveryStore } from '../sdk/store-name';
 import { assessSpendingLimit } from '../spending-limits/policy';
+import { TRANSACTION_ENGINE_RECOVERED_ERROR } from '../transaction/constants';
 import { relayNoteIdsOf, relayRecipientOf } from '../transaction/helper';
 import { orderFromSavedRequest } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
@@ -4929,12 +4930,50 @@ describe('storage recovery capacity fitting', () => {
       initiatedAt: now - 40,
       completedAt: now - 30,
       displayIcon: 'SEND',
-      error: 'Network lost',
+      error: TRANSACTION_ENGINE_RECOVERED_ERROR,
       rawError: 'Request timed out',
       processingStartedAt: now - 40,
+      rotationFunding: true,
+      attemptId: 'att-1',
+      guardianCandidate: { endpoint: 'https://guardian.test', nonce: 7, proposedAt: now - 35, attemptId: 'att-1' },
       submitEvidence: [{ attemptId: 'att-1', capturedAt: now - 35, source: 'stage' }],
       transactionId: '0xtx-drop-unc',
       finalAccountCommitment: '0xcommit-drop-unc'
+    };
+    const unconfirmedConsume: ITransaction = {
+      id: 'failed-unconfirmed-consume',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 45,
+      completedAt: now - 35,
+      displayIcon: 'RECEIVE',
+      noteId: '0xclaim-keep',
+      noteIds: ['0xclaim-keep'],
+      consumeEntryPoint: 'claim',
+      submitEvidence: [{ attemptId: 'att-c1', capturedAt: now - 40, source: 'stage' }],
+      transactionId: '0xtx-drop-consume'
+    };
+    const unconfirmedBridge: ITransaction = {
+      id: 'failed-unconfirmed-bridge',
+      type: 'bridged-send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 42,
+      completedAt: now - 32,
+      displayIcon: 'SEND',
+      attemptId: 'att-b1',
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0xdest',
+        destinationNetwork: 'base',
+        destinationChain: 'Base',
+        sourceFaucetId: '0xfaucet',
+        claimStatus: 'pending',
+        depositReady: false
+      },
+      submitEvidence: [{ attemptId: 'att-b1', capturedAt: now - 38, source: 'stage' }],
+      transactionId: '0xtx-drop-bridge'
     };
 
     const transfers = Object.fromEntries(
@@ -4947,7 +4986,9 @@ describe('storage recovery capacity fitting', () => {
         expiredAuth,
         heldRow,
         expiredHeldRow,
-        unconfirmedFailed
+        unconfirmedFailed,
+        unconfirmedConsume,
+        unconfirmedBridge
       ].map(r => [r.id, codec.serializeRecoveryTransfer(r)])
     );
     const input: RecoveryData = {
@@ -4969,11 +5010,26 @@ describe('storage recovery capacity fitting', () => {
     expect(byId.get(heldRow.id)?.heldNoteIds).toEqual(['0xheld1']);
     expect(byId.get(heldRow.id)?.transactionId).toBeUndefined();
     expect(byId.get(expiredHeldRow.id)).toBeUndefined();
-    expect(byId.get(unconfirmedFailed.id)?.error).toBe('Network lost');
+    expect(byId.get(unconfirmedFailed.id)?.error).toBe(TRANSACTION_ENGINE_RECOVERED_ERROR);
     expect(byId.get(unconfirmedFailed.id)?.rawError).toBe('Request timed out');
     expect(byId.get(unconfirmedFailed.id)?.processingStartedAt).toBe(now - 40);
+    expect(byId.get(unconfirmedFailed.id)?.rotationFunding).toBe(true);
+    expect(byId.get(unconfirmedFailed.id)?.attemptId).toBe('att-1');
+    expect(byId.get(unconfirmedFailed.id)?.guardianCandidate).toEqual({
+      endpoint: 'https://guardian.test',
+      nonce: 7,
+      proposedAt: now - 35,
+      attemptId: 'att-1'
+    });
     expect(byId.get(unconfirmedFailed.id)?.submitEvidence).toHaveLength(1);
     expect(byId.get(unconfirmedFailed.id)?.transactionId).toBeUndefined();
+    expect(byId.get(unconfirmedConsume.id)?.noteId).toBe('0xclaim-keep');
+    expect(byId.get(unconfirmedConsume.id)?.noteIds).toEqual(['0xclaim-keep']);
+    expect(byId.get(unconfirmedConsume.id)?.consumeEntryPoint).toBe('claim');
+    expect(byId.get(unconfirmedConsume.id)?.transactionId).toBeUndefined();
+    expect(byId.get(unconfirmedBridge.id)?.extraInputs).toEqual({ provider: 'usdcx' });
+    expect(byId.get(unconfirmedBridge.id)?.attemptId).toBe('att-b1');
+    expect(byId.get(unconfirmedBridge.id)?.transactionId).toBeUndefined();
   });
 
   it('preserves earn-deposit, register-name, consume (including settlement-only reclaim), switch-guardian, outputNoteIds, and failed diagnostics in Pass 3a', () => {
@@ -5038,6 +5094,9 @@ describe('storage recovery capacity fitting', () => {
       initiatedAt: now - 350_000,
       displayIcon: 'RECEIVE',
       displayMessage: 'c'.repeat(5_000),
+      noteId: '0xrp-settled',
+      noteIds: ['0xrp-settled'],
+      consumeEntryPoint: 'claim',
       extraInputs: {
         claimPacketClaimedPackId: 'pack-claimed',
         claimPacketReclaimSettlement: { packId: 'pack-settled', noteIds: ['0xrp-settled'] }
@@ -5110,9 +5169,29 @@ describe('storage recovery capacity fitting', () => {
       error: 'Insufficient balance',
       rawError: 'Vault balance shortfall detail',
       processingStartedAt: now - 50,
+      rotationFunding: true,
+      attemptId: 'att-fail-diag',
+      guardianCandidate: {
+        endpoint: 'https://guardian.test',
+        nonce: 11,
+        proposedAt: now - 50,
+        attemptId: 'att-fail-diag'
+      },
       noteId: '0xnote-fail',
       noteIds: ['0xnote-fail'],
       consumeEntryPoint: 'claim'
+    };
+    const replaceHotKeyDiscarded: ITransaction = {
+      id: 'replace-hot-key-discarded',
+      type: 'replace-hot-key',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 45,
+      spentUsd: 1n,
+      displayIcon: 'DEFAULT',
+      displayMessage: 'h'.repeat(5_000),
+      error: 'Transaction lost during processing',
+      extraInputs: { nodeDiscarded: true }
     };
 
     const rows = [
@@ -5123,7 +5202,8 @@ describe('storage recovery capacity fitting', () => {
       consumeTracking,
       switchGuardian,
       completedSend,
-      failedSpend
+      failedSpend,
+      replaceHotKeyDiscarded
     ];
     const transfers = Object.fromEntries(rows.map(r => [r.id, codec.serializeRecoveryTransfer(r)]));
     const baseWithoutNotes = { ...retained, notes: [], transfers };
@@ -5147,6 +5227,9 @@ describe('storage recovery capacity fitting', () => {
       registrationNoteId: '0xregnote',
       phase: 'submitted'
     });
+    expect(byId.get(consumeSettlementOnly.id)?.noteId).toBe('0xrp-settled');
+    expect(byId.get(consumeSettlementOnly.id)?.noteIds).toEqual(['0xrp-settled']);
+    expect(byId.get(consumeSettlementOnly.id)?.consumeEntryPoint).toBe('claim');
     expect(byId.get(consumeSettlementOnly.id)?.extraInputs).toMatchObject({
       claimPacketClaimedPackId: 'pack-claimed',
       claimPacketReclaimSettlement: { packId: 'pack-settled', noteIds: ['0xrp-settled'] }
@@ -5169,8 +5252,17 @@ describe('storage recovery capacity fitting', () => {
     expect(byId.get(failedSpend.id)?.error).toBe('Insufficient balance');
     expect(byId.get(failedSpend.id)?.rawError).toBe('Vault balance shortfall detail');
     expect(byId.get(failedSpend.id)?.processingStartedAt).toBe(now - 50);
+    expect(byId.get(failedSpend.id)?.rotationFunding).toBe(true);
+    expect(byId.get(failedSpend.id)?.attemptId).toBe('att-fail-diag');
+    expect(byId.get(failedSpend.id)?.guardianCandidate).toEqual({
+      endpoint: 'https://guardian.test',
+      nonce: 11,
+      proposedAt: now - 50,
+      attemptId: 'att-fail-diag'
+    });
     expect(byId.get(failedSpend.id)?.noteId).toBe('0xnote-fail');
     expect(byId.get(failedSpend.id)?.consumeEntryPoint).toBe('claim');
+    expect(byId.get(replaceHotKeyDiscarded.id)?.extraInputs).toMatchObject({ nodeDiscarded: true });
   });
 
   it('uses strict rolling-window cutoff in Step 2, evicts Step 2b tiers in order, and expires stale note delivery past RETRY_WINDOW_SECONDS', () => {
@@ -5421,11 +5513,57 @@ describe('storage recovery capacity fitting', () => {
       initiatedAt: now - 500_000,
       displayIcon: 'SEND'
     };
+    const unconfirmedFailedReason: ITransaction = {
+      id: 'prior-unconfirmed-reason',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 500_000,
+      displayIcon: 'SEND',
+      error: TRANSACTION_ENGINE_RECOVERED_ERROR
+    };
+    const unconfirmedFailedAttempt: ITransaction = {
+      id: 'prior-unconfirmed-attempt',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 500_000,
+      displayIcon: 'SEND',
+      submitEvidence: [{ attemptId: 'att-old', capturedAt: now - 500_000, source: 'stage' }]
+    };
+    const definiteFailed: ITransaction = {
+      id: 'prior-definite-failed',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 500_000,
+      displayIcon: 'SEND',
+      error: 'Ordinary failure'
+    };
+    const backupUnconfirmed: ITransaction = {
+      id: 'prior-backup-unconfirmed',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 500_000,
+      displayIcon: 'SEND',
+      restoredFromBackup: true,
+      submitEvidence: [{ attemptId: 'att-bk', capturedAt: now - 500_000, source: 'stage' }]
+    };
     const priorTransfers: Record<string, string> = Object.fromEntries(
-      [oldDelivery, oldReclaim, oldOrder, oldAuth, oldHeld, negSpend, nonTerminal].map(r => [
-        r.id,
-        codec.serializeRecoveryTransfer(r, now)
-      ])
+      [
+        oldDelivery,
+        oldReclaim,
+        oldOrder,
+        oldAuth,
+        oldHeld,
+        negSpend,
+        nonTerminal,
+        unconfirmedFailedReason,
+        unconfirmedFailedAttempt,
+        definiteFailed,
+        backupUnconfirmed
+      ].map(r => [r.id, codec.serializeRecoveryTransfer(r, now)])
     );
     const existingNoteB64 = u8ToB64(Uint8Array.of(11, 12, 13));
     const newNoteB64 = u8ToB64(Uint8Array.of(21, 22, 23));
@@ -5466,10 +5604,14 @@ describe('storage recovery capacity fitting', () => {
       oldAuth.id,
       oldHeld.id,
       negSpend.id,
-      nonTerminal.id
+      nonTerminal.id,
+      unconfirmedFailedReason.id,
+      unconfirmedFailedAttempt.id
     ]) {
       expect(capturedData?.transfers[keptId]).toBeDefined();
     }
+    expect(capturedData?.transfers[definiteFailed.id]).toBeUndefined();
+    expect(capturedData?.transfers[backupUnconfirmed.id]).toBeUndefined();
 
     // F9 + F10: under-budget retainWalletNotes skips full-snapshot JSON.stringify, parses new incoming notes once,
     // and skips NoteFile.deserialize on data.notes when incoming notes already exist verbatim.
