@@ -4,6 +4,7 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useFundFlow } from 'app/hooks/useFundTelemetry';
 import { DepositFlow } from 'app/templates/EvmConnectModal/DepositFlow';
 import { type DepositUnavailableCause, DepositUnavailable } from 'app/templates/EvmConnectModal/DepositUnavailable';
+import { decodeRelayDepositForm } from 'app/templates/EvmConnectModal/relay-deposit-record';
 import { WalletDepositEntry } from 'app/templates/EvmConnectModal/WalletDepositEntry';
 import { getRelayBaseUrl } from 'lib/evm-relay/base-url';
 import { relaySourceOf } from 'lib/evm-relay/source';
@@ -16,7 +17,8 @@ import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 import {
   DEPOSIT_SCREEN_PATH,
   NEW_DEPOSIT_PARAM,
-  PENDING_DEPOSIT_PARAM
+  PENDING_DEPOSIT_PARAM,
+  retryDepositFieldsOf
 } from 'screens/deposit-flow/pending-deposit-route';
 
 interface BridgeDepositProps {
@@ -38,7 +40,8 @@ function relayOffCauseOf(): DepositUnavailableCause {
  * - `connect-wallet`: the connect-wallet entry (`WalletDepositEntry`), which deposits from an external EVM wallet and
  *   also opens NEAR Intents.
  * A pending relay deposit (`?pending=<id>`) always opens the Deposit flow, whatever the mode, so a change of mode never
- * hides it. With no account, one "not available" page says why.
+ * hides it. The retry of a failed relay deposit (`?retry=1` with the form to open on) opens that flow too, for the same
+ * reason: its funds are at the relay address. With no account, one "not available" page says why.
  */
 export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
   const goBack = useBackWithFallback();
@@ -51,6 +54,8 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
   // `?new=1`: reset a retained DepositFlow back to a fresh deposit form and clear the query parameter.
   const searchParams = new URLSearchParams(search);
   const pendingDepositId = searchParams.get(PENDING_DEPOSIT_PARAM) ?? undefined;
+  // `?retry=1`: the relay flow opens on the form that the query has. A form that does not read back opens a new deposit.
+  const retryForm = useMemo(() => decodeRelayDepositForm(retryDepositFieldsOf(search)) ?? undefined, [search]);
   const newDeposit = searchParams.has(NEW_DEPOSIT_PARAM);
   const [resetCount, setResetCount] = useState(0);
   useLayoutEffect(() => {
@@ -98,11 +103,13 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
 
   const depositFlow = (
     <DepositFlow
-      key={resetCount}
+      // The flow reads its opening form at mount, so a retry gets a new one.
+      key={retryForm === undefined ? resetCount : search}
       midenAccount={currentMidenAccount}
       relaySource={relaySource}
       nearConfig={nearConfig}
       pendingDepositId={pendingDepositId}
+      initialForm={retryForm}
       onClose={handleClose}
       onExit={handleExit}
       reportDeposit={fundFlow.reportDeposit}
@@ -110,8 +117,8 @@ export const BridgeDeposit: React.FC<BridgeDepositProps> = ({ onClose }) => {
     />
   );
 
-  // A pending relay deposit opens the Deposit flow in both modes.
-  if (pendingDepositId !== undefined && relaySource !== null) return depositFlow;
+  // A pending relay deposit and the retry of a failed one open the Deposit flow in both modes.
+  if ((pendingDepositId !== undefined || retryForm !== undefined) && relaySource !== null) return depositFlow;
 
   switch (depositMode) {
     case 'deposit-address':

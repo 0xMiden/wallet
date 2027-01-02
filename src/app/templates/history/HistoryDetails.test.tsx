@@ -9,6 +9,7 @@ import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { MIDEN_CHAIN_ID_RENUMBERED_AT } from 'lib/agglayer/constant';
 import { selectEarnWithdrawPreparedExecution } from 'lib/epoch/earn-withdraw-policy';
+import type { FailedEpochDeposit } from 'lib/epoch/returned-deposit';
 import {
   publishMockBridgeSnapshot,
   TEST_BRIDGE_CONFIG_SNAPSHOT,
@@ -485,6 +486,12 @@ const mockBridgeClaimSection = jest.fn((props: { entry: IHistoryEntry; restoredF
 jest.mock('../EvmConnectModal/EpochLockedDepositAction', () => ({
   EpochLockedDepositAction: ({ state, amountLabel }: { state: string; amountLabel: string }) => (
     <div data-testid="locked-deposit-action">{`${state} ${amountLabel}`}</div>
+  )
+}));
+
+jest.mock('../EvmConnectModal/ReturnedDepositAction', () => ({
+  ReturnedDepositAction: ({ txId, deposit }: { txId: string; deposit: FailedEpochDeposit }) => (
+    <div data-testid="returned-deposit-action" data-tx={txId} data-deposit={JSON.stringify(deposit)} />
   )
 }));
 
@@ -6146,6 +6153,56 @@ describe('HistoryDetails', () => {
       expect(screen.getByTestId('locked-deposit-action')).toHaveTextContent('locked 10 USDC');
       expect(hero()).toHaveTextContent('nearIntentsDepositTitle10 USDC');
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('epochDepositLocked');
+      expect(screen.queryByTestId('returned-deposit-action')).not.toBeInTheDocument();
+    });
+
+    describe('a failed Fast deposit whose funds can be at the deposit address', () => {
+      const failedRow = (inputs: Tx = {}, row: Tx = {}): Tx => ({
+        ...bridgedReceiveTx,
+        error: 'Unknown error',
+        ...row,
+        extraInputs: {
+          ...bridgedReceiveInputs,
+          sourceChainId: 8453,
+          phase: 'failed',
+          error: 'Unknown error',
+          ...inputs
+        }
+      });
+
+      it('reads Failed with its error until the funds are found, and looks for them', async () => {
+        setMockRow(failedRow());
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('failed');
+        expect(screen.getByTestId('history-failure-reason')).toBeInTheDocument();
+        const action = screen.getByTestId('returned-deposit-action');
+        expect(action).toHaveAttribute('data-tx', 'bridge-in');
+        expect(JSON.parse(action.dataset.deposit ?? '')).toMatchObject({ sourceAmount: '10', sourceSymbol: 'USDC' });
+      });
+
+      it('reads Not bridged with no error and no failed mark once the funds are found', async () => {
+        setMockRow(failedRow({ fundsAtSourceAt: 1_700_000_100 }));
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('bridgeNotBridged');
+        expect(screen.queryByTestId('history-failure-reason')).not.toBeInTheDocument();
+        expect(screen.queryByText('Unknown error')).not.toBeInTheDocument();
+        expect(hero()).toHaveTextContent('nearIntentsDepositTitle10 USDC');
+        expect(hero().querySelector('.bg-status-negative')).toBeNull();
+        expect(screen.getByTestId('returned-deposit-action')).toBeInTheDocument();
+      });
+
+      it.each([
+        ['another route made the deposit', failedRow({ provider: 'agglayer' })],
+        ['the deposit is on its way', failedRow({ phase: 'delivering' })],
+        ['the row comes from a backup', failedRow({}, { restoredFromBackup: true })]
+      ])('looks for no funds when %s', async (_case, row) => {
+        setMockRow(row);
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.queryByTestId('returned-deposit-action')).not.toBeInTheDocument();
+      });
     });
 
     it('shows the source address and transaction unlinked when the source chain has no explorer', async () => {

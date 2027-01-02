@@ -454,7 +454,7 @@ async function recordWithdrawalStopped(ref: CompactLockRef): Promise<void> {
  * Record that the wallet read the lock of `ref` empty, with no withdrawal of its own on record. Every locked row of
  * the lock leaves Deposit locked. This claims nothing about where the funds went, so no withdrawal field is set.
  */
-async function recordLockEmpty(ref: CompactLockRef): Promise<void> {
+export async function recordLockEmpty(ref: CompactLockRef): Promise<void> {
   const emptiedAt = nowSec();
   await patchLockedDepositsOnLock(ref, () => ({ emptiedAt }));
   await clearForcedWithdrawalRecord(ref);

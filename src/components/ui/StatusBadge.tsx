@@ -26,6 +26,8 @@ export type Status =
   // An Epoch deposit in The Compact that has no allocation, and the same deposit after it went back to its sender
   | 'depositLocked'
   | 'depositWithdrawn'
+  // A Fast deposit that did not start, with its funds at the user's deposit address
+  | 'notBridged'
   | 'awaitingReturn'
   | 'readyToClaim'
   | 'returningFunds'
@@ -105,6 +107,8 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   stoppedBeforeSource: { labelKey: 'bridgeStoppedBeforeSending', tone: 'neutral' },
   depositLocked: { labelKey: 'epochDepositLocked', tone: 'negative' },
   depositWithdrawn: { labelKey: 'epochDepositWithdrawn', tone: 'neutral' },
+  // Neutral, not negative: the user still has the funds and can bridge them again.
+  notBridged: { labelKey: 'bridgeNotBridged', tone: 'neutral' },
   awaitingReturn: { labelKey: 'epochAwaitingReturn', tone: 'neutral' },
   readyToClaim: { labelKey: 'epochReadyToClaim', tone: 'neutral' },
   returningFunds: { labelKey: 'epochReturningFunds', tone: 'neutral' },

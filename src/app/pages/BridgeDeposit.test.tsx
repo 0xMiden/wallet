@@ -164,12 +164,14 @@ jest.mock('app/templates/EvmConnectModal/EvmBridgeDepositScreen', () => ({
     evmAddress,
     relaySource,
     pendingDepositId,
+    initialForm,
     onClose,
     onExit
   }: {
     evmAddress: string;
     relaySource?: { address: string };
     pendingDepositId?: string;
+    initialForm?: { chainId: number; token: unknown; amount: string; route?: string };
     onClose: () => void;
     onExit?: () => void;
   }) => {
@@ -181,6 +183,7 @@ jest.mock('app/templates/EvmConnectModal/EvmBridgeDepositScreen', () => ({
         data-source={evmAddress}
         data-relay={relaySource?.address ?? 'none'}
         data-pending={pendingDepositId ?? 'none'}
+        data-form={initialForm === undefined ? 'none' : JSON.stringify(initialForm)}
       >
         <button type="button" onClick={onClose}>
           back
@@ -266,6 +269,40 @@ describe('BridgeDeposit: deposit-address mode, the relay serves the account', ()
     );
 
     expect(screen.getByTestId('bridge-deposit-screen')).toHaveAttribute('data-pending', 'pending-7');
+  });
+
+  it.each<'deposit-address' | 'connect-wallet'>(['deposit-address', 'connect-wallet'])(
+    'opens the relay flow on the form of a retry in the %s mode',
+    mode => {
+      mockPreferredMode = mode;
+      navigate(
+        '/bridge/deposit?tokenKind=CIRCLE_USDC&tokenId=&chainId=8453&route=epoch&amount=11.397875&retry=1',
+        HistoryAction.Replace
+      );
+      render(
+        <WoozieProvider>
+          <BridgeDeposit />
+        </WoozieProvider>
+      );
+
+      expect(JSON.parse(screen.getByTestId('bridge-deposit-screen').dataset.form ?? '')).toEqual({
+        token: 'CIRCLE_USDC',
+        chainId: 8453,
+        route: 'epoch',
+        amount: '11.397875'
+      });
+    }
+  );
+
+  it('opens a new deposit when the form of a retry does not read back', () => {
+    navigate('/bridge/deposit?retry=1&tokenKind=CIRCLE_USDC&amount=abc', HistoryAction.Replace);
+    render(
+      <WoozieProvider>
+        <BridgeDeposit />
+      </WoozieProvider>
+    );
+
+    expect(screen.getByTestId('bridge-deposit-screen')).toHaveAttribute('data-form', 'none');
   });
 
   it('names no pending deposit without the query, and leaves for Home from the close', () => {

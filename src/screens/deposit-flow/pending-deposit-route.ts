@@ -22,6 +22,21 @@ export function newDepositPath(): string {
   return `${DEPOSIT_SCREEN_PATH}?${NEW_DEPOSIT_PARAM}=1`;
 }
 
+/** The route parameter of a retry of a failed deposit. The other parameters are the fields of the form to open on. */
+export const RETRY_DEPOSIT_PARAM = 'retry';
+
+/** The deposit screen, opened on a new form with `fields` (`encodeRelayDepositForm`). */
+export function retryDepositPath(fields: Record<string, string>): string {
+  const params = new URLSearchParams({ ...fields, [RETRY_DEPOSIT_PARAM]: '1' });
+  return `${DEPOSIT_SCREEN_PATH}?${params.toString()}`;
+}
+
+/** The form fields that `retryDepositPath` wrote, or undefined when `search` is not a retry. */
+export function retryDepositFieldsOf(search: string): Record<string, string> | undefined {
+  const params = new URLSearchParams(search);
+  return params.has(RETRY_DEPOSIT_PARAM) ? Object.fromEntries(params) : undefined;
+}
+
 /** The route prefix of the deposit page of a NEAR Intents tracking row (`/receive/near-intents/:rowId`). */
 export const NEAR_INTENTS_DEPOSIT_PATH = '/receive/near-intents';
 

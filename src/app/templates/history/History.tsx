@@ -882,6 +882,7 @@ const loadedActivityStatusFields = (tx: ITransaction): Partial<IHistoryEntry> =>
       !bridgedReceive?.bridgeOperation?.approvals?.length &&
       bridgedReceive?.bridgeOperation?.sourceAttempt?.phase === 'stopped-before-source',
     bridgeInLockedDeposit: bridgedReceive?.epochLockedDeposit,
+    bridgeInFundsAtSource: bridgedReceive?.fundsAtSourceAt !== undefined,
     bridgeInProvider: bridgedReceive?.provider ?? bridgeIn?.provider,
     oneClickTracking: loadedActivityOneClickTracking(tx),
     earnWithdrawPhase: earnWithdraw?.phase,
@@ -1170,6 +1171,7 @@ async function fetchTransactionsAsHistoryEntries(
         !bridgedReceive?.bridgeOperation?.approvals?.length &&
         bridgedReceive?.bridgeOperation?.sourceAttempt?.phase === 'stopped-before-source',
       bridgeInLockedDeposit: bridgedReceive?.epochLockedDeposit,
+      bridgeInFundsAtSource: bridgedReceive?.fundsAtSourceAt !== undefined,
       bridgeInCctp: bridgedReceive?.cctp,
       bridgeInOutputAmount: bridgedReceive?.outputAmount,
       bridgeInOutputSymbol: bridgedReceive?.outputSymbol,

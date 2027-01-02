@@ -614,9 +614,12 @@ describe('Command routing', () => {
     }
   );
 
-  it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
+  it.each([
+    ['pending-deposit link', '/bridge/deposit?pending=dep-1'],
+    ['retry of a failed deposit', '/bridge/deposit?retry=1&amount=5']
+  ])('opens a %s on the Deposit flow, not on the Command bridge', (_case, path) => {
     mockExtension.value = true;
-    renderAt('/bridge/deposit?pending=dep-1', { ...ready, fullPage: true });
+    renderAt(path, { ...ready, fullPage: true });
     expect(screen.getByTestId('bridge-deposit')).toBeInTheDocument();
     expect(screen.getByTestId('full-screen-page')).toBeInTheDocument();
     expect(screen.queryByTestId('command-bridge')).not.toBeInTheDocument();

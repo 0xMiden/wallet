@@ -7,7 +7,11 @@ import { BridgeIntentWatcher, BridgeWatcherDocument, startBridgeIntentPolling } 
 const mockReconcileReceives = jest.fn();
 const mockReconcileSends = jest.fn();
 const mockReconcileOneClick = jest.fn();
+const mockRecordReturned = jest.fn();
 
+jest.mock('lib/epoch/returned-deposit-watch', () => ({
+  recordReturnedDeposits: (...args: unknown[]) => mockRecordReturned(...args)
+}));
 jest.mock('./bridge-receive', () => ({
   reconcileBridgedReceives: (...args: unknown[]) => mockReconcileReceives(...args)
 }));
@@ -133,6 +137,7 @@ describe('BridgeIntentWatcher', () => {
     mockReconcileReceives.mockResolvedValue(undefined);
     mockReconcileSends.mockResolvedValue(undefined);
     mockReconcileOneClick.mockResolvedValue(undefined);
+    mockRecordReturned.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -146,11 +151,13 @@ describe('BridgeIntentWatcher', () => {
     expect(mockReconcileReceives).toHaveBeenCalledTimes(1);
     expect(mockReconcileSends).toHaveBeenCalledTimes(1);
     expect(mockReconcileOneClick).toHaveBeenCalledTimes(1);
+    expect(mockRecordReturned).toHaveBeenCalledTimes(1);
 
     await tick(8_000);
     expect(mockReconcileReceives).toHaveBeenCalledTimes(2);
     expect(mockReconcileSends).toHaveBeenCalledTimes(2);
     expect(mockReconcileOneClick).toHaveBeenCalledTimes(2);
+    expect(mockRecordReturned).toHaveBeenCalledTimes(2);
 
     await tick(8_000);
     expect(mockReconcileReceives).toHaveBeenCalledTimes(3);
