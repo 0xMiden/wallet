@@ -25,7 +25,13 @@ import {
 } from './storage-journal';
 import { withUnlocked, store } from './store';
 import type { Vault } from './vault';
-import { ITransactionStatus, type ITransaction } from '../db/types';
+import {
+  ITransactionStatus,
+  type IBridgedSendExtraInputs,
+  type ISendExtraInputs,
+  type ISubmitEvidence,
+  type ITransaction
+} from '../db/types';
 import { inStorageTurn } from '../front/storage';
 import { resolveGuardianEndpoint } from '../guardian/account';
 import { registerGuardianOrigin } from '../guardian/native-http';
@@ -53,7 +59,6 @@ import { isPrivateSwapOrder, SOLVER_ORDER_MAX_BYTES } from '../swap/order-note-t
 import { orderFromSavedRequest, swapOpensOrderFromRead } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
 import { createNodeReads, observedCadenceMs, RPC_READ_TIMEOUT_MS } from '../transaction/reconcile-reads';
-import { evidenceKey } from '../transaction/verdict-rules';
 
 const PROOF_NOTE_TYPE = 'NoteWithProof';
 
@@ -153,8 +158,8 @@ function hasSerializedOrderNoteBytes(row: Record<string, unknown>): boolean {
 
 const textEncoder = new TextEncoder();
 
-function utf8ByteLength(value: string): number {
-  return textEncoder.encode(value).byteLength;
+function jsonStringByteLength(value: string): number {
+  return textEncoder.encode(JSON.stringify(value)).byteLength;
 }
 
 const SWAP_PRESERVED_EXTRA_FIELDS = [
@@ -179,6 +184,59 @@ const SWAP_PRESERVED_EXTRA_FIELDS = [
   'paybackVerification',
   'recoveredPaybacks'
 ] as const;
+
+const BRIDGED_SEND_PRESERVED_EXTRA_FIELDS: readonly Exclude<
+  keyof IBridgedSendExtraInputs,
+  'epochCollateralRequestBytes'
+>[] = [
+  'epochReviewedOutput',
+  'bridgeOperation',
+  'agglayerRoute',
+  'epochAllocatorUrl',
+  'provider',
+  'usdcxBurn',
+  'marketDeposit',
+  'destinationAddress',
+  'destinationNetwork',
+  'destinationChain',
+  'oneClick',
+  'sourceFaucetId',
+  'claimStatus',
+  'depositReady',
+  'claimTxHash',
+  'agglayerExitTxHash',
+  'agglayerExitTxHashUnavailable',
+  'agglayerExitUnfiled',
+  'agglayerDepositCnt',
+  'evmTxHash',
+  'recallBlocks',
+  'reclaimHeight',
+  'reclaimNoteId',
+  'submitClaimed',
+  'intentNonce',
+  'outputAmount',
+  'outputSymbol',
+  'fillTxHash',
+  'shieldFunding',
+  'fillChainId',
+  'epochStatus'
+];
+
+const SEND_PRESERVED_EXTRA_FIELDS: readonly (keyof ISendExtraInputs)[] = [
+  'recallBlocks',
+  'calendarRecallTarget',
+  'oneClick',
+  'claimPacket',
+  'claimPacketReclaimMeta',
+  'claimPacketReclaimSlots'
+];
+
+function copyPreservedExtras(source: object, keys: readonly string[], target: Record<string, unknown>): void {
+  for (const key of keys) {
+    const value: unknown = Reflect.get(source, key);
+    if (value !== undefined) target[key] = value;
+  }
+}
 
 type CompactionCandidate = {
   id: string;
@@ -213,21 +271,24 @@ function compactRowPass3a(row: ITransaction): ITransaction {
   const base = compactSpendingBase(row);
   let extraInputs: Record<string, unknown> | undefined =
     base.extraInputs && typeof base.extraInputs === 'object' ? { ...base.extraInputs } : undefined;
-  if (row.type === 'swap' && row.extraInputs && typeof row.extraInputs === 'object') {
-    const keptSwapExtras: Record<string, unknown> = extraInputs ?? {};
-    const orderNoteBytes: unknown = Reflect.get(row.extraInputs, 'orderNoteBytes');
-    if (
-      orderNoteBytes instanceof Uint8Array &&
-      orderNoteBytes.byteLength > 0 &&
-      orderNoteBytes.byteLength <= SOLVER_ORDER_MAX_BYTES
-    ) {
-      keptSwapExtras.orderNoteBytes = orderNoteBytes;
+  if (row.extraInputs && typeof row.extraInputs === 'object') {
+    const keptExtras: Record<string, unknown> = extraInputs ?? {};
+    if (row.type === 'swap') {
+      const orderNoteBytes: unknown = Reflect.get(row.extraInputs, 'orderNoteBytes');
+      if (
+        orderNoteBytes instanceof Uint8Array &&
+        orderNoteBytes.byteLength > 0 &&
+        orderNoteBytes.byteLength <= SOLVER_ORDER_MAX_BYTES
+      ) {
+        keptExtras.orderNoteBytes = orderNoteBytes;
+      }
+      copyPreservedExtras(row.extraInputs, SWAP_PRESERVED_EXTRA_FIELDS, keptExtras);
+    } else if (row.type === 'bridged-send') {
+      copyPreservedExtras(row.extraInputs, BRIDGED_SEND_PRESERVED_EXTRA_FIELDS, keptExtras);
+    } else if (row.type === 'send') {
+      copyPreservedExtras(row.extraInputs, SEND_PRESERVED_EXTRA_FIELDS, keptExtras);
     }
-    for (const key of SWAP_PRESERVED_EXTRA_FIELDS) {
-      const value: unknown = Reflect.get(row.extraInputs, key);
-      if (value !== undefined) keptSwapExtras[key] = value;
-    }
-    if (Object.keys(keptSwapExtras).length > 0) extraInputs = keptSwapExtras;
+    if (Object.keys(keptExtras).length > 0) extraInputs = keptExtras;
   }
   const hasActiveDelivery = Repo.hasActiveNoteDelivery(row);
   const hasActiveSendDelegated = row.type === 'send' && hasActiveDelivery;
@@ -320,7 +381,7 @@ export function fitRecoveryDataToBudget(
     if (parsedRow) {
       try {
         const compacted = Repo.serializeRecoveryTransfer(parsedRow);
-        if (utf8ByteLength(compacted) < utf8ByteLength(raw)) {
+        if (jsonStringByteLength(compacted) < jsonStringByteLength(raw)) {
           transfers[id] = compacted;
           const refreshed = Repo.deserializeRecoveryTransfers({ [id]: compacted }, () => true);
           if (refreshed[0]) parsedMap.set(id, refreshed[0]);
@@ -334,8 +395,8 @@ export function fitRecoveryDataToBudget(
   const afterCompactBytes = recoverySnapshotByteLength(afterCompact, network);
   if (afterCompactBytes <= maxBytes) return afterCompact;
 
-  // Step 2: Evict droppable terminal history oldest-first, preserving active delegated sends and order notes longest.
-  const droppable: Array<{ id: string; hasActiveDelegated: boolean; hasOrderNote: boolean; initiatedAt: number }> = [];
+  // Step 2: Evict droppable terminal history oldest-first, preserving active note deliveries and order notes longest.
+  const droppable: Array<{ id: string; hasActiveDelivery: boolean; hasOrderNote: boolean; initiatedAt: number }> = [];
   for (const [id, raw] of Object.entries(transfers)) {
     const parsedRow = parsedMap.get(id);
     let row: Record<string, unknown> | undefined = parsedRow as unknown as Record<string, unknown> | undefined;
@@ -360,7 +421,7 @@ export function fitRecoveryDataToBudget(
     if (isProtected) continue;
     droppable.push({
       id,
-      hasActiveDelegated: parsedRow !== undefined && Repo.hasActiveDelegatedDelivery(parsedRow),
+      hasActiveDelivery: parsedRow !== undefined && Repo.hasActiveNoteDelivery(parsedRow),
       hasOrderNote: hasSerializedOrderNoteBytes(row),
       initiatedAt: typeof row.initiatedAt === 'number' && Number.isFinite(row.initiatedAt) ? row.initiatedAt : 0
     });
@@ -371,8 +432,8 @@ export function fitRecoveryDataToBudget(
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 
-  const droppablePlain = droppable.filter(entry => !entry.hasActiveDelegated && !entry.hasOrderNote);
-  const droppableActiveDelegated = droppable.filter(entry => entry.hasActiveDelegated && !entry.hasOrderNote);
+  const droppablePlain = droppable.filter(entry => !entry.hasActiveDelivery && !entry.hasOrderNote);
+  const droppableActiveDelivery = droppable.filter(entry => entry.hasActiveDelivery && !entry.hasOrderNote);
   const droppableWithOrderNote = droppable.filter(entry => entry.hasOrderNote);
 
   let excess = afterCompactBytes - maxBytes;
@@ -386,10 +447,7 @@ export function fitRecoveryDataToBudget(
         if (raw === undefined) continue;
         delete transfers[entry.id];
         evicted++;
-        excess -=
-          textEncoder.encode(JSON.stringify(entry.id)).byteLength +
-          textEncoder.encode(JSON.stringify(raw)).byteLength +
-          2;
+        excess -= jsonStringByteLength(entry.id) + jsonStringByteLength(raw) + 2;
       }
       if (excess <= 0) {
         excess = recoverySnapshotByteLength({ ...data, transfers }, network) - maxBytes;
@@ -398,7 +456,7 @@ export function fitRecoveryDataToBudget(
     return evicted;
   };
 
-  // Step 2a: Evict plain droppable terminal rows (no active delegated delivery, no order note) first.
+  // Step 2a: Evict plain droppable terminal rows (no active note delivery, no order note) first.
   evictDroppable(droppablePlain);
   if (excess <= 0) return { ...data, transfers };
 
@@ -419,7 +477,7 @@ export function fitRecoveryDataToBudget(
     return list;
   };
 
-  // Pass 3a: Strip disposable bloat largest UTF-8 savings first BEFORE stripping delegated bytes or evicting deferred rows.
+  // Pass 3a: Strip disposable bloat largest JSON-escaped UTF-8 savings first BEFORE stripping delegated bytes or evicting deferred rows.
   const pass3aEligible = buildEligible();
   const pass3aRows = new Map<string, ITransaction>();
   const pass3aCandidates: CompactionCandidate[] = [];
@@ -429,7 +487,7 @@ export function fitRecoveryDataToBudget(
     try {
       const compacted = Repo.serializeRecoveryTransfer(pass3a);
       pass3aRows.set(id, pass3a);
-      const savings = utf8ByteLength(raw) - utf8ByteLength(compacted);
+      const savings = jsonStringByteLength(raw) - jsonStringByteLength(compacted);
       if (savings > 0) pass3aCandidates.push({ id, compacted, savings });
     } catch {
       // Keep existing entry untouched if compaction fails.
@@ -438,7 +496,7 @@ export function fitRecoveryDataToBudget(
   excess = applyCompactionCandidates(pass3aCandidates, transfers, data, network, maxBytes, excess);
   if (excess <= 0) return { ...data, transfers };
 
-  // Pass 3b-1: Strip delegated delivery bytes before evicting active delegated shells or older order-note swaps.
+  // Pass 3b-1: Strip delegated delivery bytes before evicting active delivery shells or older order-note swaps.
   const delegatedCandidates: CompactionCandidate[] = [];
   for (const { id } of pass3aEligible) {
     const pass3a = pass3aRows.get(id);
@@ -449,7 +507,7 @@ export function fitRecoveryDataToBudget(
     const { delegatedNoteFileBytes: _bytes, delegatedOutputNotes: _notes, ...withoutDelegated } = pass3a;
     try {
       const compacted = Repo.serializeRecoveryTransfer(withoutDelegated);
-      const savings = utf8ByteLength(raw) - utf8ByteLength(compacted);
+      const savings = jsonStringByteLength(raw) - jsonStringByteLength(compacted);
       if (savings > 0) delegatedCandidates.push({ id, compacted, savings });
     } catch {
       // Keep existing entry untouched if compaction fails.
@@ -458,7 +516,7 @@ export function fitRecoveryDataToBudget(
   excess = applyCompactionCandidates(delegatedCandidates, transfers, data, network, maxBytes, excess);
   if (excess <= 0) return { ...data, transfers };
 
-  // Step 2b: Only if still over budget after stripping disposable bloat and delegated bytes, evict active delegated
+  // Step 2b: Only if still over budget after stripping disposable bloat and delegated bytes, evict active delivery
   // shells first, then rows that lost order notes in Pass 3a, then remaining order-note swap rows oldest-first.
   const liveOrderNote: typeof droppable = [];
   const lostOrderNote: typeof droppable = [];
@@ -471,7 +529,7 @@ export function fitRecoveryDataToBudget(
         : entry.hasOrderNote;
     (stillHasOrder ? liveOrderNote : lostOrderNote).push(entry);
   }
-  evictDroppable(droppableActiveDelegated);
+  evictDroppable(droppableActiveDelivery);
   if (excess <= 0) return { ...data, transfers };
   evictDroppable(lostOrderNote);
   if (excess <= 0) return { ...data, transfers };
@@ -487,7 +545,7 @@ export function fitRecoveryDataToBudget(
     const base = compactSpendingBase(row);
     try {
       const compacted = Repo.serializeRecoveryTransfer(base);
-      const savings = utf8ByteLength(raw) - utf8ByteLength(compacted);
+      const savings = jsonStringByteLength(raw) - jsonStringByteLength(compacted);
       if (savings > 0) baseCandidates.push({ id, compacted, savings });
     } catch {
       // Keep existing entry untouched if compaction fails.
@@ -497,13 +555,82 @@ export function fitRecoveryDataToBudget(
   return { ...data, transfers };
 }
 
+const EVIDENCE_IGNORED_KEYS = new Set([
+  'raisedFlag',
+  'initialSeenAtBlock',
+  'landingSeenAtBlock',
+  'landingSeenBy',
+  'neverCommittedBy',
+  'otherNetworkSince'
+]);
+
+function sameEvidenceContext(journalVal: unknown, liveVal: unknown): boolean {
+  if (
+    typeof journalVal !== 'object' ||
+    journalVal === null ||
+    Array.isArray(journalVal) ||
+    typeof liveVal !== 'object' ||
+    liveVal === null ||
+    Array.isArray(liveVal)
+  ) {
+    return false;
+  }
+  const journalKeys = Object.keys(journalVal).filter(k => Reflect.get(journalVal, k) !== undefined);
+  const liveKeys = Object.keys(liveVal).filter(k => Reflect.get(liveVal, k) !== undefined);
+  if (journalKeys.length !== liveKeys.length) return false;
+  return journalKeys.every(k => Reflect.get(journalVal, k) === Reflect.get(liveVal, k));
+}
+
+function sameEvidenceField(key: string, journalVal: unknown, liveVal: unknown): boolean {
+  if (key === 'submitContext') return sameEvidenceContext(journalVal, liveVal);
+  if (Array.isArray(journalVal)) {
+    return (
+      Array.isArray(liveVal) &&
+      journalVal.length === liveVal.length &&
+      journalVal.every((entry, idx) => typeof entry === 'string' && entry === liveVal[idx])
+    );
+  }
+  return journalVal === liveVal;
+}
+
 function containsNormalizedEvidence(
   liveEvidence: ITransaction['submitEvidence'],
-  journalEvidence: ITransaction['submitEvidence']
+  journalEvidence: ITransaction['submitEvidence'],
+  rowResolvedNeverCommitted: boolean
 ): boolean {
   if (!journalEvidence?.length) return true;
-  const liveKeys = new Set((liveEvidence ?? []).map(entry => evidenceKey([{ ...entry, raisedFlag: undefined }])));
-  return journalEvidence.every(entry => liveKeys.has(evidenceKey([{ ...entry, raisedFlag: undefined }])));
+  if (!liveEvidence?.length) return false;
+  const liveByAttempt = new Map<string, ISubmitEvidence>();
+  for (const entry of liveEvidence) {
+    if (typeof entry.attemptId !== 'string' || liveByAttempt.has(entry.attemptId)) return false;
+    liveByAttempt.set(entry.attemptId, entry);
+  }
+  const seenJournal = new Set<string>();
+  for (const journalEntry of journalEvidence) {
+    if (typeof journalEntry.attemptId !== 'string' || seenJournal.has(journalEntry.attemptId)) return false;
+    seenJournal.add(journalEntry.attemptId);
+    const liveEntry = liveByAttempt.get(journalEntry.attemptId);
+    if (!liveEntry) return false;
+    for (const key of Object.keys(journalEntry)) {
+      if (EVIDENCE_IGNORED_KEYS.has(key)) continue;
+      const journalVal: unknown = Reflect.get(journalEntry, key);
+      if (journalVal === undefined || journalVal === null) continue;
+      const liveVal: unknown = Reflect.get(liveEntry, key);
+      if (key === 'candidateKept') {
+        if (liveVal === journalVal) continue;
+        const canRelease =
+          journalVal === true &&
+          liveVal === undefined &&
+          (liveEntry.preSubmitEnd === true ||
+            liveEntry.verdict === 'never-committed' ||
+            (rowResolvedNeverCommitted && liveEntry.guardianProposalNonce !== undefined));
+        if (!canRelease) return false;
+        continue;
+      }
+      if (!sameEvidenceField(key, journalVal, liveVal)) return false;
+    }
+  }
+  return true;
 }
 
 async function refreshStaleResolvedCrossings(
@@ -558,12 +685,12 @@ async function refreshStaleResolvedCrossings(
     const cid = candidateIds[i]!;
     const liveRow = liveRows[i];
     if (liveRow === undefined || liveRow.id !== cid || liveRow.restoredFromBackup === true) continue;
-    const isTerminalResolved =
-      liveRow.status === ITransactionStatus.Completed ||
-      (liveRow.status === ITransactionStatus.Failed &&
-        typeof liveRow.neverCommittedAt === 'number' &&
-        Number.isSafeInteger(liveRow.neverCommittedAt) &&
-        liveRow.neverCommittedAt >= 0);
+    const rowResolvedNeverCommitted =
+      liveRow.status === ITransactionStatus.Failed &&
+      typeof liveRow.neverCommittedAt === 'number' &&
+      Number.isSafeInteger(liveRow.neverCommittedAt) &&
+      liveRow.neverCommittedAt >= 0;
+    const isTerminalResolved = liveRow.status === ITransactionStatus.Completed || rowResolvedNeverCommitted;
     if (!isTerminalResolved) continue;
     let journalRow: ITransaction | undefined;
     try {
@@ -574,7 +701,7 @@ async function refreshStaleResolvedCrossings(
     }
     if (!journalRow || Repo.hasDifferentRecoveryIdentity(liveRow, journalRow)) continue;
     if (liveRow.status === ITransactionStatus.Failed && liveRow.attemptId !== journalRow.attemptId) continue;
-    if (!containsNormalizedEvidence(liveRow.submitEvidence, journalRow.submitEvidence)) continue;
+    if (!containsNormalizedEvidence(liveRow.submitEvidence, journalRow.submitEvidence, rowResolvedNeverCommitted)) continue;
     try {
       const updated = Repo.serializeRecoveryTransfer(liveRow);
       if (updated !== refreshedTransfers[cid]) {
@@ -756,7 +883,7 @@ async function retainCapturedSnapshot(
   let savedNoteCount = 0;
   await vault.storageJournal.retain(
     async (previous: RecoveryData) => {
-      if (previous.walletStoreGeneration && previous.walletStoreGeneration !== walletStoreGeneration) {
+      if (previous.walletStoreGeneration !== undefined && previous.walletStoreGeneration !== walletStoreGeneration) {
         await markWalletStorageUnavailable('generation_mismatch', undefined, {
           site: 'retain_generation_check',
           generationMismatchKind: 'journal_changed_during_retain'
@@ -848,7 +975,7 @@ export async function captureWalletAccounts(
   let retained = await vault.storageJournal.read();
   const storedGeneration = await Repo.readWalletStoreGeneration();
   assertCurrent();
-  if (retained?.walletStoreGeneration && retained.walletStoreGeneration !== storedGeneration) {
+  if (retained?.walletStoreGeneration !== undefined && retained.walletStoreGeneration !== storedGeneration) {
     await markWalletStorageUnavailable('generation_mismatch', undefined, {
       site: 'capture_generation_check',
       generationMismatchKind:

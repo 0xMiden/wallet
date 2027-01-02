@@ -4064,22 +4064,43 @@ describe('storage recovery capacity fitting', () => {
       outputNoteIds: ['0x2'],
       displayMessage: 's'.repeat(100_000)
     };
+    const restoredSend: ITransaction = {
+      id: 'restored-send',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 80,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      restoredFromBackup: true,
+      noteDelivery: 'pending',
+      outputNoteIds: ['0x3'],
+      delegatedNoteFileBytes: new Uint8Array(100).fill(9),
+      displayMessage: 'r'.repeat(100_000)
+    };
     const rawLegacy = JSON.stringify({
       ...JSON.parse(codec.serializeRecoveryTransfer(settledLegacy)),
       delegatedNoteFileBytes: u8ToB64(new Uint8Array(100).fill(7))
+    });
+    const rawRestored = JSON.stringify({
+      ...JSON.parse(codec.serializeRecoveryTransfer(restoredSend)),
+      delegatedNoteFileBytes: u8ToB64(new Uint8Array(100).fill(9))
     });
     const input: RecoveryData = {
       ...retained,
       notes: ['n'.repeat(maxBytes - 50_000)],
       transfers: {
         [settledLegacy.id]: rawLegacy,
-        [stoppedSend.id]: codec.serializeRecoveryTransfer(stoppedSend)
+        [stoppedSend.id]: codec.serializeRecoveryTransfer(stoppedSend),
+        [restoredSend.id]: rawRestored
       }
     };
     const fitted = fitRecoveryDataToBudget(input, 'mainnet');
     const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
     expect(decoded.find(r => r.id === settledLegacy.id)?.delegatedNoteFileBytes).toBeUndefined();
     expect(decoded.find(r => r.id === stoppedSend.id)?.noteDelivery).toBeUndefined();
+    expect(decoded.find(r => r.id === restoredSend.id)?.noteDelivery).toBeUndefined();
+    expect(decoded.find(r => r.id === restoredSend.id)?.delegatedNoteFileBytes).toBeUndefined();
   });
 
   it('defers active delegated send eviction past Pass 3a and Pass 3b-1 and strips delegated bytes before evicting older order-note swaps', () => {
@@ -4251,5 +4272,423 @@ describe('storage recovery capacity fitting', () => {
       expect(mockBulkGetTransactions).not.toHaveBeenCalled();
       expect(JSON.parse(saved!.transfers[staleRow.id]!).status).toBe(ITransactionStatus.Unconfirmed);
     }
+  });
+
+  it('measures JSON-escaped byte savings in Pass 3a so stripping quote-heavy bloat preserves delegated bytes and order notes', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const delegatedBytes = new Uint8Array(40_000).fill(5);
+    const orderNoteBytes = new Uint8Array(256).fill(3);
+    const quoteBloated: ITransaction = {
+      id: 'quote-bloated',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: '"'.repeat(50_000)
+    };
+    const activeDelegated: ITransaction = {
+      id: 'active-delegated-quote',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 200_000,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      outputNoteIds: ['0xq1'],
+      delegatedNoteFileBytes: delegatedBytes
+    };
+    const oldOrderSwap: ITransaction = {
+      id: 'old-order-quote',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 300_000,
+      displayIcon: 'SWAP',
+      extraInputs: { orderNoteBytes, orderId: 'ord-q', expiresAt: now + 3600 }
+    };
+    const transfers = {
+      [quoteBloated.id]: codec.serializeRecoveryTransfer(quoteBloated),
+      [activeDelegated.id]: codec.serializeRecoveryTransfer(activeDelegated),
+      [oldOrderSwap.id]: codec.serializeRecoveryTransfer(oldOrderSwap)
+    };
+    const compactBloated: ITransaction = {
+      id: quoteBloated.id,
+      type: quoteBloated.type,
+      accountId,
+      status: quoteBloated.status,
+      initiatedAt: quoteBloated.initiatedAt,
+      spentUsd: quoteBloated.spentUsd,
+      displayIcon: quoteBloated.displayIcon
+    };
+    const targetWithoutQuotes = byteSize({
+      ...retained,
+      notes: [],
+      transfers: {
+        ...transfers,
+        [quoteBloated.id]: codec.serializeRecoveryTransfer(compactBloated)
+      }
+    });
+    const notePadding = maxBytes - targetWithoutQuotes - 512;
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(notePadding)],
+      transfers
+    };
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    expect(decoded.find(r => r.id === activeDelegated.id)?.delegatedNoteFileBytes).toEqual(delegatedBytes);
+    expect(decoded.find(r => r.id === oldOrderSwap.id)?.extraInputs?.orderNoteBytes).toEqual(orderNoteBytes);
+  });
+
+  it('preserves bridged-send and send tracking extraInputs in Pass 3a while stripping displayMessage and raw epochCollateralRequestBytes', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const bridgedRow: ITransaction = {
+      id: 'bridged-pass3a',
+      type: 'bridged-send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 'b'.repeat(200_000),
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0x000000000000000000000000000000000000dead',
+        destinationNetwork: 11155111,
+        sourceFaucetId: '0xfaucet',
+        claimStatus: 'pending',
+        usdcxBurn: { burnNoteId: '0xburn', domain: 0, mintRecipient: '0xdead', status: 'pending' },
+        agglayerExitTxHash: '0xexit',
+        agglayerDepositCnt: 7,
+        oneClick: { quoteId: 'q-1', depositAddress: '0xdep', status: 'PENDING_DEPOSIT' },
+        intentNonce: '0xacc:1',
+        epochStatus: 'pending',
+        fillTxHash: '0xfill',
+        fillChainId: 42161,
+        epochCollateralRequestBytes: new Uint8Array(64).fill(2)
+      } as ITransaction['extraInputs']
+    };
+    const sendRow: ITransaction = {
+      id: 'send-pass3a',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 50,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 's'.repeat(200_000),
+      extraInputs: {
+        claimPacket: { packId: 'pack-1', slotCount: 1 },
+        claimPacketReclaimMeta: {
+          network: 'testnet',
+          senderAccountId: accountId,
+          createdAtBlock: 100
+        },
+        claimPacketReclaimSlots: [{ slotIndex: 0, noteId: '0xs0', amount: '10', status: 'active' }],
+        recallBlocks: 42,
+        calendarRecallTarget: '2027-02-01',
+        oneClick: { quoteId: 'q-legacy', depositAddress: '0xdep2', status: 'PENDING_DEPOSIT' }
+      } as ITransaction['extraInputs']
+    };
+    const rawBridged = JSON.stringify({
+      ...JSON.parse(codec.serializeRecoveryTransfer(bridgedRow)),
+      extraInputs: {
+        ...JSON.parse(codec.serializeRecoveryTransfer(bridgedRow)).extraInputs,
+        epochCollateralRequestBytes: Array.from(new Uint8Array(64).fill(2))
+      }
+    });
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 50_000)],
+      transfers: {
+        [bridgedRow.id]: rawBridged,
+        [sendRow.id]: codec.serializeRecoveryTransfer(sendRow)
+      }
+    };
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    const decodedBridged = decoded.find(r => r.id === bridgedRow.id);
+    const decodedSend = decoded.find(r => r.id === sendRow.id);
+    expect(decodedBridged?.displayMessage).toBeUndefined();
+    expect(decodedBridged?.extraInputs?.epochCollateralRequestBytes).toBeUndefined();
+    expect(decodedBridged?.extraInputs?.usdcxBurn).toEqual({
+      burnNoteId: '0xburn',
+      domain: 0,
+      mintRecipient: '0xdead',
+      status: 'pending'
+    });
+    expect(decodedBridged?.extraInputs?.agglayerExitTxHash).toBe('0xexit');
+    expect(decodedBridged?.extraInputs?.agglayerDepositCnt).toBe(7);
+    expect(decodedBridged?.extraInputs?.oneClick).toEqual({
+      quoteId: 'q-1',
+      depositAddress: '0xdep',
+      status: 'PENDING_DEPOSIT'
+    });
+    expect(decodedBridged?.extraInputs?.intentNonce).toBe('0xacc:1');
+    expect(decodedBridged?.extraInputs?.epochStatus).toBe('pending');
+    expect(decodedBridged?.extraInputs?.fillTxHash).toBe('0xfill');
+    expect(decodedBridged?.extraInputs?.fillChainId).toBe(42161);
+    expect(decodedSend?.displayMessage).toBeUndefined();
+    expect(decodedSend?.extraInputs?.claimPacket).toEqual({ packId: 'pack-1', slotCount: 1 });
+    expect(decodedSend?.extraInputs?.claimPacketReclaimMeta).toEqual({
+      network: 'testnet',
+      senderAccountId: accountId,
+      createdAtBlock: 100
+    });
+    expect(decodedSend?.extraInputs?.claimPacketReclaimSlots).toEqual([
+      { slotIndex: 0, noteId: '0xs0', amount: '10', status: 'active' }
+    ]);
+    expect(decodedSend?.extraInputs?.recallBlocks).toBe(42);
+    expect(decodedSend?.extraInputs?.calendarRecallTarget).toBe('2027-02-01');
+    expect(decodedSend?.extraInputs?.oneClick).toEqual({
+      quoteId: 'q-legacy',
+      depositAddress: '0xdep2',
+      status: 'PENDING_DEPOSIT'
+    });
+  });
+
+  it('accepts monotonic submitEvidence progressions and rejects dropped attempts or mutated immutable fields', async () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const baseEntry: NonNullable<ITransaction['submitEvidence']>[number] = {
+      attemptId: 'att-1',
+      capturedAt: now - 200_000,
+      source: 'stage',
+      transactionId: '0xtx1',
+      outputNoteIds: ['0xn1', '0xn2'],
+      submitContext: { endpoint: 'https://rpc', status: 'ok', hidden: '0', leg: 'send' },
+      candidateKept: true,
+      otherNetworkSince: now - 10_000
+    };
+    const mkPending = (id: string, submitEvidence: NonNullable<ITransaction['submitEvidence']>): ITransaction => ({
+      id,
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now - 200_000,
+      amount: 100n,
+      attemptId: 'att-1',
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true,
+      submitEvidence,
+      displayMessage: 'e'.repeat(400_000)
+    });
+    const rVerdict = mkPending('ev-verdict', [baseEntry]);
+    const rPreSubmit = mkPending('ev-presubmit', [baseEntry]);
+    const rGuardianRelease = mkPending('ev-guardian', [{ ...baseEntry, guardianProposalNonce: 7 }]);
+    const rCtxOrder = mkPending('ev-ctx-order', [baseEntry]);
+    const rDropped = mkPending('ev-dropped', [baseEntry]);
+    const rMutated = mkPending('ev-mutated', [baseEntry]);
+    const rUnreleased = mkPending('ev-unreleased', [{ ...baseEntry, guardianProposalNonce: 9 }]);
+    const rDupLive = mkPending('ev-dup-live', [baseEntry]);
+
+    const rows = [rVerdict, rPreSubmit, rGuardianRelease, rCtxOrder, rDropped, rMutated, rUnreleased, rDupLive];
+    const previous: RecoveryData = {
+      ...retained,
+      walletStoreGeneration: 'gen-expected',
+      transfers: Object.fromEntries(rows.map(r => [r.id, codec.serializeRecoveryTransfer(r)]))
+    };
+    const newRow: ITransaction = {
+      id: 'tx-ev-mono',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: now,
+      displayIcon: 'SEND',
+      mayHaveSubmitted: true
+    };
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue('gen-expected');
+    mockGetTransaction.mockImplementation(async (id: string) => {
+      if (id === newRow.id) return newRow;
+      if (id === rVerdict.id) {
+        const { candidateKept: _k, otherNetworkSince: _o, ...rest } = baseEntry;
+        return {
+          ...rVerdict,
+          status: ITransactionStatus.Failed,
+          neverCommittedAt: now - 10,
+          submitEvidence: [
+            {
+              ...rest,
+              verdict: 'never-committed',
+              neverCommittedBy: 'expired',
+              endedBy: 'kill',
+              endedAt: now - 20
+            }
+          ]
+        };
+      }
+      if (id === rPreSubmit.id) {
+        const { candidateKept: _k, ...rest } = baseEntry;
+        return {
+          ...rPreSubmit,
+          status: ITransactionStatus.Completed,
+          completedAt: now - 10,
+          submitEvidence: [{ ...rest, preSubmitEnd: true, otherNetworkSince: now - 5 }]
+        };
+      }
+      if (id === rGuardianRelease.id) {
+        const { candidateKept: _k, ...rest } = baseEntry;
+        return {
+          ...rGuardianRelease,
+          status: ITransactionStatus.Failed,
+          neverCommittedAt: now - 10,
+          submitEvidence: [{ ...rest, guardianProposalNonce: 7 }]
+        };
+      }
+      if (id === rCtxOrder.id) {
+        return {
+          ...rCtxOrder,
+          status: ITransactionStatus.Completed,
+          completedAt: now - 10,
+          submitEvidence: [
+            {
+              ...baseEntry,
+              submitContext: { leg: 'send', hidden: '0', status: 'ok', endpoint: 'https://rpc' },
+              initialSeenAtBlock: 12,
+              landingSeenAtBlock: 14,
+              landingSeenBy: 1
+            }
+          ]
+        };
+      }
+      if (id === rDropped.id) {
+        return { ...rDropped, status: ITransactionStatus.Completed, completedAt: now - 10, submitEvidence: [] };
+      }
+      if (id === rMutated.id) {
+        return {
+          ...rMutated,
+          status: ITransactionStatus.Completed,
+          completedAt: now - 10,
+          submitEvidence: [{ ...baseEntry, outputNoteIds: ['0xn1', '0xmutated'] }]
+        };
+      }
+      if (id === rUnreleased.id) {
+        const { candidateKept: _k, ...rest } = baseEntry;
+        return {
+          ...rUnreleased,
+          status: ITransactionStatus.Completed,
+          completedAt: now - 10,
+          submitEvidence: [{ ...rest, guardianProposalNonce: 9 }]
+        };
+      }
+      if (id === rDupLive.id) {
+        return {
+          ...rDupLive,
+          status: ITransactionStatus.Completed,
+          completedAt: now - 10,
+          submitEvidence: [baseEntry, { ...baseEntry }]
+        };
+      }
+      return undefined;
+    });
+
+    let saved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      saved = await update(previous);
+    });
+    await retainWalletTransfer(newRow.id);
+    for (const accepted of [rVerdict, rPreSubmit, rGuardianRelease, rCtxOrder]) {
+      expect(saved!.transfers[accepted.id]).toBeUndefined();
+    }
+    for (const rejected of [rDropped, rMutated, rUnreleased, rDupLive]) {
+      expect(JSON.parse(saved!.transfers[rejected.id]!).status).toBe(ITransactionStatus.Unconfirmed);
+    }
+  });
+
+  it('defers active-delivery execute rows past Pass 3a and evicts them in Step 2b before older order-note swaps', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const unpricedExec: ITransaction = {
+      id: 'unpriced-exec',
+      type: 'execute',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 200_000,
+      displayIcon: 'DEFAULT',
+      noteDelivery: 'pending',
+      outputNoteIds: ['0xe1'],
+      secondaryAccountId: 'rec-e1'
+    };
+    const bloatedProtected: ITransaction = {
+      id: 'bloated-for-exec',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      spentUsd: 10_000_000n,
+      displayIcon: 'SEND',
+      displayMessage: 'b'.repeat(maxBytes + 1024)
+    };
+    const inputA: RecoveryData = {
+      ...retained,
+      transfers: {
+        [unpricedExec.id]: codec.serializeRecoveryTransfer(unpricedExec),
+        [bloatedProtected.id]: codec.serializeRecoveryTransfer(bloatedProtected)
+      }
+    };
+    const fittedA = fitRecoveryDataToBudget(inputA, 'mainnet');
+    expect(byteSize(fittedA)).toBeLessThanOrEqual(maxBytes);
+    expect(fittedA.transfers['unpriced-exec']).toBeDefined();
+
+    const oldOrderSwap: ITransaction = {
+      id: 'old-order-for-exec',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 300_000,
+      displayIcon: 'SWAP',
+      extraInputs: { orderNoteBytes: new Uint8Array(128).fill(8), orderId: 'ord-exec', expiresAt: now + 3600 }
+    };
+    const baseInputB: RecoveryData = {
+      ...retained,
+      notes: [],
+      transfers: {
+        [unpricedExec.id]: codec.serializeRecoveryTransfer(unpricedExec),
+        [oldOrderSwap.id]: codec.serializeRecoveryTransfer(oldOrderSwap)
+      }
+    };
+    const inputB: RecoveryData = {
+      ...baseInputB,
+      notes: ['n'.repeat(maxBytes - byteSize(baseInputB) + 100)]
+    };
+    expect(byteSize(inputB)).toBeGreaterThan(maxBytes);
+    const fittedB = fitRecoveryDataToBudget(inputB, 'mainnet');
+    expect(byteSize(fittedB)).toBeLessThanOrEqual(maxBytes);
+    expect(fittedB.transfers['unpriced-exec']).toBeUndefined();
+    expect(fittedB.transfers['old-order-for-exec']).toBeDefined();
+  });
+
+  it('fails closed with generation_mismatch when journal walletStoreGeneration is empty string in captureWalletAccounts and retainCapturedSnapshot', async () => {
+    jest.mocked(NoteFile.deserialize).mockReset().mockReturnValue(noteFile as unknown as NoteFile);
+    mockJournal.read.mockResolvedValueOnce({ ...retained, walletStoreGeneration: '' });
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('gen-other');
+    await captureWalletAccounts(mockSession.vault, [testAccount], () => {});
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
+      site: 'capture_generation_check',
+      generationMismatchKind: 'stored_diverged'
+    });
+    expect(mockJournal.retain).not.toHaveBeenCalled();
+
+    mockReportWalletStorageUnavailable.mockClear();
+    mockJournal.read.mockResolvedValueOnce(undefined);
+    jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('gen-other');
+    mockProxyListRecoveryNoteFilesPage.mockResolvedValueOnce({ files: [], consumed: [], nextCursor: null });
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      await update({ ...retained, walletStoreGeneration: '' });
+    });
+    await expect(captureWalletAccounts(mockSession.vault, [testAccount], () => {})).rejects.toThrow(
+      storageHealth.WalletStorageUnavailableError
+    );
+    expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
+      site: 'retain_generation_check',
+      generationMismatchKind: 'journal_changed_during_retain'
+    });
   });
 });
