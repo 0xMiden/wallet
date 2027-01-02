@@ -4356,7 +4356,10 @@ describe('recovery transfer compact serialization', () => {
 
     // Plain strings under BYTE_FIELDS must neither throw nor promote into Uint8Array.
     for (const plain of ['BAUG', 'not-base64!', 'AB==']) {
-      const plainRaw = JSON.stringify({ ...baseRow({ id: 'tx-plain', type: 'swap', displayIcon: 'SWAP' }), requestBytes: plain });
+      const plainRaw = JSON.stringify({
+        ...baseRow({ id: 'tx-plain', type: 'swap', displayIcon: 'SWAP' }),
+        requestBytes: plain
+      });
       const [decodedPlain] = deserializeRecoveryTransfers({ 'tx-plain': plainRaw }, () => true);
       expect(decodedPlain?.requestBytes).toBe(plain);
     }

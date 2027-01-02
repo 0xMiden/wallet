@@ -440,7 +440,10 @@ it('acknowledges an incoming ID-only pointer without turning it into mandatory r
   expect(pointer.free).toHaveBeenCalledTimes(1);
   expect(mockJournal.retain).not.toHaveBeenCalled();
 
-  jest.mocked(NoteFile.deserialize).mockReturnValueOnce(pointer as unknown as NoteFile).mockReturnValue(noteFile as unknown as NoteFile);
+  jest
+    .mocked(NoteFile.deserialize)
+    .mockReturnValueOnce(pointer as unknown as NoteFile)
+    .mockReturnValue(noteFile as unknown as NoteFile);
   const proof = u8ToB64(noteBytes);
   const save = mockJournal.retain.mockImplementation(async change => change({ ...retained, notes: [] }));
   await retainWalletNotes([u8ToB64(Uint8Array.of(7, 8)), proof], 'https://node.invalid');
@@ -4670,10 +4673,14 @@ describe('storage recovery capacity fitting', () => {
   });
 
   it('fails closed with generation_mismatch when journal walletStoreGeneration is empty string in captureWalletAccounts and retainCapturedSnapshot', async () => {
-    jest.mocked(NoteFile.deserialize).mockReset().mockReturnValue(noteFile as unknown as NoteFile);
+    jest
+      .mocked(NoteFile.deserialize)
+      .mockReset()
+      .mockReturnValue(noteFile as unknown as NoteFile);
     mockJournal.read.mockResolvedValueOnce({ ...retained, walletStoreGeneration: '' });
     jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce('gen-other');
-    await captureWalletAccounts(mockSession.vault, [testAccount], () => {});
+    const vault = mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0];
+    await captureWalletAccounts(vault, [testAccount], () => {});
     expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
       site: 'capture_generation_check',
       generationMismatchKind: 'stored_diverged'
@@ -4687,7 +4694,7 @@ describe('storage recovery capacity fitting', () => {
     mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
       await update({ ...retained, walletStoreGeneration: '' });
     });
-    await expect(captureWalletAccounts(mockSession.vault, [testAccount], () => {})).rejects.toThrow(
+    await expect(captureWalletAccounts(vault, [testAccount], () => {})).rejects.toThrow(
       storageHealth.WalletStorageUnavailableError
     );
     expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('generation_mismatch', {
@@ -4810,15 +4817,18 @@ describe('storage recovery capacity fitting', () => {
     const detailsB64 = u8ToB64(Uint8Array.of(1, 2, 3));
     const proofB64 = u8ToB64(Uint8Array.of(4, 5, 6));
     const sharedCommitment = '0xabc123';
-    jest.mocked(NoteFile.deserialize).mockReset().mockImplementation((bytes: Uint8Array) => {
-      const isProof = bytes[0] === 4;
-      return {
-        noteType: () => (isProof ? 'NoteWithProof' : 'NoteDetails'),
-        detailsCommitment: () => sharedCommitment,
-        noteId: () => undefined,
-        free: jest.fn()
-      } as unknown as NoteFile;
-    });
+    jest
+      .mocked(NoteFile.deserialize)
+      .mockReset()
+      .mockImplementation((bytes: Uint8Array) => {
+        const isProof = bytes[0] === 4;
+        return {
+          noteType: () => (isProof ? 'NoteWithProof' : 'NoteDetails'),
+          detailsCommitment: () => sharedCommitment,
+          noteId: () => undefined,
+          free: jest.fn()
+        } as unknown as NoteFile;
+      });
 
     let saved: RecoveryData | undefined;
     mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {

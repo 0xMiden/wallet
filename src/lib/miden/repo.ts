@@ -1335,10 +1335,7 @@ const fromSerializable = (value: unknown, key?: string, depth = 0, allowBase64By
     if (allowBase64Bytes && isTaggedBytes(value)) return bytesFromBase64(value[BYTES_TAG], key ?? BYTES_TAG);
     if (isByteField) throw new Error(`importDb: ${key} is not a byte array`);
     const sole = soleKeyOf(value);
-    if (
-      sole !== undefined &&
-      (ESCAPED_BIGINT_TAG.test(sole) || (allowBase64Bytes && ESCAPED_BYTES_TAG.test(sole)))
-    ) {
+    if (sole !== undefined && (ESCAPED_BIGINT_TAG.test(sole) || (allowBase64Bytes && ESCAPED_BYTES_TAG.test(sole)))) {
       return {
         [sole.slice(0, -1)]: fromSerializable(Reflect.get(value, sole), undefined, depth + 1, allowBase64Bytes)
       };

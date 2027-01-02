@@ -172,10 +172,7 @@ function hasUnexpiredSpendingLimitAuth(row: Record<string, unknown>, authSince: 
   if (typeof authId !== 'string' || authId.length === 0) return false;
   const initiatedAt: unknown = Reflect.get(row, 'initiatedAt');
   return (
-    typeof initiatedAt !== 'number' ||
-    !Number.isSafeInteger(initiatedAt) ||
-    initiatedAt < 0 ||
-    initiatedAt >= authSince
+    typeof initiatedAt !== 'number' || !Number.isSafeInteger(initiatedAt) || initiatedAt < 0 || initiatedAt >= authSince
   );
 }
 
@@ -388,7 +385,8 @@ export function fitRecoveryDataToBudget(
   if (initialBytes <= maxBytes) return data;
   if (Object.keys(data.transfers).length === 0) return data;
 
-  const nowSec = options?.spentSince !== undefined ? options.spentSince + MAX_WINDOW_SECONDS : Math.floor(Date.now() / 1000);
+  const nowSec =
+    options?.spentSince !== undefined ? options.spentSince + MAX_WINDOW_SECONDS : Math.floor(Date.now() / 1000);
   const spentSince = options?.spentSince ?? nowSec - MAX_WINDOW_SECONDS;
   const authSince = nowSec - MAX_AUTHORIZATION_LIFETIME_SECONDS;
   const required = options?.requiredTransferIds;
@@ -745,7 +743,8 @@ async function refreshStaleResolvedCrossings(
     }
     if (!journalRow || Repo.hasDifferentRecoveryIdentity(liveRow, journalRow)) continue;
     if (liveRow.status === ITransactionStatus.Failed && liveRow.attemptId !== journalRow.attemptId) continue;
-    if (!containsNormalizedEvidence(liveRow.submitEvidence, journalRow.submitEvidence, rowResolvedNeverCommitted)) continue;
+    if (!containsNormalizedEvidence(liveRow.submitEvidence, journalRow.submitEvidence, rowResolvedNeverCommitted))
+      continue;
     try {
       const updated = Repo.serializeRecoveryTransfer(liveRow);
       if (updated !== refreshedTransfers[cid]) {
