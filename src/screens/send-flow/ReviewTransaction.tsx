@@ -281,6 +281,23 @@ function useVerifiedMidenName(nameParam: string, to: string): string | undefined
  * SendStepLayout's (FlowLayout's) PageHeader back button (or hardware back via
  * MobileBackBridge on mobile).
  */
+const USDCX_BURN_AMOUNT_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/**
+ * Parses a USDCx burn amount to 6-decimal base units. Accepts trailing dots (`"10."`) and
+ * insignificant trailing zeros (`"10.0000000"`) that `AmountInput` and `SendManager` allow,
+ * while still refusing any non-zero digit past 6 fractional places.
+ */
+function parseUsdcxBurnAmount(amount: string): bigint | undefined {
+  if (!USDCX_BURN_AMOUNT_PATTERN.test(amount) || amountExceedsTokenDecimals(amount, USDCX_DECIMALS)) {
+    return undefined;
+  }
+  const [intPart, fracPart = ''] = amount.split('.');
+  const trimmedFrac = fracPart.replace(/0+$/, '');
+  const normalized = trimmedFrac ? `${intPart || '0'}.${trimmedFrac}` : intPart || '0';
+  return parseUnits(normalized, USDCX_DECIMALS);
+}
+
 export const ReviewTransaction: React.FC = () => {
   const { t } = useTranslation();
   const command = useFlowPresentation() === 'command';
@@ -382,7 +399,7 @@ export const ReviewTransaction: React.FC = () => {
   }>(() => {
     return {
       amount: searchParams.get('amount') ?? '',
-      to: searchParams.get('to') ?? '',
+      to: (searchParams.get('to') ?? '').trim(),
       tokenId: searchParams.get('tokenId') ?? '',
       commandReviewId: searchParams.get('commandReviewId') ?? undefined,
       network: searchParams.get('network') ?? undefined,
@@ -539,8 +556,7 @@ export const ReviewTransaction: React.FC = () => {
     try {
       if (sepoliaBurn) return parseUsdcxAmount(amount);
       if (isUsdcxBurn) {
-        if (!/^\d+(\.\d{1,6})?$/.test(amount)) return undefined;
-        return parseUnits(amount, USDCX_DECIMALS);
+        return parseUsdcxBurnAmount(amount);
       }
       return stringToBigInt(amount, token.decimals);
     } catch {
