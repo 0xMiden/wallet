@@ -36,6 +36,30 @@ export function recoverySnapshotByteLength(data: RecoveryData, network: string):
   });
 }
 
+function jsonStringUpperBound(value: string): number {
+  return value.length * 6 + 2;
+}
+
+export function recoverySnapshotByteLengthUpperBound(data: RecoveryData, network: string): number {
+  let total = 128 + jsonStringUpperBound(network);
+  if (data.walletStoreGeneration !== undefined) {
+    total += 28 + jsonStringUpperBound(data.walletStoreGeneration);
+  }
+  for (const account of data.accounts) {
+    total += 24 + jsonStringUpperBound(account.id) + jsonStringUpperBound(account.state);
+  }
+  for (const note of data.notes) {
+    total += jsonStringUpperBound(note) + 1;
+  }
+  for (const [id, raw] of Object.entries(data.transfers)) {
+    total += jsonStringUpperBound(id) + jsonStringUpperBound(raw) + 2;
+  }
+  if (data.limits.length > 0) {
+    total += textEncoder.encode(JSON.stringify(data.limits)).byteLength + 1;
+  }
+  return total;
+}
+
 type StorageJournalRetainReason = Extract<
   OffscreenGuardianSubmitGateFailureReason,
   | 'retain_journal_lock'

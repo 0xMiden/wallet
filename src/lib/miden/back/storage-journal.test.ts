@@ -2,7 +2,13 @@ import { webcrypto } from 'node:crypto';
 
 import { readSubmitGateRecordFailureReason } from 'lib/telemetry/offscreen-guardian-diagnostics';
 
-import { DEFAULT_JOURNAL_MAX_BYTES, EXTENSION_JOURNAL_MAX_BYTES, StorageJournal } from './storage-journal';
+import {
+  DEFAULT_JOURNAL_MAX_BYTES,
+  EXTENSION_JOURNAL_MAX_BYTES,
+  recoverySnapshotByteLength,
+  recoverySnapshotByteLengthUpperBound,
+  StorageJournal
+} from './storage-journal';
 import { importVaultKey } from '../passworder';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
@@ -438,6 +444,12 @@ it('reads only head and the active slot when generation >= 1, while checking slo
   expect(mockGet).toHaveBeenNthCalledWith(2, [slot1Key]);
   expect(mockGet).not.toHaveBeenCalledWith([headKey, slot0Key, slot1Key]);
 
+  mockGet.mockClear();
+  await expect(journal.read()).resolves.toMatchObject({ generation: 2, notes: ['second'] });
+  expect(mockGet).toHaveBeenNthCalledWith(1, [headKey]);
+  expect(mockGet).toHaveBeenNthCalledWith(2, [slot0Key]);
+  expect(mockGet).not.toHaveBeenCalledWith([headKey, slot0Key, slot1Key]);
+
   // Head missing with orphaned slot data must still check slots and reject.
   delete mockValues[headKey];
   mockGet.mockClear();
@@ -507,5 +519,25 @@ it('encodes snapshots once on retain, skips encoding on no-op retain, and checks
   } finally {
     stringifySpy.mockRestore();
     parseSpy.mockRestore();
+  }
+});
+
+it('recoverySnapshotByteLengthUpperBound stays >= recoverySnapshotByteLength without full-snapshot JSON.stringify', () => {
+  const sample = {
+    accounts: [{ id: 'acc-1', state: 'AA=="\\\n\u0000' }],
+    notes: ['note-"quoted"-\\-emoji-\u{1f600}', 'plain-note'],
+    transfers: {
+      'tx-"1"': JSON.stringify({ msg: 'line1\nline2\t"quote"\\\u0007\u{1f680}' })
+    },
+    limits: [],
+    walletStoreGeneration: 'gen-"1"'
+  };
+  const stringifySpy = jest.spyOn(JSON, 'stringify');
+  try {
+    const upper = recoverySnapshotByteLengthUpperBound(sample, 'mainnet');
+    expect(stringifySpy).not.toHaveBeenCalled();
+    expect(upper).toBeGreaterThanOrEqual(recoverySnapshotByteLength(sample, 'mainnet'));
+  } finally {
+    stringifySpy.mockRestore();
   }
 });
