@@ -569,6 +569,17 @@ describe('claim-links Level-1 messenger share engine', () => {
       documentFocused: 'yes'
     });
 
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const securityError = Object.assign(new Error(canary), { name: 'SecurityError' });
+    jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(securityError);
+    const messengerFallbackFailed = await shareRedPacket('telegram', { url: LINK });
+    expect(messengerFallbackFailed).toEqual({
+      shared: false,
+      method: 'copy-fallback',
+      copyFailureReason: 'security_error',
+      documentFocused: 'yes'
+    });
+
     hasFocus.mockImplementation(() => {
       throw new Error(canary);
     });
@@ -607,7 +618,7 @@ describe('claim-links Level-1 messenger share engine', () => {
       documentFocused: 'yes'
     });
 
-    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn).toHaveBeenCalledTimes(5);
     for (const call of warn.mock.calls) {
       expect(JSON.stringify(call)).not.toMatch(/v=1&p=|0xdeadbeef|420\.50|pack-99|memo=Gift/);
     }
