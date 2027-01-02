@@ -875,6 +875,9 @@ const stageStampFor =
             // Treat undefined (e.g. from test mocks) conservatively as written; only explicit false proves mismatch.
             crossingAttemptMismatch = wrote === false;
             crossingWritten = wrote !== false;
+            if (crossingAttemptMismatch && detail?.reliable !== false) {
+              throw new Error(`Attempt ${attempt.attemptId} is no longer current for transaction ${txId}`);
+            }
           }
         } catch (err) {
           tagIfReliable(err, 'crossing_write_failed');
@@ -7477,7 +7480,17 @@ const generateGuardianTransaction = async (
       const requestBytes = await withProposalStep('submit_serialize', async () => tr.serialize());
       if (transaction.requestBytes !== undefined) {
         preDispatchPinWritten = true;
-        await withProposalStep('submit_pin', () => pinGuardianCrossing(transaction.id, attempt));
+        const pinned = await withProposalStep('submit_pin', () => pinGuardianCrossing(transaction.id, attempt));
+        if (pinned === false) {
+          preDispatchPinWritten = false;
+          const mismatch = new Error(
+            `Attempt ${attempt.attemptId} is no longer current for transaction ${transaction.id}`
+          );
+          markSubmitGateRecordFailure(mismatch, 'crossing_write_failed');
+          const unrecorded = new SubmitCrossingUnrecordedError(transaction.id, mismatch, 'crossing_write_failed');
+          markSubmitCrossingState(unrecorded, 'unwritten');
+          throw markErrorBeforeSubmit(unrecorded);
+        }
       }
       offscreenDispatched = true;
       submitLeafEntered = true;

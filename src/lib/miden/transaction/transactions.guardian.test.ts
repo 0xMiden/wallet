@@ -12645,13 +12645,9 @@ describe('generateTransaction - Guardian routing', () => {
       it('leaves crossing unwritten and untagged when recordSubmitCrossing mismatches a rotated attemptId on wallet_locked', async () => {
         jest.spyOn(console, 'warn').mockImplementation(() => {});
         jest.spyOn(console, 'error').mockImplementation(() => {});
-        const { markSubmitGateRecordFailure } = jest.requireActual<
-          typeof import('lib/telemetry/offscreen-guardian-diagnostics')
-        >('lib/telemetry/offscreen-guardian-diagnostics');
         const { retainWalletTransfer } = await import('../back/storage-recovery');
-        const failure = new Error('vault is null');
-        markSubmitGateRecordFailure(failure, 'wallet_locked');
-        jest.mocked(retainWalletTransfer).mockRejectedValueOnce(failure);
+        const retainSpy = jest.mocked(retainWalletTransfer);
+        retainSpy.mockClear();
         const helper = jest.requireMock<{ markAttemptPreSubmitEndOrThrow: jest.Mock }>('./helper');
         const realRetire = helper.markAttemptPreSubmitEndOrThrow.getMockImplementation()!;
         let retireAttempts = 0;
@@ -12705,6 +12701,7 @@ describe('generateTransaction - Guardian routing', () => {
         }
         const row = stored(id);
         expect(rotated).toBe(true);
+        expect(retainSpy).not.toHaveBeenCalled();
         expect(client.transactions.submitProven).not.toHaveBeenCalled();
         // Not rethrown from generateTransaction, proving the error was not tagged locked.
         expect(thrown).toBeUndefined();
@@ -12715,6 +12712,64 @@ describe('generateTransaction - Guardian routing', () => {
         expect(row.submitEvidence).toBeUndefined();
         expect(row.status).toBe(ITransactionStatus.Failed);
         expect(row.error).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
+        expect(row.rawError).toContain('crossing_write_failed');
+        expect(row.lastDeferral).not.toBe('wallet_locked');
+      });
+
+      it('fails closed before retainWalletTransfer when attemptId rotated and successor already set mayHaveSubmitted', async () => {
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        const { retainWalletTransfer } = await import('../back/storage-recovery');
+        const retainSpy = jest.mocked(retainWalletTransfer);
+        retainSpy.mockClear();
+        const id = 'crossing-stale-attempt-mismatch-successor-mhs';
+        const service = busyService();
+        const realSign = service.signAndCreateTransactionRequest.getMockImplementation()!;
+        let rotated = false;
+        service.signAndCreateTransactionRequest.mockImplementation(async (...args: Parameters<typeof realSign>) => {
+          const res = await realSign(...args);
+          if (!rotated) {
+            rotated = true;
+            const target = txStore.find(r => r.id === id);
+            if (target) {
+              target.attemptId = 'attempt-successor-2';
+              target.mayHaveSubmitted = true;
+              target.submitEvidence = undefined;
+            }
+          }
+          return res;
+        });
+        mockGetOrCreateMultisigService.mockResolvedValue(service);
+        const client = makeClientApi(makeResult());
+        mockGetMidenClient.mockResolvedValue({
+          getAccount: jest.fn(async () => undefined),
+          syncState: jest.fn(async () => {}),
+          client
+        });
+        queueRow(id, { type: 'consume', noteId: `note-${id}`, attemptId: 'attempt-stale-1' });
+        await generateTransaction(
+          {
+            id,
+            type: 'consume',
+            accountId: 'guardian-acc',
+            noteId: `note-${id}`,
+            attemptId: 'attempt-stale-1'
+          } as never,
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+        const row = stored(id);
+        expect(rotated).toBe(true);
+        expect(retainSpy).not.toHaveBeenCalled();
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(service.abandonCandidate).toHaveBeenCalledWith(8, 'prop-8');
+        expect(row.attemptId).toBe('attempt-successor-2');
+        expect(row.mayHaveSubmitted).toBe(true);
+        expect(row.submitEvidence).toBeUndefined();
+        expect(row.status).toBe(ITransactionStatus.Failed);
+        expect(row.error).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
+        expect(row.rawError).toContain('crossing_write_failed');
         expect(row.lastDeferral).not.toBe('wallet_locked');
       });
 
