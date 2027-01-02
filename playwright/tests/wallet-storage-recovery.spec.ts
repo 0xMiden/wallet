@@ -259,9 +259,23 @@ test('self-heals legacy snapshots to tagged $bytes, enforces 4 MiB Tier-3 evicti
     await expect.poll(() => rowCount(protocol, origin, 'TridentMain', 'recovery')).toBe(1);
   };
 
+  const setBackgroundSyncPaused = async (paused: boolean) => {
+    await page.evaluate(async shouldPause => {
+      (globalThis as unknown as { __TEST_SYNC_PAUSED__?: boolean }).__TEST_SYNC_PAUSED__ = shouldPause;
+      if (typeof chrome !== 'undefined' && chrome.alarms) {
+        if (shouldPause) {
+          await chrome.alarms.clear('miden-sync');
+        } else {
+          await chrome.alarms.create('miden-sync', { periodInMinutes: 0.5 });
+        }
+      }
+    }, paused);
+  };
+
   try {
     await syncWallet(page);
     await expect.poll(() => recoveryDataPresent(page)).toBe(true);
+    await setBackgroundSyncPaused(true);
 
     // Single PBKDF2(10,310,000) key derivation for the entire test; cached on globalThis.
     const initial = await readRecoveryJournal(page, network, IMPORTED_WALLET_PASSWORD);
@@ -513,6 +527,7 @@ test('self-heals legacy snapshots to tagged $bytes, enforces 4 MiB Tier-3 evicti
     const evictedRow = await readIndexedDbTransaction(page, 'drop-oldest-0');
     expect(evictedRow.found).toBe(false);
   } finally {
+    await setBackgroundSyncPaused(false).catch(() => {});
     await protocol.detach();
   }
 });
