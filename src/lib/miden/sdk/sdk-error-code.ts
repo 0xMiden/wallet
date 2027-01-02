@@ -503,6 +503,7 @@ export function isInsideSubmitLeaf(err: unknown): boolean {
  */
 export class SubmitCrossingUnrecordedError extends Error {
   readonly errorBeforeSubmit = true;
+  readonly reason?: OffscreenGuardianSubmitGateFailureReason;
 
   constructor(transactionId: string, cause: unknown, reason?: OffscreenGuardianSubmitGateFailureReason) {
     const code = reason === undefined ? '' : ` (${reason})`;
@@ -510,6 +511,7 @@ export class SubmitCrossingUnrecordedError extends Error {
       cause
     });
     this.name = 'SubmitCrossingUnrecordedError';
+    this.reason = reason;
   }
 }
 

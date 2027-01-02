@@ -108,7 +108,6 @@ import {
   WalletResponse,
   WalletStatus
 } from 'lib/shared/types';
-import { markSubmitGateRecordFailure } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import { evaluateHardUpdateBreakpoint, getCurrentWalletVersion } from 'lib/update/hard-breakpoint';
 import { logger } from 'shared/logger';
 
@@ -991,7 +990,6 @@ function registerOffscreenSignHandler(): void {
             storageCheckFailed || someInCauseChain(err, link => link instanceof WalletStorageUnavailableError);
           if (storageCheckFailed && recordGen !== undefined) {
             const cause = err instanceof Error ? err : new Error(String(err));
-            markSubmitGateRecordFailure(cause, 'storage_unavailable');
             recordOffscreenSubmitRefusal(
               opId,
               new SubmitCrossingUnrecordedError(opId, cause, 'storage_unavailable'),
