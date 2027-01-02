@@ -4747,6 +4747,52 @@ describe('guardian offscreen submit gate (#1644)', () => {
     );
   });
 
+  it('fails closed without dispatching offscreen when pinGuardianCrossing returns false on rotated attemptId', async () => {
+    process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
+    mockLeafOpensGate = false;
+    const sendRow = {
+      type: 'send',
+      secondaryAccountId: 'r',
+      faucetId: 'f',
+      amount: '1',
+      requestBytes: new Uint8Array([9, 9]),
+      extraInputs: { recallBlocks: 100 }
+    };
+    const txId = 'pinned-attempt-mismatch';
+    const { service } = arrange(txId, sendRow);
+    const realSign = service.signAndCreateTransactionRequest.getMockImplementation()!;
+    service.signAndCreateTransactionRequest.mockImplementationOnce(async (...args: Parameters<typeof realSign>) => {
+      const res = await realSign(...args);
+      const row = txStore.find(r => r.id === txId);
+      if (row) {
+        row.attemptId = 'attempt-successor-2';
+        row.mayHaveSubmitted = undefined;
+        row.submitEvidence = undefined;
+      }
+      return res;
+    });
+
+    try {
+      await generateTransaction(
+        buildTx(txId, { ...sendRow, attemptId: 'attempt-stale-1' }) as never,
+        signCallback,
+        false,
+        provider as never
+      );
+    } finally {
+      clearGuardianAccountLocks();
+    }
+
+    expect(mockDispatchGuardianPipeline).not.toHaveBeenCalled();
+    expect(service.abandonCandidate).toHaveBeenCalled();
+    const finalRow = txStore.find(r => r.id === txId)!;
+    expect(finalRow.attemptId).toBe('attempt-successor-2');
+    expect(finalRow.mayHaveSubmitted).toBeUndefined();
+    expect(finalRow.submitEvidence).toBeUndefined();
+    expect(finalRow.status).toBe(ITransactionStatus.Failed);
+    expect(finalRow.rawError).toContain('could not record its submit crossing (crossing_write_failed)');
+  });
+
   it('retires pre-dispatch pin cleanly, sets preSubmitKill, and abandons candidate when pinned offscreen Guardian send fails pre-open (#2325)', async () => {
     process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
     mockLeafOpensGate = false;

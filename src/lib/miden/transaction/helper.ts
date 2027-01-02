@@ -985,13 +985,15 @@ const recordCrossing = async (
   attempt: AttemptContext,
   source: 'stage' | 'pin',
   evidence?: SubmitEvidenceFields
-): Promise<void> => {
+): Promise<boolean> => {
   const nowSec = Math.floor(Date.now() / 1000);
   const orderNoteBytes = orderNoteBytesOfEvidence(evidence);
   // The order note goes onto the row, never into the evidence entry, which keeps only verdict facts.
   const { orderNoteB64: _orderNote, ...entryEvidence } = evidence ?? {};
+  let matched = false;
   await Repo.transactions.where({ id }).modify(tx => {
     if (tx.attemptId !== attempt.attemptId) return false;
+    matched = true;
     const raised = tx.mayHaveSubmitted !== true;
     const baseEvidence = raised
       ? tx.submitEvidence?.map(({ raisedFlag: _staleFlag, ...entry }) => entry)
@@ -1016,6 +1018,7 @@ const recordCrossing = async (
     );
     return undefined;
   });
+  return matched;
 };
 
 /**
@@ -1027,14 +1030,14 @@ export const recordSubmitCrossing = (
   id: string,
   evidence: SubmitEvidenceFields | undefined,
   attempt: AttemptContext
-): Promise<void> => recordCrossing(id, attempt, 'stage', evidence);
+): Promise<boolean> => recordCrossing(id, attempt, 'stage', evidence);
 
 /**
  * The Guardian leaf's pre-dispatch pin, per attempt (#1081). A realm killed between submit and the replayed stamp
  * leaves the row looking never-broadcast, so the crossing is pinned before dispatch. `raisedFlag` records that this
  * pin, not an earlier crossing, set `mayHaveSubmitted`, which is what lets the leaf retire it.
  */
-export const pinGuardianCrossing = (id: string, attempt: AttemptContext): Promise<void> =>
+export const pinGuardianCrossing = (id: string, attempt: AttemptContext): Promise<boolean> =>
   recordCrossing(id, attempt, 'pin');
 
 /**

@@ -26,12 +26,14 @@ import { intercom, PublicError } from 'lib/miden/back/defaults';
 import { releaseGuardianRecoveriesOnEndpointChange } from 'lib/miden/back/guardian-recovery';
 import {
   acknowledgeRecoveryImportStart,
+  beginOffscreenSubmitRecord,
   getOpRecoveryVault,
   handleOffscreenSignRequest,
   handleOffscreenStageEvent,
   handleOffscreenSubmitGate,
   markOpStarted,
   midenClientProxy,
+  recordOffscreenSubmitRefusal,
   reloadOffscreenEndpointOverrides,
   setRecoveryVaultReader
 } from 'lib/miden/back/miden-client-proxy';
@@ -59,7 +61,12 @@ import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
 import { clearGuardianExecutionCache } from 'lib/miden/guardian/execution';
 import * as Repo from 'lib/miden/repo';
 import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
-import { pipelineKillIn, rethrowTrapOrKill, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import {
+  pipelineKillIn,
+  rethrowTrapOrKill,
+  someInCauseChain,
+  SubmitCrossingUnrecordedError
+} from 'lib/miden/sdk/sdk-error-code';
 import {
   OFFSCREEN_RETAIN_RECOVERY_NOTES,
   OFFSCREEN_STORAGE_FAILURE,
@@ -954,6 +961,8 @@ function registerOffscreenSignHandler(): void {
         return true;
       }
       const evidence = parseSubmitEvidence(m.evidence);
+      const isRecord = action === undefined || action === 'enter';
+      const recordGen = isRecord ? beginOffscreenSubmitRecord(opId) : undefined;
       let storageCheckFailed = false;
       startupHydration
         .then(async () => {
@@ -965,21 +974,33 @@ function registerOffscreenSignHandler(): void {
           }
         })
         .then(() =>
-          handleOffscreenSubmitGate({
-            target: SW_TARGET,
-            type: OFFSCREEN_SUBMIT_GATE,
-            op_id: opId,
-            ...(action ? { action } : {}),
-            evidence
-          })
+          handleOffscreenSubmitGate(
+            {
+              target: SW_TARGET,
+              type: OFFSCREEN_SUBMIT_GATE,
+              op_id: opId,
+              ...(action ? { action } : {}),
+              evidence
+            },
+            ...(recordGen !== undefined ? [recordGen] : [])
+          )
         )
         .then(sendResponse, (err: unknown) => {
+          const isStorageUnavailable =
+            storageCheckFailed || someInCauseChain(err, link => link instanceof WalletStorageUnavailableError);
+          if (storageCheckFailed && recordGen !== undefined) {
+            const cause = err instanceof Error ? err : new Error(String(err));
+            recordOffscreenSubmitRefusal(
+              opId,
+              new SubmitCrossingUnrecordedError(opId, cause, 'storage_unavailable'),
+              recordGen
+            );
+          }
           const response: OffscreenSubmitGateResponse = {
             ok: false,
             error: err instanceof Error ? err.message : String(err),
-            ...(storageCheckFailed || someInCauseChain(err, link => link instanceof WalletStorageUnavailableError)
-              ? { reason: 'storage_unavailable' }
-              : {})
+            ...(storageCheckFailed && isRecord ? { errorBeforeSubmit: true } : {}),
+            ...(isStorageUnavailable ? { reason: 'storage_unavailable' } : {})
           };
           sendResponse(response);
         });
