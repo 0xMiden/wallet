@@ -4094,6 +4094,53 @@ it('sends only closed timeout_after_error proof-freshness diagnostics through th
   expect(leaksIn(wireText())).toEqual([]);
 });
 
+it('sends only closed 8-field stale_proof diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'ab'.repeat(32);
+  const privateAddress = 'mtst1qprivatestale0000000000000';
+  const { annotateStaleProof } = await import('./proof-freshness-diagnostics');
+  const error = new Error(`Proof stale: ${privateHex} ${privateAddress} 30123ms`);
+  annotateStaleProof(error, {
+    staleProofReason: 'max_reexecutions',
+    staleProofPhase: 'after_gate',
+    staleProofReexecutions: '2',
+    staleProofPace: 'over_48s',
+    staleProofPassProver: 'local_forced',
+    staleProofFallbackReason: 'timeout',
+    staleProofDominantLeg: 'prove_local',
+    staleProofPriorPhase: 'before_gate'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'stale_proof',
+    error
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      staleProofReason: 'max_reexecutions',
+      staleProofPhase: 'after_gate',
+      staleProofReexecutions: '2',
+      staleProofPace: 'over_48s',
+      staleProofPassProver: 'local_forced',
+      staleProofFallbackReason: 'timeout',
+      staleProofDominantLeg: 'prove_local',
+      staleProofPriorPhase: 'before_gate'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(wireText()).not.toContain('30123');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
 it('sends only closed queued-expired backpressure, head-of-line, and loop-idle diagnostics through the Sentry envelope', async () => {
   consentOn();
   const privateHex = '0x' + 'bc'.repeat(32);

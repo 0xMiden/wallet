@@ -75,11 +75,34 @@ export type StaleProofReexecutions = (typeof STALE_PROOF_REEXECUTIONS)[number];
 export const STALE_PROOF_PACES = ['under_16s', '16_to_48s', 'over_48s'] as const;
 export type StaleProofPace = (typeof STALE_PROOF_PACES)[number];
 
+export const STALE_PROOF_PASS_PROVERS = ['delegated', 'delegated_fallback', 'local_forced', 'local_preferred'] as const;
+export type StaleProofPassProver = (typeof STALE_PROOF_PASS_PROVERS)[number];
+
+export const STALE_PROOF_FALLBACK_REASONS = ['none', 'remote_unavailable', 'timeout', 'error'] as const;
+export type StaleProofFallbackReason = (typeof STALE_PROOF_FALLBACK_REASONS)[number];
+
+export const STALE_PROOF_DOMINANT_LEGS = [
+  'prepare_tip',
+  'execute_request',
+  'prove_delegated',
+  'prove_local',
+  'read_tip',
+  'unavailable'
+] as const;
+export type StaleProofDominantLeg = (typeof STALE_PROOF_DOMINANT_LEGS)[number];
+
+export const STALE_PROOF_PRIOR_PHASES = ['none', 'before_gate', 'after_gate'] as const;
+export type StaleProofPriorPhase = (typeof STALE_PROOF_PRIOR_PHASES)[number];
+
 export interface StaleProofDiagnostics {
   staleProofReason: StaleProofReason;
   staleProofPhase: StaleProofPhase;
   staleProofReexecutions: StaleProofReexecutions;
   staleProofPace: StaleProofPace;
+  staleProofPassProver?: StaleProofPassProver;
+  staleProofFallbackReason?: StaleProofFallbackReason;
+  staleProofDominantLeg?: StaleProofDominantLeg;
+  staleProofPriorPhase?: StaleProofPriorPhase;
 }
 
 const BASE_PROOF_FRESHNESS_UNKNOWN_FIELDS = {
@@ -172,21 +195,60 @@ export const validateProofFreshnessUnknownDiagnostics = (
   }
 };
 
+const BASE_STALE_PROOF_FIELDS = {
+  staleProofReason: STALE_PROOF_REASONS,
+  staleProofPhase: STALE_PROOF_PHASES,
+  staleProofReexecutions: STALE_PROOF_REEXECUTIONS,
+  staleProofPace: STALE_PROOF_PACES
+};
+
+const STALE_PROOF_DETAIL_KEYS = [
+  'staleProofPassProver',
+  'staleProofFallbackReason',
+  'staleProofDominantLeg',
+  'staleProofPriorPhase'
+] as const;
+
 export const validateStaleProofDiagnostics = (value: unknown): StaleProofDiagnostics | undefined => {
-  const safe = closedDiagnosticPair<StaleProofDiagnostics>(value, {
-    staleProofReason: STALE_PROOF_REASONS,
-    staleProofPhase: STALE_PROOF_PHASES,
-    staleProofReexecutions: STALE_PROOF_REEXECUTIONS,
-    staleProofPace: STALE_PROOF_PACES
-  });
-  if (!safe) return undefined;
-  const valid =
-    safe.staleProofReason === 'max_reexecutions'
-      ? safe.staleProofReexecutions === '2'
-      : safe.staleProofReason === 'budget_exceeded'
-        ? safe.staleProofReexecutions !== '2'
-        : safe.staleProofPhase === 'after_gate' && safe.staleProofReexecutions !== '2';
-  return valid ? safe : undefined;
+  try {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    const hasDetails = STALE_PROOF_DETAIL_KEYS.some(key => Object.prototype.hasOwnProperty.call(value, key));
+    const safe = closedDiagnosticPair<StaleProofDiagnostics>(
+      value,
+      hasDetails
+        ? {
+            ...BASE_STALE_PROOF_FIELDS,
+            staleProofPassProver: STALE_PROOF_PASS_PROVERS,
+            staleProofFallbackReason: STALE_PROOF_FALLBACK_REASONS,
+            staleProofDominantLeg: STALE_PROOF_DOMINANT_LEGS,
+            staleProofPriorPhase: STALE_PROOF_PRIOR_PHASES
+          }
+        : BASE_STALE_PROOF_FIELDS
+    );
+    if (!safe) return undefined;
+    const baseValid =
+      safe.staleProofReason === 'max_reexecutions'
+        ? safe.staleProofReexecutions === '2'
+        : safe.staleProofReason === 'budget_exceeded'
+          ? safe.staleProofReexecutions !== '2'
+          : safe.staleProofPhase === 'after_gate' && safe.staleProofReexecutions !== '2';
+    if (!baseValid) return undefined;
+    if (!hasDetails) return safe;
+    if ((safe.staleProofReexecutions === '0') !== (safe.staleProofPriorPhase === 'none')) return undefined;
+    if (safe.staleProofPassProver === 'local_forced' && safe.staleProofReexecutions === '0') return undefined;
+    if (
+      (safe.staleProofPassProver === 'delegated' || safe.staleProofPassProver === 'local_preferred') &&
+      safe.staleProofFallbackReason !== 'none'
+    ) {
+      return undefined;
+    }
+    if (safe.staleProofPassProver === 'delegated_fallback' && safe.staleProofFallbackReason === 'none') {
+      return undefined;
+    }
+    return safe;
+  } catch {
+    return undefined;
+  }
 };
 
 const unknownStore = rootDiagnosticStore(validateProofFreshnessUnknownDiagnostics);

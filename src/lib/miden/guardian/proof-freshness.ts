@@ -11,7 +11,13 @@ import {
   type ProofFreshnessFirstErrorClass,
   type ProofFreshnessSilentTimeoutPath,
   type ProofFreshnessUnsettledTipReads,
+  type StaleProofDiagnostics,
+  type StaleProofDominantLeg,
+  type StaleProofFallbackReason,
   type StaleProofPace,
+  type StaleProofPhase,
+  type StaleProofPriorPhase,
+  type StaleProofReason,
   type StaleProofReexecutions
 } from 'lib/telemetry/proof-freshness-diagnostics';
 
@@ -143,6 +149,29 @@ const FAST_PROVE_PACE_MS = MAINNET_PROOF_WINDOW_MS / 3;
 
 const staleProofPaceOf = (provePace: number): StaleProofPace =>
   provePace < FAST_PROVE_PACE_MS ? 'under_16s' : provePace < MAINNET_PROOF_WINDOW_MS ? '16_to_48s' : 'over_48s';
+
+type MeasurableStaleProofLeg = Exclude<StaleProofDominantLeg, 'unavailable'>;
+
+const STALE_PROOF_LEG_PRIORITY: readonly MeasurableStaleProofLeg[] = [
+  'prove_local',
+  'prove_delegated',
+  'execute_request',
+  'prepare_tip',
+  'read_tip'
+];
+
+const dominantLegOf = (legs: Partial<Record<MeasurableStaleProofLeg, number>>): StaleProofDominantLeg => {
+  let bestLeg: StaleProofDominantLeg = 'unavailable';
+  let bestMs = 0;
+  for (const leg of STALE_PROOF_LEG_PRIORITY) {
+    const duration = legs[leg];
+    if (typeof duration === 'number' && Number.isFinite(duration) && duration > bestMs) {
+      bestLeg = leg;
+      bestMs = duration;
+    }
+  }
+  return bestLeg;
+};
 
 const proofReexecutionsOf = (reexecutions: number): StaleProofReexecutions =>
   reexecutions === 0 ? '0' : reexecutions === 1 ? '1' : '2';
@@ -456,7 +485,9 @@ export interface ProofPass {
   /** The remote prover cannot help this pass: it failed in this attempt, or one more wait on it cannot pay off. */
   proveLocally: boolean;
   /** This pass's delegated prove failed. Its own fallback still runs. */
-  delegatedProveFailed: () => void;
+  delegatedProveFailed: (reason?: Exclude<StaleProofFallbackReason, 'none'>) => void;
+  /** Records elapsed running time for one step in the current pass. */
+  recordLeg: (leg: MeasurableStaleProofLeg, durationMs: number) => void;
 }
 
 interface FreshProofSteps<T> {
@@ -473,6 +504,8 @@ interface FreshProofSteps<T> {
   assertLive: () => void;
   /** Running time the leaf's passes may reach before the limit that watches it. */
   budgetMs: number;
+  /** Whether this attempt prefers delegated proving before falling back locally. */
+  preferDelegated?: boolean;
   /** Paired submit-gate entry (`commit`) and rollback (`retract`) around the crossing / `'submitting'` write (#2325). */
   submitGate?: {
     commit: (proven: T) => Promise<void>;
@@ -504,18 +537,59 @@ export async function withFreshProof<T>({
   getUnsettledTipReads,
   assertLive,
   budgetMs,
+  preferDelegated,
   submitGate
 }: FreshProofSteps<T>): Promise<T> {
   const startedAt = runningNow();
   let proveLocally = false;
   let paceFrom = startedAt;
-  const delegatedProveFailed = () => {
+  let priorPhase: StaleProofPriorPhase = 'none';
+  let firstFallbackReason: StaleProofFallbackReason = 'none';
+  let passStartedLocal = false;
+  let passFellBack = false;
+  let passLegs: Partial<Record<MeasurableStaleProofLeg, number>> = {};
+  const recordLeg = (leg: MeasurableStaleProofLeg, durationMs: number): void => {
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return;
+    passLegs[leg] = (passLegs[leg] ?? 0) + durationMs;
+  };
+  const delegatedProveFailed = (reason?: Exclude<StaleProofFallbackReason, 'none'>) => {
     proveLocally = true;
     paceFrom = runningNow();
+    passFellBack = true;
+    if (preferDelegated !== false && firstFallbackReason === 'none') firstFallbackReason = reason ?? 'error';
+  };
+  const staleProofDiag = (
+    reason: StaleProofReason,
+    phase: StaleProofPhase,
+    reexecutions: number,
+    provePace: number
+  ): StaleProofDiagnostics => {
+    const base: StaleProofDiagnostics = {
+      staleProofReason: reason,
+      staleProofPhase: phase,
+      staleProofReexecutions: proofReexecutionsOf(reexecutions),
+      staleProofPace: staleProofPaceOf(provePace)
+    };
+    if (preferDelegated === undefined) return base;
+    return {
+      ...base,
+      staleProofPassProver: !preferDelegated
+        ? 'local_preferred'
+        : passStartedLocal
+          ? 'local_forced'
+          : passFellBack
+            ? 'delegated_fallback'
+            : 'delegated',
+      staleProofFallbackReason: firstFallbackReason,
+      staleProofDominantLeg: dominantLegOf(passLegs),
+      staleProofPriorPhase: priorPhase
+    };
   };
   const readFreshTip = async (): Promise<TipReadOutcome> => {
     const unsettledTipReads = unsettledTipReadsOf(getUnsettledTipReads);
+    const tipStartedAt = runningNow();
     const tipRead = await readTipInTime(readTip);
+    recordLeg('read_tip', runningNow() - tipStartedAt);
     assertLive();
     return tipRead.ok || !tipRead.timedOut || unsettledTipReads === undefined
       ? tipRead
@@ -542,12 +616,15 @@ export async function withFreshProof<T>({
     if (reexecutions === MAX_PROOF_REEXECUTIONS || elapsed + pace > budgetMs) {
       if (afterGate) await retractBestEffort();
       const error = new StaleProofError();
-      annotateStaleProof(error, {
-        staleProofReason: reexecutions === MAX_PROOF_REEXECUTIONS ? 'max_reexecutions' : 'budget_exceeded',
-        staleProofPhase: afterGate ? 'after_gate' : 'before_gate',
-        staleProofReexecutions: proofReexecutionsOf(reexecutions),
-        staleProofPace: staleProofPaceOf(provePace)
-      });
+      annotateStaleProof(
+        error,
+        staleProofDiag(
+          reexecutions === MAX_PROOF_REEXECUTIONS ? 'max_reexecutions' : 'budget_exceeded',
+          afterGate ? 'after_gate' : 'before_gate',
+          reexecutions,
+          provePace
+        )
+      );
       throw error;
     }
     if (afterGate && submitGate) {
@@ -557,12 +634,7 @@ export async function withFreshProof<T>({
         assertLive();
         console.warn('[Guardian] failed to retract stale submit gate; stopping before retry', retractError);
         const error = new StaleProofError();
-        annotateStaleProof(error, {
-          staleProofReason: 'retract_failed',
-          staleProofPhase: 'after_gate',
-          staleProofReexecutions: proofReexecutionsOf(reexecutions),
-          staleProofPace: staleProofPaceOf(provePace)
-        });
+        annotateStaleProof(error, staleProofDiag('retract_failed', 'after_gate', reexecutions, provePace));
         throw error;
       }
       assertLive();
@@ -570,6 +642,7 @@ export async function withFreshProof<T>({
     if (provePace >= MAINNET_PROOF_WINDOW_MS || elapsed + DELEGATED_PROVE_TIMEOUT_MS + pace > budgetMs) {
       proveLocally = true;
     }
+    priorPhase = afterGate ? 'after_gate' : 'before_gate';
     console.warn(
       afterGate
         ? `[Guardian] proof expires at block ${expirationBlock} with the tip at ${tip} after the submit gate; executing again`
@@ -579,7 +652,15 @@ export async function withFreshProof<T>({
 
   for (let reexecutions = 0; ; reexecutions++) {
     paceFrom = runningNow();
-    const proven = await executeAndProve({ reexecuting: reexecutions > 0, proveLocally, delegatedProveFailed });
+    passStartedLocal = proveLocally;
+    passFellBack = false;
+    passLegs = {};
+    const proven = await executeAndProve({
+      reexecuting: reexecutions > 0,
+      proveLocally,
+      delegatedProveFailed,
+      recordLeg
+    });
     const expirationBlock = expirationBlockOf(proven);
     if (expirationBlock === undefined) {
       if (submitGate) {
