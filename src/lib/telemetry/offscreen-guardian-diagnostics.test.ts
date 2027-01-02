@@ -301,17 +301,20 @@ describe('offscreen guardian diagnostics', () => {
 
     const untaggedCause = new Error('untagged cause');
     const withReasonField = new SubmitCrossingUnrecordedError('op-reason', untaggedCause, 'storage_unavailable');
-    expect(withReasonField.reason).toBe('storage_unavailable');
+    expect(withReasonField.gateFailureReason).toBe('storage_unavailable');
     expect(readSubmitGateRecordFailureReason(withReasonField)).toBe('storage_unavailable');
     expect(readSubmitGateRecordFailureReason(untaggedCause)).toBe('record_failed');
 
     const withoutReasonField = new SubmitCrossingUnrecordedError('op-no-reason', new Error('raw'));
-    expect(withoutReasonField.reason).toBeUndefined();
+    expect(withoutReasonField.gateFailureReason).toBeUndefined();
     expect(readSubmitGateRecordFailureReason(withoutReasonField)).toBe('record_failed');
 
-    const taggedPrecedence = new SubmitCrossingUnrecordedError('op-precedence', new Error('raw'));
+    const taggedPrecedence = new SubmitCrossingUnrecordedError(
+      'op-precedence',
+      new Error('raw'),
+      'storage_unavailable'
+    );
     markSubmitGateRecordFailure(taggedPrecedence, 'wallet_locked');
-    Object.defineProperty(taggedPrecedence, 'reason', { value: 'storage_unavailable' });
     expect(readSubmitGateRecordFailureReason(taggedPrecedence)).toBe('wallet_locked');
   });
 });

@@ -1981,9 +1981,10 @@ describe('single-key Sepolia signing and the post-proof submit gate', () => {
     );
     assertProposalEffectApproved.mockResolvedValueOnce(undefined);
 
+    const guardianProvider: GuardianAccountProvider = { ...provider, getAccounts: async () => [] };
     process.env.MIDEN_USE_OFFSCREEN_CLIENT = 'true';
     try {
-      await generateTransactionsLoop(signCallback, false, provider);
+      await generateTransactionsLoop(signCallback, false, guardianProvider);
     } finally {
       delete process.env.MIDEN_USE_OFFSCREEN_CLIENT;
       mockIsGuardianAccount.mockResolvedValue(false);
