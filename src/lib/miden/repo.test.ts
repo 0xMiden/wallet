@@ -36,6 +36,7 @@ import {
   hasActiveNoteDelivery,
   hasSentToRecipient,
   importDb,
+  needsRetainedRequestBytes,
   prepareRecipientHistory,
   readRewardsEvidence,
   readWalletStoreGeneration,
@@ -59,6 +60,7 @@ import {
   WalletStorageUnavailableError
 } from './storage-health';
 import { isOpenRecoveredOrder, isRecoveredReturnOrder, recoveredSwapOrderRef } from './swap/recovered-order';
+import { PROOF_FRESHNESS_UNKNOWN_ERROR, STALE_PROOF_ERROR } from './transaction/constants';
 import { getCompletedTransactionsPage } from './transaction/get';
 import { setTransactionStage } from './transaction/helper';
 import { isRequeueableTransaction } from './transaction/retry';
@@ -4466,6 +4468,163 @@ describe('recovery transfer compact serialization', () => {
     expect(dDone?.requestBytes).toBeUndefined();
     expect(dSepolia?.requestBytes).toEqual(requestBytes);
     expect(dSepoliaStop?.requestBytes).toBeUndefined();
+  });
+
+  it('enforces all positive and negative boundaries in needsRetainedRequestBytes', () => {
+    const requestBytes = new Uint8Array([1, 2, 3, 4]);
+    const aggBase = (overrides: Partial<ITransaction> = {}): ITransaction =>
+      baseRow({
+        id: 'tx-agg-boundary',
+        type: 'bridged-send',
+        status: ITransactionStatus.Completed,
+        requestBytes,
+        extraInputs: { provider: 'agglayer' },
+        ...overrides
+      });
+    const sepoliaBase = (overrides: Partial<ITransaction> = {}): ITransaction =>
+      baseRow({
+        id: 'tx-sepolia-boundary',
+        type: 'bridged-send',
+        status: ITransactionStatus.Failed,
+        firstInitiatedAt: 1_700_000_000,
+        requestBytes,
+        extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 },
+        ...overrides
+      });
+
+    // Agglayer exit backfill positive and negative cases
+    expect(needsRetainedRequestBytes(aggBase())).toBe(true);
+    expect(needsRetainedRequestBytes(aggBase({ restoredFromBackup: true }))).toBe(false);
+    expect(
+      needsRetainedRequestBytes(aggBase({ extraInputs: { provider: 'agglayer', agglayerExitTxHash: '0x1' } }))
+    ).toBe(false);
+    expect(
+      needsRetainedRequestBytes(aggBase({ extraInputs: { provider: 'agglayer', agglayerExitTxHashUnavailable: true } }))
+    ).toBe(false);
+    expect(
+      needsRetainedRequestBytes(aggBase({ extraInputs: { provider: 'agglayer', agglayerExitUnfiled: true } }))
+    ).toBe(false);
+    expect(needsRetainedRequestBytes(aggBase({ neverCommittedAt: 1_700_000_100 }))).toBe(false);
+    expect(needsRetainedRequestBytes(aggBase({ preSubmitStop: true }))).toBe(false);
+    expect(needsRetainedRequestBytes(aggBase({ preSubmitKill: true }))).toBe(false);
+    expect(needsRetainedRequestBytes(aggBase({ requestBytes: new Uint8Array(0) }))).toBe(false);
+    expect(needsRetainedRequestBytes(aggBase({ requestBytes: undefined }))).toBe(false);
+
+    // Legacy Sepolia retry positive and negative cases
+    expect(needsRetainedRequestBytes(sepoliaBase())).toBe(true);
+    expect(
+      needsRetainedRequestBytes(
+        sepoliaBase({
+          extraInputs: {
+            provider: 'usdcx',
+            destinationNetwork: 11155111,
+            usdcxBurn: {
+              burnNoteId: '0xb',
+              domain: 0,
+              mintRecipient: '0x1',
+              status: 'pending',
+              sourceNetwork: 'testnet'
+            }
+          }
+        })
+      )
+    ).toBe(true);
+    expect(needsRetainedRequestBytes(sepoliaBase({ restoredFromBackup: true }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ status: ITransactionStatus.Completed }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ neverCommittedAt: 1_700_000_100 }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ firstInitiatedAt: undefined }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ requestBytes: new Uint8Array(0) }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ requestBytes: undefined }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ attemptId: 'att-1' }))).toBe(false);
+    expect(
+      needsRetainedRequestBytes(
+        sepoliaBase({ submitEvidence: [{ attemptId: 'att-1', capturedAt: 1_700_000_000, source: 'stage' }] })
+      )
+    ).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ preSubmitStop: true }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ preSubmitKill: true }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ error: STALE_PROOF_ERROR }))).toBe(false);
+    expect(needsRetainedRequestBytes(sepoliaBase({ error: PROOF_FRESHNESS_UNKNOWN_ERROR }))).toBe(false);
+    expect(
+      needsRetainedRequestBytes(
+        sepoliaBase({
+          extraInputs: {
+            provider: 'usdcx',
+            destinationNetwork: 11155111,
+            bridgeOperation: {
+              version: 1,
+              owner: 'wallet',
+              operationId: 'op-1',
+              revision: 'rev-1',
+              sepoliaBurn: { unlockId: 'u1', noteId: '0xb', requestHash: '0xr', expiresAt: 1_700_000_999 },
+              review: {} as NonNullable<NonNullable<ITransaction['extraInputs']>['bridgeOperation']>['review']
+            }
+          }
+        })
+      )
+    ).toBe(false);
+    expect(
+      needsRetainedRequestBytes(sepoliaBase({ extraInputs: { provider: 'usdcx', destinationNetwork: 8453 } }))
+    ).toBe(false);
+
+    // Devnet/localnet exemption vs testnet badgeNetwork / recoveryNetwork overrides
+    for (const sourceNetwork of ['devnet', 'localnet'] as const) {
+      expect(
+        needsRetainedRequestBytes(
+          sepoliaBase({
+            extraInputs: {
+              provider: 'usdcx',
+              destinationNetwork: 11155111,
+              usdcxBurn: { burnNoteId: '0xb', domain: 0, mintRecipient: '0x1', status: 'pending', sourceNetwork }
+            }
+          })
+        )
+      ).toBe(false);
+      expect(
+        needsRetainedRequestBytes(
+          sepoliaBase({
+            badgeNetwork: 'testnet',
+            extraInputs: {
+              provider: 'usdcx',
+              destinationNetwork: 11155111,
+              usdcxBurn: { burnNoteId: '0xb', domain: 0, mintRecipient: '0x1', status: 'pending', sourceNetwork }
+            }
+          })
+        )
+      ).toBe(true);
+      expect(
+        needsRetainedRequestBytes(
+          sepoliaBase({
+            extraInputs: {
+              provider: 'usdcx',
+              destinationNetwork: 11155111,
+              usdcxBurn: { burnNoteId: '0xb', domain: 0, mintRecipient: '0x1', status: 'pending', sourceNetwork },
+              bridgeOperation: {
+                version: 1,
+                owner: 'wallet',
+                operationId: 'op-rec',
+                revision: 'rev-1',
+                review: {
+                  route: { recovery: { network: 'testnet' } }
+                } as unknown as NonNullable<NonNullable<ITransaction['extraInputs']>['bridgeOperation']>['review']
+              }
+            }
+          })
+        )
+      ).toBe(true);
+    }
+    // Verify serializeRecoveryTransfer strips requestBytes when needsRetainedRequestBytes is false.
+    expect(
+      JSON.parse(
+        serializeRecoveryTransfer(aggBase({ extraInputs: { provider: 'agglayer', agglayerExitUnfiled: true } }))
+      ).requestBytes
+    ).toBeUndefined();
+    expect(
+      JSON.parse(serializeRecoveryTransfer(sepoliaBase({ error: STALE_PROOF_ERROR }))).requestBytes
+    ).toBeUndefined();
+    expect(
+      JSON.parse(serializeRecoveryTransfer(sepoliaBase({ error: PROOF_FRESHNESS_UNKNOWN_ERROR }))).requestBytes
+    ).toBeUndefined();
   });
 
   it('keeps exportDb/importDb using number arrays and does not decode base64 strings or tagged $bytes', async () => {

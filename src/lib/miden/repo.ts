@@ -42,6 +42,7 @@ import {
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 import { observeWalletStorageError, WalletStorageUnavailableError } from './storage-health';
+import { PROOF_FRESHNESS_UNKNOWN_ERROR, STALE_PROOF_ERROR } from './transaction/constants';
 import { RETRY_WINDOW_SECONDS, VERIFY_DELAYS_SECONDS } from './transaction/note-delivery-window';
 import type { orderFromSavedRequest } from './transaction/pinned-replay-check';
 import type { RowJudgement } from './transaction/reconcile-judge';
@@ -1525,28 +1526,64 @@ export const hasActiveDelegatedDelivery = (row: ITransaction, nowSeconds?: numbe
   row.type === 'send' && hasActiveNoteDelivery(row, nowSeconds);
 
 const needsAgglayerExitBackfill = (row: ITransaction): boolean =>
+  row.restoredFromBackup !== true &&
   row.type === 'bridged-send' &&
   row.extraInputs?.provider === 'agglayer' &&
   row.extraInputs.agglayerExitTxHash === undefined &&
-  !row.extraInputs.agglayerExitTxHashUnavailable;
+  !row.extraInputs.agglayerExitTxHashUnavailable &&
+  !row.extraInputs.agglayerExitUnfiled &&
+  row.neverCommittedAt === undefined &&
+  row.preSubmitStop !== true &&
+  row.preSubmitKill !== true &&
+  Boolean(row.requestBytes?.length);
 
 const hasLegacySepoliaRequestBytes = (row: ITransaction): boolean => {
-  if (row.type !== 'bridged-send' || row.extraInputs?.provider !== 'usdcx') return false;
+  if (
+    row.restoredFromBackup === true ||
+    row.status === ITransactionStatus.Completed ||
+    row.neverCommittedAt !== undefined ||
+    row.type !== 'bridged-send' ||
+    row.extraInputs?.provider !== 'usdcx'
+  ) {
+    return false;
+  }
   if (row.firstInitiatedAt === undefined || !row.requestBytes?.length) return false;
   if (row.attemptId !== undefined || row.submitEvidence?.length) return false;
-  if (row.preSubmitKill === true || row.preSubmitStop === true) return false;
+  if (
+    row.preSubmitKill === true ||
+    row.preSubmitStop === true ||
+    row.error === STALE_PROOF_ERROR ||
+    row.error === PROOF_FRESHNESS_UNKNOWN_ERROR
+  ) {
+    return false;
+  }
   const operation: unknown = Reflect.get(row.extraInputs, 'bridgeOperation');
   if (operation && typeof operation === 'object' && Reflect.get(operation, 'sepoliaBurn') !== undefined) {
     return false;
   }
-  return row.extraInputs.destinationNetwork === SEPOLIA_CHAIN_ID;
+  if (row.extraInputs.destinationNetwork !== SEPOLIA_CHAIN_ID) return false;
+  const usdcxBurn: unknown = Reflect.get(row.extraInputs, 'usdcxBurn');
+  const sourceNetwork: unknown =
+    usdcxBurn && typeof usdcxBurn === 'object' ? Reflect.get(usdcxBurn, 'sourceNetwork') : undefined;
+  const review: unknown = operation && typeof operation === 'object' ? Reflect.get(operation, 'review') : undefined;
+  const route: unknown = review && typeof review === 'object' ? Reflect.get(review, 'route') : undefined;
+  const recovery: unknown = route && typeof route === 'object' ? Reflect.get(route, 'recovery') : undefined;
+  const recoveryNetwork: unknown =
+    recovery && typeof recovery === 'object' ? Reflect.get(recovery, 'network') : undefined;
+  return (
+    (sourceNetwork !== 'devnet' && sourceNetwork !== 'localnet') ||
+    row.badgeNetwork === 'testnet' ||
+    recoveryNetwork === 'testnet'
+  );
 };
 
+export const needsRetainedRequestBytes = (row: ITransaction): boolean =>
+  (isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row)) ||
+  needsAgglayerExitBackfill(row) ||
+  hasLegacySepoliaRequestBytes(row);
+
 export function serializeRecoveryTransfer(row: ITransaction, nowSeconds?: number): string {
-  const retainRequestBytes =
-    (isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row)) ||
-    needsAgglayerExitBackfill(row) ||
-    hasLegacySepoliaRequestBytes(row);
+  const retainRequestBytes = needsRetainedRequestBytes(row);
   const retainDelegatedDelivery = hasActiveDelegatedDelivery(row, nowSeconds);
   const {
     dappOrigins: _origins,
