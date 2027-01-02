@@ -1176,6 +1176,14 @@ interface TaggedBigInt {
 const BYTES_TAG = '$bytes';
 const RECOVERY_ENCODING_KEY = '$recoveryEncoding';
 const RECOVERY_ENCODING_V2 = 2;
+const SEPOLIA_CHAIN_ID = 11155111;
+
+export function isV2RecoveryTransfer(parsed: object): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(parsed, RECOVERY_ENCODING_KEY) &&
+    Reflect.get(parsed, RECOVERY_ENCODING_KEY) === RECOVERY_ENCODING_V2
+  );
+}
 
 interface TaggedBytes {
   [BYTES_TAG]: string;
@@ -1516,8 +1524,29 @@ export const hasActiveNoteDelivery = (
 export const hasActiveDelegatedDelivery = (row: ITransaction, nowSeconds?: number): boolean =>
   row.type === 'send' && hasActiveNoteDelivery(row, nowSeconds);
 
+const needsAgglayerExitBackfill = (row: ITransaction): boolean =>
+  row.type === 'bridged-send' &&
+  row.extraInputs?.provider === 'agglayer' &&
+  row.extraInputs.agglayerExitTxHash === undefined &&
+  !row.extraInputs.agglayerExitTxHashUnavailable;
+
+const hasLegacySepoliaRequestBytes = (row: ITransaction): boolean => {
+  if (row.type !== 'bridged-send' || row.extraInputs?.provider !== 'usdcx') return false;
+  if (row.firstInitiatedAt === undefined || !row.requestBytes?.length) return false;
+  if (row.attemptId !== undefined || row.submitEvidence?.length) return false;
+  if (row.preSubmitKill === true || row.preSubmitStop === true) return false;
+  const operation: unknown = Reflect.get(row.extraInputs, 'bridgeOperation');
+  if (operation && typeof operation === 'object' && Reflect.get(operation, 'sepoliaBurn') !== undefined) {
+    return false;
+  }
+  return row.extraInputs.destinationNetwork === SEPOLIA_CHAIN_ID;
+};
+
 export function serializeRecoveryTransfer(row: ITransaction, nowSeconds?: number): string {
-  const retainRequestBytes = isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row);
+  const retainRequestBytes =
+    (isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row)) ||
+    needsAgglayerExitBackfill(row) ||
+    hasLegacySepoliaRequestBytes(row);
   const retainDelegatedDelivery = hasActiveDelegatedDelivery(row, nowSeconds);
   const {
     dappOrigins: _origins,
@@ -1551,12 +1580,16 @@ export function deserializeRecoveryTransfers(
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Invalid retained transfer');
     }
-    const allowBase64Bytes = Reflect.get(parsed, RECOVERY_ENCODING_KEY) === RECOVERY_ENCODING_V2;
-    const decoded: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(parsed)) {
-      if (key === RECOVERY_ENCODING_KEY) continue;
-      decoded[key] = fromSerializable(entry, key, 0, allowBase64Bytes);
+    const hasEncoding = Object.prototype.hasOwnProperty.call(parsed, RECOVERY_ENCODING_KEY);
+    const allowBase64Bytes = hasEncoding && Reflect.get(parsed, RECOVERY_ENCODING_KEY) === RECOVERY_ENCODING_V2;
+    if (hasEncoding && !allowBase64Bytes) {
+      throw new Error('Invalid retained transfer');
     }
+    const decoded = Object.fromEntries(
+      Object.entries(parsed)
+        .filter(([key]) => key !== RECOVERY_ENCODING_KEY)
+        .map(([key, entry]) => [key, fromSerializable(entry, key, 0, allowBase64Bytes)])
+    );
     const row = decoded as unknown as ITransaction;
     if (row.id !== id || typeof row.accountId !== 'string' || !canRestore(row.accountId)) {
       throw new Error('Invalid retained transfer');

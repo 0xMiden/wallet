@@ -4405,6 +4405,67 @@ describe('recovery transfer compact serialization', () => {
     expect(decoded?.extraInputs?.escapedLiteral).toEqual({ $bytes$: 'nested' });
     expect(() => deserializeRecoveryTransfers({ [row.id]: '[]' }, () => true)).toThrow(/Invalid retained transfer/);
     expect(() => deserializeRecoveryTransfers({ [row.id]: 'null' }, () => true)).toThrow(/Invalid retained transfer/);
+
+    // Fail closed on unknown or malformed $recoveryEncoding markers.
+    for (const badEncoding of [1, 3, '2', null]) {
+      const badRaw = JSON.stringify({ ...row, $recoveryEncoding: badEncoding });
+      expect(() => deserializeRecoveryTransfers({ [row.id]: badRaw }, () => true)).toThrow(/Invalid retained transfer/);
+    }
+
+    // Preserve top-level __proto__ as an own data property without mutating the prototype.
+    const protoRaw = '{"id":"tx-proto","accountId":"acc-1","__proto__":{"polluted":true}}';
+    const [decodedProto] = deserializeRecoveryTransfers({ 'tx-proto': protoRaw }, () => true);
+    expect(Object.getPrototypeOf(decodedProto)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(decodedProto, '__proto__')).toBe(true);
+    expect((decodedProto as unknown as { polluted?: unknown }).polluted).toBeUndefined();
+  });
+
+  it('retains requestBytes for legacy agglayer exit-hash backfill and legacy Sepolia retry rows', () => {
+    const requestBytes = new Uint8Array([1, 2, 3, 4]);
+    const agglayerBackfill = baseRow({
+      id: 'tx-agg-backfill',
+      type: 'bridged-send',
+      status: ITransactionStatus.Completed,
+      requestBytes,
+      extraInputs: { provider: 'agglayer' }
+    });
+    const agglayerDone = baseRow({
+      id: 'tx-agg-done',
+      type: 'bridged-send',
+      status: ITransactionStatus.Completed,
+      requestBytes,
+      extraInputs: { provider: 'agglayer', agglayerExitTxHash: '0xexit' }
+    });
+    const legacySepolia = baseRow({
+      id: 'tx-legacy-sepolia',
+      type: 'bridged-send',
+      status: ITransactionStatus.Failed,
+      firstInitiatedAt: 1_700_000_000,
+      requestBytes,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    });
+    const legacySepoliaPreSubmitStop = baseRow({
+      id: 'tx-legacy-sepolia-stop',
+      type: 'bridged-send',
+      status: ITransactionStatus.Failed,
+      firstInitiatedAt: 1_700_000_000,
+      preSubmitStop: true,
+      requestBytes,
+      extraInputs: { provider: 'usdcx', destinationNetwork: 11155111 }
+    });
+    const [dBackfill, dDone, dSepolia, dSepoliaStop] = deserializeRecoveryTransfers(
+      {
+        [agglayerBackfill.id]: serializeRecoveryTransfer(agglayerBackfill),
+        [agglayerDone.id]: serializeRecoveryTransfer(agglayerDone),
+        [legacySepolia.id]: serializeRecoveryTransfer(legacySepolia),
+        [legacySepoliaPreSubmitStop.id]: serializeRecoveryTransfer(legacySepoliaPreSubmitStop)
+      },
+      () => true
+    );
+    expect(dBackfill?.requestBytes).toEqual(requestBytes);
+    expect(dDone?.requestBytes).toBeUndefined();
+    expect(dSepolia?.requestBytes).toEqual(requestBytes);
+    expect(dSepoliaStop?.requestBytes).toBeUndefined();
   });
 
   it('keeps exportDb/importDb using number arrays and does not decode base64 strings or tagged $bytes', async () => {
