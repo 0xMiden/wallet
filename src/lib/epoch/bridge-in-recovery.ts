@@ -738,7 +738,7 @@ async function registerCompactAgain(
   return buildCreateAllocationRequest(config, compact.compactData, compact.witnessTypeString, lock.amount);
 }
 
-const REGISTRATION_LAG = /not (found on-chain|registered)/i;
+export const REGISTRATION_LAG = /not (found on-chain|registered)/i;
 
 /**
  * Submit the allocation. The allocator can read the chain a few blocks behind the registration, so retry while it

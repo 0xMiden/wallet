@@ -10,7 +10,7 @@ import type { RelayChainConfig } from 'lib/remote-config/schema';
 import { getRelayChain } from 'lib/remote-config/values';
 
 import { STANDARD_NONCE_KEY, type BatchCall } from './batch';
-import { fetchRelayEstimate, fetchRelayQuote, type RelayQuoteQuery } from './client';
+import { fetchRelayEstimate, fetchRelayQuote, type RelayClientOptions, type RelayQuoteQuery } from './client';
 import { RelayRefusedError, RelayUnavailableError } from './errors';
 import { relayFeeTokenPriceMicroUsd } from './fee-price';
 import {
@@ -37,7 +37,18 @@ export interface RelayCheckedQuote extends RelayQuote {
   tokenValue: RelayFeeTokenValue;
 }
 
-export interface QuoteRelayFeeOptions {
+/** The relay of a caller that does not use the deposit relay, such as a Borrow loan. Give both values or none. */
+interface RelayEndpointOptions {
+  /** The relay entry of the chain. Defaults to `getRelayChain(chainId)`. */
+  chain?: RelayChainConfig;
+  /** The base URL of the request. Defaults to the one of the deposit relay (`getRelayBaseUrl`). */
+  baseUrl?: string;
+}
+
+const clientOptions = ({ baseUrl }: RelayEndpointOptions): [] | [RelayClientOptions] =>
+  baseUrl === undefined ? [] : [{ baseUrl }];
+
+export interface QuoteRelayFeeOptions extends RelayEndpointOptions {
   /** Whether the batch carries the EIP-7702 authorization. Without it, the relay reads the chain. */
   authorization?: boolean;
   /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
@@ -71,7 +82,7 @@ export async function quoteRelayFee(
   feeToken: RelayFeeAsset,
   options: QuoteRelayFeeOptions = {}
 ): Promise<RelayCheckedQuote> {
-  const fetchQuote = options.fetchQuote ?? (request => fetchRelayQuote(request));
+  const fetchQuote = options.fetchQuote ?? (request => fetchRelayQuote(request, ...clientOptions(options)));
   const now = options.now ?? (() => Date.now());
   const { chain, query, tokenValue, maxFeeMicroUsd } = await feeRequest(from, chainId, calls, feeToken, options);
   const quote = await fetchQuote(query);
@@ -84,7 +95,7 @@ export interface RelayCheckedEstimate extends RelayFeeEstimate {
   tokenValue: RelayFeeTokenValue;
 }
 
-export interface EstimateRelayFeeOptions {
+export interface EstimateRelayFeeOptions extends RelayEndpointOptions {
   /** Whether the batch will carry the EIP-7702 authorization. Without it, the relay reads the chain. */
   authorization?: boolean;
   /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
@@ -121,7 +132,7 @@ export async function estimateRelayFee(
   feeToken: RelayFeeAsset,
   options: EstimateRelayFeeOptions = {}
 ): Promise<RelayCheckedEstimate> {
-  const fetchEstimate = options.fetchEstimate ?? (request => fetchRelayEstimate(request));
+  const fetchEstimate = options.fetchEstimate ?? (request => fetchRelayEstimate(request, ...clientOptions(options)));
   const { chain, query, tokenValue, maxFeeMicroUsd } = await feeRequest(from, chainId, calls, feeToken, options);
   const estimate = await fetchEstimate(query);
   assertRelayEstimateMatches(estimate, chain, feeToken.address, tokenValue, maxFeeMicroUsd);
@@ -137,14 +148,14 @@ async function feeRequest(
   chainId: number,
   calls: readonly BatchCall[],
   feeToken: RelayFeeAsset,
-  options: Pick<QuoteRelayFeeOptions, 'authorization' | 'nonceKey' | 'maxFeeMicroUsd' | 'priceMicroUsd'>
+  options: Pick<QuoteRelayFeeOptions, 'authorization' | 'nonceKey' | 'maxFeeMicroUsd' | 'priceMicroUsd' | 'chain'>
 ): Promise<{
   chain: RelayChainConfig;
   query: RelayQuoteQuery;
   tokenValue: RelayFeeTokenValue;
   maxFeeMicroUsd: bigint | undefined;
 }> {
-  const chain = getRelayChain(chainId);
+  const chain = options.chain ?? getRelayChain(chainId);
   if (chain === null) throw new RelayUnavailableError('not_configured', `relay: chain ${chainId} is not served`);
   const evmAddress = typeof from === 'string' ? from : from.address;
   const query: RelayQuoteQuery = { chainId, evmAddress, calls, feeToken: feeToken.address };

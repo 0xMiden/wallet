@@ -111,6 +111,40 @@ export interface EarnVaultConfig {
 /** A 20-byte EVM address, lowercase. */
 export type EvmAddress = `0x${string}`;
 
+/** The lending protocols the wallet can borrow from. */
+export const BORROW_PROTOCOLS = ['aave-v3'] as const;
+export type BorrowProtocol = (typeof BORROW_PROTOCOLS)[number];
+
+/** A token of a Borrow market: the symbol of its bridge route, and its contract on the market's chain. */
+export interface BorrowTokenConfig {
+  symbol: string;
+  contractAddress: EvmAddress;
+}
+
+/**
+ * A Borrow market as the document lists it. The wallet signs calls to these contracts, and a loan keeps the `id`, so
+ * the document keeps a market while a loan can be open in it. The limit, the rate and the price come from the pool.
+ */
+export interface BorrowMarketConfig {
+  /** Unique in the list: `^[a-z][a-z0-9-]*$`. */
+  id: string;
+  name: string;
+  protocol: BorrowProtocol;
+  chainId: number;
+  /** The lending pool. */
+  pool: EvmAddress;
+  /** The native coin of the chain's Epoch route. `contractAddress` is its wrapped token, which the pool takes. */
+  collateral: BorrowTokenConfig;
+  /** The USDC of the chain's Circle route. */
+  loan: BorrowTokenConfig;
+  /** Uniswap `SwapRouter02`, which sells collateral to repay a loan. */
+  swapRouter: EvmAddress;
+  /** False when the document stops new loans in the market. True when the document does not set it. */
+  borrowEnabled: boolean;
+  /** The market's mark, with the rules of an Earn vault's `logo`. */
+  logo?: string;
+}
+
 /** The switch and moment behind the mainnet countdown banner. `launchAt` is epoch milliseconds, UTC. */
 export interface MainnetCountdownConfig {
   enabled: boolean;
@@ -237,6 +271,8 @@ export interface BridgeConfig {
     redPackets?: boolean;
     /** Browser Burner Shield enable switch; disabled (false) by default when omitted. */
     burnerShield?: boolean;
+    /** New loans against ETH. Absent means off. An open loan does not read it. */
+    borrow?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -269,6 +305,13 @@ export interface BridgeConfig {
    * true.
    */
   earn?: { vaults: EarnVaultConfig[] };
+  /**
+   * The Borrow markets, in the document's order. The section can stay while `features.borrow` is off: the switch
+   * stops new loans only. Read it through `selectBorrowMarkets` and `selectOpenBorrowMarkets` (`values.ts`).
+   * `relay` is the relay of the loans. It does not depend on `features.relayDeposit`, so an open loan stays repayable
+   * while that switch is off. Read it through `selectBorrowRelayConfig`.
+   */
+  borrow?: { markets: BorrowMarketConfig[]; relay?: RelayConfig };
   /**
    * The Arcade sale configuration. The seller field is retained for compatibility; purchases accept any seller
    * with the required script, asset pair and price. Present
@@ -1279,6 +1322,51 @@ function readEarn(value: unknown, earnEnabled: boolean, chains: unknown): { vaul
   return { vaults };
 }
 
+function borrowContract(value: unknown): EvmAddress {
+  const address = evmAddress(value);
+  return address === ZERO_EVM_ADDRESS ? invalid() : address;
+}
+
+function readBorrowToken(value: unknown): BorrowTokenConfig {
+  if (!isRecord(value) || typeof value.symbol !== 'string' || !BRIDGE_TOKEN_SYMBOL.test(value.symbol)) return invalid();
+  return { symbol: value.symbol, contractAddress: borrowContract(value.contractAddress) };
+}
+
+function readBorrowMarket(value: unknown, chainIds: ReadonlySet<number>): BorrowMarketConfig | undefined {
+  if (!isRecord(value)) return invalid();
+  // A newer document can name a protocol that this build cannot use. Only that market is left out.
+  const protocol = BORROW_PROTOCOLS.find(known => known === value.protocol);
+  if (protocol === undefined) return typeof value.protocol === 'string' ? undefined : invalid();
+  const { id, chainId } = value;
+  if (typeof id !== 'string' || !EARN_VAULT_ID.test(id)) return invalid();
+  if (!isPositiveSafeInteger(chainId) || !chainIds.has(chainId)) return invalid();
+  const logo = read(value, 'logo', earnVaultLogo);
+  return {
+    id,
+    name: earnVaultText(value.name, MAX_EARN_VAULT_NAME_LENGTH),
+    protocol,
+    chainId,
+    pool: borrowContract(value.pool),
+    collateral: readBorrowToken(value.collateral),
+    loan: readBorrowToken(value.loan),
+    swapRouter: borrowContract(value.swapRouter),
+    borrowEnabled: read(value, 'borrowEnabled', requiredBoolean) ?? true,
+    ...(logo === undefined ? {} : { logo })
+  };
+}
+
+// Unlike Earn, the section can stay while the switch is off: a user must always be able to repay an open loan.
+function readBorrow(value: unknown, borrowEnabled: boolean, chains: unknown): BridgeConfig['borrow'] {
+  if (value === undefined) return borrowEnabled ? invalid() : undefined;
+  if (!isRecord(value) || !Array.isArray(value.markets) || value.markets.length === 0) return invalid();
+  const chainIds = evmChainIds(chains);
+  const markets = value.markets
+    .map((entry: unknown) => readBorrowMarket(entry, chainIds))
+    .filter(market => market !== undefined);
+  if (new Set(markets.map(market => market.id)).size !== markets.length) return invalid();
+  return value.relay === undefined ? { markets } : { markets, relay: parseRelayFields(value.relay) };
+}
+
 function readUpdates(value: unknown): UpdatesConfig | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value)) return invalid();
@@ -1379,6 +1467,7 @@ function readConfig(
   const features = section(body.features);
   const earnEnabled = featureSwitch(features, 'earn');
   const earn = readEarn(body.earn, earnEnabled, body.supportedEvmChains);
+  const borrow = readBorrow(body.borrow, featureSwitch(features, 'borrow'), body.supportedEvmChains);
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
@@ -1439,7 +1528,8 @@ function readConfig(
           'predictions',
           'alertsPush',
           'redPackets',
-          'burnerShield'
+          'burnerShield',
+          'borrow'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
@@ -1451,6 +1541,7 @@ function readConfig(
     ...(nearIntentsConfig === undefined ? {} : { nearIntents: nearIntentsConfig }),
     ...(guardians === undefined ? {} : { guardians }),
     ...(earn === undefined ? {} : { earn }),
+    ...(borrow === undefined ? {} : { borrow }),
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
