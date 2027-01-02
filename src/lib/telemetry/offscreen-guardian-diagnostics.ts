@@ -153,23 +153,32 @@ export function readOffscreenSubmitGateReason(error: unknown): OffscreenGuardian
   return submitGateRefusals.get(error) ?? 'none';
 }
 
-function findSubmitGateRecordFailureReason(error: unknown): OffscreenGuardianSubmitGateFailureReason | undefined {
+function findSubmitGateRecordFailureReason(
+  error: unknown,
+  includeErrorField = true
+): OffscreenGuardianSubmitGateFailureReason | undefined {
   let depth = 0;
+  let fallback: OffscreenGuardianSubmitGateFailureReason | undefined;
   for (const current of causeChain(error)) {
-    if (depth++ >= MAX_SUBMIT_GATE_CAUSE_DEPTH) return undefined;
-    if (typeof current !== 'object' || current === null) return undefined;
+    if (depth++ >= MAX_SUBMIT_GATE_CAUSE_DEPTH) return fallback;
+    if (typeof current !== 'object' || current === null) return fallback;
     const tagged = submitGateRecordFailureReasons.get(current);
     if (tagged !== undefined) return tagged;
-    if (current instanceof SubmitCrossingUnrecordedError && current.gateFailureReason !== undefined) {
-      return toOffscreenSubmitGateFailureReason(current.gateFailureReason);
+    if (
+      includeErrorField &&
+      fallback === undefined &&
+      current instanceof SubmitCrossingUnrecordedError &&
+      current.gateFailureReason !== undefined
+    ) {
+      fallback = toOffscreenSubmitGateFailureReason(current.gateFailureReason);
     }
   }
-  return undefined;
+  return fallback;
 }
 
 export function markSubmitGateRecordFailure(error: unknown, reason: OffscreenGuardianSubmitGateFailureReason): void {
   if (typeof error !== 'object' || error === null) return;
-  if (findSubmitGateRecordFailureReason(error) !== undefined) return;
+  if (findSubmitGateRecordFailureReason(error, false) !== undefined) return;
   submitGateRecordFailureReasons.set(error, toOffscreenSubmitGateFailureReason(reason));
 }
 
