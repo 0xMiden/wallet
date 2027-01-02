@@ -1715,17 +1715,27 @@ async function requeueTransactionForRetry(
         ? { claimedElsewhereCheckUntil: row.claimedElsewhereCheckUntil + cooldownSec }
         : {})
     };
-    // Every caller requeues a pre-submit attempt, so bridge submit claims and direct-switch markers never outlive their attempt.
+    // Every caller requeues a pre-submit attempt, so bridge submit claims, direct-switch markers, and a single-key
+    // swap's unsubmitted order note never outlive their attempt.
     await Repo.transactions.where({ id: txId }).modify(tx => {
       if (expectedAttemptId !== undefined && tx.attemptId !== expectedAttemptId) return false;
       const ei: Record<string, unknown> | undefined = tx.extraInputs;
+      if (ei === undefined) return false;
+      const clearOrderNoteBytes =
+        tx.type === 'swap' &&
+        tx.requestBytes === undefined &&
+        tx.mayHaveSubmitted !== true &&
+        ei.orderNoteBytes !== undefined;
       if (
-        ei === undefined ||
-        (ei.submitClaimed === undefined && ei.switchedDirectly === undefined && ei.directSwitchReason === undefined)
+        ei.submitClaimed === undefined &&
+        ei.switchedDirectly === undefined &&
+        ei.directSwitchReason === undefined &&
+        !clearOrderNoteBytes
       ) {
         return false;
       }
       const { submitClaimed: _claim, switchedDirectly: _switched, directSwitchReason: _switchReason, ...rest } = ei;
+      if (clearOrderNoteBytes) delete rest.orderNoteBytes;
       tx.extraInputs = rest;
       return undefined;
     });

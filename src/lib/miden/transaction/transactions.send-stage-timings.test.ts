@@ -1695,5 +1695,56 @@ describe('the cold-start sweep against a row the real writer moved to Generating
         ).toBeUndefined();
       }
     );
+
+    it.each([
+      { label: 'clears for single-key swap without requestBytes', requestBytes: undefined, expectCleared: true },
+      { label: 'preserves for swap with requestBytes', requestBytes: new Uint8Array([9, 8, 7]), expectCleared: false }
+    ])('$label extraInputs.orderNoteBytes on wallet_locked requeue', async ({ requestBytes, expectCleared }) => {
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const { markSubmitGateRecordFailure } = jest.requireActual<
+        typeof import('lib/telemetry/offscreen-guardian-diagnostics')
+      >('lib/telemetry/offscreen-guardian-diagnostics');
+      const storageRecovery = await import('../back/storage-recovery');
+      const lockErr = new Error('vault is null');
+      markSubmitGateRecordFailure(lockErr, 'wallet_locked');
+      jest.mocked(storageRecovery.retainWalletTransfer).mockRejectedValueOnce(lockErr);
+
+      const repo = jest.requireMock('lib/miden/repo') as { transactions: { filter: jest.Mock } };
+      const realFilter = repo.transactions.filter.getMockImplementation()!;
+      repo.transactions.filter.mockImplementation((pred: (tx: Record<string, unknown>) => boolean) => ({
+        toArray: jest.fn(async () => txStore.filter(pred)),
+        first: jest.fn(async () => txStore.find(pred))
+      }));
+      const txId = expectCleared ? 'inline-swap-clear-order-note' : 'inline-swap-keep-order-note';
+      txStore.push({
+        id: txId,
+        type: 'swap',
+        accountId: 'acc-1',
+        faucetId: 'faucet-a',
+        amount: 1000n,
+        status: ITransactionStatus.Queued,
+        displayMessage: 'Queued',
+        displayIcon: 'SWAP',
+        delegateTransaction: false,
+        initiatedAt: Math.floor(Date.now() / 1000),
+        extraInputs: { requestedFaucetId: 'faucet-b', requestedAmount: 500n },
+        ...(requestBytes !== undefined ? { requestBytes } : {})
+      });
+      (proxyMock().swapTransaction as jest.Mock).mockImplementationOnce(async (...args: unknown[]) => {
+        const onStage = args[2] as (stage: string, detail?: { evidence?: unknown }) => Promise<void>;
+        await onStage('submitting', { evidence: { ...evidence, orderNoteB64: 'AQID' } });
+        throw new Error('submit must not run');
+      });
+      try {
+        await generateTransactionsLoop(signCallback, false, provider as never);
+      } finally {
+        repo.transactions.filter.mockImplementation(realFilter);
+      }
+      const saved = txStore.find(r => r.id === txId)!;
+      expect(saved).toMatchObject({ status: ITransactionStatus.Queued, lastDeferral: 'wallet_locked' });
+      const savedExtra = saved.extraInputs as Record<string, unknown> | undefined;
+      expect(savedExtra?.orderNoteBytes).toEqual(expectCleared ? undefined : new Uint8Array([1, 2, 3]));
+    });
   });
 });
