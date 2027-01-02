@@ -2368,6 +2368,8 @@
   "epochDepositLockedBody": "Votre dépôt de $amount$ se trouve dans The Compact sur $network$, mais Epoch n’a pas lancé le pont. Réessayez le pont ou retirez le dépôt vers $address$.",
   "epochDepositConnectSponsor": "Connectez le portefeuille EVM $address$ pour récupérer ce dépôt.",
   "epochDepositWrongWallet": "Le portefeuille connecté n’a pas effectué ce dépôt. Connectez $address$ pour le récupérer.",
+  "bridgeNotBridged": "Pas de pont",
+  "epochDepositReturnedBody": "$amount$ se trouve à votre adresse de dépôt sur $network$. Réessayez le pont pour l'envoyer à Miden. Les frais s'affichent avant le début de l'opération.",
   "epochDepositRetry": "Réessayer le pont",
   "epochDepositRetrying": "Nouvelle tentative…",
   "epochDepositWithdraw": "Retrait de dépôt",

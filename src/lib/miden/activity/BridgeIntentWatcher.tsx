@@ -20,6 +20,8 @@ export interface BridgeWatcherDocument {
  *   through `reconcileBridgedSends`.
  * - 1Click swaps: persisted 1Click status and exact Miden delivery, through
  *   `reconcileOneClickSwaps`.
+ * - Failed Fast deposits: funds that are back at their deposit address, through
+ *   `recordReturnedDeposits`, which waits longer after each read of a row.
  *
  * Before this watcher the polling lived on the Home, Explore and Activity pages,
  * so a bridge started from the deposit screen was not tracked until the user
@@ -78,11 +80,16 @@ export function startBridgeIntentPolling({
     const { reconcileOneClickSwaps } = await import('lib/one-click/tracking');
     if (!disposed) await reconcileOneClickSwaps();
   });
+  const pollReturned = guarded('returned deposits', async () => {
+    const { recordReturnedDeposits } = await import('lib/epoch/returned-deposit-watch');
+    if (!disposed) await recordReturnedDeposits();
+  });
   const startTicking = () => {
     const tick = () => {
       pollReceives();
       pollSends();
       pollOneClick();
+      pollReturned();
     };
     tick();
     const timer = setInterval(tick, POLL_INTERVAL_MS);

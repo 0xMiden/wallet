@@ -9,6 +9,7 @@ import type { WalletAccount } from 'lib/shared/types';
 import type { NearIntentsCatalogState } from 'screens/near-intents-flow/useNearIntentsCatalog';
 import { WalletType } from 'screens/onboarding/types';
 
+import type { RelayOpeningForm } from './deposit-handover';
 import { DepositFlow, type DepositFlowProps } from './DepositFlow';
 import type { EvmBridgeDepositScreen } from './EvmBridgeDepositScreen';
 import type { NearDepositFlowProps } from './NearDepositFlow';
@@ -469,6 +470,22 @@ describe('DepositFlow: the relay service', () => {
     } finally {
       mockChoices.push(...choices);
     }
+  });
+
+  it('opens the form of a retry on the relay screen, and waits for the relay service to do so', () => {
+    const initialForm: RelayOpeningForm = { chainId: 1, token: 'CIRCLE_USDC', amount: '11.397875', route: 'epoch' };
+    const flowProps = props({ pendingDepositId: undefined, initialForm });
+    mockService = { status: 'loading' };
+    const { rerender } = render(<DepositFlow {...flowProps} />);
+    // The NEAR Intents catalogue is ready, but the funds are at the relay address.
+    expect(screen.getByTestId('deposit-near-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('near-screen')).not.toBeInTheDocument();
+
+    mockService = SPONSOR;
+    rerender(<DepositFlow {...flowProps} />);
+    expect(screen.getByTestId('relay-screen')).toBeInTheDocument();
+    expect(relayProps?.initialForm).toEqual(initialForm);
+    expect(relayProps?.pendingDepositId).toBeUndefined();
   });
 
   it('opens a pending deposit on the relay screen when the service cannot be reached, then leaves it', () => {

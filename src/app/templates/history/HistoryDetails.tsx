@@ -26,6 +26,7 @@ import { Spinner } from 'components/ui/Spinner';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { isAgglayerExitUnfindable } from 'lib/agglayer/status';
 import { earnRowChain } from 'lib/epoch/market-uid';
+import { failedEpochDepositOf } from 'lib/epoch/returned-deposit';
 import { isDisplayable } from 'lib/i18n/adaptive-precision';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { isUserCancelledTransaction, notConfirmedHintKey } from 'lib/miden/activity';
@@ -157,6 +158,7 @@ import { useTransactionActions } from './useTransactionActions';
 import { WalletDepositDetails, walletDepositHero } from './WalletDepositDetails';
 import { DepositClaimFailure } from '../EvmConnectModal/DepositClaimFailure';
 import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositAction';
+import { ReturnedDepositAction } from '../EvmConnectModal/ReturnedDepositAction';
 
 const NO_HISTORY_ENTRIES: readonly IHistoryEntry[] = [];
 
@@ -859,6 +861,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             !bridgeReceive?.bridgeOperation?.approvals?.length &&
             bridgeReceive?.bridgeOperation?.sourceAttempt?.phase === 'stopped-before-source',
           bridgeInLockedDeposit: bridgeReceive?.epochLockedDeposit,
+          bridgeInFundsAtSource: bridgeReceive?.fundsAtSourceAt !== undefined,
           bridgeInCctp: bridgeReceive?.cctp,
           bridgeInOutputAmount: bridgeReceive?.outputAmount,
           bridgeInOutputSymbol: bridgeReceive?.outputSymbol,
@@ -1206,6 +1209,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       : undefined;
   const walletDepositNetwork = walletDepositChain?.name;
   const walletDepositLock = walletDeposit && lockedDepositStateOf(walletDeposit);
+  const returnedDeposit = walletDeposit && row ? failedEpochDepositOf(row) : null;
   const walletDepositAmounts = walletDeposit && bridgeInRowDisplay(bridgeConfig, walletDeposit, now);
   const depositHero = nearIntentsDeposit
     ? nearIntentsDepositHero(t, nearIntentsDeposit, oneClickShownExpired)
@@ -2295,10 +2299,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             )}
 
             {/* Failure reason (persisted on `tx.error` by cancelTransaction). A deposit whose note claim failed
-              shows the claim's error in its bridge section in place of the deposit's own. */}
+              shows the claim's error in its bridge section in place of the deposit's own. A deposit whose funds are at the
+              deposit address did not fail for the user: it shows the retry below and no error. */}
             {(entry.status === ITransactionStatus.Failed ||
               entry.status === ITransactionStatus.Unconfirmed ||
-              (isBridgeIn && entry.bridgeInPhase === 'failed')) &&
+              (isBridgeIn && entry.bridgeInPhase === 'failed' && !entry.bridgeInFundsAtSource)) &&
               entry.errorMessage &&
               entry.depositClaimFailed === undefined && (
                 <div>
@@ -2418,6 +2423,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   .join(' ')}
                 className="mb-4"
               />
+            )}
+
+            {/* A Fast deposit that did not start and is not in the lock: its funds can be at the deposit address. */}
+            {walletDeposit?.txId && returnedDeposit && walletDepositLock !== 'locked' && (
+              <ReturnedDepositAction txId={walletDeposit.txId} deposit={returnedDeposit} className="mb-4" />
             )}
 
             {/* The bridge an Earn withdrawal came back over. A deposit has its own rows above. */}

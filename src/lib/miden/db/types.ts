@@ -513,6 +513,11 @@ export interface IBridgedReceiveExtraInputs {
   readyAt?: number;
   /** epoch: the deposit that is in The Compact without an allocation. See `IEpochLockedDeposit`. */
   epochLockedDeposit?: IEpochLockedDeposit;
+  /**
+   * epoch: unix seconds at which the wallet read the funds of this failed deposit at its deposit address. Written once
+   * (`recordFundsAtSource`) and kept after the funds leave: the deposit then shows "Not bridged", not "Failed".
+   */
+  fundsAtSourceAt?: number;
 }
 
 /** Audit metadata for a Guardian operator switch. `previousGuardianEndpoint`

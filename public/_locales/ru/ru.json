@@ -2367,6 +2367,8 @@
   "epochDepositLockedBody": "Ваш депозит в размере $amount$ находится в The Compact на $network$, но Epoch не запустила мост. Повторите попытку подключения к мосту или выведите депозит обратно на $address$.",
   "epochDepositConnectSponsor": "Подключите кошелек EVM $address$, чтобы восстановить этот депозит.",
   "epochDepositWrongWallet": "Этот депозит не был совершен подключенным кошельком. Подключите $address$, чтобы восстановить его.",
+  "bridgeNotBridged": "Без моста",
+  "epochDepositReturnedBody": "$amount$ находится на вашем адресе депозита в сети $network$. Повторите попытку использования моста, чтобы отправить его в Miden. Вы увидите комиссии до начала операции.",
   "epochDepositRetry": "Повторная попытка соединения",
   "epochDepositRetrying": "Повторяю попытку…",
   "epochDepositWithdraw": "Снять депозит",

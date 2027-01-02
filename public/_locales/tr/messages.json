@@ -10999,6 +10999,22 @@
       }
     }
   },
+  "bridgeNotBridged": {
+    "message": "Köprülenmemiş",
+    "englishSource": "Not bridged"
+  },
+  "epochDepositReturnedBody": {
+    "message": "$amount$, $network$ üzerindeki para yatırma adresinizde bulunmaktadır. Miden'e göndermek için köprüyü yeniden deneyin. İşlem başlamadan önce ücretleri görebilirsiniz.",
+    "englishSource": "$amount$ is at your deposit address on $network$. Retry the bridge to send it to Miden. You see the fees before it starts.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "epochDepositRetry": {
     "message": "Köprüyü yeniden dene",
     "englishSource": "Retry bridge"

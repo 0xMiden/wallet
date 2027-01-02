@@ -42,6 +42,8 @@ export interface DepositFlowProps {
   nearConfig: NearIntentsConfig | null;
   /** `?pending=<id>`: the pending relay deposit that the relay screen opens on. */
   pendingDepositId?: string;
+  /** The form that the relay screen opens on: the retry of a failed deposit. It is read at mount only. */
+  initialForm?: RelayOpeningForm;
   onClose: () => void;
   onExit: () => void;
   reportDeposit?: ReportDeposit;
@@ -63,6 +65,7 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
   relaySource,
   nearConfig,
   pendingDepositId,
+  initialForm,
   onClose,
   onExit,
   reportDeposit,
@@ -111,7 +114,9 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     return depositPairs(relayChoices, relayNetworks, catalog);
   }, [catalog, relayChoices]);
 
-  const [mode, setMode] = useState<FlowMode | null>(null);
+  const [mode, setMode] = useState<FlowMode | null>(() =>
+    initialForm === undefined ? null : { kind: 'relay', opening: initialForm }
+  );
   // Keep the NEAR form open if the relay responds after this form appears.
   if (mode === null && !relayShown && catalog !== undefined) {
     setMode({ kind: 'near', amount: '' });
@@ -224,7 +229,9 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
     );
   }
 
-  if (nearConfig !== null && catalog !== undefined) {
+  // A form that is for the relay waits for the service answer: NEAR Intents must not take its place before that.
+  const relayFormWaits = mode?.kind === 'relay' && relaySource !== null && relayService.status === 'loading';
+  if (!relayFormWaits && nearConfig !== null && catalog !== undefined) {
     const near = mode?.kind === 'near' ? mode : { pairId: undefined, amount: '', picked: undefined };
     return (
       <NearDepositFlow

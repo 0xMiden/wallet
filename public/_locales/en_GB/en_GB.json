@@ -2374,6 +2374,8 @@
   "epochDepositLockedBody": "Your $amount$ deposit is in The Compact on $network$, but Epoch did not start the bridge. Retry the bridge, or withdraw the deposit back to $address$.",
   "epochDepositConnectSponsor": "Connect the EVM wallet $address$ to recover this deposit.",
   "epochDepositWrongWallet": "The connected wallet did not make this deposit. Connect $address$ to recover it.",
+  "bridgeNotBridged": "Not bridged",
+  "epochDepositReturnedBody": "$amount$ is at your deposit address on $network$. Retry the bridge to send it to Miden. You see the fees before it starts.",
   "epochDepositRetry": "Retry bridge",
   "epochDepositRetrying": "Retrying…",
   "epochDepositWithdraw": "Withdraw deposit",

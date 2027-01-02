@@ -232,7 +232,8 @@ const receiptFields: Record<ITransactionType, Shape> = {
         reallocatedAt: 'number'
       },
       ['sponsorAddress', 'chainId']
-    )
+    ),
+    fundsAtSourceAt: 'number'
   },
   'earn-deposit': { sourceFaucetId: 'string', outputAmount: 'string', outputSymbol: 'string' },
   'earn-withdraw': {

@@ -325,14 +325,16 @@ describe('history projection', () => {
               chainId: 1,
               withdrawnAt: 50,
               intentData: { request: 'private' }
-            }
+            },
+            fundsAtSourceAt: 60
           }
         })
       )
     );
     expect(restoredDeposit.extraInputs).toMatchObject({
       cctp: { receiptBurnAttested: true, forwardFee: '15' },
-      epochLockedDeposit: { sponsorAddress: '0xabc', chainId: 1, withdrawnAt: 50 }
+      epochLockedDeposit: { sponsorAddress: '0xabc', chainId: 1, withdrawnAt: 50 },
+      fundsAtSourceAt: 60
     });
     expect(restoredDeposit.extraInputs).not.toHaveProperty('cctp.attestation');
     expect(restoredDeposit.extraInputs).not.toHaveProperty('epochLockedDeposit.intentData');

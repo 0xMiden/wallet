@@ -33,6 +33,7 @@ describe('StatusBadge', () => {
     ['stoppedBeforeSource', 'bridgeStoppedBeforeSending', 'neutral'],
     ['depositLocked', 'epochDepositLocked', 'negative'],
     ['depositWithdrawn', 'epochDepositWithdrawn', 'neutral'],
+    ['notBridged', 'bridgeNotBridged', 'neutral'],
     ['awaitingReturn', 'epochAwaitingReturn', 'neutral'],
     ['readyToClaim', 'epochReadyToClaim', 'neutral'],
     ['returningFunds', 'epochReturningFunds', 'neutral'],
@@ -75,7 +76,7 @@ describe('StatusBadge', () => {
   });
 
   it('covers every status in the table above', () => {
-    expect(STATUSES).toHaveLength(46);
+    expect(STATUSES).toHaveLength(47);
   });
 
   it.each(STATUSES)('labels %s with a key that exists in the English catalog', status => {

@@ -53,7 +53,9 @@ const EPOCH_STATUS_LABEL: Record<BridgeStatus, string> = {
   confirmed: 'confirmed',
   failed: 'bridgeFailed',
   // Only a NEAR Intents deposit expires; an Epoch row never reads it.
-  expired: 'statusExpired'
+  expired: 'statusExpired',
+  // Only a deposit into Miden reads it; this section is for a bridge out.
+  notBridged: 'bridgeNotBridged'
 };
 
 interface BridgeClaimSectionProps {

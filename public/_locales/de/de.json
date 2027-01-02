@@ -2364,6 +2364,8 @@
   "epochDepositLockedBody": "Ihre Einzahlung in Höhe von $amount$ befindet sich in „The Compact“ auf $network$, aber Epoch hat die Bridge nicht gestartet. Versuchen Sie die Bridge erneut oder ziehen Sie die Einzahlung zurück an $address$.",
   "epochDepositConnectSponsor": "Verbinden Sie die EVM-Wallet $address$, um diese Einzahlung wiederherzustellen.",
   "epochDepositWrongWallet": "Die verbundene Wallet hat diese Einzahlung nicht getätigt. Verbinden Sie $address$, um sie wiederherzustellen.",
+  "bridgeNotBridged": "Nicht überbrückt",
+  "epochDepositReturnedBody": "$amount$ befindet sich an Ihrer Einzahlungsadresse auf $network$. Versuchen Sie die Bridge erneut, um den Betrag an Miden zu senden. Die Gebühren werden vor Beginn angezeigt.",
   "epochDepositRetry": "Brücke erneut versuchen",
   "epochDepositRetrying": "Erneuter Versuch…",
   "epochDepositWithdraw": "Einzahlung abheben",

@@ -2374,6 +2374,8 @@
   "epochDepositLockedBody": "$amount$ 예치금은 $network$의 The Compact에 있지만, Epoch가 브리지를 시작하지 않았습니다. 브리지를 다시 시도하거나, 예치금을 $address$로 인출하십시오.",
   "epochDepositConnectSponsor": "이 예치금을 복구하려면 EVM 지갑 $address$을 연결하십시오.",
   "epochDepositWrongWallet": "연결된 지갑에서 이 입금이 이루어진 것이 아닙니다. 자금을 복구하려면 $address$를 연결하세요.",
+  "bridgeNotBridged": "브리지되지 않음",
+  "epochDepositReturnedBody": "$amount$는 $network$의 귀하의 입금 주소에 있습니다. 브리지를 다시 시도하여 Miden으로 전송하십시오. 전송이 시작되기 전에 수수료를 확인할 수 있습니다.",
   "epochDepositRetry": "브리지 재시도",
   "epochDepositRetrying": "다시 시도 중…",
   "epochDepositWithdraw": "인출 및 입금",

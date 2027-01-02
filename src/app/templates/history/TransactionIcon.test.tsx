@@ -147,6 +147,16 @@ describe('TransactionIcon', () => {
       expect(wrapper.querySelector('svg')).toHaveClass('w-4.5', 'h-4.5');
     });
 
+    it('keeps the slate swap square for a deposit that is not bridged, with no failure cross', () => {
+      mockBridgeStatusOf.mockReturnValue('notBridged');
+      const entry = makeEntry({ txType: 'bridged-receive', bridgeInProvider: 'epoch' });
+      const { container, queryByTestId } = render(<TransactionIcon entry={entry} />);
+
+      expect(root(container)).toHaveStyle({ backgroundColor: 'var(--tx-bridge)' });
+      expect(queryByTestId('v2-icon')).not.toBeInTheDocument();
+      expect(getTransactionIconBackgroundColor(entry)).toBe('var(--tx-bridge)');
+    });
+
     it('sizes the failure cross with the lg Icon', () => {
       mockBridgeStatusOf.mockReturnValue('failed');
       const { getByTestId } = render(<TransactionIcon entry={makeEntry({ txType: 'bridged-send' })} size="lg" />);

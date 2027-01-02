@@ -306,8 +306,12 @@ export const historySecondaryAddressOf = (tx: ITransaction): string | undefined 
   return bridge?.destinationAddress ?? tracking?.request?.recipient ?? tx.secondaryAccountId;
 };
 
-/** `expired`: a NEAR Intents deposit that got no funds before its deadline. Nothing failed, so it is not `failed`. */
-export type BridgeStatus = 'pending' | 'confirmed' | 'failed' | 'expired';
+/**
+ * `expired`: a NEAR Intents deposit that got no funds before its deadline. Nothing failed, so it is not `failed`.
+ * `notBridged`: a Fast deposit that did not start and whose funds are at the user's deposit address. Nothing is lost, so
+ * it is not `failed`.
+ */
+export type BridgeStatus = 'pending' | 'confirmed' | 'failed' | 'expired' | 'notBridged';
 
 /**
  * A NEAR Intents deposit into Miden that got no deposit before its funding deadline. The reconciler records the
@@ -450,7 +454,7 @@ export const bridgeStatusOf = (entry: IHistoryEntry, now = Date.now()): BridgeSt
     if (isNearIntentsEntryExpired(entry, now)) return 'expired';
     if (entry.bridgeInPhase === 'received' || (entry.bridgeInPhase === 'ready' && entry.bridgeInProvider !== 'usdcx'))
       return 'confirmed';
-    if (entry.bridgeInPhase === 'failed') return 'failed';
+    if (entry.bridgeInPhase === 'failed') return entry.bridgeInFundsAtSource ? 'notBridged' : 'failed';
     return 'pending';
   }
   if (entry.txType === 'consume' && entry.bridgeInProvider) return 'confirmed';
@@ -684,8 +688,9 @@ export const bridgeInRowDisplay = (
       ? formatMoneyAmount(entry.amount, 'receives', creditSymbol)
       : (formatMoneyAmount(entry.bridgeInOutputAmount, 'typed') ??
         formatMoneyAmount(entry.amount, fallbackKind, outSymbol));
-  // An expired NEAR Intents deposit got no funds, so it shows no amount.
-  const outAmount = status === 'expired' ? undefined : rowAmount;
+  // An expired NEAR Intents deposit got no funds, and a deposit that is not bridged brought none to Miden, so neither
+  // shows an amount.
+  const outAmount = status === 'expired' || status === 'notBridged' ? undefined : rowAmount;
   const providerLabel = bridgeInProviderLabel(entry.bridgeInProvider);
   const inLabel = bridgeInSourceLabel(snapshot, {
     provider: entry.bridgeInProvider,

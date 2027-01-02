@@ -11003,6 +11003,22 @@
       }
     }
   },
+  "bridgeNotBridged": {
+    "message": "Pas de pont",
+    "englishSource": "Not bridged"
+  },
+  "epochDepositReturnedBody": {
+    "message": "$amount$ se trouve à votre adresse de dépôt sur $network$. Réessayez le pont pour l'envoyer à Miden. Les frais s'affichent avant le début de l'opération.",
+    "englishSource": "$amount$ is at your deposit address on $network$. Retry the bridge to send it to Miden. You see the fees before it starts.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
   "epochDepositRetry": {
     "message": "Réessayer le pont",
     "englishSource": "Retry bridge"

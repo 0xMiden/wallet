@@ -2374,6 +2374,8 @@
   "epochDepositLockedBody": "您的 $amount$ 存款已存入 $network$ 上的 The Compact，但 Epoch 尚未啟動橋接。請重新嘗試橋接，或將存款提領回 $address$。",
   "epochDepositConnectSponsor": "請連接 EVM 錢包 $address$ 以取回這筆存款。",
   "epochDepositWrongWallet": "此筆存款並非由已連線的錢包所進行。請連線至 $address$ 以取回該筆款項。",
+  "bridgeNotBridged": "未建立橋接",
+  "epochDepositReturnedBody": "$amount$ 目前位於您在 $network$ 上的存款地址。請重新嘗試使用跨鏈橋將其傳送至 Miden。在開始前，您會先看到相關手續費。",
   "epochDepositRetry": "重新嘗試橋接",
   "epochDepositRetrying": "重新嘗試中……",
   "epochDepositWithdraw": "提領／存款",

@@ -2369,6 +2369,8 @@
   "epochDepositLockedBody": "Twój depozyt w wysokości $amount$ znajduje się w The Compact w sieci $network$, ale Epoch nie uruchomił mostu. Spróbuj ponownie uruchomić most lub wypłać depozyt z powrotem na adres $address$.",
   "epochDepositConnectSponsor": "Podłącz portfel EVM $address$, aby odzyskać ten depozyt.",
   "epochDepositWrongWallet": "Ta wpłata nie została dokonana przez podłączony portfel. Podłącz $address$, aby ją odzyskać.",
+  "bridgeNotBridged": "Brak mostka",
+  "epochDepositReturnedBody": "Kwota $amount$ znajduje się na Twoim adresie depozytowym w sieci $network$. Spróbuj ponownie skorzystać z mostu, aby wysłać ją do Miden. Opłaty są widoczne przed rozpoczęciem transakcji.",
   "epochDepositRetry": "Ponów próbę połączenia",
   "epochDepositRetrying": "Ponowna próba…",
   "epochDepositWithdraw": "Wypłata depozytu",

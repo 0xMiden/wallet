@@ -1065,6 +1065,25 @@ describe('bridgeBadgeStatusOf for an Epoch deposit locked in The Compact (#2120)
     );
   });
 
+  it('reads Not bridged with no Miden amount once the funds are at the deposit address, and Failed before that', () => {
+    const emptied = { bridgeInLockedDeposit: { ...lock, emptiedAt: 2 }, bridgeInOutputAmount: '11.39' };
+    const failed = locked(emptied);
+    const returned = locked({ ...emptied, bridgeInFundsAtSource: true });
+
+    expect(bridgeBadgeStatusOf(failed)).toBe('failed');
+    expect(bridgeBadgeStatusOf(returned)).toBe('notBridged');
+    expect(bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, failed).outAmount).toBe('11.39');
+    expect(bridgeInRowDisplay(TEST_BRIDGE_CONFIG_SNAPSHOT, returned)).toMatchObject({
+      status: 'notBridged',
+      outAmount: undefined
+    });
+  });
+
+  it('keeps the states that win over Not bridged', () => {
+    expect(bridgeBadgeStatusOf(locked({ bridgeInFundsAtSource: true }))).toBe('depositLocked');
+    expect(bridgeStatusOf(locked({ bridgeInPhase: 'received', bridgeInFundsAtSource: true }))).toBe('confirmed');
+  });
+
   it('reads the normal bridge status after a retry registered the deposit again', () => {
     const retried = locked({ bridgeInPhase: 'delivering', bridgeInLockedDeposit: { ...lock, reallocatedAt: 2 } });
     expect(hasOwnBridgeBadge(retried)).toBe(false);
