@@ -13,8 +13,10 @@ import type { SdkRecoveryStore } from '../sdk/store-name';
 import { assessSpendingLimit } from '../spending-limits/policy';
 import { TRANSACTION_ENGINE_RECOVERED_ERROR } from '../transaction/constants';
 import { relayNoteIdsOf, relayRecipientOf } from '../transaction/helper';
+import { RETRY_WINDOW_SECONDS } from '../transaction/note-delivery-window';
 import { orderFromSavedRequest } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
+import { readsAsNotConfirmed } from '../transaction/submission-feedback';
 import { NoteTypeEnum } from '../types';
 
 const mockReportWalletStorageRecoveryFailed = jest.fn();
@@ -122,6 +124,7 @@ jest.mock('../repo', () => {
     hasDifferentRecoveryIdentity: actual.hasDifferentRecoveryIdentity,
     isTaggedBytes: actual.isTaggedBytes,
     isUnresolvedRecoveryCrossing: actual.isUnresolvedRecoveryCrossing,
+    isV2RecoveryTransfer: actual.isV2RecoveryTransfer,
     restoreRecoveryTransfers: jest.fn(),
     serializeRecoveryTransfer: jest.fn(),
     transactions: {
@@ -4045,7 +4048,7 @@ describe('storage recovery capacity fitting', () => {
     expect(decodedLiveSwap?.recovery).toBeUndefined();
   });
 
-  it('Pass 3a does not resurrect delegatedNoteFileBytes on settled legacy relayed sends and drops stopped or restored delivery fields', () => {
+  it('strips settled legacy delegatedNoteFileBytes in Step 1 and drops restored delivery fields in Pass 3a', () => {
     installRealCodec();
     const now = Math.floor(Date.now() / 1000);
     const settledLegacy: ITransaction = {
@@ -4083,6 +4086,7 @@ describe('storage recovery capacity fitting', () => {
       status: ITransactionStatus.Completed,
       initiatedAt: now - 80,
       spentUsd: 10_000_000n,
+      retainedRecoverySpend: true,
       displayIcon: 'SEND',
       restoredFromBackup: true,
       noteDelivery: 'pending',
@@ -4109,10 +4113,16 @@ describe('storage recovery capacity fitting', () => {
     };
     const fitted = fitRecoveryDataToBudget(input, 'mainnet');
     const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
-    expect(decoded.find(r => r.id === settledLegacy.id)?.delegatedNoteFileBytes).toBeUndefined();
-    expect(decoded.find(r => r.id === stoppedSend.id)?.noteDelivery).toBeUndefined();
-    expect(decoded.find(r => r.id === restoredSend.id)?.noteDelivery).toBeUndefined();
-    expect(decoded.find(r => r.id === restoredSend.id)?.delegatedNoteFileBytes).toBeUndefined();
+    const decodedLegacy = decoded.find(r => r.id === settledLegacy.id);
+    const decodedStopped = decoded.find(r => r.id === stoppedSend.id);
+    const decodedRestored = decoded.find(r => r.id === restoredSend.id);
+    expect(decodedLegacy).toBeDefined();
+    expect(decodedLegacy?.delegatedNoteFileBytes).toBeUndefined();
+    expect(decodedStopped).toBeDefined();
+    expect(decodedStopped?.noteDelivery).toBeUndefined();
+    expect(decodedRestored).toBeDefined();
+    expect(decodedRestored?.noteDelivery).toBeUndefined();
+    expect(decodedRestored?.delegatedNoteFileBytes).toBeUndefined();
   });
 
   it('defers active delegated send eviction past Pass 3a and Pass 3b-1 and strips delegated bytes before evicting older order-note swaps', () => {
@@ -4357,7 +4367,7 @@ describe('storage recovery capacity fitting', () => {
     expect(decoded.find(r => r.id === oldOrderSwap.id)?.extraInputs?.orderNoteBytes).toEqual(orderNoteBytes);
   });
 
-  it('preserves bridged-send and send tracking extraInputs in Pass 3a while stripping displayMessage and raw epochCollateralRequestBytes', () => {
+  it('preserves bridged-send and send tracking extraInputs in Pass 3a while stripping displayMessage and raw epochCollateralRequestBytes in Step 1', () => {
     installRealCodec();
     const now = Math.floor(Date.now() / 1000);
     const bridgedRow: ITransaction = {
@@ -5027,7 +5037,10 @@ describe('storage recovery capacity fitting', () => {
     expect(byId.get(unconfirmedConsume.id)?.noteIds).toEqual(['0xclaim-keep']);
     expect(byId.get(unconfirmedConsume.id)?.consumeEntryPoint).toBe('claim');
     expect(byId.get(unconfirmedConsume.id)?.transactionId).toBeUndefined();
-    expect(byId.get(unconfirmedBridge.id)?.extraInputs).toEqual({ provider: 'usdcx' });
+    expect(byId.get(unconfirmedBridge.id)?.extraInputs).toEqual({
+      provider: 'usdcx',
+      destinationNetwork: 'base'
+    });
     expect(byId.get(unconfirmedBridge.id)?.attemptId).toBe('att-b1');
     expect(byId.get(unconfirmedBridge.id)?.transactionId).toBeUndefined();
   });
@@ -5547,24 +5560,37 @@ describe('storage recovery capacity fitting', () => {
       status: ITransactionStatus.Failed,
       initiatedAt: now - 500_000,
       displayIcon: 'SEND',
+      error: TRANSACTION_ENGINE_RECOVERED_ERROR,
       restoredFromBackup: true,
       submitEvidence: [{ attemptId: 'att-bk', capturedAt: now - 500_000, source: 'stage' }]
     };
-    const priorTransfers: Record<string, string> = Object.fromEntries(
-      [
-        oldDelivery,
-        oldReclaim,
-        oldOrder,
-        oldAuth,
-        oldHeld,
-        negSpend,
-        nonTerminal,
-        unconfirmedFailedReason,
-        unconfirmedFailedAttempt,
-        definiteFailed,
-        backupUnconfirmed
-      ].map(r => [r.id, codec.serializeRecoveryTransfer(r, now)])
-    );
+    const unmarkedOrderLiteral = JSON.stringify({
+      id: 'prior-unmarked-order-literal',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 500_000,
+      displayIcon: 'SWAP',
+      extraInputs: { orderNoteBytes: { $bytes: 'AQID' } }
+    });
+    const priorTransfers: Record<string, string> = {
+      ...Object.fromEntries(
+        [
+          oldDelivery,
+          oldReclaim,
+          oldOrder,
+          oldAuth,
+          oldHeld,
+          negSpend,
+          nonTerminal,
+          unconfirmedFailedReason,
+          unconfirmedFailedAttempt,
+          definiteFailed,
+          backupUnconfirmed
+        ].map(r => [r.id, codec.serializeRecoveryTransfer(r, now)])
+      ),
+      'prior-unmarked-order-literal': unmarkedOrderLiteral
+    };
     const existingNoteB64 = u8ToB64(Uint8Array.of(11, 12, 13));
     const newNoteB64 = u8ToB64(Uint8Array.of(21, 22, 23));
     mockJournal.read.mockResolvedValueOnce({
@@ -5612,6 +5638,7 @@ describe('storage recovery capacity fitting', () => {
     }
     expect(capturedData?.transfers[definiteFailed.id]).toBeUndefined();
     expect(capturedData?.transfers[backupUnconfirmed.id]).toBeUndefined();
+    expect(capturedData?.transfers['prior-unmarked-order-literal']).toBeUndefined();
 
     // F9 + F10: under-budget retainWalletNotes skips full-snapshot JSON.stringify, parses new incoming notes once,
     // and skips NoteFile.deserialize on data.notes when incoming notes already exist verbatim.
@@ -5640,5 +5667,297 @@ describe('storage recovery capacity fitting', () => {
     } finally {
       stringifySpy.mockRestore();
     }
+  });
+
+  it('preserves readsAsNotConfirmed, retry-safety flags, heldNoteIds on unconfirmed Failed rows, rotationFunding, replace-hot-key fields, and guards backup/unmarked-order rows', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const spentSince = now - 86_400;
+
+    // F21: preSubmitStop Sepolia burn with Guardian 503 stays readsAsNotConfirmed === false.
+    const preSubmitStopBurn: ITransaction = {
+      id: 'pre-submit-stop-burn',
+      type: 'bridged-send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 40,
+      spentUsd: 10n,
+      displayIcon: 'SEND',
+      displayMessage: 'x'.repeat(20_000),
+      error: 'GUARDIAN HTTP error 503',
+      rawError: 'GUARDIAN HTTP error 503',
+      preSubmitStop: true,
+      proposalEffectRefused: true,
+      badgeNetwork: 'testnet',
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0xdest',
+        destinationNetwork: 11155111,
+        destinationChain: 'Sepolia',
+        sourceFaucetId: '0xfaucet',
+        claimStatus: 'pending',
+        depositReady: false,
+        usdcxBurn: {
+          burnNoteId: '0xburn',
+          domain: 0,
+          mintRecipient: '0xdest',
+          status: 'failed',
+          sourceNetwork: 'testnet'
+        },
+        marketDeposit: { market: 'perps', collateralFaucetId: '0xfaucet', amountBaseUnits: '100' },
+        bridgeOperation: {
+          version: 1,
+          owner: 'wallet',
+          operationId: 'op-1',
+          revision: 'rev-1',
+          sepoliaBurn: { unlockId: 'u1', noteId: '0xburn', requestHash: '0xreq', expiresAt: now + 600 },
+          walletScope: { network: 'testnet', rpcUrl: 'https://rpc.test' },
+          review: {
+            route: { recovery: { network: 'testnet' } }
+          } as unknown as NonNullable<NonNullable<ITransaction['extraInputs']>['bridgeOperation']>['review']
+        }
+      } as ITransaction['extraInputs']
+    };
+
+    // F21: Failed row with stage: 'submitting' and NETWORK_DROP (no mayHaveSubmitted) stays protected and readsAsNotConfirmed === true.
+    const submittingDrop: ITransaction = {
+      id: 'submitting-drop',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 300_000,
+      displayIcon: 'SEND',
+      displayMessage: 'y'.repeat(10_000),
+      stage: 'submitting',
+      error: 'Failed to fetch',
+      rawError: 'Failed to fetch'
+    };
+
+    // F21: Failed row with Guardian 503 and no mayHaveSubmitted stays protected via readsAsNotConfirmed.
+    const guardian503: ITransaction = {
+      id: 'guardian-503',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 300_000,
+      displayIcon: 'SEND',
+      error: 'GUARDIAN HTTP error 503',
+      rawError: 'GUARDIAN HTTP error 503',
+      extraInputs: {
+        oneClick: { quoteId: 'q-legacy', depositAddress: '0xdep', status: 'PENDING_DEPOSIT' }
+      } as ITransaction['extraInputs']
+    };
+
+    // F21: preSubmitKill flag survives compaction.
+    const preSubmitKillRow: ITransaction = {
+      id: 'pre-submit-kill',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 50,
+      spentUsd: 10n,
+      displayIcon: 'SEND',
+      preSubmitKill: true,
+      proposalEffectRefused: true,
+      displayMessage: 'k'.repeat(10_000),
+      extraInputs: {
+        oneClick: { quoteId: 'q-kill', depositAddress: '0xdep2', status: 'FAILED' }
+      } as ITransaction['extraInputs']
+    };
+
+    // F22: restoredFromBackup unconfirmed Failed row is evicted in Step 2.
+    const backupFailedUnconfirmed: ITransaction = {
+      id: 'backup-unconfirmed-step2',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 400_000,
+      displayIcon: 'SEND',
+      error: TRANSACTION_ENGINE_RECOVERED_ERROR,
+      restoredFromBackup: true,
+      displayMessage: 'b'.repeat(20_000)
+    };
+
+    // F24: unconfirmed Failed execute/consume rows keep heldNoteIds in Pass 3a and Pass 3b-2.
+    const unconfirmedExecute: ITransaction = {
+      id: 'unconfirmed-execute-held',
+      type: 'execute',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 300_000,
+      displayIcon: 'DEFAULT',
+      heldNoteIds: ['0xheld-exec'],
+      submitEvidence: [{ attemptId: 'att-exec', capturedAt: now - 200, source: 'stage' }],
+      displayMessage: 'e'.repeat(10_000)
+    };
+    const unconfirmedConsumeHeld: ITransaction = {
+      id: 'unconfirmed-consume-held',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Failed,
+      initiatedAt: now - 300_000,
+      displayIcon: 'RECEIVE',
+      noteId: '0xheld-cons',
+      heldNoteIds: ['0xheld-cons'],
+      submitEvidence: [{ attemptId: 'att-cons', capturedAt: now - 200, source: 'stage' }],
+      displayMessage: 'c'.repeat(10_000)
+    };
+
+    // F27: Completed consume row keeps rotationFunding; replace-hot-key keeps mode and revokedSignerCommitment.
+    const completedFunding: ITransaction = {
+      id: 'completed-funding',
+      type: 'consume',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      spentUsd: 1n,
+      rotationFunding: true,
+      displayIcon: 'RECEIVE',
+      displayMessage: 'f'.repeat(10_000)
+    };
+    const replaceHotKey: ITransaction = {
+      id: 'replace-hot-key-meta',
+      type: 'replace-hot-key',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 55,
+      spentUsd: 1n,
+      displayIcon: 'DEFAULT',
+      displayMessage: 'h'.repeat(10_000),
+      extraInputs: {
+        nodeDiscarded: true,
+        mode: 'add',
+        revokedSignerCommitment: '0xrevoked'
+      }
+    };
+
+    // Pass 3a scenario: keep protected rows, evict backupFailedUnconfirmed and unmarked literal order row.
+    const unmarkedOrderRaw = JSON.stringify({
+      id: 'unmarked-order-step2',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 400_000,
+      displayIcon: 'SWAP',
+      extraInputs: { orderNoteBytes: { $bytes: 'AQID' } }
+    });
+    const rows = [
+      preSubmitStopBurn,
+      submittingDrop,
+      guardian503,
+      preSubmitKillRow,
+      backupFailedUnconfirmed,
+      unconfirmedExecute,
+      unconfirmedConsumeHeld,
+      completedFunding,
+      replaceHotKey
+    ];
+    const pass3aTransfers: Record<string, string> = {
+      ...Object.fromEntries(rows.map(r => [r.id, codec.serializeRecoveryTransfer(r, now)])),
+      'unmarked-order-step2': unmarkedOrderRaw
+    };
+    // Protect a real order note so unmarked-order-step2 is tested against plain eviction.
+    const v2OrderSwap: ITransaction = {
+      id: 'v2-order-swap',
+      type: 'swap',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 350_000,
+      displayIcon: 'SWAP',
+      extraInputs: { orderNoteBytes: new Uint8Array([1, 2, 3, 4]) } as ITransaction['extraInputs']
+    };
+    pass3aTransfers[v2OrderSwap.id] = codec.serializeRecoveryTransfer(v2OrderSwap, now);
+    const pass3aBase = { ...retained, notes: [], transfers: pass3aTransfers };
+    const pass3aInput: RecoveryData = {
+      ...pass3aBase,
+      notes: ['n'.repeat(maxBytes - byteSize(pass3aBase) + 30_000)]
+    };
+    const fitted3a = fitRecoveryDataToBudget(pass3aInput, 'mainnet', { spentSince });
+    const decoded3a = new Map(codec.deserializeRecoveryTransfers(fitted3a.transfers, () => true).map(r => [r.id, r]));
+    expect(decoded3a.get(backupFailedUnconfirmed.id)).toBeUndefined();
+    expect(decoded3a.get('unmarked-order-step2')).toBeUndefined();
+    expect(decoded3a.get(v2OrderSwap.id)).toBeDefined();
+    expect(decoded3a.get(submittingDrop.id)?.stage).toBe('submitting');
+    expect(readsAsNotConfirmed(decoded3a.get(submittingDrop.id)!, now)).toBe(true);
+    expect(decoded3a.get(guardian503.id)).toBeDefined();
+    expect(readsAsNotConfirmed(decoded3a.get(guardian503.id)!, now)).toBe(true);
+    expect(decoded3a.get(preSubmitStopBurn.id)?.preSubmitStop).toBe(true);
+    expect(readsAsNotConfirmed(decoded3a.get(preSubmitStopBurn.id)!, now)).toBe(false);
+    expect(decoded3a.get(preSubmitKillRow.id)?.preSubmitKill).toBe(true);
+    expect(decoded3a.get(preSubmitKillRow.id)?.proposalEffectRefused).toBe(true);
+    expect(decoded3a.get(unconfirmedExecute.id)?.heldNoteIds).toEqual(['0xheld-exec']);
+    expect(decoded3a.get(unconfirmedConsumeHeld.id)?.heldNoteIds).toEqual(['0xheld-cons']);
+    expect(decoded3a.get(completedFunding.id)?.rotationFunding).toBe(true);
+    expect(decoded3a.get(replaceHotKey.id)?.extraInputs).toMatchObject({
+      nodeDiscarded: true,
+      mode: 'add',
+      revokedSignerCommitment: '0xrevoked'
+    });
+
+    // Pass 3b-2 scenario: force extreme budget pressure so Pass 3b-2 runs on Failed safety rows.
+    const pass3bInput: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 10)],
+      transfers: Object.fromEntries(
+        [
+          preSubmitStopBurn,
+          submittingDrop,
+          guardian503,
+          preSubmitKillRow,
+          unconfirmedExecute,
+          unconfirmedConsumeHeld
+        ].map(r => [r.id, codec.serializeRecoveryTransfer(r, now)])
+      )
+    };
+    const fitted3b = fitRecoveryDataToBudget(pass3bInput, 'mainnet', { spentSince });
+    const decoded3b = new Map(codec.deserializeRecoveryTransfers(fitted3b.transfers, () => true).map(r => [r.id, r]));
+    expect(decoded3b.get(preSubmitStopBurn.id)?.preSubmitStop).toBe(true);
+    expect(decoded3b.get(preSubmitStopBurn.id)?.proposalEffectRefused).toBe(true);
+    expect(decoded3b.get(preSubmitStopBurn.id)?.extraInputs).toMatchObject({
+      provider: 'usdcx',
+      destinationNetwork: 11155111,
+      usdcxBurn: { sourceNetwork: 'testnet' },
+      marketDeposit: { market: 'perps' },
+      bridgeOperation: { version: 1, owner: 'wallet', operationId: 'op-1', revision: 'rev-1' }
+    });
+    expect(decoded3b.get(submittingDrop.id)?.stage).toBe('submitting');
+    expect(readsAsNotConfirmed(decoded3b.get(submittingDrop.id)!, now)).toBe(true);
+    expect(decoded3b.get(guardian503.id)?.extraInputs).toMatchObject({
+      oneClick: { quoteId: 'q-legacy' }
+    });
+    expect(decoded3b.get(preSubmitKillRow.id)?.preSubmitKill).toBe(true);
+    expect(decoded3b.get(preSubmitKillRow.id)?.proposalEffectRefused).toBe(true);
+    expect(decoded3b.get(preSubmitKillRow.id)?.extraInputs).toMatchObject({
+      oneClick: { quoteId: 'q-kill' }
+    });
+    expect(decoded3b.get(unconfirmedExecute.id)?.heldNoteIds).toEqual(['0xheld-exec']);
+    expect(decoded3b.get(unconfirmedConsumeHeld.id)?.heldNoteIds).toEqual(['0xheld-cons']);
+
+    // F28: fitRecoveryDataToBudget forwards nowSec (= spentSince + MAX_WINDOW_SECONDS) to serializeRecoveryTransfer.
+    const expiredDelivery: ITransaction = {
+      id: 'expired-by-spent-since',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 100,
+      completedAt: now - 100,
+      spentUsd: 1n,
+      displayIcon: 'SEND',
+      noteDelivery: 'pending',
+      delegatedNoteFileBytes: new Uint8Array(64).fill(5)
+    };
+    const futureSpentSince = now + RETRY_WINDOW_SECONDS;
+    const f28Input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 10)],
+      transfers: { [expiredDelivery.id]: codec.serializeRecoveryTransfer(expiredDelivery, now) }
+    };
+    const serializeSpy = jest.mocked(Repo.serializeRecoveryTransfer);
+    serializeSpy.mockClear();
+    fitRecoveryDataToBudget(f28Input, 'mainnet', { spentSince: futureSpentSince });
+    expect(serializeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: expiredDelivery.id }),
+      futureSpentSince + 86_400
+    );
   });
 });
