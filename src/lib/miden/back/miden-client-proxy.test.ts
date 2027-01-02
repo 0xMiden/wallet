@@ -6267,17 +6267,30 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
 
   it('clears a prior submit refusal when a later record attempt starts on the same op', async () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
-    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    const {
+      beginOffscreenSubmitRecord,
+      dispatchGuardianPipeline,
+      handleOffscreenSubmitGate,
+      recordOffscreenSubmitRefusal
+    } = await loadProxy(true);
     const { SubmitCrossingUnrecordedError, isSubmitCrossingUnrecorded } = await import('../sdk/sdk-error-code');
     const { markSubmitGateRecordFailure } = await import('lib/telemetry/offscreen-guardian-diagnostics');
     const { isLockedError } = await import('../transaction/helper');
+    const { tagLockedSignReason } = await import('../transaction/sign-callback');
 
-    for (const secondOutcome of ['already_settled', 'ok'] as const) {
+    const makeLockedRefusal = (opId: string) => {
       const lock = new Error('vault is null');
       markSubmitGateRecordFailure(lock, 'wallet_locked');
+      const refusal = new SubmitCrossingUnrecordedError(opId, lock, 'wallet_locked');
+      tagLockedSignReason(refusal, 'locked');
+      return refusal;
+    };
+
+    for (const secondOutcome of ['already_settled', 'ok'] as const) {
+      const firstRefusal = makeLockedRefusal('tx-1');
       const gate = jest
         .fn<Promise<boolean>, []>()
-        .mockRejectedValueOnce(new SubmitCrossingUnrecordedError('tx-1', lock, 'wallet_locked'))
+        .mockRejectedValueOnce(firstRefusal)
         .mockResolvedValueOnce(secondOutcome === 'ok');
       fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
         const first = await handleOffscreenSubmitGate(gateReq(env.op_id));
@@ -6302,6 +6315,112 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
       expect(isLockedError(error)).toBe(false);
       expect(isSubmitCrossingUnrecorded(error)).toBe(false);
     }
+
+    for (const secondOutcome of ['already_settled', 'ok'] as const) {
+      let rejectFirst!: (reason: Error) => void;
+      const gate = jest
+        .fn<Promise<boolean>, []>()
+        .mockImplementationOnce(
+          () =>
+            new Promise<boolean>((_, reject) => {
+              rejectFirst = reject;
+            })
+        )
+        .mockResolvedValueOnce(secondOutcome === 'ok');
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+        const firstPending = handleOffscreenSubmitGate(gateReq(env.op_id));
+        const secondPending = handleOffscreenSubmitGate(gateReq(env.op_id));
+        rejectFirst(makeLockedRefusal(env.op_id));
+        expect(await firstPending).toMatchObject({ ok: false, reason: 'wallet_locked' });
+        expect(await secondPending).toMatchObject(
+          secondOutcome === 'ok' ? { ok: true } : { ok: false, reason: 'already_settled' }
+        );
+        return { ok: false, op_id: env.op_id, error: 'later non-lock failure', errorBeforeSubmit: true };
+      });
+      const settled = dispatchGuardianPipeline(
+        'acc',
+        trBytes(),
+        false,
+        jest.fn(async () => new Uint8Array()),
+        undefined,
+        undefined,
+        gate
+      ).catch((error: unknown) => error);
+      await flush();
+      fireReady();
+      const error = (await settled) as Error;
+      expect(error.cause).toBeUndefined();
+      expect(isLockedError(error)).toBe(false);
+      expect(isSubmitCrossingUnrecorded(error)).toBe(false);
+    }
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const oldGen = beginOffscreenSubmitRecord(env.op_id);
+      const newGen = beginOffscreenSubmitRecord(env.op_id);
+      expect(oldGen).toBeDefined();
+      expect(newGen).toBeDefined();
+      expect(newGen).not.toBe(oldGen);
+      expect(recordOffscreenSubmitRefusal(env.op_id, makeLockedRefusal(env.op_id), oldGen)).toBe(false);
+      return { ok: false, op_id: env.op_id, error: 'later non-lock failure', errorBeforeSubmit: true };
+    });
+    const staleSettled = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      jest.fn(async () => true)
+    ).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    const staleError = (await staleSettled) as Error;
+    expect(staleError.cause).toBeUndefined();
+    expect(isLockedError(staleError)).toBe(false);
+    expect(isSubmitCrossingUnrecorded(staleError)).toBe(false);
+
+    let opId = '';
+    let recordGen: number | undefined;
+    let finishOp!: (r: unknown) => void;
+    let releaseWasm!: () => void;
+    const settle = jest.fn();
+    G.__px.getWasmOrThrow = jest.fn(
+      () =>
+        new Promise<void>(resolve => {
+          releaseWasm = resolve;
+        })
+    );
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      (env: { op_id: string }) =>
+        new Promise(resolve => {
+          opId = env.op_id;
+          recordGen = beginOffscreenSubmitRecord(opId);
+          finishOp = resolve;
+        })
+    );
+    const postTakePending = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      Object.assign(
+        jest.fn(async () => true),
+        { settle }
+      )
+    );
+    await flush();
+    fireReady();
+    await flush();
+    expect(recordGen).toBeDefined();
+    finishOp({ ok: true, op_id: opId, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 });
+    await flush();
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(beginOffscreenSubmitRecord(opId)).toBeUndefined();
+    expect(recordOffscreenSubmitRefusal(opId, makeLockedRefusal(opId), recordGen)).toBe(false);
+    releaseWasm();
+    await postTakePending;
   });
 
   it('refuses an op that is no longer in flight, and never asks its gate', async () => {
