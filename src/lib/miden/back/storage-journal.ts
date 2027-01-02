@@ -14,7 +14,7 @@ import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../
 
 const TURN = 'miden_recovery_v1';
 export const DEFAULT_JOURNAL_MAX_BYTES = 1536 * 1024;
-export const EXTENSION_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
+export const EXTENSION_JOURNAL_MAX_BYTES = 4 * 1024 * 1024;
 
 export function getStorageJournalMaxBytes(): number {
   return isExtension() ? EXTENSION_JOURNAL_MAX_BYTES : DEFAULT_JOURNAL_MAX_BYTES;

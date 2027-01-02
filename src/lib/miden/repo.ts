@@ -1173,6 +1173,12 @@ interface TaggedBigInt {
   [BIGINT_TAG]: string;
 }
 
+const BYTES_TAG = '$bytes';
+
+interface TaggedBytes {
+  [BYTES_TAG]: string;
+}
+
 /**
  * `$bigint$`, `$bigint$$`, … — the escaped forms of real data that happens to
  * have the tag's exact shape.
@@ -1186,6 +1192,9 @@ interface TaggedBigInt {
  * reversible at every nesting level, so no object can be mistaken for a tag.
  */
 const ESCAPED_BIGINT_TAG = /^\$bigint\$+$/;
+
+/** Same collision-free escaping scheme as `ESCAPED_BIGINT_TAG`, for tagged recovery `$bytes` envelopes. */
+const ESCAPED_BYTES_TAG = /^\$bytes\$+$/;
 
 /**
  * Only a canonical decimal integer is a tag this code wrote — `toString()` on a
@@ -1210,6 +1219,12 @@ const isTaggedBigInt = (value: object): value is TaggedBigInt => {
   if (soleKeyOf(value) !== BIGINT_TAG) return false;
   const tagged: unknown = Reflect.get(value, BIGINT_TAG);
   return typeof tagged === 'string' && CANONICAL_BIGINT.test(tagged);
+};
+
+export const isTaggedBytes = (value: object): value is TaggedBytes => {
+  if (soleKeyOf(value) !== BYTES_TAG) return false;
+  const tagged: unknown = Reflect.get(value, BYTES_TAG);
+  return typeof tagged === 'string' && tagged.length > 0;
 };
 
 /**
@@ -1268,7 +1283,7 @@ const toSerializable = (
   if (depth > MAX_WALK_DEPTH) throw new Error('exportDb: transaction row nested too deeply');
   if (typeof value === 'bigint') return { [BIGINT_TAG]: value.toString() };
   if (value instanceof Uint8Array) {
-    return bytesAsBase64 && key !== undefined && BYTE_FIELDS.has(key) ? u8ToB64(value) : Array.from(value);
+    return bytesAsBase64 && value.byteLength > 0 ? { [BYTES_TAG]: u8ToB64(value) } : Array.from(value);
   }
   if (Array.isArray(value)) {
     return value.map(entry => toSerializable(entry, undefined, depth + 1, bridgeOperation, bytesAsBase64));
@@ -1294,7 +1309,12 @@ const toSerializable = (
     const sole = soleKeyOf(mapped);
     // Real data wearing the tag's shape, escaped so the import walk gives it
     // back rather than reading it as a number this code wrote.
-    if (sole !== undefined && (sole === BIGINT_TAG || ESCAPED_BIGINT_TAG.test(sole))) {
+    if (
+      sole !== undefined &&
+      (sole === BIGINT_TAG ||
+        ESCAPED_BIGINT_TAG.test(sole) ||
+        (bytesAsBase64 && (sole === BYTES_TAG || ESCAPED_BYTES_TAG.test(sole))))
+    ) {
       return { [`${sole}$`]: mapped[sole] };
     }
     return mapped;
@@ -1305,7 +1325,6 @@ const toSerializable = (
 const fromSerializable = (value: unknown, key?: string, depth = 0, allowBase64Bytes = false): unknown => {
   if (depth > MAX_WALK_DEPTH) throw new Error('importDb: dump nested too deeply');
   const isByteField = key !== undefined && BYTE_FIELDS.has(key);
-  if (allowBase64Bytes && isByteField && typeof value === 'string') return bytesFromBase64(value, key);
   if (Array.isArray(value)) {
     // Legacy dumps stored byte arrays untagged, so they are restored by name.
     if (isByteField) return bytesFromArray(value, key);
@@ -1313,9 +1332,13 @@ const fromSerializable = (value: unknown, key?: string, depth = 0, allowBase64By
   }
   if (typeof value === 'object' && value !== null) {
     if (isTaggedBigInt(value)) return BigInt(value[BIGINT_TAG]);
+    if (allowBase64Bytes && isTaggedBytes(value)) return bytesFromBase64(value[BYTES_TAG], key ?? BYTES_TAG);
     if (isByteField) throw new Error(`importDb: ${key} is not a byte array`);
     const sole = soleKeyOf(value);
-    if (sole !== undefined && ESCAPED_BIGINT_TAG.test(sole)) {
+    if (
+      sole !== undefined &&
+      (ESCAPED_BIGINT_TAG.test(sole) || (allowBase64Bytes && ESCAPED_BYTES_TAG.test(sole)))
+    ) {
       return {
         [sole.slice(0, -1)]: fromSerializable(Reflect.get(value, sole), undefined, depth + 1, allowBase64Bytes)
       };

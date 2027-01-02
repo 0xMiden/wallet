@@ -393,9 +393,9 @@ it('does not let a throwing onFailureStep mask the original error or skip markWa
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', writeErr);
 });
 
-it('raises the journal byte budget to 8 MiB on extension while keeping 1.5 MiB elsewhere', async () => {
+it('raises the journal byte budget to 4 MiB on extension while keeping 1.5 MiB elsewhere', async () => {
   expect(DEFAULT_JOURNAL_MAX_BYTES).toBe(1536 * 1024);
-  expect(EXTENSION_JOURNAL_MAX_BYTES).toBe(8 * 1024 * 1024);
+  expect(EXTENSION_JOURNAL_MAX_BYTES).toBe(4 * 1024 * 1024);
 
   const twoMiBNotes = ['x'.repeat(2 * 1024 * 1024)];
   const defaultErr = await journal.retain(data => ({ ...data, notes: twoMiBNotes }), noop).catch((e: unknown) => e);
@@ -409,9 +409,9 @@ it('raises the journal byte budget to 8 MiB on extension while keeping 1.5 MiB e
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 
   const onFailureStep = jest.fn();
-  const overEightMiBNotes = ['y'.repeat(EXTENSION_JOURNAL_MAX_BYTES + 1024)];
+  const overFourMiBNotes = ['y'.repeat(EXTENSION_JOURNAL_MAX_BYTES + 1024)];
   const extErr = await journal
-    .retain(data => ({ ...data, notes: overEightMiBNotes }), noop, onFailureStep)
+    .retain(data => ({ ...data, notes: overFourMiBNotes }), noop, onFailureStep)
     .catch((e: unknown) => e);
   expect(extErr).toBeInstanceOf(WalletStorageUnavailableError);
   expect(readSubmitGateRecordFailureReason(extErr)).toBe('retain_journal_capacity');

@@ -2,7 +2,7 @@ import { MidenDAppErrorType } from 'lib/adapter/types';
 import { throwIfAborted } from 'lib/shared/abort';
 
 import { canonicalSpendingLimitIdentity, sameSpendingLimitIdentity } from './identity';
-import { assessSpendingLimit, MAX_WINDOW_SECONDS } from './policy';
+import { assessSpendingLimit, MAX_AUTHORIZATION_LIFETIME_SECONDS, MAX_WINDOW_SECONDS } from './policy';
 import {
   SpendingLimitAssessment,
   SpendingLimitAuthorization,
@@ -15,8 +15,6 @@ import {
 import { resolveSpendsUsd } from './valuation';
 import { IConsumedAssetTotal, ITransaction } from '../db/types';
 import * as Repo from '../repo';
-
-const MAX_AUTHORIZATION_LIFETIME_SECONDS = 2 * 60;
 
 export interface QueueableOutgoingTransaction extends ITransaction {
   amount: bigint;

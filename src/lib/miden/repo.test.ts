@@ -8,6 +8,7 @@ import { IDBDatabase, IDBObjectStore } from 'fake-indexeddb';
 import { deriveSwapReceipt } from 'app/templates/history/swapReceipt';
 import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { ExtensionStorage } from 'lib/platform/storage-adapter';
+import { u8ToB64 } from 'lib/shared/helpers';
 import { onStorageCleared } from 'lib/storage-cleared';
 import {
   annotateCrash,
@@ -4272,16 +4273,45 @@ describe('recovery transfer compact serialization', () => {
       const parsed = JSON.parse(raw);
       expect(parsed.delegatedNoteFileBytes).toBeUndefined();
       expect(parsed.delegatedOutputNotes).toBeUndefined();
-      expect(typeof parsed.requestBytes).toBe('string');
+      expect(parsed.requestBytes).toEqual({ $bytes: u8ToB64(requestBytes) });
       const [decoded] = deserializeRecoveryTransfers({ [swapRow.id]: raw }, () => true);
       expect(decoded?.requestBytes).toEqual(requestBytes);
     }
   });
 
-  it('encodes BYTE_FIELDS as compact base64 and decodes both base64 and legacy number arrays', () => {
+  it('encodes Uint8Array values as tagged $bytes envelopes, escapes literal $bytes keys, and leaves plain strings untouched', () => {
     const requestBytes = Uint8Array.from({ length: 256 }, (_, i) => (i * 37) % 256);
     const orderNoteBytes = Uint8Array.from({ length: 128 }, (_, i) => (i * 13 + 5) % 256);
+    const customBytes = Uint8Array.from([9, 8, 7, 6]);
     const swapRow = baseRow({
+      type: 'swap',
+      displayIcon: 'SWAP',
+      status: ITransactionStatus.Unconfirmed,
+      mayHaveSubmitted: true,
+      requestBytes,
+      extraInputs: {
+        orderNoteBytes,
+        customBytes,
+        literalTag: { $bytes: 'not-base64!' },
+        literalEscaped: { $bytes$: 'nested' },
+        withSibling: { $bytes: 'AQID', extra: 1 },
+        nestedBytesInTag: { $bytes: new Uint8Array([1, 2, 3]) },
+        emptyBytes: new Uint8Array(0)
+      }
+    });
+
+    const compactRaw = serializeRecoveryTransfer(swapRow);
+    const compactParsed = JSON.parse(compactRaw);
+    expect(compactParsed.requestBytes).toEqual({ $bytes: u8ToB64(requestBytes) });
+    expect(compactParsed.extraInputs.orderNoteBytes).toEqual({ $bytes: u8ToB64(orderNoteBytes) });
+    expect(compactParsed.extraInputs.customBytes).toEqual({ $bytes: u8ToB64(customBytes) });
+    expect(compactParsed.extraInputs.literalTag).toEqual({ $bytes$: 'not-base64!' });
+    expect(compactParsed.extraInputs.literalEscaped).toEqual({ $bytes$$: 'nested' });
+    expect(compactParsed.extraInputs.withSibling).toEqual({ $bytes: 'AQID', extra: 1 });
+    expect(compactParsed.extraInputs.nestedBytesInTag).toEqual({ $bytes$: { $bytes: 'AQID' } });
+    expect(compactParsed.extraInputs.emptyBytes).toEqual([]);
+
+    const compactOnlyRow = baseRow({
       type: 'swap',
       displayIcon: 'SWAP',
       status: ITransactionStatus.Unconfirmed,
@@ -4289,57 +4319,90 @@ describe('recovery transfer compact serialization', () => {
       requestBytes,
       extraInputs: { orderNoteBytes }
     });
-
-    const compactRaw = serializeRecoveryTransfer(swapRow);
-    const compactParsed = JSON.parse(compactRaw);
-    expect(typeof compactParsed.requestBytes).toBe('string');
-    expect(typeof compactParsed.extraInputs.orderNoteBytes).toBe('string');
-
+    const compactOnlyRaw = serializeRecoveryTransfer(compactOnlyRow);
+    const compactOnlyParsed = JSON.parse(compactOnlyRaw);
     const legacyRaw = JSON.stringify({
-      ...compactParsed,
+      ...compactOnlyParsed,
       requestBytes: Array.from(requestBytes),
       extraInputs: { orderNoteBytes: Array.from(orderNoteBytes) }
     });
-    expect(compactRaw.length).toBeLessThan(legacyRaw.length / 2);
+    expect(compactOnlyRaw.length).toBeLessThan(legacyRaw.length / 2);
 
     const [fromCompact] = deserializeRecoveryTransfers({ [swapRow.id]: compactRaw }, () => true);
-    const [fromLegacy] = deserializeRecoveryTransfers({ [swapRow.id]: legacyRaw }, () => true);
+    const [fromLegacy] = deserializeRecoveryTransfers({ [compactOnlyRow.id]: legacyRaw }, () => true);
     expect(fromCompact?.requestBytes).toEqual(requestBytes);
     expect(fromCompact?.extraInputs.orderNoteBytes).toEqual(orderNoteBytes);
+    expect(fromCompact?.extraInputs.customBytes).toEqual(customBytes);
+    expect(fromCompact?.extraInputs.literalTag).toEqual({ $bytes: 'not-base64!' });
+    expect(fromCompact?.extraInputs.literalEscaped).toEqual({ $bytes$: 'nested' });
+    expect(fromCompact?.extraInputs.withSibling).toEqual({ $bytes: 'AQID', extra: 1 });
+    expect(fromCompact?.extraInputs.nestedBytesInTag).toEqual({ $bytes: new Uint8Array([1, 2, 3]) });
+    expect(fromCompact?.extraInputs.emptyBytes).toEqual([]);
     expect(fromLegacy?.requestBytes).toEqual(requestBytes);
     expect(fromLegacy?.extraInputs.orderNoteBytes).toEqual(orderNoteBytes);
+
+    const emptyRequestRow = baseRow({
+      type: 'swap',
+      displayIcon: 'SWAP',
+      status: ITransactionStatus.Unconfirmed,
+      mayHaveSubmitted: true,
+      requestBytes: new Uint8Array(0)
+    });
+    const [decodedEmpty] = deserializeRecoveryTransfers(
+      { [emptyRequestRow.id]: serializeRecoveryTransfer(emptyRequestRow) },
+      () => true
+    );
+    expect(decodedEmpty?.requestBytes).toEqual(new Uint8Array(0));
+
+    // Plain strings under BYTE_FIELDS must neither throw nor promote into Uint8Array.
+    for (const plain of ['BAUG', 'not-base64!', 'AB==']) {
+      const plainRaw = JSON.stringify({ ...baseRow({ id: 'tx-plain', type: 'swap', displayIcon: 'SWAP' }), requestBytes: plain });
+      const [decodedPlain] = deserializeRecoveryTransfers({ 'tx-plain': plainRaw }, () => true);
+      expect(decodedPlain?.requestBytes).toBe(plain);
+    }
   });
 
-  it('rejects invalid and non-canonical base64 strings in deserializeRecoveryTransfers', () => {
+  it('rejects invalid and non-canonical tagged $bytes envelopes in deserializeRecoveryTransfers', () => {
     const row = baseRow({ type: 'swap', displayIcon: 'SWAP' });
-    const withRequestBytes = (requestBytes: string) => JSON.stringify({ ...row, requestBytes });
+    const withRequestBytes = (requestBytes: unknown) => JSON.stringify({ ...row, requestBytes });
     // 'AB==' has non-zero unused padding bits (decodes to [0x00] whose canonical base64 is 'AA==').
     for (const bad of ['not-base64!', 'AAA', 'AB==', 'A=AA']) {
-      expect(() => deserializeRecoveryTransfers({ [row.id]: withRequestBytes(bad) }, () => true)).toThrow(/base64/);
+      expect(() => deserializeRecoveryTransfers({ [row.id]: withRequestBytes({ $bytes: bad }) }, () => true)).toThrow(
+        /base64/
+      );
     }
-    const valid = JSON.stringify({ ...row, extraInputs: { orderNoteBytes: 'AB==' } });
+    expect(() => deserializeRecoveryTransfers({ [row.id]: withRequestBytes({ $bytes: '' }) }, () => true)).toThrow(
+      /not a byte array/
+    );
+    const valid = JSON.stringify({ ...row, extraInputs: { orderNoteBytes: { $bytes: 'AB==' } } });
     expect(() => deserializeRecoveryTransfers({ [row.id]: valid }, () => true)).toThrow(/canonical base64/);
   });
 
-  it('keeps exportDb/importDb using number arrays and does not decode base64 byte fields', async () => {
+  it('keeps exportDb/importDb using number arrays and does not decode base64 strings or tagged $bytes', async () => {
     await transactions.clear();
     await transactions.add(
       baseRow({
         id: 'tx-export-format',
-        requestBytes: new Uint8Array([4, 5, 6])
+        requestBytes: new Uint8Array([4, 5, 6]),
+        extraInputs: { literalTag: { $bytes: 'BAUG' } }
       })
     );
     const dump = await exportDb();
     const parsed = JSON.parse(dump);
     expect(parsed[Table.Transactions][0].requestBytes).toEqual([4, 5, 6]);
+    expect(parsed[Table.Transactions][0].extraInputs.literalTag).toEqual({ $bytes: 'BAUG' });
 
     parsed[Table.Transactions][0].requestBytes = 'BAUG';
     await importDb(JSON.stringify(parsed));
     const imported = await transactions.get('tx-export-format');
     expect(imported?.requestBytes).toBe('BAUG');
+    expect(imported?.extraInputs?.literalTag).toEqual({ $bytes: 'BAUG' });
+
+    parsed[Table.Transactions][0].requestBytes = { $bytes: 'BAUG' };
+    await expect(importDb(JSON.stringify(parsed))).rejects.toThrow(/not a byte array/);
   });
 
-  it('retains delegatedNoteFileBytes as base64 and fallback delegatedOutputNotes only during active delivery', () => {
+  it('retains delegatedNoteFileBytes as tagged $bytes and fallback delegatedOutputNotes only during active delivery', () => {
     const delegatedNoteFileBytes = Uint8Array.from({ length: 32 }, (_, i) => (i * 19 + 3) % 256);
     const activeSend = baseRow({
       id: 'tx-delegated-active',
@@ -4350,7 +4413,7 @@ describe('recovery transfer compact serialization', () => {
     });
     const activeRaw = serializeRecoveryTransfer(activeSend);
     const activeParsed = JSON.parse(activeRaw);
-    expect(typeof activeParsed.delegatedNoteFileBytes).toBe('string');
+    expect(activeParsed.delegatedNoteFileBytes).toEqual({ $bytes: u8ToB64(delegatedNoteFileBytes) });
     expect(activeParsed.delegatedOutputNotes).toBeUndefined();
     const [decodedActive] = deserializeRecoveryTransfers({ [activeSend.id]: activeRaw }, () => true);
     expect(decodedActive?.delegatedNoteFileBytes).toEqual(delegatedNoteFileBytes);
@@ -4403,7 +4466,7 @@ describe('recovery transfer compact serialization', () => {
       expect(parsed.delegatedOutputNotes).toBeUndefined();
     }
 
-    const badDelegated = JSON.stringify({ ...activeSend, delegatedNoteFileBytes: 'AB==' });
+    const badDelegated = JSON.stringify({ ...activeSend, delegatedNoteFileBytes: { $bytes: 'AB==' } });
     expect(() => deserializeRecoveryTransfers({ [activeSend.id]: badDelegated }, () => true)).toThrow(
       /canonical base64/
     );
@@ -4477,7 +4540,7 @@ describe('recovery transfer compact serialization', () => {
     for (const row of unresolvedKeep) {
       const raw = serializeRecoveryTransfer(row);
       const parsed = JSON.parse(raw);
-      expect(typeof parsed.requestBytes).toBe('string');
+      expect(parsed.requestBytes).toEqual({ $bytes: u8ToB64(requestBytes) });
       const [decoded] = deserializeRecoveryTransfers({ [row.id]: raw }, () => true);
       expect(decoded?.requestBytes).toEqual(requestBytes);
     }

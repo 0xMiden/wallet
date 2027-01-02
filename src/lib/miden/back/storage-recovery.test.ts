@@ -119,6 +119,7 @@ jest.mock('../repo', () => {
     hasActiveDelegatedDelivery: actual.hasActiveDelegatedDelivery,
     hasActiveNoteDelivery: actual.hasActiveNoteDelivery,
     hasDifferentRecoveryIdentity: actual.hasDifferentRecoveryIdentity,
+    isTaggedBytes: actual.isTaggedBytes,
     isUnresolvedRecoveryCrossing: actual.isUnresolvedRecoveryCrossing,
     restoreRecoveryTransfers: jest.fn(),
     serializeRecoveryTransfer: jest.fn(),
@@ -439,8 +440,7 @@ it('acknowledges an incoming ID-only pointer without turning it into mandatory r
   expect(pointer.free).toHaveBeenCalledTimes(1);
   expect(mockJournal.retain).not.toHaveBeenCalled();
 
-  jest.mocked(NoteFile.deserialize).mockReturnValueOnce(pointer as unknown as NoteFile);
-  jest.mocked(NoteFile.deserialize).mockReturnValueOnce(noteFile as unknown as NoteFile);
+  jest.mocked(NoteFile.deserialize).mockReturnValueOnce(pointer as unknown as NoteFile).mockReturnValue(noteFile as unknown as NoteFile);
   const proof = u8ToB64(noteBytes);
   const save = mockJournal.retain.mockImplementation(async change => change({ ...retained, notes: [] }));
   await retainWalletNotes([u8ToB64(Uint8Array.of(7, 8)), proof], 'https://node.invalid');
@@ -3867,6 +3867,10 @@ describe('storage recovery capacity fitting', () => {
     expect(saved!.transfers[rFlagDiff.id]).toBeUndefined();
 
     // Sibling writer: retainWalletNotes refreshes stale resolved crossings on overflow.
+    jest
+      .mocked(NoteFile.deserialize)
+      .mockReset()
+      .mockReturnValue(noteFile as unknown as NoteFile);
     const staleOld = mkPending('stale-for-notes', { displayMessage: 'z'.repeat(maxBytes + 100) });
     const prevNotes: RecoveryData = {
       ...retained,
@@ -4080,11 +4084,11 @@ describe('storage recovery capacity fitting', () => {
     };
     const rawLegacy = JSON.stringify({
       ...JSON.parse(codec.serializeRecoveryTransfer(settledLegacy)),
-      delegatedNoteFileBytes: u8ToB64(new Uint8Array(100).fill(7))
+      delegatedNoteFileBytes: { $bytes: u8ToB64(new Uint8Array(100).fill(7)) }
     });
     const rawRestored = JSON.stringify({
       ...JSON.parse(codec.serializeRecoveryTransfer(restoredSend)),
-      delegatedNoteFileBytes: u8ToB64(new Uint8Array(100).fill(9))
+      delegatedNoteFileBytes: { $bytes: u8ToB64(new Uint8Array(100).fill(9)) }
     });
     const input: RecoveryData = {
       ...retained,
@@ -4690,5 +4694,144 @@ describe('storage recovery capacity fitting', () => {
       site: 'retain_generation_check',
       generationMismatchKind: 'journal_changed_during_retain'
     });
+  });
+
+  it('deprioritizes Red Packet reclaim rows in Step 2, protects unexpired spendingLimitAuthorizationId rows, and preserves submitEvidence and authId in Pass 3a', () => {
+    installRealCodec();
+    const now = Math.floor(Date.now() / 1000);
+    const plainOld: ITransaction = {
+      id: 'plain-disposable',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 300_000,
+      displayIcon: 'SEND',
+      displayMessage: 'p'.repeat(200_000)
+    };
+    const redPacketOld: ITransaction = {
+      id: 'red-packet-reclaim',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 400_000,
+      displayIcon: 'SEND',
+      displayMessage: 'r'.repeat(200_000),
+      extraInputs: {
+        claimPacket: { packId: 'pack-keep', slotCount: 1 },
+        claimPacketReclaimMeta: {
+          network: 'testnet',
+          senderAccountId: accountId,
+          createdAtBlock: 100
+        },
+        claimPacketReclaimSlots: [{ slotIndex: 0, noteId: '0xrp0', amount: '5', status: 'active' }]
+      } as ITransaction['extraInputs']
+    };
+    const evidence: NonNullable<ITransaction['submitEvidence']> = [
+      { attemptId: 'att-ev', capturedAt: now - 30, source: 'stage', transactionId: '0xevtx' }
+    ];
+    const unexpiredAuth: ITransaction = {
+      id: 'auth-unexpired',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 60,
+      displayIcon: 'SEND',
+      spendingLimitAuthorizationId: 'auth-live-1',
+      submitEvidence: evidence,
+      displayMessage: 'a'.repeat(200_000)
+    };
+    const negativeAuth: ITransaction = {
+      id: 'auth-negative',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: -5,
+      displayIcon: 'SEND',
+      spendingLimitAuthorizationId: 'auth-neg-1',
+      displayMessage: 'g'.repeat(200_000)
+    };
+    const expiredAuth: ITransaction = {
+      id: 'auth-expired',
+      type: 'send',
+      accountId,
+      status: ITransactionStatus.Completed,
+      initiatedAt: now - 200,
+      displayIcon: 'SEND',
+      spendingLimitAuthorizationId: 'auth-old-1',
+      displayMessage: 'x'.repeat(200_000)
+    };
+    const input: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 50_000)],
+      transfers: Object.fromEntries(
+        [plainOld, redPacketOld, unexpiredAuth, negativeAuth, expiredAuth].map(r => [
+          r.id,
+          codec.serializeRecoveryTransfer(r)
+        ])
+      )
+    };
+    expect(byteSize(input)).toBeGreaterThan(maxBytes);
+    const fitted = fitRecoveryDataToBudget(input, 'mainnet');
+    expect(byteSize(fitted)).toBeLessThanOrEqual(maxBytes);
+    // Ordinary disposable rows (plainOld and expiredAuth) are evicted before Red Packet reclaim.
+    expect(fitted.transfers[plainOld.id]).toBeUndefined();
+    expect(fitted.transfers[expiredAuth.id]).toBeUndefined();
+    // Unexpired and fail-closed negative-timestamp authorization rows survive and keep fields through Pass 3a.
+    const decoded = codec.deserializeRecoveryTransfers(fitted.transfers, () => true);
+    const keptAuth = decoded.find(r => r.id === unexpiredAuth.id);
+    expect(keptAuth?.spendingLimitAuthorizationId).toBe('auth-live-1');
+    expect(keptAuth?.submitEvidence).toEqual(evidence);
+    expect(keptAuth?.displayMessage).toBeUndefined();
+    expect(decoded.find(r => r.id === negativeAuth.id)?.spendingLimitAuthorizationId).toBe('auth-neg-1');
+
+    // Also verify Red Packet reclaim survives Step 2a and preserves its reclaim metadata when Pass 3a fits.
+    const rpOnlyInput: RecoveryData = {
+      ...retained,
+      notes: ['n'.repeat(maxBytes - 20_000)],
+      transfers: {
+        [plainOld.id]: codec.serializeRecoveryTransfer(plainOld),
+        [redPacketOld.id]: codec.serializeRecoveryTransfer({
+          ...redPacketOld,
+          displayMessage: 'r'.repeat(40_000)
+        })
+      }
+    };
+    const rpFitted = fitRecoveryDataToBudget(rpOnlyInput, 'mainnet');
+    expect(rpFitted.transfers[plainOld.id]).toBeUndefined();
+    const rpDecoded = codec.deserializeRecoveryTransfers(rpFitted.transfers, () => true);
+    expect(rpDecoded.find(r => r.id === redPacketOld.id)?.extraInputs?.claimPacketReclaimMeta).toEqual({
+      network: 'testnet',
+      senderAccountId: accountId,
+      createdAtBlock: 100
+    });
+  });
+
+  it('deduplicates retainWalletNotes entries by commitment identity and prefers NoteWithProof', async () => {
+    const detailsB64 = u8ToB64(Uint8Array.of(1, 2, 3));
+    const proofB64 = u8ToB64(Uint8Array.of(4, 5, 6));
+    const sharedCommitment = '0xabc123';
+    jest.mocked(NoteFile.deserialize).mockReset().mockImplementation((bytes: Uint8Array) => {
+      const isProof = bytes[0] === 4;
+      return {
+        noteType: () => (isProof ? 'NoteWithProof' : 'NoteDetails'),
+        detailsCommitment: () => sharedCommitment,
+        noteId: () => undefined,
+        free: jest.fn()
+      } as unknown as NoteFile;
+    });
+
+    let saved: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      saved = await update({ ...retained, notes: [detailsB64] });
+    });
+    await retainWalletNotes([proofB64], 'https://node.invalid');
+    expect(saved?.notes).toEqual([proofB64]);
+
+    let savedReverse: RecoveryData | undefined;
+    mockJournal.retain.mockImplementationOnce(async (update: (data: RecoveryData) => Promise<RecoveryData>) => {
+      savedReverse = await update({ ...retained, notes: [proofB64] });
+    });
+    await retainWalletNotes([detailsB64], 'https://node.invalid');
+    expect(savedReverse?.notes).toEqual([proofB64]);
   });
 });

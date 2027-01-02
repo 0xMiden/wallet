@@ -46,7 +46,7 @@ import { normalizedCommitment } from '../sdk/note-details-commitment';
 import { ID_ONLY_NOTE_TYPE, isPublicAccountUnavailableError } from '../sdk/storage-recovery-ops';
 import { chooseSdkRecoveryStore } from '../sdk/store-name';
 import { isWasmTrap, readWasmHandle } from '../sdk/wasm-handle';
-import { MAX_WINDOW_SECONDS } from '../spending-limits/policy';
+import { MAX_AUTHORIZATION_LIFETIME_SECONDS, MAX_WINDOW_SECONDS } from '../spending-limits/policy';
 import type { PersistedSpendingLimit } from '../spending-limits/types';
 import {
   clearVerifiedStorageFailure,
@@ -152,8 +152,31 @@ function hasSerializedOrderNoteBytes(row: Record<string, unknown>): boolean {
   if (!extraInputs || typeof extraInputs !== 'object') return false;
   const bytes: unknown = Reflect.get(extraInputs, 'orderNoteBytes');
   if (bytes instanceof Uint8Array) return bytes.byteLength > 0;
-  if (typeof bytes === 'string') return bytes.length > 0;
-  return Array.isArray(bytes) && bytes.length > 0;
+  if (Array.isArray(bytes)) return bytes.length > 0;
+  return typeof bytes === 'object' && bytes !== null && Repo.isTaggedBytes(bytes);
+}
+
+function hasRedPacketReclaim(row: Record<string, unknown>): boolean {
+  const extraInputs: unknown = Reflect.get(row, 'extraInputs');
+  if (!extraInputs || typeof extraInputs !== 'object') return false;
+  const slots: unknown = Reflect.get(extraInputs, 'claimPacketReclaimSlots');
+  return (
+    Reflect.get(extraInputs, 'claimPacket') !== undefined ||
+    Reflect.get(extraInputs, 'claimPacketReclaimMeta') !== undefined ||
+    (Array.isArray(slots) && slots.length > 0)
+  );
+}
+
+function hasUnexpiredSpendingLimitAuth(row: Record<string, unknown>, authSince: number): boolean {
+  const authId: unknown = Reflect.get(row, 'spendingLimitAuthorizationId');
+  if (typeof authId !== 'string' || authId.length === 0) return false;
+  const initiatedAt: unknown = Reflect.get(row, 'initiatedAt');
+  return (
+    typeof initiatedAt !== 'number' ||
+    !Number.isSafeInteger(initiatedAt) ||
+    initiatedAt < 0 ||
+    initiatedAt >= authSince
+  );
 }
 
 const textEncoder = new TextEncoder();
@@ -298,6 +321,10 @@ function compactRowPass3a(row: ITransaction): ITransaction {
     ...(row.faucetId !== undefined && { faucetId: row.faucetId }),
     ...(row.secondaryAccountId !== undefined && { secondaryAccountId: row.secondaryAccountId }),
     ...(row.finalAccountCommitment !== undefined && { finalAccountCommitment: row.finalAccountCommitment }),
+    ...(row.spendingLimitAuthorizationId !== undefined && {
+      spendingLimitAuthorizationId: row.spendingLimitAuthorizationId
+    }),
+    ...(row.submitEvidence !== undefined && { submitEvidence: row.submitEvidence }),
     ...(row.type === 'swap' && row.noteType !== undefined && { noteType: row.noteType }),
     ...(row.type === 'swap' && row.recovered !== undefined && { recovered: row.recovered }),
     ...(row.type === 'swap' && row.outputNoteIds !== undefined && { outputNoteIds: row.outputNoteIds }),
@@ -361,7 +388,9 @@ export function fitRecoveryDataToBudget(
   if (initialBytes <= maxBytes) return data;
   if (Object.keys(data.transfers).length === 0) return data;
 
-  const spentSince = options?.spentSince ?? Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
+  const nowSec = options?.spentSince !== undefined ? options.spentSince + MAX_WINDOW_SECONDS : Math.floor(Date.now() / 1000);
+  const spentSince = options?.spentSince ?? nowSec - MAX_WINDOW_SECONDS;
+  const authSince = nowSec - MAX_AUTHORIZATION_LIFETIME_SECONDS;
   const required = options?.requiredTransferIds;
   const transfers: Record<string, string> = { ...data.transfers };
   const parsedMap = new Map<string, ITransaction>();
@@ -395,8 +424,14 @@ export function fitRecoveryDataToBudget(
   const afterCompactBytes = recoverySnapshotByteLength(afterCompact, network);
   if (afterCompactBytes <= maxBytes) return afterCompact;
 
-  // Step 2: Evict droppable terminal history oldest-first, preserving active note deliveries and order notes longest.
-  const droppable: Array<{ id: string; hasActiveDelivery: boolean; hasOrderNote: boolean; initiatedAt: number }> = [];
+  // Step 2: Evict droppable terminal history oldest-first, preserving active note deliveries, Red Packet reclaims, and order notes longest.
+  const droppable: Array<{
+    id: string;
+    hasActiveDelivery: boolean;
+    hasRedPacketReclaim: boolean;
+    hasOrderNote: boolean;
+    initiatedAt: number;
+  }> = [];
   for (const [id, raw] of Object.entries(transfers)) {
     const parsedRow = parsedMap.get(id);
     let row: Record<string, unknown> | undefined = parsedRow as unknown as Record<string, unknown> | undefined;
@@ -412,6 +447,7 @@ export function fitRecoveryDataToBudget(
     const isProtected =
       (row.status !== ITransactionStatus.Completed && row.status !== ITransactionStatus.Failed) ||
       Repo.isUnresolvedRecoveryCrossing(row) ||
+      hasUnexpiredSpendingLimitAuth(row, authSince) ||
       (row.spentUsd !== undefined &&
         (row.restoredFromBackup !== true || row.retainedRecoverySpend === true) &&
         (typeof row.initiatedAt !== 'number' ||
@@ -422,6 +458,7 @@ export function fitRecoveryDataToBudget(
     droppable.push({
       id,
       hasActiveDelivery: parsedRow !== undefined && Repo.hasActiveNoteDelivery(parsedRow),
+      hasRedPacketReclaim: hasRedPacketReclaim(row),
       hasOrderNote: hasSerializedOrderNoteBytes(row),
       initiatedAt: typeof row.initiatedAt === 'number' && Number.isFinite(row.initiatedAt) ? row.initiatedAt : 0
     });
@@ -432,8 +469,13 @@ export function fitRecoveryDataToBudget(
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 
-  const droppablePlain = droppable.filter(entry => !entry.hasActiveDelivery && !entry.hasOrderNote);
-  const droppableActiveDelivery = droppable.filter(entry => entry.hasActiveDelivery && !entry.hasOrderNote);
+  const droppablePlain = droppable.filter(
+    entry => !entry.hasActiveDelivery && !entry.hasRedPacketReclaim && !entry.hasOrderNote
+  );
+  const droppableActiveDelivery = droppable.filter(
+    entry => entry.hasActiveDelivery && !entry.hasRedPacketReclaim && !entry.hasOrderNote
+  );
+  const droppableRedPacketReclaim = droppable.filter(entry => entry.hasRedPacketReclaim && !entry.hasOrderNote);
   const droppableWithOrderNote = droppable.filter(entry => entry.hasOrderNote);
 
   let excess = afterCompactBytes - maxBytes;
@@ -530,6 +572,8 @@ export function fitRecoveryDataToBudget(
     (stillHasOrder ? liveOrderNote : lostOrderNote).push(entry);
   }
   evictDroppable(droppableActiveDelivery);
+  if (excess <= 0) return { ...data, transfers };
+  evictDroppable(droppableRedPacketReclaim);
   if (excess <= 0) return { ...data, transfers };
   evictDroppable(lostOrderNote);
   if (excess <= 0) return { ...data, transfers };
@@ -734,7 +778,10 @@ export async function retainWalletNotes(notes: readonly string[], rpc: string, e
     if (!durableNotes.length) return;
     const network = getEffectiveNetworkName();
     await vault.storageJournal.retain(async data => {
-      const nextData: RecoveryData = { ...data, notes: [...new Set([...data.notes, ...durableNotes])] };
+      const nextData: RecoveryData = {
+        ...data,
+        notes: mergeRecoveredNotes(data.notes, durableNotes, EMPTY_CONFIRMED_CONSUMED)
+      };
       const refreshed = await refreshStaleResolvedCrossings(nextData, network, assertCurrent);
       return fitRecoveryDataToBudget(refreshed.data, network, {
         ...(refreshed.knownByteLength !== undefined ? { knownByteLength: refreshed.knownByteLength } : {})
@@ -848,6 +895,8 @@ export async function retainSpendingLimits(): Promise<void> {
     }, assertCurrent);
   });
 }
+
+const EMPTY_CONFIRMED_CONSUMED: ReadonlySet<string> = new Set();
 
 function mergeRecoveredNotes(
   previousNotes: readonly string[],
