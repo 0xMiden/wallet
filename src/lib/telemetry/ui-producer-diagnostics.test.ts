@@ -767,6 +767,7 @@ it('accepts only closed red packet copy failure diagnostics and classifies error
     )
   ).toBe('other');
 
+  expect(RED_PACKET_COPY_METHODS).toEqual(['copy', 'copy_fallback']);
   for (const copyMethod of RED_PACKET_COPY_METHODS) {
     for (const copyFailureReason of RED_PACKET_COPY_FAILURE_REASONS) {
       for (const documentFocused of RED_PACKET_DOCUMENT_FOCUSED) {
@@ -798,6 +799,7 @@ it('accepts only closed red packet copy failure diagnostics and classifies error
   const getter = jest.fn(() => 'not_allowed');
   for (const hostile of [
     { ...valid, copyMethod: 'system' },
+    { ...valid, copyMethod: 'unavailable' },
     { ...valid, copyFailureReason: canary },
     { ...valid, documentFocused: false },
     { ...valid, memo: canary },

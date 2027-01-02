@@ -426,7 +426,7 @@ export const DAPP_APPROVAL_REQUEST_TYPES = [
   'private_data'
 ] as const;
 export type DappApprovalRequestType = (typeof DAPP_APPROVAL_REQUEST_TYPES)[number];
-export const RED_PACKET_COPY_METHODS = ['copy', 'copy_fallback', 'unavailable'] as const;
+export const RED_PACKET_COPY_METHODS = ['copy', 'copy_fallback'] as const;
 export type RedPacketCopyMethod = (typeof RED_PACKET_COPY_METHODS)[number];
 export const RED_PACKET_COPY_FAILURE_REASONS = [
   'clipboard_api_unavailable',

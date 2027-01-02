@@ -49,10 +49,10 @@ const DEFAULT_AVAILABILITY: RedPacketShareAvailability = {
 };
 
 function redPacketCopyDiagnostics(
-  method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback',
+  method: 'copy' | 'copy-fallback',
   copyFailure?: ReturnType<typeof snapshotRedPacketCopyFailure>
 ): UiEvidenceInput {
-  const copyMethod = method === 'copy' ? 'copy' : method === 'copy-fallback' ? 'copy_fallback' : 'unavailable';
+  const copyMethod = method === 'copy' ? 'copy' : 'copy_fallback';
   return {
     kind: 'red_packet_copy_failed',
     copyMethod,
@@ -126,20 +126,16 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
     shareRequest.current = request;
     setSharingChannel(channel);
     setFeedback(null);
-    const fail = (
-      method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback',
-      copyFailure?: ReturnType<typeof snapshotRedPacketCopyFailure>
-    ) => {
+    const fail = (method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback', result?: unknown) => {
       if (shareRequest.current !== request) return;
-      const errorId =
-        method === 'imessage-card'
-          ? 'redPacketsIMessageCardFailed'
-          : method === 'copy' || method === 'copy-fallback'
-            ? 'redPacketsCopyFailed'
-            : 'redPacketsShareFailed';
-      const errorDiagnostics =
-        errorId === 'redPacketsCopyFailed' ? redPacketCopyDiagnostics(method, copyFailure) : undefined;
-      setFeedback({ slotIndex: activeIndex, message: t(errorId), errorId, errorDiagnostics });
+      if (method === 'copy' || method === 'copy-fallback') {
+        const errorId = 'redPacketsCopyFailed';
+        const errorDiagnostics = redPacketCopyDiagnostics(method, snapshotRedPacketCopyFailure(result));
+        setFeedback({ slotIndex: activeIndex, message: t(errorId), errorId, errorDiagnostics });
+        return;
+      }
+      const errorId = method === 'imessage-card' ? 'redPacketsIMessageCardFailed' : 'redPacketsShareFailed';
+      setFeedback({ slotIndex: activeIndex, message: t(errorId), errorId });
     };
     try {
       const res = await shareRedPacket(channel, {
@@ -163,10 +159,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
       }
       if (res.cancelled) return;
       if (!res.shared) {
-        fail(
-          res.method,
-          res.method === 'copy' || res.method === 'copy-fallback' ? snapshotRedPacketCopyFailure(res) : undefined
-        );
+        fail(res.method, res);
       } else if (res.method === 'copy' || res.method === 'copy-fallback') {
         setFeedback({ slotIndex: activeIndex, message: t('redPacketsLinkCopied') });
       } else if (res.method === 'system' || res.method === 'system-fallback') {
