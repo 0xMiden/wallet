@@ -99,12 +99,15 @@ jest.mock('./transaction-processor', () => ({
 // message itself is covered in miden-client-proxy.test.ts).
 jest.mock('lib/miden/back/miden-client-proxy', () => {
   const actual = jest.requireActual('lib/miden/back/miden-client-proxy');
+  let nextRecordGen = 0;
   return {
     ...actual,
     markOpStarted: jest.fn(),
     acknowledgeRecoveryImportStart: jest.fn(() => undefined),
     handleOffscreenStageEvent: jest.fn(),
     handleOffscreenSubmitGate: jest.fn(async () => ({ ok: true })),
+    beginOffscreenSubmitRecord: jest.fn(() => ++nextRecordGen),
+    recordOffscreenSubmitRefusal: jest.fn(),
     reloadOffscreenEndpointOverrides: jest.fn(async () => true)
   };
 });
@@ -3162,12 +3165,15 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     );
     expect(ret).toBe(true);
     await flushStorage();
-    expect(proxyMock.handleOffscreenSubmitGate).toHaveBeenCalledWith({
-      target: 'sw',
-      type: 'OFFSCREEN_SUBMIT_GATE',
-      op_id: 'op-gate',
-      evidence: { transactionId: id }
-    });
+    expect(proxyMock.handleOffscreenSubmitGate).toHaveBeenCalledWith(
+      {
+        target: 'sw',
+        type: 'OFFSCREEN_SUBMIT_GATE',
+        op_id: 'op-gate',
+        evidence: { transactionId: id }
+      },
+      expect.any(Number)
+    );
     expect(sendResponse).toHaveBeenCalledWith({ ok: true });
     expect(_g.__mainTest.swSignCallback).not.toHaveBeenCalled();
   });
@@ -3192,47 +3198,99 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
 
   it('answers an OFFSCREEN_SUBMIT_GATE with reason storage_unavailable when assertWalletStorageAvailable rejects', async () => {
     const storageHealth = await import('lib/miden/storage-health');
+    const { SubmitCrossingUnrecordedError } = await import('lib/miden/sdk/sdk-error-code');
+    const { readSubmitGateRecordFailureReason } = await import('lib/telemetry/offscreen-guardian-diagnostics');
     const storageSpy = jest.mocked(storageHealth.assertWalletStorageAvailable);
     proxyMock.handleOffscreenSubmitGate.mockClear();
+    proxyMock.beginOffscreenSubmitRecord.mockClear();
+    proxyMock.recordOffscreenSubmitRefusal.mockClear();
 
-    storageSpy.mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+    const directErr = new storageHealth.WalletStorageUnavailableError();
+    storageSpy.mockRejectedValueOnce(directErr);
     const directReply = jest.fn();
     signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage' }, ownSender, directReply);
     await flushStorage();
+    const directGen = proxyMock.beginOffscreenSubmitRecord.mock.results.at(-1)!.value;
     expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
     expect(directReply).toHaveBeenCalledWith({
       ok: false,
       error: 'Wallet storage unavailable',
+      errorBeforeSubmit: true,
       reason: 'storage_unavailable'
     });
-
-    storageSpy.mockRejectedValueOnce(
-      new Error('wrapped storage fault', { cause: new storageHealth.WalletStorageUnavailableError() })
+    expect(proxyMock.recordOffscreenSubmitRefusal).toHaveBeenLastCalledWith(
+      'op-gate-storage',
+      expect.any(SubmitCrossingUnrecordedError),
+      directGen
     );
+    const directRefusal = proxyMock.recordOffscreenSubmitRefusal.mock.calls.at(-1)![1] as Error;
+    expect(directRefusal.cause).toBe(directErr);
+    expect(directRefusal.message).toContain('could not record its submit crossing (storage_unavailable)');
+    expect(readSubmitGateRecordFailureReason(directRefusal)).toBe('storage_unavailable');
+
+    const wrappedInner = new storageHealth.WalletStorageUnavailableError();
+    storageSpy.mockRejectedValueOnce(new Error('wrapped storage fault', { cause: wrappedInner }));
     const wrappedReply = jest.fn();
     signListener()(
-      { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage-wrapped' },
+      { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage-wrapped', action: 'enter' },
       ownSender,
       wrappedReply
     );
     await flushStorage();
+    const wrappedGen = proxyMock.beginOffscreenSubmitRecord.mock.results.at(-1)!.value;
     expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
     expect(wrappedReply).toHaveBeenCalledWith({
       ok: false,
       error: 'wrapped storage fault',
+      errorBeforeSubmit: true,
       reason: 'storage_unavailable'
     });
+    expect(proxyMock.recordOffscreenSubmitRefusal).toHaveBeenLastCalledWith(
+      'op-gate-storage-wrapped',
+      expect.any(SubmitCrossingUnrecordedError),
+      wrappedGen
+    );
+    const wrappedRefusal = proxyMock.recordOffscreenSubmitRefusal.mock.calls.at(-1)![1] as Error;
+    expect((wrappedRefusal.cause as Error).cause).toBe(wrappedInner);
+    expect(readSubmitGateRecordFailureReason(wrappedRefusal)).toBe('storage_unavailable');
 
     storageSpy.mockRejectedValueOnce(new Error('storage read failed'));
     const rawReply = jest.fn();
     signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate-storage-raw' }, ownSender, rawReply);
     await flushStorage();
+    const rawGen = proxyMock.beginOffscreenSubmitRecord.mock.results.at(-1)!.value;
     expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
     expect(rawReply).toHaveBeenCalledWith({
       ok: false,
       error: 'storage read failed',
+      errorBeforeSubmit: true,
       reason: 'storage_unavailable'
     });
+    expect(proxyMock.recordOffscreenSubmitRefusal).toHaveBeenLastCalledWith(
+      'op-gate-storage-raw',
+      expect.any(SubmitCrossingUnrecordedError),
+      rawGen
+    );
+
+    proxyMock.beginOffscreenSubmitRecord.mockClear();
+    proxyMock.recordOffscreenSubmitRefusal.mockClear();
+    for (const action of ['retract', 'recheck'] as const) {
+      storageSpy.mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+      const nonRecordReply = jest.fn();
+      signListener()(
+        { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: `op-gate-${action}`, action },
+        ownSender,
+        nonRecordReply
+      );
+      await flushStorage();
+      expect(nonRecordReply).toHaveBeenCalledWith({
+        ok: false,
+        error: 'Wallet storage unavailable',
+        reason: 'storage_unavailable'
+      });
+    }
+    expect(proxyMock.beginOffscreenSubmitRecord).not.toHaveBeenCalled();
+    expect(proxyMock.recordOffscreenSubmitRefusal).not.toHaveBeenCalled();
 
     proxyMock.handleOffscreenSubmitGate.mockRejectedValueOnce(
       new Error('wrapped gate fault', { cause: new storageHealth.WalletStorageUnavailableError() })
@@ -3249,6 +3307,7 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
       error: 'wrapped gate fault',
       reason: 'storage_unavailable'
     });
+    expect(proxyMock.recordOffscreenSubmitRefusal).not.toHaveBeenCalled();
 
     proxyMock.handleOffscreenSubmitGate.mockClear();
     mockPlatformStartup.mockRejectedValueOnce(new Error('startup failed'));
@@ -3258,6 +3317,65 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     await flushStorage();
     expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
     expect(startupReply).toHaveBeenCalledWith({ ok: false, error: 'startup failed' });
+    expect(proxyMock.recordOffscreenSubmitRefusal).not.toHaveBeenCalled();
+  });
+
+  it('scopes delayed storage failures to the record generation minted on entry and skips inactive ops', async () => {
+    const storageHealth = await import('lib/miden/storage-health');
+    const { SubmitCrossingUnrecordedError } = await import('lib/miden/sdk/sdk-error-code');
+    const storageSpy = jest.mocked(storageHealth.assertWalletStorageAvailable);
+    proxyMock.handleOffscreenSubmitGate.mockClear();
+    proxyMock.beginOffscreenSubmitRecord.mockClear();
+    proxyMock.recordOffscreenSubmitRefusal.mockClear();
+
+    proxyMock.beginOffscreenSubmitRecord.mockReturnValueOnce(undefined);
+    storageSpy.mockRejectedValueOnce(new storageHealth.WalletStorageUnavailableError());
+    const inactiveReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-inactive' }, ownSender, inactiveReply);
+    await flushStorage();
+    expect(inactiveReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'Wallet storage unavailable',
+      errorBeforeSubmit: true,
+      reason: 'storage_unavailable'
+    });
+    expect(proxyMock.recordOffscreenSubmitRefusal).not.toHaveBeenCalled();
+
+    let rejectFirstStorage!: (err: Error) => void;
+    storageSpy.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectFirstStorage = reject;
+        })
+    );
+    const firstReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-delayed' }, ownSender, firstReply);
+    expect(proxyMock.beginOffscreenSubmitRecord).toHaveBeenCalledTimes(2);
+    const firstGen = proxyMock.beginOffscreenSubmitRecord.mock.results.at(-1)!.value;
+    await flushStorage();
+
+    storageSpy.mockResolvedValueOnce(undefined);
+    const secondReply = jest.fn();
+    signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-delayed' }, ownSender, secondReply);
+    const secondGen = proxyMock.beginOffscreenSubmitRecord.mock.results.at(-1)!.value;
+    expect(secondGen).not.toBe(firstGen);
+    await flushStorage();
+    expect(secondReply).toHaveBeenCalledWith({ ok: true });
+
+    rejectFirstStorage(new storageHealth.WalletStorageUnavailableError());
+    await flushStorage();
+    expect(firstReply).toHaveBeenCalledWith({
+      ok: false,
+      error: 'Wallet storage unavailable',
+      errorBeforeSubmit: true,
+      reason: 'storage_unavailable'
+    });
+    expect(proxyMock.recordOffscreenSubmitRefusal).toHaveBeenCalledTimes(1);
+    expect(proxyMock.recordOffscreenSubmitRefusal).toHaveBeenCalledWith(
+      'op-delayed',
+      expect.any(SubmitCrossingUnrecordedError),
+      firstGen
+    );
   });
 
   it('routes OFFSCREEN_SUBMIT_GATE retract actions and rejects invalid gate actions (#2325)', async () => {

@@ -598,6 +598,55 @@ export type SubmitGate = ((evidence?: SubmitEvidenceFields) => Promise<boolean>)
 /** op_id → that write's {@link SubmitGate}, on the same lifetime as {@link opStageCallbacks}. */
 const opSubmitGates = new Map<string, SubmitGate>();
 
+/**
+ * op_id -> why that write's {@link SubmitGate} could not record the crossing, on the same lifetime as the gate. The
+ * offscreen leaf gets only text for an answer, and a refusal always stops it, so {@link attachSubmitRefusal} gives the
+ * failure back to the write's own rejection.
+ */
+const opSubmitRefusals = new Map<string, Error>();
+
+/** op_id -> monotonic generation for the active submit-gate record attempt. */
+const opSubmitRefusalGens = new Map<string, number>();
+
+/**
+ * Start a new submit-gate record attempt for an active in-flight op, clearing any prior refusal for that op.
+ * Returns the generation token to pass to {@link recordOffscreenSubmitRefusal}, or `undefined` if the op is no longer
+ * in flight with a live gate.
+ */
+export function beginOffscreenSubmitRecord(op_id: string): number | undefined {
+  if (!inFlight.has(op_id) || !opSubmitGates.has(op_id)) return undefined;
+  const recordGen = (opSubmitRefusalGens.get(op_id) ?? 0) + 1;
+  opSubmitRefusalGens.set(op_id, recordGen);
+  opSubmitRefusals.delete(op_id);
+  return recordGen;
+}
+
+/**
+ * Record why an op's submit gate refused before {@link handleOffscreenSubmitGate} ran (for example, when storage
+ * health failed in the service-worker listener). Same guard as `handleOffscreenSubmitGate`: only while `op_id`
+ * is still in flight and holds its gate, and only for the active record generation, so the write's `finally` removes it.
+ */
+export function recordOffscreenSubmitRefusal(op_id: string, err: unknown, recordGen?: number): boolean {
+  if (!inFlight.has(op_id) || !opSubmitGates.has(op_id) || !(err instanceof Error)) return false;
+  if (opSubmitRefusalGens.get(op_id) !== recordGen) return false;
+  const reason = readSubmitGateRecordFailureReason(err);
+  console.warn(`[submit-gate] op ${op_id} could not record its submit, reason: ${reason}`, err);
+  opSubmitRefusals.set(op_id, err);
+  return true;
+}
+
+/**
+ * Make the recorded refusal the cause of the write's rejection, so this realm reads it as the inline path does: the row
+ * gets the copy of an unrecorded crossing, and a wallet lock puts it back in the queue. Only an error that the leaf
+ * raised before its submit qualifies. A kill is never tagged so, and its pipeline can still run.
+ */
+function attachSubmitRefusal(err: unknown, op_id: string): void {
+  const refusal = opSubmitRefusals.get(op_id);
+  if (refusal === undefined || !(err instanceof Error) || !hasErrorBeforeSubmit(err)) return;
+  err.cause ??= refusal;
+  if (safeOwnDiagnosticData(refusal, 'reason') === 'locked') tagLockedSignReason(err, 'locked');
+}
+
 function newOpId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (c?.randomUUID) return c.randomUUID();
@@ -1301,7 +1350,10 @@ export async function handleOffscreenSignRequest(
  * of an op whose outcome this worker already decided never submits. Its deadline keeps running: a kill that lands
  * while the crossing is written finds it recorded, which only keeps the candidate.
  */
-export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest): Promise<OffscreenSubmitGateResponse> {
+export async function handleOffscreenSubmitGate(
+  msg: OffscreenSubmitGateRequest,
+  expectedRecordGen?: number
+): Promise<OffscreenSubmitGateResponse> {
   const { op_id } = msg;
   const gate = opSubmitGates.get(op_id);
   if (!inFlight.has(op_id) || gate === undefined) {
@@ -1309,6 +1361,7 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
   }
   let run: () => Promise<boolean>;
   let verb: 'retract' | 'record' | 'recheck';
+  let recordGen: number | undefined;
   if (msg.action === 'recheck') {
     if (!gate.recheck) return { ok: false, error: 'No active withdrawal review' };
     run = gate.recheck;
@@ -1323,21 +1376,40 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
   } else {
     run = () => gate(msg.evidence);
     verb = 'record';
+    recordGen = expectedRecordGen ?? beginOffscreenSubmitRecord(op_id);
+    if (recordGen !== undefined && opSubmitRefusalGens.get(op_id) !== recordGen) {
+      return { ok: false, error: `op ${op_id} record attempt was superseded`, reason: 'other' };
+    }
   }
   const task = (async (): Promise<OffscreenSubmitGateResponse> => {
+    let allowed: boolean;
     try {
-      if (!(await run())) {
-        return { ok: false, error: `op ${op_id} has already settled`, reason: 'already_settled' };
-      }
+      allowed = await run();
     } catch (err) {
+      const reason = verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other';
+      // The reason is a closed code, and the error object shows its causes: this line is how a console tells why.
+      if (verb !== 'record' || !recordOffscreenSubmitRefusal(op_id, err, recordGen)) {
+        console.warn(`[submit-gate] op ${op_id} could not ${verb} its submit, reason: ${reason}`, err);
+      }
       return {
         ok: false,
         error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
         ...(hasErrorBeforeSubmit(err) ? { errorBeforeSubmit: true } : {}),
-        reason: verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other'
+        reason
       };
     }
-    if (inFlight.has(op_id)) return { ok: true };
+    if (
+      verb === 'record' &&
+      ((allowed && inFlight.has(op_id)) || (recordGen !== undefined && opSubmitRefusalGens.get(op_id) === recordGen))
+    ) {
+      opSubmitRefusals.delete(op_id);
+    }
+    if (!allowed) {
+      return { ok: false, error: `op ${op_id} has already settled`, reason: 'already_settled' };
+    }
+    if (inFlight.has(op_id)) {
+      return { ok: true };
+    }
     if (verb === 'record') await gate.failClosed?.();
     return {
       ok: false,
@@ -1575,11 +1647,14 @@ async function dispatchOffscreenWrite(
     // If this op's failure was a LOCKED sign, the tag on the thrown error is what
     // makes the tx loop DEFER (not Fail) the write - the issue #313 note-loss guard.
     tagLockedSignReason(err, opSignReasons.get(op_id));
+    attachSubmitRefusal(err, op_id);
     throw err;
   } finally {
     decrementCriticalOp();
     opSignCallbacks.delete(op_id);
     opSignReasons.delete(op_id);
+    opSubmitRefusals.delete(op_id);
+    opSubmitRefusalGens.delete(op_id);
     // Same lifetime as the sign callback: the op is over, so a stamp that lands
     // from here on has nowhere to go and is dropped by `handleOffscreenStageEvent`.
     opStageCallbacks.delete(op_id);

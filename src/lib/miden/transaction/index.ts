@@ -121,7 +121,7 @@ import {
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
 import { beginBackgroundExecution } from 'lib/mobile/background-execution';
-import { setRunningTimeout } from 'lib/mobile/background-time';
+import { runningNow, setRunningTimeout } from 'lib/mobile/background-time';
 import {
   assertOneClickDeadline,
   assertOneClickFundingDeadlineMatches,
@@ -153,6 +153,7 @@ import {
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
 import {
   markSubmitGateRecordFailure,
+  readSubmitGateRecordFailureReason,
   type OffscreenGuardianSubmitGateFailureReason
 } from 'lib/telemetry/offscreen-guardian-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
@@ -308,6 +309,7 @@ import {
   landedExecuteDeliveryValues
 } from './reconcile-unconfirmed';
 import { bridgeProviderOf, hasPendingBridgeSubmit } from './retry';
+import { tagLockedSignReason } from './sign-callback';
 import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
 import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
 import { queuedUncertainBurn } from './uncertain-burn';
@@ -389,7 +391,12 @@ import {
   withWasmClientLock,
   withWasmLockWatchdogPaused
 } from '../sdk/miden-client';
-import { getRealmReaderClient, proveDelegated, type PswapConsumeRequestInputs } from '../sdk/miden-client-interface';
+import {
+  getRealmReaderClient,
+  isDelegatedProveTimeoutError,
+  proveDelegated,
+  type PswapConsumeRequestInputs
+} from '../sdk/miden-client-interface';
 import { buildNativeProverCallback } from '../sdk/native-prover-mobile';
 import { classifyPreflightSyncError } from '../sdk/preflight-sync-error';
 import { getUnsettledChainTipReadCount, isPswapReadUnsettledError, readChainTip } from '../sdk/pswap-order-note';
@@ -417,9 +424,12 @@ import {
   markInsideSubmitLeaf,
   markKilledBeforeSubmit,
   markLockEvictedError,
+  markSubmitCrossingState,
+  readSubmitCrossingState,
   rethrowTrapOrKill,
   someInCauseChain,
-  SubmitCrossingUnrecordedError
+  SubmitCrossingUnrecordedError,
+  type SubmitCrossingState
 } from '../sdk/sdk-error-code';
 import { recordServiceAccountReadError } from '../sdk/service-account-read-error';
 import { readSubmitEvidence } from '../sdk/submit-evidence';
@@ -826,6 +836,12 @@ const attemptContextOf = (transaction: ITransaction, guardianProposalNonce?: num
 const isConfirmedKill = (error: unknown): boolean =>
   isLockEvictedError(error) || isOperationAbortedError(error) || isClientTerminatedKill(error);
 
+const hasUnretiredSubmitCrossing = (error: unknown): boolean => {
+  if (!isSubmitCrossingUnrecorded(error)) return false;
+  const state = readSubmitCrossingState(error);
+  return state === undefined || state === 'unretired';
+};
+
 const stageStampFor =
   (
     txId: string,
@@ -840,6 +856,8 @@ const stageStampFor =
       const tagIfReliable = (err: unknown, reason: OffscreenGuardianSubmitGateFailureReason) => {
         if (detail?.reliable !== false) markSubmitGateRecordFailure(err, reason);
       };
+      let crossingWritten = false;
+      let crossingAttemptMismatch = false;
       try {
         const { assertWalletStorageAvailable } = await import('../storage-health');
         try {
@@ -849,9 +867,18 @@ const stageStampFor =
           throw err;
         }
         try {
-          await (attempt === undefined
-            ? markMayHaveSubmitted(txId)
-            : recordSubmitCrossing(txId, detail?.evidence, attempt));
+          if (attempt === undefined) {
+            await markMayHaveSubmitted(txId);
+            crossingWritten = true;
+          } else {
+            const wrote = await recordSubmitCrossing(txId, detail?.evidence, attempt);
+            // Treat undefined (e.g. from test mocks) conservatively as written; only explicit false proves mismatch.
+            crossingAttemptMismatch = wrote === false;
+            crossingWritten = wrote !== false;
+            if (crossingAttemptMismatch && detail?.reliable !== false) {
+              throw new Error(`Attempt ${attempt.attemptId} is no longer current for transaction ${txId}`);
+            }
+          }
         } catch (err) {
           tagIfReliable(err, 'crossing_write_failed');
           throw err;
@@ -869,7 +896,37 @@ const stageStampFor =
       } catch (err) {
         // A reliable stamp is written in this realm before its submit call, so failing it keeps the write off the
         // network. A replayed one arrives after the fact and can only under-report, which the attempt's catch backs up.
-        if (detail?.reliable !== false) throw new SubmitCrossingUnrecordedError(txId, err);
+        if (detail?.reliable !== false) {
+          let crossingState: SubmitCrossingState = crossingWritten ? 'unretired' : 'unwritten';
+          if (crossingWritten && attempt !== undefined) {
+            try {
+              await markAttemptPreSubmitEndOrThrow(txId, attempt.attemptId);
+              crossingState = 'retired';
+            } catch (retireErr) {
+              console.warn(
+                `[submit-evidence] could not retire the unrecorded crossing of attempt ${attempt.attemptId} on ${txId}`,
+                retireErr
+              );
+              crossingState = 'unretired';
+            }
+          }
+          const reason = readSubmitGateRecordFailureReason(err);
+          const unrecorded = new SubmitCrossingUnrecordedError(txId, err, reason);
+          markSubmitCrossingState(unrecorded, crossingState);
+          // The recovery copy needs the vault. A lock that lands here is before the submit, as a lock at the sign is,
+          // so the row gets the same tag: the loop puts it back in the queue and does not fail it. Only when an
+          // attempt exists and any crossing this stamp wrote is retired: without an attempt, `markMayHaveSubmitted`
+          // left a row-level flag with no entry to retire.
+          if (
+            reason === 'wallet_locked' &&
+            attempt !== undefined &&
+            !crossingAttemptMismatch &&
+            crossingState !== 'unretired'
+          ) {
+            tagLockedSignReason(unrecorded, 'locked');
+          }
+          throw unrecorded;
+        }
         console.warn(`Stage stamp '${stage}' for transaction ${txId} failed; ignoring`, err);
         return;
       }
@@ -953,7 +1010,11 @@ const offscreenSubmitGate = (
         try {
           await stamp('submitting', { evidence });
         } catch (error) {
-          if (settled || hasErrorBeforeSubmit(error)) await retireBestEffort();
+          if (isSubmitCrossingUnrecorded(error)) {
+            if (hasUnretiredSubmitCrossing(error)) await retireBestEffort();
+          } else if (settled || hasErrorBeforeSubmit(error)) {
+            await retireBestEffort();
+          }
           throw error;
         }
         opened = true;
@@ -1587,7 +1648,8 @@ async function requeueTransactionForRetry(
   stage: ITransactionStage,
   cooldownSec: number,
   cause: ConsumeDeferralCause,
-  extraValues?: RequeueExtraValues
+  extraValues?: RequeueExtraValues,
+  expectedAttemptId?: string
 ): Promise<{ initiatedAt: number | undefined; nextEligibleAt: number }> {
   // A guardian recallable `send` freezes an ABSOLUTE reclaim height (syncHeight +
   // recallBlocks) and its asset when its bytes are first built, so a wrong callback
@@ -1630,8 +1692,16 @@ async function requeueTransactionForRetry(
   // intact - the exact state this clear exists to prevent, and self-perpetuating
   // once the row is picked up again. `updateTransactionStatus` Object.assigns
   // `otherValues`, so the undefined lands in the same transaction as the status.
-  const { requeued, pendingCacheUpdate } = await Repo.db.transaction('rw', Repo.transactions, async () => {
+  const { aborted, requeued, pendingCacheUpdate } = await Repo.db.transaction('rw', Repo.transactions, async () => {
     const row = await Repo.transactions.where({ id: txId }).first();
+    const nextEligibleAt = Math.floor(Date.now() / 1000) + cooldownSec;
+    if (expectedAttemptId !== undefined && row?.attemptId !== expectedAttemptId) {
+      return {
+        aborted: true,
+        requeued: { initiatedAt: row?.initiatedAt, nextEligibleAt },
+        pendingCacheUpdate: undefined
+      };
+    }
     const clearRequestBytes = txType === 'send' && row?.mayHaveSubmitted !== true;
     // The unauthorized and claimed-elsewhere budgets are wall clocks, so time this row
     // spends backing off for an UNRELATED reason would otherwise be charged against them.
@@ -1648,15 +1718,30 @@ async function requeueTransactionForRetry(
         ? { claimedElsewhereCheckUntil: row.claimedElsewhereCheckUntil + cooldownSec }
         : {})
     };
-    // Every caller requeues a pre-submit attempt, so a bridge submit claim never outlives its attempt.
+    // Every caller requeues a pre-submit attempt, so bridge submit claims, direct-switch markers, and a single-key
+    // swap's unsubmitted order note never outlive their attempt.
     await Repo.transactions.where({ id: txId }).modify(tx => {
+      if (expectedAttemptId !== undefined && tx.attemptId !== expectedAttemptId) return false;
       const ei: Record<string, unknown> | undefined = tx.extraInputs;
-      if (ei?.submitClaimed === undefined) return false;
-      const { submitClaimed: _claim, ...rest } = ei;
+      if (ei === undefined) return false;
+      const clearOrderNoteBytes =
+        tx.type === 'swap' &&
+        tx.requestBytes === undefined &&
+        tx.mayHaveSubmitted !== true &&
+        ei.orderNoteBytes !== undefined;
+      if (
+        ei.submitClaimed === undefined &&
+        ei.switchedDirectly === undefined &&
+        ei.directSwitchReason === undefined &&
+        !clearOrderNoteBytes
+      ) {
+        return false;
+      }
+      const { submitClaimed: _claim, switchedDirectly: _switched, directSwitchReason: _switchReason, ...rest } = ei;
+      if (clearOrderNoteBytes) delete rest.orderNoteBytes;
       tx.extraInputs = rest;
       return undefined;
     });
-    const nextEligibleAt = Math.floor(Date.now() / 1000) + cooldownSec;
     const rowInitiatedAt = row !== undefined && Number.isFinite(row.initiatedAt) ? row.initiatedAt : undefined;
     const rowQueuedSeq =
       row?.queuedSeq === undefined || row.queuedSeq === null
@@ -1752,8 +1837,9 @@ async function requeueTransactionForRetry(
       ...carriedDeadline,
       ...rowExtraValues
     });
-    return { requeued: { initiatedAt: row?.initiatedAt, nextEligibleAt }, pendingCacheUpdate };
+    return { aborted: false, requeued: { initiatedAt: row?.initiatedAt, nextEligibleAt }, pendingCacheUpdate };
   });
+  if (aborted) return requeued;
   if (pendingCacheUpdate !== undefined) {
     lastOneShotAbandonByTx.delete(txId);
     if (lastOneShotAbandonByTx.size >= MAX_ONE_SHOT_ABANDON_ENTRIES) {
@@ -4258,22 +4344,26 @@ const runGuardianPipeline = async (
     // deserialize on whatever the eviction had since handed to a successor.
     await setStage('executing');
     assertStillHoldingLock(hold, 'after the client build and the executing stage write');
-    const executeAtTip = async () => {
+    const executeAtTip = async (recordLeg: ProofPass['recordLeg']) => {
+      const prepareTipStartedAt = runningNow();
       await prepareGuardianTipExecution(midenClient.client, tr, () =>
         assertStillHoldingLock(hold, 'while preparing tip execution')
       );
+      recordLeg('prepare_tip', runningNow() - prepareTipStartedAt);
       assertStillHoldingLock(hold, 'before executing at the tip');
       const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
       assertStillHoldingLock(hold, 'after exact Guardian authorization verification');
       execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
+      const executeStartedAt = runningNow();
       const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
+      recordLeg('execute_request', runningNow() - executeStartedAt);
       assertStillHoldingLock(hold, 'after executing at the tip');
       assertIgnoredInputNotesConsumed(tr, () => executed.result.executedTransaction());
       return { executed, canarySubmitDeadline };
     };
-    const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed }: ProofPass) => {
+    const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed, recordLeg }: ProofPass) => {
       // Marked only here: a stage the offscreen copy posts never authors the row's stage, so it has none to misread.
-      const { executed: executedTx, canarySubmitDeadline } = await executeAtTip().catch((error: unknown) => {
+      const { executed: executedTx, canarySubmitDeadline } = await executeAtTip(recordLeg).catch((error: unknown) => {
         throw reexecuting ? markFailedReexecution(error) : error;
       });
       // Same pre-submit checks as the offscreen copy of this pipeline: an eviction
@@ -4306,9 +4396,11 @@ const runGuardianPipeline = async (
         // Local proving is deliberately unbounded - pause the lock watchdog for
         // its duration, exactly like proveWithFallback's local attempts (#775).
         const localStartedAt = performance.now();
+        const localProveLegStartedAt = runningNow();
         let provePending = true;
         try {
           provenTx = await withWasmLockWatchdogPaused(() => executedTx.prove({ prover: localProver }), hold);
+          recordLeg('prove_local', runningNow() - localProveLegStartedAt);
           provePending = false;
           reportProve({ startedAt: localStartedAt, step: 'prove_local' });
         } catch (proveError) {
@@ -4340,6 +4432,13 @@ const runGuardianPipeline = async (
         // health - and this fallback exists precisely BECAUSE delegated proving was
         // failing under load, so it is the last path that should be silent about it.
         const proveStartedAt = performance.now();
+        let activeDelegatedStart: number | undefined;
+        let anyDelegatedProverAvailable = false;
+        const flushActiveDelegatedLeg = () => {
+          if (activeDelegatedStart === undefined) return;
+          recordLeg('prove_delegated', runningNow() - activeDelegatedStart);
+          activeDelegatedStart = undefined;
+        };
         let delegatedPending = true;
         try {
           // Safe to bound here in the strongest sense available: this pipeline drives
@@ -4351,13 +4450,26 @@ const runGuardianPipeline = async (
           // deadline below rather than proving in seconds (#718). A prove a freeze broke is
           // re-proved remotely once, and never once this hold is gone (#473).
           provenTx = await proveDelegated(
-            delegatedProver => executedTx.prove(delegatedProver ? { prover: delegatedProver } : {}),
+            delegatedProver => {
+              if (delegatedProver) {
+                anyDelegatedProverAvailable = true;
+                activeDelegatedStart = runningNow();
+              } else {
+                activeDelegatedStart = undefined;
+              }
+              return executedTx.prove(delegatedProver ? { prover: delegatedProver } : {});
+            },
             'Delegated guardian prove',
-            () => assertStillHoldingLock(hold, 'before the remote re-prove')
+            () => {
+              assertStillHoldingLock(hold, 'before the remote re-prove');
+              flushActiveDelegatedLeg();
+            }
           );
+          flushActiveDelegatedLeg();
           delegatedPending = false;
           reportProve({ startedAt: proveStartedAt, step: 'prove_delegate' });
         } catch (proveError) {
+          flushActiveDelegatedLeg();
           escaped = undefined;
           annotateGuardianProving(proveError, undefined);
           // The delegated prove was the longest parking await in this hold, and the
@@ -4374,7 +4486,13 @@ const runGuardianPipeline = async (
             throw proveError;
           }
           console.warn('Delegated guardian prove failed; retrying with local prover', proveError);
-          delegatedProveFailed();
+          delegatedProveFailed(
+            !anyDelegatedProverAvailable
+              ? 'remote_unavailable'
+              : isDelegatedProveTimeoutError(proveError)
+                ? 'timeout'
+                : 'error'
+          );
           // The outage the fallback is covering for. `proveWithFallback` marks this
           // too, and without it a prover failing only on guardian operations would
           // raise no banner and produce no `service_prover` event.
@@ -4389,8 +4507,10 @@ const runGuardianPipeline = async (
             throw error;
           }
           let fallbackPending = true;
+          const fallbackProveLegStartedAt = runningNow();
           try {
             provenTx = await withWasmLockWatchdogPaused(() => executedTx.prove({ prover: fallbackProver }), hold);
+            recordLeg('prove_local', runningNow() - fallbackProveLegStartedAt);
             fallbackPending = false;
             reportProve({ startedAt: proveStartedAt, step: 'prove_fallback' });
           } catch (fallbackError) {
@@ -4427,6 +4547,7 @@ const runGuardianPipeline = async (
       getUnsettledTipReads: getUnsettledChainTipReadCount,
       assertLive: () => assertStillHoldingLock(hold, 'after reading the chain tip'),
       budgetMs: INLINE_PROOF_BUDGET_MS,
+      preferDelegated: Boolean(delegateTransaction),
       submitGate: {
         commit: async proven => {
           if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
@@ -4704,7 +4825,7 @@ const runInlineGuardianLeaf = async ({
       let preSubmitCleanlyRetired = !submittingStampInFlight;
       if (
         preSubmitCleanlyRetired &&
-        (submittingStampCompleted || isPostStampBridgeVeto(error)) &&
+        (submittingStampCompleted || isPostStampBridgeVeto(error) || hasUnretiredSubmitCrossing(error)) &&
         !submittingRetracted
       ) {
         if (attemptId === undefined) {
@@ -4716,7 +4837,7 @@ const runInlineGuardianLeaf = async ({
             onSubmittingStageRetracted?.();
           } catch {
             preSubmitCleanlyRetired = false;
-            if (isPostStampBridgeVeto(error)) onSubmittingStageRecorded?.();
+            if (isPostStampBridgeVeto(error) || hasUnretiredSubmitCrossing(error)) onSubmittingStageRecorded?.();
           }
         }
       }
@@ -7359,7 +7480,17 @@ const generateGuardianTransaction = async (
       const requestBytes = await withProposalStep('submit_serialize', async () => tr.serialize());
       if (transaction.requestBytes !== undefined) {
         preDispatchPinWritten = true;
-        await withProposalStep('submit_pin', () => pinGuardianCrossing(transaction.id, attempt));
+        const pinned = await withProposalStep('submit_pin', () => pinGuardianCrossing(transaction.id, attempt));
+        if (pinned === false) {
+          preDispatchPinWritten = false;
+          const mismatch = new Error(
+            `Attempt ${attempt.attemptId} is no longer current for transaction ${transaction.id}`
+          );
+          markSubmitGateRecordFailure(mismatch, 'crossing_write_failed');
+          const unrecorded = new SubmitCrossingUnrecordedError(transaction.id, mismatch, 'crossing_write_failed');
+          markSubmitCrossingState(unrecorded, 'unwritten');
+          throw markErrorBeforeSubmit(unrecorded);
+        }
       }
       offscreenDispatched = true;
       submitLeafEntered = true;
@@ -7446,7 +7577,9 @@ const generateGuardianTransaction = async (
     // finish before `gateShut` or `markKilledBeforeSubmit` takes effect (#2325).
     const rawGateShut = offscreenDispatched && !submitGate.opened();
     const preSubmitConfirmed =
-      (hasErrorBeforeSubmit(error) && (offscreenDispatched || !isPostStampBridgeVeto(error))) ||
+      (hasErrorBeforeSubmit(error) &&
+        (offscreenDispatched ||
+          (!isPostStampBridgeVeto(error) && !(submitStageRecorded && isSubmitCrossingUnrecorded(error))))) ||
       rawGateShut ||
       inlineSubmitNotReached ||
       isKilledBeforeSubmit(error) ||
@@ -7496,7 +7629,8 @@ const generateGuardianTransaction = async (
       !inlineSubmitNotReached &&
       !isKilledBeforeSubmit(error) &&
       (isKilledPipeline(error) ||
-        (submitStageRecorded && (!hasErrorBeforeSubmit(error) || isPostStampBridgeVeto(error))) ||
+        (submitStageRecorded &&
+          (!hasErrorBeforeSubmit(error) || isPostStampBridgeVeto(error) || isSubmitCrossingUnrecorded(error))) ||
         (offscreenDispatched && !hasErrorBeforeSubmit(error)));
     if (keptForVerdict) {
       // Recorded plain with its proposal's stamps and this attempt's id: the next proposal's settlement gate waits on
@@ -7601,7 +7735,9 @@ const generateGuardianTransaction = async (
           error: abandonError
         });
         if (
-          (hasErrorBeforeSubmit(error) && (offscreenDispatched || !isPostStampBridgeVeto(error))) ||
+          (hasErrorBeforeSubmit(error) &&
+            (offscreenDispatched ||
+              (!isPostStampBridgeVeto(error) && !(submitStageRecorded && isSubmitCrossingUnrecorded(error))))) ||
           gateShut ||
           inlineSubmitNotReached ||
           isKilledBeforeSubmit(error) ||
@@ -8028,12 +8164,16 @@ export const generateTransactionsLoop = async (
       return false;
     }
 
-    // Exclude Sepolia burns: unlock rotates `unlockId`, invalidating the burn's review.
-    // Never requeue an attempt that already crossed submit or kept a Guardian candidate.
+    // Exclude Sepolia burns (unlock rotates `unlockId`) and Epoch reviewed bridges.
+    // Never requeue an attempt that already crossed submit, kept a Guardian candidate,
+    // or a row that carries `mayHaveSubmitted`.
     if (
       !abandoned &&
+      (nextTransaction.attemptId === undefined || currentRow?.attemptId === nextTransaction.attemptId) &&
       !attemptHasCrossedOrKeptCandidate(currentRow, nextTransaction.attemptId) &&
+      currentRow?.mayHaveSubmitted !== true &&
       !isSepoliaBurn(nextTransaction) &&
+      !hasEpochReviewedOutput(nextTransaction) &&
       isLockedError(e)
     ) {
       logger.warning('Wallet locked during tx generation; requeueing tx for retry after unlock');
@@ -8042,7 +8182,8 @@ export const generateTransactionsLoop = async (
       // what `getTransactionsInProgress()` selects - so a bare `return` would pin
       // the FIFO for every account until the stuck reaper Failed this row half an
       // hour later. Nothing reached the chain: the failure is a locked vault at
-      // sign time, which is strictly pre-submit, so requeueing cannot double-spend.
+      // sign time, or at the crossing's recovery copy. Both are strictly pre-submit,
+      // so requeueing cannot double-spend.
       // Wrapped: `updateTransactionStatus` throws on an already-terminal row (a
       // concurrent cancel), and that throw must not escape the loop's catch.
       try {
@@ -8052,7 +8193,8 @@ export const generateTransactionsLoop = async (
           'syncing',
           LOCKED_REQUEUE_COOLDOWN_SEC,
           'wallet_locked',
-          candidateAbandonExtra(lockedCandidateAbandon)
+          candidateAbandonExtra(lockedCandidateAbandon),
+          nextTransaction.attemptId
         );
       } catch (requeueError) {
         logger.warning('Failed to requeue locked transaction', requeueError);

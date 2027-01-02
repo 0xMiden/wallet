@@ -483,7 +483,12 @@ describe('claim-links Level-1 messenger share engine', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockWriteSecretToClipboard.mockRejectedValue(new Error(`Clipboard unavailable ${LINK}`));
 
-    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({ shared: false, method: 'copy' });
+    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'native_failed',
+      documentFocused: 'no'
+    });
     expect(mockClipboardWrite).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     expect(warn.mock.calls).toEqual([['[claim-links] native clipboard failed']]);
@@ -510,7 +515,12 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('Clipboard unavailable'));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({ shared: false, method: 'copy' });
+    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'other',
+      documentFocused: 'no'
+    });
     expect(warn.mock.calls).toEqual([['[claim-links] web clipboard failed']]);
 
     // Non-mobile Telegram fallback when window.open is missing & navigator.share missing
@@ -525,5 +535,92 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(await shareRedPacket('telegram', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
     window.open = origOpen;
+  });
+
+  it('records only closed copy failure diagnostics for direct, fallback, missing-API, focus, and native failures', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const canary = `${LINK} 0xdeadbeef 420.50 pack-99 memo=Gift`;
+    const hasFocus = jest.spyOn(document, 'hasFocus').mockReturnValue(false);
+
+    const okResult = await shareRedPacket('copy', { url: LINK });
+    expect(okResult).toEqual({ shared: true, method: 'copy' });
+
+    const notAllowed = Object.assign(new Error(canary), { name: 'NotAllowedError' });
+    jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(notAllowed);
+    const copyFailed = await shareRedPacket('copy', { url: LINK });
+    expect(copyFailed).toEqual({
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'not_allowed',
+      documentFocused: 'no'
+    });
+
+    hasFocus.mockReturnValue(true);
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: jest.fn().mockRejectedValueOnce(new Error(`share fail ${canary}`))
+    });
+    jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new TypeError(canary));
+    const fallbackFailed = await shareRedPacket('system', { url: LINK });
+    expect(fallbackFailed).toEqual({
+      shared: false,
+      method: 'copy-fallback',
+      copyFailureReason: 'type_error',
+      documentFocused: 'yes'
+    });
+
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    const securityError = Object.assign(new Error(canary), { name: 'SecurityError' });
+    jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(securityError);
+    const messengerFallbackFailed = await shareRedPacket('telegram', { url: LINK });
+    expect(messengerFallbackFailed).toEqual({
+      shared: false,
+      method: 'copy-fallback',
+      copyFailureReason: 'security_error',
+      documentFocused: 'yes'
+    });
+
+    hasFocus.mockImplementation(() => {
+      throw new Error(canary);
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    const unavailable = await shareRedPacket('copy', { url: LINK });
+    expect(unavailable).toEqual({
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'clipboard_api_unavailable',
+      documentFocused: 'unavailable'
+    });
+
+    const originalHasFocus = Object.getOwnPropertyDescriptor(document, 'hasFocus');
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: undefined });
+    try {
+      const noFocusFn = await shareRedPacket('copy', { url: LINK });
+      expect(noFocusFn).toEqual({
+        shared: false,
+        method: 'copy',
+        copyFailureReason: 'clipboard_api_unavailable',
+        documentFocused: 'unavailable'
+      });
+    } finally {
+      if (originalHasFocus) Object.defineProperty(document, 'hasFocus', originalHasFocus);
+      else Reflect.deleteProperty(document, 'hasFocus');
+    }
+
+    mockIsMobile.mockReturnValue(true);
+    jest.spyOn(document, 'hasFocus').mockReturnValue(true);
+    mockWriteSecretToClipboard.mockRejectedValueOnce(new Error(canary));
+    const nativeFailed = await shareRedPacket('copy', { url: LINK });
+    expect(nativeFailed).toEqual({
+      shared: false,
+      method: 'copy',
+      copyFailureReason: 'native_failed',
+      documentFocused: 'yes'
+    });
+
+    expect(warn).toHaveBeenCalledTimes(5);
+    for (const call of warn.mock.calls) {
+      expect(JSON.stringify(call)).not.toMatch(/v=1&p=|0xdeadbeef|420\.50|pack-99|memo=Gift/);
+    }
   });
 });

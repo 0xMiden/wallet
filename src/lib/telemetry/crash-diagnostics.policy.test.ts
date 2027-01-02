@@ -118,8 +118,12 @@ import {
   PROOF_FRESHNESS_REEXECUTIONS,
   PROOF_FRESHNESS_TIMEOUT_PATHS,
   PROOF_FRESHNESS_UNSETTLED_TIP_READS,
+  STALE_PROOF_DOMINANT_LEGS,
+  STALE_PROOF_FALLBACK_REASONS,
   STALE_PROOF_PACES,
+  STALE_PROOF_PASS_PROVERS,
   STALE_PROOF_PHASES,
+  STALE_PROOF_PRIOR_PHASES,
   STALE_PROOF_REASONS,
   STALE_PROOF_REEXECUTIONS
 } from './proof-freshness-diagnostics';
@@ -218,7 +222,10 @@ import {
   PERPS_FUNDING_QUOTE_FAILURES,
   PERPS_FUNDING_QUOTE_PRODUCERS,
   PREDICTIONS_ERROR_CODES,
-  PREDICTIONS_WITHDRAW_PRODUCERS
+  PREDICTIONS_WITHDRAW_PRODUCERS,
+  RED_PACKET_COPY_FAILURE_REASONS,
+  RED_PACKET_COPY_METHODS,
+  RED_PACKET_DOCUMENT_FOCUSED
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
@@ -314,6 +321,10 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the stale-proof gate phase', STALE_PROOF_PHASES],
   ['the stale-proof re-executions', STALE_PROOF_REEXECUTIONS],
   ['the stale-proof prove pace', STALE_PROOF_PACES],
+  ['the stale-proof pass prover', STALE_PROOF_PASS_PROVERS],
+  ['the stale-proof fallback reason', STALE_PROOF_FALLBACK_REASONS],
+  ['the stale-proof dominant leg', STALE_PROOF_DOMINANT_LEGS],
+  ['the stale-proof prior phase', STALE_PROOF_PRIOR_PHASES],
   ['the proposal-creation API', PROPOSAL_CREATE_APIS],
   ['the proposal-creation error family', PROPOSAL_CREATE_WIRE_FAMILIES],
   ['the consume-note verification failure reason', PROPOSAL_CREATE_NOTE_VERIFY_REASONS],
@@ -460,7 +471,10 @@ it.each([
   ['perpsFundingQuoteFailure', PERPS_FUNDING_QUOTE_FAILURES],
   ['bridgeDepositSubmitProducer', BRIDGE_DEPOSIT_SUBMIT_PRODUCERS],
   ['bridgeSourceRoute', BRIDGE_SOURCE_ROUTES],
-  ['dappApprovalRequestType', DAPP_APPROVAL_REQUEST_TYPES]
+  ['dappApprovalRequestType', DAPP_APPROVAL_REQUEST_TYPES],
+  ['copyMethod', RED_PACKET_COPY_METHODS],
+  ['copyFailureReason', RED_PACKET_COPY_FAILURE_REASONS],
+  ['documentFocused', RED_PACKET_DOCUMENT_FOCUSED]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -571,6 +585,10 @@ it('sends the closed submit report under names and values the default scrub leav
     'proofFreshnessElapsedBucket',
     'proofFreshnessReexecution',
     'proofFreshnessUnsettledTipReads',
+    'staleProofPassProver',
+    'staleProofFallbackReason',
+    'staleProofDominantLeg',
+    'staleProofPriorPhase',
     'storageFailureReason',
     'storageFailureKind',
     'storageFailurePhase',
@@ -599,6 +617,9 @@ it('sends the closed submit report under names and values the default scrub leav
     'bridgeDepositSubmitProducer',
     'bridgeSourceRoute',
     'dappApprovalRequestType',
+    'copyMethod',
+    'copyFailureReason',
+    'documentFocused',
     'epochExecutePhase',
     'epochExecuteTransportError',
     'epochSolveSubstep',
@@ -643,6 +664,10 @@ it('sends the closed submit report under names and values the default scrub leav
     ...PROOF_FRESHNESS_ELAPSED_BUCKETS,
     ...PROOF_FRESHNESS_REEXECUTIONS,
     ...PROOF_FRESHNESS_UNSETTLED_TIP_READS,
+    ...STALE_PROOF_PASS_PROVERS,
+    ...STALE_PROOF_FALLBACK_REASONS,
+    ...STALE_PROOF_DOMINANT_LEGS,
+    ...STALE_PROOF_PRIOR_PHASES,
     ...WALLET_STORAGE_FAILURE_REASONS,
     ...WALLET_STORAGE_FAILURE_KINDS,
     ...WALLET_STORAGE_FAILURE_PHASES,
@@ -670,6 +695,9 @@ it('sends the closed submit report under names and values the default scrub leav
     ...BRIDGE_DEPOSIT_SUBMIT_PRODUCERS,
     ...BRIDGE_SOURCE_ROUTES,
     ...DAPP_APPROVAL_REQUEST_TYPES,
+    ...RED_PACKET_COPY_METHODS,
+    ...RED_PACKET_COPY_FAILURE_REASONS,
+    ...RED_PACKET_DOCUMENT_FOCUSED,
     ...EPOCH_EXECUTE_PHASES,
     ...EPOCH_EXECUTE_TRANSPORT_ERRORS,
     ...EPOCH_SOLVE_SUBSTEPS,

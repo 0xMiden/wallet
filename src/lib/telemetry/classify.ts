@@ -19,6 +19,12 @@ const STORAGE = /quota|indexeddb|objectstore|(?:^|[^a-z])store/;
 const NON_STORAGE_CONSUME_NOTES =
   /consume_notes: note [^\s:]+ could not be authenticated: (?:its inclusion proof was imported but the local store could not verify it against the chain even after a sync|the local store holds no inclusion proof to pin it with)|consume_notes legacy verification: note not found in local store:/g;
 
+// SubmitCrossingUnrecordedError embeds a closed gate-failure code such as
+// "(retain_network_changed)" in its message, which would otherwise match
+// keyword checks like "network". Strip only that closed parenthetical so
+// surrounding error text still classifies normally.
+const SUBMIT_CROSSING_REASON = /(could not record its submit crossing) \([a-z_]+\)(, so it stopped before its submit)/g;
+
 /**
  * Map an error to a broad category. The message is inspected but NEVER
  * returned — the return type is a closed union, so no caught text can reach
@@ -34,8 +40,9 @@ const NON_STORAGE_CONSUME_NOTES =
  * `invalid` appears inside many more specific messages.
  */
 export function classifyError(error: unknown): TelemetryErrorKind {
-  const message = messageOf(error);
-  if (message === null) return 'unknown';
+  const rawMessage = messageOf(error);
+  if (rawMessage === null) return 'unknown';
+  const message = rawMessage.replace(SUBMIT_CROSSING_REASON, '$1$2');
 
   if (message.includes('timed out') || message.includes('timeout')) return 'timeout';
   if (message.includes('failed to fetch') || message.includes('network')) return 'network';
