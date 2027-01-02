@@ -1174,6 +1174,8 @@ interface TaggedBigInt {
 }
 
 const BYTES_TAG = '$bytes';
+const RECOVERY_ENCODING_KEY = '$recoveryEncoding';
+const RECOVERY_ENCODING_V2 = 2;
 
 interface TaggedBytes {
   [BYTES_TAG]: string;
@@ -1534,7 +1536,10 @@ export function serializeRecoveryTransfer(row: ITransaction, nowSeconds?: number
       compact.delegatedOutputNotes = delegatedOutputNotes;
     }
   }
-  return JSON.stringify(mapValues(compact, (value, key) => toSerializable(value, key, 0, false, true)));
+  return JSON.stringify({
+    ...mapValues(compact, (value, key) => toSerializable(value, key, 0, false, true)),
+    [RECOVERY_ENCODING_KEY]: RECOVERY_ENCODING_V2
+  });
 }
 
 export function deserializeRecoveryTransfers(
@@ -1542,9 +1547,17 @@ export function deserializeRecoveryTransfers(
   canRestore: (accountId: string) => boolean
 ): ITransaction[] {
   return Object.entries(transfers).map(([id, value]) => {
-    const row = mapValues(JSON.parse(value), (entry, key) =>
-      fromSerializable(entry, key, 0, true)
-    ) as unknown as ITransaction;
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Invalid retained transfer');
+    }
+    const allowBase64Bytes = Reflect.get(parsed, RECOVERY_ENCODING_KEY) === RECOVERY_ENCODING_V2;
+    const decoded: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (key === RECOVERY_ENCODING_KEY) continue;
+      decoded[key] = fromSerializable(entry, key, 0, allowBase64Bytes);
+    }
+    const row = decoded as unknown as ITransaction;
     if (row.id !== id || typeof row.accountId !== 'string' || !canRestore(row.accountId)) {
       throw new Error('Invalid retained transfer');
     }

@@ -4322,8 +4322,10 @@ describe('recovery transfer compact serialization', () => {
     });
     const compactOnlyRaw = serializeRecoveryTransfer(compactOnlyRow);
     const compactOnlyParsed = JSON.parse(compactOnlyRaw);
+    expect(compactOnlyParsed.$recoveryEncoding).toBe(2);
+    const { $recoveryEncoding: _enc, ...legacyBase } = compactOnlyParsed;
     const legacyRaw = JSON.stringify({
-      ...compactOnlyParsed,
+      ...legacyBase,
       requestBytes: Array.from(requestBytes),
       extraInputs: { orderNoteBytes: Array.from(orderNoteBytes) }
     });
@@ -4331,6 +4333,7 @@ describe('recovery transfer compact serialization', () => {
 
     const [fromCompact] = deserializeRecoveryTransfers({ [swapRow.id]: compactRaw }, () => true);
     const [fromLegacy] = deserializeRecoveryTransfers({ [compactOnlyRow.id]: legacyRaw }, () => true);
+    expect('$recoveryEncoding' in (fromCompact ?? {})).toBe(false);
     expect(fromCompact?.requestBytes).toEqual(requestBytes);
     expect(fromCompact?.extraInputs.orderNoteBytes).toEqual(orderNoteBytes);
     expect(fromCompact?.extraInputs.customBytes).toEqual(customBytes);
@@ -4368,7 +4371,7 @@ describe('recovery transfer compact serialization', () => {
 
   it('rejects invalid and non-canonical tagged $bytes envelopes in deserializeRecoveryTransfers', () => {
     const row = baseRow({ type: 'swap', displayIcon: 'SWAP' });
-    const withRequestBytes = (requestBytes: unknown) => JSON.stringify({ ...row, requestBytes });
+    const withRequestBytes = (requestBytes: unknown) => JSON.stringify({ ...row, $recoveryEncoding: 2, requestBytes });
     // 'AB==' has non-zero unused padding bits (decodes to [0x00] whose canonical base64 is 'AA==').
     for (const bad of ['not-base64!', 'AAA', 'AB==', 'A=AA']) {
       expect(() => deserializeRecoveryTransfers({ [row.id]: withRequestBytes({ $bytes: bad }) }, () => true)).toThrow(
@@ -4378,8 +4381,30 @@ describe('recovery transfer compact serialization', () => {
     expect(() => deserializeRecoveryTransfers({ [row.id]: withRequestBytes({ $bytes: '' }) }, () => true)).toThrow(
       /not a byte array/
     );
-    const valid = JSON.stringify({ ...row, extraInputs: { orderNoteBytes: { $bytes: 'AB==' } } });
+    const valid = JSON.stringify({
+      ...row,
+      $recoveryEncoding: 2,
+      extraInputs: { orderNoteBytes: { $bytes: 'AB==' } }
+    });
     expect(() => deserializeRecoveryTransfers({ [row.id]: valid }, () => true)).toThrow(/canonical base64/);
+  });
+
+  it('preserves literal $bytes and $bytes$ objects on legacy unmarked recovery transfers and rejects non-objects', () => {
+    const row = baseRow({ id: 'tx-legacy-literals', type: 'swap', displayIcon: 'SWAP' });
+    const unmarked = JSON.stringify({
+      ...row,
+      extraInputs: {
+        canonicalLiteral: { $bytes: 'AQID' },
+        invalidLiteral: { $bytes: 'not-base64!' },
+        escapedLiteral: { $bytes$: 'nested' }
+      }
+    });
+    const [decoded] = deserializeRecoveryTransfers({ [row.id]: unmarked }, () => true);
+    expect(decoded?.extraInputs?.canonicalLiteral).toEqual({ $bytes: 'AQID' });
+    expect(decoded?.extraInputs?.invalidLiteral).toEqual({ $bytes: 'not-base64!' });
+    expect(decoded?.extraInputs?.escapedLiteral).toEqual({ $bytes$: 'nested' });
+    expect(() => deserializeRecoveryTransfers({ [row.id]: '[]' }, () => true)).toThrow(/Invalid retained transfer/);
+    expect(() => deserializeRecoveryTransfers({ [row.id]: 'null' }, () => true)).toThrow(/Invalid retained transfer/);
   });
 
   it('keeps exportDb/importDb using number arrays and does not decode base64 strings or tagged $bytes', async () => {
@@ -4472,7 +4497,11 @@ describe('recovery transfer compact serialization', () => {
       expect(parsed.delegatedOutputNotes).toBeUndefined();
     }
 
-    const badDelegated = JSON.stringify({ ...activeSend, delegatedNoteFileBytes: { $bytes: 'AB==' } });
+    const badDelegated = JSON.stringify({
+      ...activeSend,
+      $recoveryEncoding: 2,
+      delegatedNoteFileBytes: { $bytes: 'AB==' }
+    });
     expect(() => deserializeRecoveryTransfers({ [activeSend.id]: badDelegated }, () => true)).toThrow(
       /canonical base64/
     );

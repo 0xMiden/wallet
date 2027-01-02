@@ -440,6 +440,7 @@ test('self-heals legacy snapshots to tagged $bytes, enforces 4 MiB Tier-3 evicti
       initiatedAt: now - 200_000,
       completedAt: now - 199_900,
       displayIcon: 'SWAP',
+      $recoveryEncoding: 2,
       extraInputs: {
         orderId: 'ord-e2e',
         orderNoteBytes: { $bytes: orderBytesB64 },
