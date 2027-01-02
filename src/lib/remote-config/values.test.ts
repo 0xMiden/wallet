@@ -33,7 +33,9 @@ import {
   getRelayChain,
   getRelayConfig,
   getPerpsConfig,
+  getPrivateBridgeConfig,
   getPrivateSwapOrdersEnabled,
+  selectPrivateBridgeConfig,
   selectPrivateSwapOrdersEnabled,
   selectPerpsConfig,
   selectPerpsRelayConfig,
@@ -465,6 +467,34 @@ describe('the encrypted backup base URL', () => {
     expect(getBackupBaseUrl()).toBe(BACKUP_URL);
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
     expect(getBackupBaseUrl()).toBeNull();
+  });
+});
+
+describe('the private bridge', () => {
+  const privateBridge = {
+    baseUrl: 'https://private-bridge.example.org',
+    passthroughId: '0xbd89649957b1359162fe01cbec20b5',
+    crowd: [
+      { hours: 1, typical: 2, quiet: 1 },
+      { hours: 24, typical: 60, quiet: 30 }
+    ]
+  };
+  const withSwitch = (enabled: boolean | undefined) =>
+    snapshot({ ...CONFIG, features: { ...CONFIG.features, privateBridge: enabled }, privateBridge });
+
+  it('selects the section only while the switch is on', () => {
+    expect(selectPrivateBridgeConfig(withSwitch(true))).toBe(privateBridge);
+    expect(selectPrivateBridgeConfig(withSwitch(false))).toBeNull();
+    expect(selectPrivateBridgeConfig(withSwitch(undefined))).toBeNull();
+    expect(selectPrivateBridgeConfig(snapshot())).toBeNull();
+    expect(selectPrivateBridgeConfig(EMPTY)).toBeNull();
+  });
+
+  it("reads this realm's section without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(withSwitch(true));
+    expect(getPrivateBridgeConfig()).toBe(privateBridge);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getPrivateBridgeConfig()).toBeNull();
   });
 });
 
