@@ -65,6 +65,13 @@ describe('shared helpers', () => {
       const decoded = b64ToU8(encoded);
       expect(decoded).toEqual(original);
     });
+
+    it('roundtrips multi-chunk array matching Buffer base64 across 0x8000-byte slices', () => {
+      const original = Uint8Array.from({ length: 0x8000 * 3 + 17 }, (_, i) => (i * 31 + 7) % 256);
+      const encoded = u8ToB64(original);
+      expect(encoded).toBe(Buffer.from(original).toString('base64'));
+      expect(b64ToU8(encoded)).toEqual(original);
+    });
   });
 
   describe('bytesToHex', () => {

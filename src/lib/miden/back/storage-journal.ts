@@ -1,4 +1,5 @@
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import {
   markSubmitGateRecordFailure,
@@ -7,12 +8,57 @@ import {
 import type { WalletStorageRecoveryJournalStep } from 'lib/telemetry/storage-recovery-contract';
 
 import { inStorageTurn } from '../front/storage';
-import { decryptJson, encryptJson, type EncryptedPayload } from '../passworder';
+import { decryptBytes, encryptBytes, type EncryptedPayload } from '../passworder';
 import type { PersistedSpendingLimit } from '../spending-limits/types';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
 const TURN = 'miden_recovery_v1';
-const MAX_BYTES = 1536 * 1024;
+export const DEFAULT_JOURNAL_MAX_BYTES = 1536 * 1024;
+export const EXTENSION_JOURNAL_MAX_BYTES = 4 * 1024 * 1024;
+
+export function getStorageJournalMaxBytes(): number {
+  return isExtension() ? EXTENSION_JOURNAL_MAX_BYTES : DEFAULT_JOURNAL_MAX_BYTES;
+}
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+export function serializedSnapshotByteLength(snapshot: Snapshot): number {
+  return textEncoder.encode(JSON.stringify(snapshot)).byteLength;
+}
+
+export function recoverySnapshotByteLength(data: RecoveryData, network: string): number {
+  return serializedSnapshotByteLength({
+    ...data,
+    version: 1,
+    network,
+    generation: Number.MAX_SAFE_INTEGER
+  });
+}
+
+function jsonStringUpperBound(value: string): number {
+  return value.length * 6 + 2;
+}
+
+export function recoverySnapshotByteLengthUpperBound(data: RecoveryData, network: string): number {
+  let total = 128 + jsonStringUpperBound(network);
+  if (data.walletStoreGeneration !== undefined) {
+    total += 28 + jsonStringUpperBound(data.walletStoreGeneration);
+  }
+  for (const account of data.accounts) {
+    total += 24 + jsonStringUpperBound(account.id) + jsonStringUpperBound(account.state);
+  }
+  for (const note of data.notes) {
+    total += jsonStringUpperBound(note) + 1;
+  }
+  for (const [id, raw] of Object.entries(data.transfers)) {
+    total += jsonStringUpperBound(id) + jsonStringUpperBound(raw) + 2;
+  }
+  if (data.limits.length > 0) {
+    total += textEncoder.encode(JSON.stringify(data.limits)).byteLength + 1;
+  }
+  return total;
+}
 
 type StorageJournalRetainReason = Extract<
   OffscreenGuardianSubmitGateFailureReason,
@@ -84,7 +130,7 @@ function sameRecoveryData(previous: RecoveryData, next: RecoveryData): boolean {
 
 class JournalCapacityError extends WalletStorageUnavailableError {}
 
-function validate(snapshot: Snapshot, { capacityError }: { capacityError?: () => Error } = {}): Snapshot {
+function validateSchema(snapshot: Snapshot): Snapshot {
   if (
     snapshot?.version !== 1 ||
     !Number.isSafeInteger(snapshot.generation) ||
@@ -102,9 +148,6 @@ function validate(snapshot: Snapshot, { capacityError }: { capacityError?: () =>
   ) {
     throw new WalletStorageUnavailableError();
   }
-  if (new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > MAX_BYTES) {
-    throw capacityError ? capacityError() : new WalletStorageUnavailableError();
-  }
   return snapshot;
 }
 
@@ -112,13 +155,28 @@ export class StorageJournal {
   constructor(private readonly key: CryptoKey) {}
 
   private async current(network: string, head: string, slots: string[]): Promise<Snapshot | undefined> {
-    const values = await getStorageProvider().get([head, ...slots]);
-    const generation = values[head];
-    if (generation === 0 || (generation === undefined && slots.every(slot => values[slot] === undefined))) return;
+    const storage = getStorageProvider();
+    const generation = (await storage.get([head]))[head];
+    if (generation === 0) return;
+    if (generation === undefined) {
+      const slotValues = await storage.get(slots);
+      if (slots.every(slot => slotValues[slot] === undefined)) return;
+      throw new WalletStorageUnavailableError();
+    }
     if (!Number.isSafeInteger(generation) || generation < 1) throw new WalletStorageUnavailableError();
-    const value: EncryptedPayload | undefined = values[slots[generation % slots.length]!];
+    const slot = slots[generation % slots.length]!;
+    const value: EncryptedPayload | undefined = (await storage.get([slot]))[slot];
     if (!value) throw new WalletStorageUnavailableError();
-    const snapshot = validate(await decryptJson(value, this.key));
+    const decrypted = await decryptBytes(value, this.key);
+    if (decrypted.byteLength > getStorageJournalMaxBytes()) throw new WalletStorageUnavailableError();
+    let parsed: Snapshot;
+    try {
+      parsed = JSON.parse(textDecoder.decode(decrypted));
+    } catch (err) {
+      console.error('Failed to parse decrypted JSON:', err);
+      throw new Error('Decryption succeeded but JSON parsing failed.');
+    }
+    const snapshot = validateSchema(parsed);
     if (snapshot.network !== network || snapshot.generation !== generation) throw new WalletStorageUnavailableError();
     return snapshot;
   }
@@ -171,26 +229,23 @@ export class StorageJournal {
         assertSession();
         failureReason = 'journal_write_failed';
         stepFailureReason = 'retain_journal_validate';
-        const snapshot = validate(
-          {
-            ...data,
-            version: 1,
-            network,
-            generation: (previous?.generation ?? 0) + 1
-          },
-          {
-            capacityError: () => {
-              failureReason = null;
-              stepFailureReason = 'retain_journal_capacity';
-              return new JournalCapacityError();
-            }
-          }
-        );
+        const snapshot = validateSchema({
+          ...data,
+          version: 1,
+          network,
+          generation: (previous?.generation ?? 0) + 1
+        });
         if (previous && sameRecoveryData(previous, snapshot)) return;
+        const encoded = textEncoder.encode(JSON.stringify(snapshot));
+        if (encoded.byteLength > getStorageJournalMaxBytes()) {
+          failureReason = null;
+          stepFailureReason = 'retain_journal_capacity';
+          throw new JournalCapacityError();
+        }
 
         const slot = slots[snapshot.generation % slots.length]!;
         stepFailureReason = 'retain_journal_encrypt';
-        const value = await encryptJson(snapshot, this.key);
+        const value = await encryptBytes(encoded, this.key);
         stepFailureReason = 'retain_storage_write';
         const storage = getStorageProvider();
         assertSession();

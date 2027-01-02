@@ -14,6 +14,9 @@ const DAY_SECONDS = 24 * 60 * 60;
 /** The only rolling window, and so the bound on the history read. */
 export const MAX_WINDOW_SECONDS = DAY_SECONDS;
 
+/** Maximum lifetime of a user-approved spending-limit breach authorization. */
+export const MAX_AUTHORIZATION_LIFETIME_SECONDS = 2 * 60;
+
 const OUTGOING_TYPES: ReadonlySet<ITransactionType> = new Set([
   'send',
   'swap',

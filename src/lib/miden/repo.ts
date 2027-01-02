@@ -11,6 +11,7 @@ import Dexie, {
 } from 'dexie';
 
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import {
   annotateCrash,
   snapshotCrashDiagnostics,
@@ -41,6 +42,8 @@ import {
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
 import { observeWalletStorageError, WalletStorageUnavailableError } from './storage-health';
+import { PROOF_FRESHNESS_UNKNOWN_ERROR, STALE_PROOF_ERROR } from './transaction/constants';
+import { RETRY_WINDOW_SECONDS, VERIFY_DELAYS_SECONDS } from './transaction/note-delivery-window';
 import type { orderFromSavedRequest } from './transaction/pinned-replay-check';
 import type { RowJudgement } from './transaction/reconcile-judge';
 import { evidenceKey } from './transaction/verdict-rules';
@@ -1171,6 +1174,22 @@ interface TaggedBigInt {
   [BIGINT_TAG]: string;
 }
 
+const BYTES_TAG = '$bytes';
+const RECOVERY_ENCODING_KEY = '$recoveryEncoding';
+const RECOVERY_ENCODING_V2 = 2;
+const SEPOLIA_CHAIN_ID = 11155111;
+
+export function isV2RecoveryTransfer(parsed: object): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(parsed, RECOVERY_ENCODING_KEY) &&
+    Reflect.get(parsed, RECOVERY_ENCODING_KEY) === RECOVERY_ENCODING_V2
+  );
+}
+
+interface TaggedBytes {
+  [BYTES_TAG]: string;
+}
+
 /**
  * `$bigint$`, `$bigint$$`, … — the escaped forms of real data that happens to
  * have the tag's exact shape.
@@ -1184,6 +1203,9 @@ interface TaggedBigInt {
  * reversible at every nesting level, so no object can be mistaken for a tag.
  */
 const ESCAPED_BIGINT_TAG = /^\$bigint\$+$/;
+
+/** Same collision-free escaping scheme as `ESCAPED_BIGINT_TAG`, for tagged recovery `$bytes` envelopes. */
+const ESCAPED_BYTES_TAG = /^\$bytes\$+$/;
 
 /**
  * Only a canonical decimal integer is a tag this code wrote — `toString()` on a
@@ -1210,11 +1232,17 @@ const isTaggedBigInt = (value: object): value is TaggedBigInt => {
   return typeof tagged === 'string' && CANONICAL_BIGINT.test(tagged);
 };
 
+export const isTaggedBytes = (value: object): value is TaggedBytes => {
+  if (soleKeyOf(value) !== BYTES_TAG) return false;
+  const tagged: unknown = Reflect.get(value, BYTES_TAG);
+  return typeof tagged === 'string' && tagged.length > 0;
+};
+
 /**
  * Byte fields are written as plain number arrays (`toSerializable` turns every
  * `Uint8Array` into one) and restored by name.
  */
-const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes', 'orderNoteBytes']);
+const BYTE_FIELDS = new Set(['requestBytes', 'resultBytes', 'orderNoteBytes', 'delegatedNoteFileBytes']);
 
 /**
  * A transaction row nests two or three levels. The bound exists so a malformed
@@ -1242,12 +1270,35 @@ const bytesFromArray = (value: unknown[], key: string): Uint8Array => {
   return Uint8Array.from(value);
 };
 
-const toSerializable = (value: unknown, key?: string, depth = 0, withinBridgeOperation = false): unknown => {
+const CANONICAL_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+const bytesFromBase64 = (value: string, key: string): Uint8Array => {
+  if (!CANONICAL_BASE64.test(value)) {
+    throw new Error(`importDb: ${key} is not valid base64`);
+  }
+  const decoded = b64ToU8(value);
+  if (u8ToB64(decoded) !== value) {
+    throw new Error(`importDb: ${key} is not canonical base64`);
+  }
+  return decoded;
+};
+
+const toSerializable = (
+  value: unknown,
+  key?: string,
+  depth = 0,
+  withinBridgeOperation = false,
+  bytesAsBase64 = false
+): unknown => {
   const bridgeOperation = withinBridgeOperation || key === 'bridgeOperation';
   if (depth > MAX_WALK_DEPTH) throw new Error('exportDb: transaction row nested too deeply');
   if (typeof value === 'bigint') return { [BIGINT_TAG]: value.toString() };
-  if (value instanceof Uint8Array) return Array.from(value);
-  if (Array.isArray(value)) return value.map(entry => toSerializable(entry, undefined, depth + 1, bridgeOperation));
+  if (value instanceof Uint8Array) {
+    return bytesAsBase64 && value.byteLength > 0 ? { [BYTES_TAG]: u8ToB64(value) } : Array.from(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(entry => toSerializable(entry, undefined, depth + 1, bridgeOperation, bytesAsBase64));
+  }
   if (typeof value === 'object' && value !== null) {
     // Native asset scopes contain the private wallet RPC too; export history, never local source authority.
     const mapped = Object.fromEntries(
@@ -1261,12 +1312,20 @@ const toSerializable = (value: unknown, key?: string, depth = 0, withinBridgeOpe
                 (key === 'nativeAsset' && entryKey === 'scope')
               ))
         )
-        .map(([entryKey, entry]) => [entryKey, toSerializable(entry, entryKey, depth + 1, bridgeOperation)])
+        .map(([entryKey, entry]) => [
+          entryKey,
+          toSerializable(entry, entryKey, depth + 1, bridgeOperation, bytesAsBase64)
+        ])
     );
     const sole = soleKeyOf(mapped);
     // Real data wearing the tag's shape, escaped so the import walk gives it
     // back rather than reading it as a number this code wrote.
-    if (sole !== undefined && (sole === BIGINT_TAG || ESCAPED_BIGINT_TAG.test(sole))) {
+    if (
+      sole !== undefined &&
+      (sole === BIGINT_TAG ||
+        ESCAPED_BIGINT_TAG.test(sole) ||
+        (bytesAsBase64 && (sole === BYTES_TAG || ESCAPED_BYTES_TAG.test(sole))))
+    ) {
       return { [`${sole}$`]: mapped[sole] };
     }
     return mapped;
@@ -1274,22 +1333,25 @@ const toSerializable = (value: unknown, key?: string, depth = 0, withinBridgeOpe
   return value;
 };
 
-const fromSerializable = (value: unknown, key?: string, depth = 0): unknown => {
+const fromSerializable = (value: unknown, key?: string, depth = 0, allowBase64Bytes = false): unknown => {
   if (depth > MAX_WALK_DEPTH) throw new Error('importDb: dump nested too deeply');
   const isByteField = key !== undefined && BYTE_FIELDS.has(key);
   if (Array.isArray(value)) {
     // Legacy dumps stored byte arrays untagged, so they are restored by name.
     if (isByteField) return bytesFromArray(value, key);
-    return value.map(entry => fromSerializable(entry, undefined, depth + 1));
+    return value.map(entry => fromSerializable(entry, undefined, depth + 1, allowBase64Bytes));
   }
   if (typeof value === 'object' && value !== null) {
     if (isTaggedBigInt(value)) return BigInt(value[BIGINT_TAG]);
+    if (allowBase64Bytes && isTaggedBytes(value)) return bytesFromBase64(value[BYTES_TAG], key ?? BYTES_TAG);
     if (isByteField) throw new Error(`importDb: ${key} is not a byte array`);
     const sole = soleKeyOf(value);
-    if (sole !== undefined && ESCAPED_BIGINT_TAG.test(sole)) {
-      return { [sole.slice(0, -1)]: fromSerializable(Reflect.get(value, sole), undefined, depth + 1) };
+    if (sole !== undefined && (ESCAPED_BIGINT_TAG.test(sole) || (allowBase64Bytes && ESCAPED_BYTES_TAG.test(sole)))) {
+      return {
+        [sole.slice(0, -1)]: fromSerializable(Reflect.get(value, sole), undefined, depth + 1, allowBase64Bytes)
+      };
     }
-    return mapValues(value, (entry, entryKey) => fromSerializable(entry, entryKey, depth + 1));
+    return mapValues(value, (entry, entryKey) => fromSerializable(entry, entryKey, depth + 1, allowBase64Bytes));
   }
   return value;
 };
@@ -1400,9 +1462,150 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
   };
 };
 
-export function serializeRecoveryTransfer(row: ITransaction): string {
-  const { dappOrigins: _origins, resultBytes: _result, ...rest } = row;
-  return JSON.stringify(mapValues(rest, toSerializable));
+const allOwedAcked = (row: ITransaction): boolean => {
+  const owed = row.relayNoteIds ?? row.outputNoteIds ?? [];
+  if (owed.length === 0) return false;
+  if (row.relayAckedNoteIds === undefined) return row.noteDelivery === 'relayed';
+  const acked = new Set(row.relayAckedNoteIds);
+  return owed.every(noteId => acked.has(noteId));
+};
+
+const verifyPushesDone = (row: ITransaction): boolean => {
+  const stored = Math.trunc(row.relayVerifyPushes ?? 0);
+  return !Number.isFinite(stored) || stored >= VERIFY_DELAYS_SECONDS.length;
+};
+
+export const isUnresolvedRecoveryCrossing = (row: object): boolean =>
+  Reflect.get(row, 'restoredFromBackup') !== true &&
+  Reflect.get(row, 'mayHaveSubmitted') === true &&
+  Reflect.get(row, 'status') !== ITransactionStatus.Completed &&
+  Reflect.get(row, 'neverCommittedAt') === undefined;
+
+const hasRequeueableRequestBytes = (row: ITransaction): boolean => {
+  switch (row.type) {
+    case 'swap':
+    case 'execute':
+      return true;
+    case 'bridged-send': {
+      const provider = row.extraInputs?.provider;
+      return provider === 'agglayer' || provider === 'usdcx' || provider === undefined;
+    }
+    case 'send':
+      return (
+        row.extraInputs?.claimPacket !== undefined ||
+        Boolean(row.extraInputs?.recallBlocks) ||
+        row.extraInputs?.calendarRecallTarget !== undefined
+      );
+    default:
+      return false;
+  }
+};
+
+export const hasActiveNoteDelivery = (
+  row: ITransaction,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): boolean => {
+  if (
+    row.restoredFromBackup === true ||
+    row.noteDelivery === undefined ||
+    row.noteDelivery === 'confirmed' ||
+    row.relayRetriesStopped === true ||
+    (row.noteDelivery === 'relayed' && allOwedAcked(row) && verifyPushesDone(row))
+  ) {
+    return false;
+  }
+  const referenceAt = row.completedAt ?? row.initiatedAt;
+  return !(
+    typeof referenceAt === 'number' &&
+    Number.isFinite(referenceAt) &&
+    nowSeconds - referenceAt > RETRY_WINDOW_SECONDS
+  );
+};
+
+export const hasActiveDelegatedDelivery = (row: ITransaction, nowSeconds?: number): boolean =>
+  row.type === 'send' && hasActiveNoteDelivery(row, nowSeconds);
+
+const needsAgglayerExitBackfill = (row: ITransaction): boolean =>
+  row.restoredFromBackup !== true &&
+  row.type === 'bridged-send' &&
+  row.extraInputs?.provider === 'agglayer' &&
+  row.extraInputs.agglayerExitTxHash === undefined &&
+  !row.extraInputs.agglayerExitTxHashUnavailable &&
+  !row.extraInputs.agglayerExitUnfiled &&
+  row.neverCommittedAt === undefined &&
+  row.preSubmitStop !== true &&
+  row.preSubmitKill !== true &&
+  Boolean(row.requestBytes?.length);
+
+const hasLegacySepoliaRequestBytes = (row: ITransaction): boolean => {
+  if (
+    row.restoredFromBackup === true ||
+    row.status === ITransactionStatus.Completed ||
+    row.neverCommittedAt !== undefined ||
+    row.type !== 'bridged-send' ||
+    row.extraInputs?.provider !== 'usdcx'
+  ) {
+    return false;
+  }
+  if (row.firstInitiatedAt === undefined || !row.requestBytes?.length) return false;
+  if (row.attemptId !== undefined || row.submitEvidence?.length) return false;
+  if (
+    row.preSubmitKill === true ||
+    row.preSubmitStop === true ||
+    row.error === STALE_PROOF_ERROR ||
+    row.error === PROOF_FRESHNESS_UNKNOWN_ERROR
+  ) {
+    return false;
+  }
+  const operation: unknown = Reflect.get(row.extraInputs, 'bridgeOperation');
+  if (operation && typeof operation === 'object' && Reflect.get(operation, 'sepoliaBurn') !== undefined) {
+    return false;
+  }
+  if (row.extraInputs.destinationNetwork !== SEPOLIA_CHAIN_ID) return false;
+  const usdcxBurn: unknown = Reflect.get(row.extraInputs, 'usdcxBurn');
+  const sourceNetwork: unknown =
+    usdcxBurn && typeof usdcxBurn === 'object' ? Reflect.get(usdcxBurn, 'sourceNetwork') : undefined;
+  const review: unknown = operation && typeof operation === 'object' ? Reflect.get(operation, 'review') : undefined;
+  const route: unknown = review && typeof review === 'object' ? Reflect.get(review, 'route') : undefined;
+  const recovery: unknown = route && typeof route === 'object' ? Reflect.get(route, 'recovery') : undefined;
+  const recoveryNetwork: unknown =
+    recovery && typeof recovery === 'object' ? Reflect.get(recovery, 'network') : undefined;
+  return (
+    (sourceNetwork !== 'devnet' && sourceNetwork !== 'localnet') ||
+    row.badgeNetwork === 'testnet' ||
+    recoveryNetwork === 'testnet'
+  );
+};
+
+export const needsRetainedRequestBytes = (row: ITransaction): boolean =>
+  (isUnresolvedRecoveryCrossing(row) && hasRequeueableRequestBytes(row)) ||
+  needsAgglayerExitBackfill(row) ||
+  hasLegacySepoliaRequestBytes(row);
+
+export function serializeRecoveryTransfer(row: ITransaction, nowSeconds?: number): string {
+  const retainRequestBytes = needsRetainedRequestBytes(row);
+  const retainDelegatedDelivery = hasActiveDelegatedDelivery(row, nowSeconds);
+  const {
+    dappOrigins: _origins,
+    resultBytes: _result,
+    delegatedNoteFileBytes,
+    delegatedOutputNotes,
+    requestBytes,
+    ...rest
+  } = row;
+  const compact: Partial<ITransaction> = { ...rest };
+  if (retainRequestBytes && requestBytes !== undefined) compact.requestBytes = requestBytes;
+  if (retainDelegatedDelivery) {
+    if (delegatedNoteFileBytes !== undefined && delegatedNoteFileBytes.length > 0) {
+      compact.delegatedNoteFileBytes = delegatedNoteFileBytes;
+    } else if (delegatedOutputNotes?.length === 1) {
+      compact.delegatedOutputNotes = delegatedOutputNotes;
+    }
+  }
+  return JSON.stringify({
+    ...mapValues(compact, (value, key) => toSerializable(value, key, 0, false, true)),
+    [RECOVERY_ENCODING_KEY]: RECOVERY_ENCODING_V2
+  });
 }
 
 export function deserializeRecoveryTransfers(
@@ -1410,7 +1613,21 @@ export function deserializeRecoveryTransfers(
   canRestore: (accountId: string) => boolean
 ): ITransaction[] {
   return Object.entries(transfers).map(([id, value]) => {
-    const row = mapValues(JSON.parse(value), fromSerializable) as unknown as ITransaction;
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Invalid retained transfer');
+    }
+    const hasEncoding = Object.prototype.hasOwnProperty.call(parsed, RECOVERY_ENCODING_KEY);
+    const allowBase64Bytes = hasEncoding && Reflect.get(parsed, RECOVERY_ENCODING_KEY) === RECOVERY_ENCODING_V2;
+    if (hasEncoding && !allowBase64Bytes) {
+      throw new Error('Invalid retained transfer');
+    }
+    const decoded = Object.fromEntries(
+      Object.entries(parsed)
+        .filter(([key]) => key !== RECOVERY_ENCODING_KEY)
+        .map(([key, entry]) => [key, fromSerializable(entry, key, 0, allowBase64Bytes)])
+    );
+    const row = decoded as unknown as ITransaction;
     if (row.id !== id || typeof row.accountId !== 'string' || !canRestore(row.accountId)) {
       throw new Error('Invalid retained transfer');
     }
@@ -1423,7 +1640,7 @@ export type RecoveryLanding = NonNullable<RowJudgement['landed']> & {
   savedOrder?: Awaited<ReturnType<typeof orderFromSavedRequest>>;
 };
 
-const hasDifferentRecoveryIdentity = (current: ITransaction, retained: ITransaction): boolean =>
+export const hasDifferentRecoveryIdentity = (current: ITransaction, retained: ITransaction): boolean =>
   current.accountId !== retained.accountId ||
   current.type !== retained.type ||
   current.initiatedAt !== retained.initiatedAt ||

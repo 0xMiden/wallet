@@ -2,10 +2,12 @@ import { Buffer } from 'buffer';
 
 import {
   decrypt,
+  decryptBytes,
   decryptJson,
   decryptVaultKeyWithPassword,
   deriveKey,
   encrypt,
+  encryptBytes,
   encryptJson,
   encryptVaultKeyWithPassword,
   exportKey,
@@ -104,6 +106,28 @@ describe('passworder', () => {
       const bad = await deriveKey(await generateKey('b'), generateSalt(), 1000);
       const enc = await encryptJson({ x: 1 }, good);
       await expect(decryptJson(enc, bad)).rejects.toBeTruthy();
+    });
+
+    it('round-trips multi-chunk payloads spanning multiple 0x8000-byte slices', async () => {
+      const derived = await deriveKey(await generateKey('chunk-pw'), generateSalt(), 1000);
+      const payload = { blob: 'a'.repeat(0x8000 * 3 + 17) };
+      const enc = await encryptJson(payload, derived);
+      expect(enc.dt).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+      const dec = await decryptJson(enc, derived);
+      expect(dec).toEqual(payload);
+    });
+  });
+
+  describe('encryptBytes / decryptBytes', () => {
+    it('round-trips empty and multi-chunk Uint8Arrays and rejects wrong key', async () => {
+      const good = await deriveKey(await generateKey('bytes-good'), generateSalt(), 1000);
+      const bad = await deriveKey(await generateKey('bytes-bad'), generateSalt(), 1000);
+      for (const sample of [new Uint8Array(0), Uint8Array.from({ length: 0x8000 * 3 + 17 }, (_, i) => i % 251)]) {
+        const enc = await encryptBytes(sample, good);
+        const dec = await decryptBytes(enc, good);
+        expect(dec).toEqual(sample);
+        await expect(decryptBytes(enc, bad)).rejects.toBeTruthy();
+      }
     });
   });
 
