@@ -63,6 +63,7 @@ import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mo
 import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
 import { ONE_CLICK_EXPIRED_ERROR, OneClickDeadlineError } from 'lib/one-click/deadline';
 import { WalletAccount } from 'lib/shared/types';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { captureDiagnosticLog } from 'lib/telemetry/crash';
 import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { _resetDiagnosticLogLimitsForTest } from 'lib/telemetry/diagnostic-log';
@@ -12174,13 +12175,21 @@ describe('generateTransaction - Guardian routing', () => {
             mockDispatchGuardianPipeline.mockImplementationOnce(async (...a: unknown[]) => {
               const gate = a[6];
               if (typeof gate !== 'function') throw new Error('the leaf got no submit gate');
-              const refusal = await gate().catch((error: Error) => error);
+              let refusal: unknown;
+              try {
+                await gate();
+              } catch (error) {
+                refusal = error;
+              }
+              if (refusal === undefined) throw new Error('expected submit gate to reject');
               // The rejection `dispatchOffscreenWrite` makes of a refused gate; the proxy's own tests pin that shape.
               const rejection = new Error(`Offscreen call 'guardianPipeline' failed: ${String(refusal)}`, {
                 cause: refusal
               });
               markErrorBeforeSubmit(rejection);
-              throw reason === 'wallet_locked' ? Object.assign(rejection, { reason: 'locked' }) : rejection;
+              throw safeOwnDiagnosticData(refusal, 'reason') === 'locked'
+                ? Object.assign(rejection, { reason: 'locked' })
+                : rejection;
             });
           }
           await generateTransactionsLoop(
@@ -12320,6 +12329,50 @@ describe('generateTransaction - Guardian routing', () => {
         expect(row.submitEvidence).toBeUndefined();
       });
 
+      it('does not requeue an acknowledged unproven send retry retaining mayHaveSubmitted with prior-attempt evidence on wallet_locked', async () => {
+        const id = 'crossing-retry-prior-evidence-locked';
+        const { row, client } = await stoppedAtCrossing(false, id, new Error('vault is null'), 'wallet_locked', {
+          type: 'send',
+          secondaryAccountId: 'mtst1qrecipient',
+          faucetId: 'faucet',
+          amount: 1000n,
+          noteType: NoteTypeEnum.Public,
+          requestBytes: new Uint8Array([1, 2, 3]),
+          mayHaveSubmitted: true,
+          submitEvidence: [{ attemptId: 'prior-attempt', capturedAt: 1, source: 'stage' }]
+        });
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(row.status).toBe(ITransactionStatus.Failed);
+        expect(row.lastDeferral).not.toBe('wallet_locked');
+        expect(row.mayHaveSubmitted).toBe(true);
+        expect(row.submitEvidence).toEqual([
+          expect.objectContaining({ attemptId: 'prior-attempt', source: 'stage' }),
+          expect.objectContaining({ attemptId: row.attemptId, source: 'stage', preSubmitEnd: true })
+        ]);
+        expect(
+          (row.submitEvidence as Array<{ attemptId: string; raisedFlag?: boolean }>).find(
+            entry => entry.attemptId === row.attemptId
+          )?.raisedFlag
+        ).toBeUndefined();
+      });
+
+      it('does not requeue a legacy mayHaveSubmitted row after retiring a current-attempt entry without raisedFlag on wallet_locked', async () => {
+        const id = 'crossing-legacy-flag-retired-entry-locked';
+        const { row, client } = await stoppedAtCrossing(false, id, new Error('vault is null'), 'wallet_locked', {
+          type: 'consume',
+          noteId: `note-${id}`,
+          mayHaveSubmitted: true
+        });
+        expect(client.transactions.submitProven).not.toHaveBeenCalled();
+        expect(row.status).toBe(ITransactionStatus.Failed);
+        expect(row.lastDeferral).not.toBe('wallet_locked');
+        expect(row.mayHaveSubmitted).toBe(true);
+        expect(row.submitEvidence).toEqual([
+          expect.objectContaining({ attemptId: row.attemptId, source: 'stage', preSubmitEnd: true })
+        ]);
+        expect((row.submitEvidence as Array<{ raisedFlag?: boolean }>)[0]?.raisedFlag).toBeUndefined();
+      });
+
       it('attempts retirement on SubmitCrossingUnrecordedError in runInlineGuardianLeaf even when retirement fails', async () => {
         jest.spyOn(console, 'warn').mockImplementation(() => {});
         jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -12373,10 +12426,12 @@ describe('generateTransaction - Guardian routing', () => {
         }
         const row = stored(id);
         expect(client.transactions.submitProven).not.toHaveBeenCalled();
-        expect(retireAttempts).toBeGreaterThanOrEqual(1);
+        expect(service.abandonCandidate).not.toHaveBeenCalled();
+        expect(retireAttempts).toBe(2);
         expect(row.status).toBe(ITransactionStatus.Failed);
         expect(row.error).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
         expect(row.mayHaveSubmitted).toBe(true);
+        expect(row.submitEvidence).toEqual([expect.objectContaining({ candidateKept: true })]);
         expect(
           (row.submitEvidence as Array<{ preSubmitEnd?: boolean }> | undefined)?.[0]?.preSubmitEnd
         ).toBeUndefined();
@@ -17396,6 +17451,61 @@ describe('generateTransaction - Guardian routing', () => {
     expect(row.submitEvidence).toEqual([
       expect.objectContaining({ attemptId: row.attemptId, source: 'stage', raisedFlag: true, preSubmitEnd: true })
     ]);
+  });
+
+  it('Guardian switch-guardian: requeue on wallet_locked at retainWalletTransfer clears switchedDirectly and directSwitchReason', async () => {
+    delete process.env.MIDEN_USE_OFFSCREEN_CLIENT;
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { markSubmitGateRecordFailure } = jest.requireActual<
+      typeof import('lib/telemetry/offscreen-guardian-diagnostics')
+    >('lib/telemetry/offscreen-guardian-diagnostics');
+    const { retainWalletTransfer } = await import('../back/storage-recovery');
+    const lockErr = new Error('vault is null');
+    markSubmitGateRecordFailure(lockErr, 'wallet_locked');
+    jest.mocked(retainWalletTransfer).mockRejectedValueOnce(lockErr);
+
+    const txId = 'switch-guardian-direct-inline-locked';
+    txStore.push({
+      id: txId,
+      type: 'switch-guardian',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      initiatedAt: Math.floor(Date.now() / 1000),
+      extraInputs: { newGuardianEndpoint: 'https://new.guardian' },
+      delegateTransaction: false
+    });
+    mockGetOrCreateMultisigService.mockRejectedValue(new Error('Failed to fetch'));
+    mockCreateDirectSwitchRequest.mockResolvedValue({
+      serialize: () => new Uint8Array([2]),
+      authArg: () => undefined
+    });
+    mockIsGuardianAccount.mockResolvedValue(true);
+    const clientApi = makeClientApi(makeResult());
+    mockGetMidenClient.mockResolvedValue({
+      syncState: jest.fn(async () => {}),
+      getAccount: jest.fn(async () => ({ id: () => ({ toString: () => 'guardian-acc' }) })),
+      waitForTransactionCommit: jest.fn(async () => {}),
+      client: clientApi
+    });
+    const provider = {
+      getAccounts: async () => [{ publicKey: 'guardian-acc', coldPublicKey: 'cold-pub', hotPublicKey: 'hot-pub' }],
+      getPublicKeyForCommitment: async () => 'pk',
+      signWord: jest.fn(async () => 'sig')
+    };
+
+    await generateTransactionsLoop(
+      jest.fn(async () => new Uint8Array([1])),
+      false,
+      provider as never
+    );
+
+    expect(clientApi.transactions.submitProven).not.toHaveBeenCalled();
+    const row = txStore.find(r => r.id === txId)!;
+    expect(row).toMatchObject({ status: ITransactionStatus.Queued, lastDeferral: 'wallet_locked' });
+    expect(row.nextEligibleAt).toEqual(expect.any(Number));
+    expect(row.mayHaveSubmitted).toBeUndefined();
+    expect(row.extraInputs).toEqual({ newGuardianEndpoint: 'https://new.guardian' });
   });
 
   // #1644: the offscreen leaf submits only through a gate this worker opens, so the direct switch passes one too.

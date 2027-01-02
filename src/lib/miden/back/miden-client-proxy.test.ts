@@ -6132,6 +6132,7 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     recordFailure: (modules: {
       SubmitCrossingUnrecordedError: typeof import('../sdk/sdk-error-code').SubmitCrossingUnrecordedError;
       markSubmitGateRecordFailure: typeof import('lib/telemetry/offscreen-guardian-diagnostics').markSubmitGateRecordFailure;
+      tagLockedSignReason: typeof import('../transaction/sign-callback').tagLockedSignReason;
     }) => Error,
     reply: { errorName?: string; errorBeforeSubmit: true } = { errorBeforeSubmit: true }
   ) => {
@@ -6140,7 +6141,8 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     const { SubmitCrossingUnrecordedError, isSubmitCrossingUnrecorded } = await import('../sdk/sdk-error-code');
     const { markSubmitGateRecordFailure } = await import('lib/telemetry/offscreen-guardian-diagnostics');
     const { isLockedError } = await import('../transaction/helper');
-    const refusal = recordFailure({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure });
+    const { tagLockedSignReason } = await import('../transaction/sign-callback');
+    const refusal = recordFailure({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure, tagLockedSignReason });
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
       const answer = await handleOffscreenSubmitGate(gateReq(env.op_id));
       const error = answer.ok ? 'the gate opened' : `offscreen submit gate refused: ${answer.error}`;
@@ -6161,7 +6163,22 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     return { error, refusal, locked: isLockedError(error), unrecorded: isSubmitCrossingUnrecorded(error) };
   };
 
-  it('gives a wallet lock at the crossing back to the write as a lock, with its closed reason in the text', async () => {
+  it('gives a locked-tagged wallet lock at the crossing back as a lock, with its closed reason in the text', async () => {
+    const { error, refusal, locked, unrecorded } = await refusedGuardianLeaf(
+      ({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure, tagLockedSignReason }) => {
+        const lock = new Error('vault is null');
+        markSubmitGateRecordFailure(lock, 'wallet_locked');
+        const unrecorded = new SubmitCrossingUnrecordedError('tx-1', lock, 'wallet_locked');
+        tagLockedSignReason(unrecorded, 'locked');
+        return unrecorded;
+      }
+    );
+    expect(error).toMatchObject({ errorBeforeSubmit: true, cause: refusal });
+    expect(String(error)).toContain('could not record its submit crossing (wallet_locked)');
+    expect({ locked, unrecorded }).toEqual({ locked: true, unrecorded: true });
+  });
+
+  it('does not tag an untagged wallet_locked crossing refusal as locked', async () => {
     const { error, refusal, locked, unrecorded } = await refusedGuardianLeaf(
       ({ SubmitCrossingUnrecordedError, markSubmitGateRecordFailure }) => {
         const lock = new Error('vault is null');
@@ -6171,7 +6188,7 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     );
     expect(error).toMatchObject({ errorBeforeSubmit: true, cause: refusal });
     expect(String(error)).toContain('could not record its submit crossing (wallet_locked)');
-    expect({ locked, unrecorded }).toEqual({ locked: true, unrecorded: true });
+    expect({ locked, unrecorded }).toEqual({ locked: false, unrecorded: true });
   });
 
   it('gives any other record failure back as an unrecorded crossing, and never as a lock', async () => {
@@ -6248,7 +6265,7 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     expect(resolveTransactionErrorMessage(error)).toBe(SUBMIT_CROSSING_UNRECORDED_ERROR);
   });
 
-  it('clears a prior submit refusal when a later record attempt starts or succeeds on the same op', async () => {
+  it('clears a prior submit refusal when a later record attempt starts on the same op', async () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
     const { SubmitCrossingUnrecordedError, isSubmitCrossingUnrecorded } = await import('../sdk/sdk-error-code');

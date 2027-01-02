@@ -1863,11 +1863,18 @@ describe('single-key Sepolia signing and the post-proof submit gate', () => {
     txStore.push(structuredClone({ ...row, status: ITransactionStatus.Queued }));
     jest.spyOn(Date, 'now').mockReturnValue(now);
 
+    const { isLockedError } = await import('./helper');
     const compactProvider: GuardianAccountProvider = { ...provider, getAccounts: async () => [] };
+    let gateRefusal: unknown;
     mockProxyNewTransaction.mockImplementationOnce(async (...args: unknown[]) => {
       const gate = args[5] as (() => Promise<boolean>) | undefined;
       expect(typeof gate).toBe('function');
-      await gate!();
+      try {
+        await gate!();
+      } catch (error) {
+        gateRefusal = error;
+        throw error;
+      }
       throw new Error('submit must not run');
     });
 
@@ -1881,6 +1888,7 @@ describe('single-key Sepolia signing and the post-proof submit gate', () => {
 
     const saved = txStore[0] as unknown as ITransaction;
     expect(mockSubmit).not.toHaveBeenCalled();
+    expect(isLockedError(gateRefusal)).toBe(false);
     expect(saved.mayHaveSubmitted).toBe(true);
     expect(saved.submitEvidence).toBeUndefined();
     expect(saved.status).toBe(ITransactionStatus.Failed);

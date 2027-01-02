@@ -610,11 +610,12 @@ const opSubmitRefusals = new Map<string, Error>();
  * health failed in the service-worker listener). Same guard as `handleOffscreenSubmitGate`: only while `op_id`
  * still holds its gate, so the write's `finally` removes it.
  */
-export function recordOffscreenSubmitRefusal(op_id: string, err: unknown): void {
-  if (!opSubmitGates.has(op_id) || !(err instanceof Error)) return;
+export function recordOffscreenSubmitRefusal(op_id: string, err: unknown): boolean {
+  if (!opSubmitGates.has(op_id) || !(err instanceof Error)) return false;
   const reason = readSubmitGateRecordFailureReason(err);
   console.warn(`[submit-gate] op ${op_id} could not record its submit, reason: ${reason}`, err);
   opSubmitRefusals.set(op_id, err);
+  return true;
 }
 
 /**
@@ -626,7 +627,7 @@ function attachSubmitRefusal(err: unknown, op_id: string): void {
   const refusal = opSubmitRefusals.get(op_id);
   if (refusal === undefined || !(err instanceof Error) || !hasErrorBeforeSubmit(err)) return;
   err.cause ??= refusal;
-  if (readSubmitGateRecordFailureReason(refusal) === 'wallet_locked') tagLockedSignReason(err, 'locked');
+  if (safeOwnDiagnosticData(refusal, 'reason') === 'locked') tagLockedSignReason(err, 'locked');
 }
 
 function newOpId(): string {
@@ -1364,9 +1365,9 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
     } catch (err) {
       const reason = verb === 'record' ? readSubmitGateRecordFailureReason(err) : 'other';
       // The reason is a closed code, and the error object shows its causes: this line is how a console tells why.
-      console.warn(`[submit-gate] op ${op_id} could not ${verb} its submit, reason: ${reason}`, err);
-      // Only while the op still holds its gate: the write's `finally` has run otherwise, and nothing would remove it.
-      if (verb === 'record' && opSubmitGates.has(op_id) && err instanceof Error) opSubmitRefusals.set(op_id, err);
+      if (verb !== 'record' || !recordOffscreenSubmitRefusal(op_id, err)) {
+        console.warn(`[submit-gate] op ${op_id} could not ${verb} its submit, reason: ${reason}`, err);
+      }
       return {
         ok: false,
         error: `op ${op_id} could not ${verb} its submit: ${String(err)}`,
@@ -1375,7 +1376,6 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
       };
     }
     if (inFlight.has(op_id)) {
-      if (verb === 'record') opSubmitRefusals.delete(op_id);
       return { ok: true };
     }
     if (verb === 'record') await gate.failClosed?.();

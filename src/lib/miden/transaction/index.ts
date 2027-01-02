@@ -847,6 +847,7 @@ const stageStampFor =
       const tagIfReliable = (err: unknown, reason: OffscreenGuardianSubmitGateFailureReason) => {
         if (detail?.reliable !== false) markSubmitGateRecordFailure(err, reason);
       };
+      let crossingWritten = false;
       try {
         const { assertWalletStorageAvailable } = await import('../storage-health');
         try {
@@ -859,6 +860,7 @@ const stageStampFor =
           await (attempt === undefined
             ? markMayHaveSubmitted(txId)
             : recordSubmitCrossing(txId, detail?.evidence, attempt));
+          crossingWritten = true;
         } catch (err) {
           tagIfReliable(err, 'crossing_write_failed');
           throw err;
@@ -877,12 +879,28 @@ const stageStampFor =
         // A reliable stamp is written in this realm before its submit call, so failing it keeps the write off the
         // network. A replayed one arrives after the fact and can only under-report, which the attempt's catch backs up.
         if (detail?.reliable !== false) {
+          let crossingRetired = !crossingWritten;
+          if (crossingWritten && attempt !== undefined) {
+            try {
+              await markAttemptPreSubmitEndOrThrow(txId, attempt.attemptId);
+              crossingRetired = true;
+            } catch (retireErr) {
+              console.warn(
+                `[submit-evidence] could not retire the unrecorded crossing of attempt ${attempt.attemptId} on ${txId}`,
+                retireErr
+              );
+              crossingRetired = false;
+            }
+          }
           const reason = readSubmitGateRecordFailureReason(err);
           const unrecorded = new SubmitCrossingUnrecordedError(txId, err, reason);
           // The recovery copy needs the vault. A lock that lands here is before the submit, as a lock at the sign is,
           // so the row gets the same tag: the loop puts it back in the queue and does not fail it. Only when an
-          // attempt exists: without one, `markMayHaveSubmitted` left a row-level flag with no entry to retire.
-          if (reason === 'wallet_locked' && attempt !== undefined) tagLockedSignReason(unrecorded, 'locked');
+          // attempt exists and any crossing this stamp wrote is retired: without an attempt, `markMayHaveSubmitted`
+          // left a row-level flag with no entry to retire.
+          if (reason === 'wallet_locked' && attempt !== undefined && crossingRetired) {
+            tagLockedSignReason(unrecorded, 'locked');
+          }
           throw unrecorded;
         }
         console.warn(`Stage stamp '${stage}' for transaction ${txId} failed; ignoring`, err);
@@ -1663,11 +1681,16 @@ async function requeueTransactionForRetry(
         ? { claimedElsewhereCheckUntil: row.claimedElsewhereCheckUntil + cooldownSec }
         : {})
     };
-    // Every caller requeues a pre-submit attempt, so a bridge submit claim never outlives its attempt.
+    // Every caller requeues a pre-submit attempt, so bridge submit claims and direct-switch markers never outlive their attempt.
     await Repo.transactions.where({ id: txId }).modify(tx => {
       const ei: Record<string, unknown> | undefined = tx.extraInputs;
-      if (ei?.submitClaimed === undefined) return false;
-      const { submitClaimed: _claim, ...rest } = ei;
+      if (
+        ei === undefined ||
+        (ei.submitClaimed === undefined && ei.switchedDirectly === undefined && ei.directSwitchReason === undefined)
+      ) {
+        return false;
+      }
+      const { submitClaimed: _claim, switchedDirectly: _switched, directSwitchReason: _switchReason, ...rest } = ei;
       tx.extraInputs = rest;
       return undefined;
     });
@@ -7496,7 +7519,9 @@ const generateGuardianTransaction = async (
     // finish before `gateShut` or `markKilledBeforeSubmit` takes effect (#2325).
     const rawGateShut = offscreenDispatched && !submitGate.opened();
     const preSubmitConfirmed =
-      (hasErrorBeforeSubmit(error) && (offscreenDispatched || !isPostStampBridgeVeto(error))) ||
+      (hasErrorBeforeSubmit(error) &&
+        (offscreenDispatched ||
+          (!isPostStampBridgeVeto(error) && !(submitStageRecorded && isSubmitCrossingUnrecorded(error))))) ||
       rawGateShut ||
       inlineSubmitNotReached ||
       isKilledBeforeSubmit(error) ||
@@ -7546,7 +7571,8 @@ const generateGuardianTransaction = async (
       !inlineSubmitNotReached &&
       !isKilledBeforeSubmit(error) &&
       (isKilledPipeline(error) ||
-        (submitStageRecorded && (!hasErrorBeforeSubmit(error) || isPostStampBridgeVeto(error))) ||
+        (submitStageRecorded &&
+          (!hasErrorBeforeSubmit(error) || isPostStampBridgeVeto(error) || isSubmitCrossingUnrecorded(error))) ||
         (offscreenDispatched && !hasErrorBeforeSubmit(error)));
     if (keptForVerdict) {
       // Recorded plain with its proposal's stamps and this attempt's id: the next proposal's settlement gate waits on
@@ -8080,11 +8106,11 @@ export const generateTransactionsLoop = async (
 
     // Exclude Sepolia burns: unlock rotates `unlockId`, invalidating the burn's review.
     // Never requeue an attempt that already crossed submit, kept a Guardian candidate,
-    // or carries a row-level `mayHaveSubmitted` flag without attempt evidence.
+    // or a row that carries `mayHaveSubmitted`.
     if (
       !abandoned &&
       !attemptHasCrossedOrKeptCandidate(currentRow, nextTransaction.attemptId) &&
-      !(currentRow?.mayHaveSubmitted === true && !currentRow.submitEvidence?.length) &&
+      currentRow?.mayHaveSubmitted !== true &&
       !isSepoliaBurn(nextTransaction) &&
       isLockedError(e)
     ) {
