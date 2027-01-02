@@ -121,7 +121,7 @@ import {
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
 import { beginBackgroundExecution } from 'lib/mobile/background-execution';
-import { setRunningTimeout } from 'lib/mobile/background-time';
+import { runningNow, setRunningTimeout } from 'lib/mobile/background-time';
 import {
   assertOneClickDeadline,
   assertOneClickFundingDeadlineMatches,
@@ -391,7 +391,12 @@ import {
   withWasmClientLock,
   withWasmLockWatchdogPaused
 } from '../sdk/miden-client';
-import { getRealmReaderClient, proveDelegated, type PswapConsumeRequestInputs } from '../sdk/miden-client-interface';
+import {
+  getRealmReaderClient,
+  isDelegatedProveTimeoutError,
+  proveDelegated,
+  type PswapConsumeRequestInputs
+} from '../sdk/miden-client-interface';
 import { buildNativeProverCallback } from '../sdk/native-prover-mobile';
 import { classifyPreflightSyncError } from '../sdk/preflight-sync-error';
 import { getUnsettledChainTipReadCount, isPswapReadUnsettledError, readChainTip } from '../sdk/pswap-order-note';
@@ -4268,22 +4273,26 @@ const runGuardianPipeline = async (
     // deserialize on whatever the eviction had since handed to a successor.
     await setStage('executing');
     assertStillHoldingLock(hold, 'after the client build and the executing stage write');
-    const executeAtTip = async () => {
+    const executeAtTip = async (recordLeg: ProofPass['recordLeg']) => {
+      const prepareTipStartedAt = runningNow();
       await prepareGuardianTipExecution(midenClient.client, tr, () =>
         assertStillHoldingLock(hold, 'while preparing tip execution')
       );
+      recordLeg('prepare_tip', runningNow() - prepareTipStartedAt);
       assertStillHoldingLock(hold, 'before executing at the tip');
       const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
       assertStillHoldingLock(hold, 'after exact Guardian authorization verification');
       execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
+      const executeStartedAt = runningNow();
       const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
+      recordLeg('execute_request', runningNow() - executeStartedAt);
       assertStillHoldingLock(hold, 'after executing at the tip');
       assertIgnoredInputNotesConsumed(tr, () => executed.result.executedTransaction());
       return { executed, canarySubmitDeadline };
     };
-    const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed }: ProofPass) => {
+    const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed, recordLeg }: ProofPass) => {
       // Marked only here: a stage the offscreen copy posts never authors the row's stage, so it has none to misread.
-      const { executed: executedTx, canarySubmitDeadline } = await executeAtTip().catch((error: unknown) => {
+      const { executed: executedTx, canarySubmitDeadline } = await executeAtTip(recordLeg).catch((error: unknown) => {
         throw reexecuting ? markFailedReexecution(error) : error;
       });
       // Same pre-submit checks as the offscreen copy of this pipeline: an eviction
@@ -4316,9 +4325,11 @@ const runGuardianPipeline = async (
         // Local proving is deliberately unbounded - pause the lock watchdog for
         // its duration, exactly like proveWithFallback's local attempts (#775).
         const localStartedAt = performance.now();
+        const localProveLegStartedAt = runningNow();
         let provePending = true;
         try {
           provenTx = await withWasmLockWatchdogPaused(() => executedTx.prove({ prover: localProver }), hold);
+          recordLeg('prove_local', runningNow() - localProveLegStartedAt);
           provePending = false;
           reportProve({ startedAt: localStartedAt, step: 'prove_local' });
         } catch (proveError) {
@@ -4350,6 +4361,13 @@ const runGuardianPipeline = async (
         // health - and this fallback exists precisely BECAUSE delegated proving was
         // failing under load, so it is the last path that should be silent about it.
         const proveStartedAt = performance.now();
+        let activeDelegatedStart: number | undefined;
+        let anyDelegatedProverAvailable = false;
+        const flushActiveDelegatedLeg = () => {
+          if (activeDelegatedStart === undefined) return;
+          recordLeg('prove_delegated', runningNow() - activeDelegatedStart);
+          activeDelegatedStart = undefined;
+        };
         let delegatedPending = true;
         try {
           // Safe to bound here in the strongest sense available: this pipeline drives
@@ -4361,13 +4379,26 @@ const runGuardianPipeline = async (
           // deadline below rather than proving in seconds (#718). A prove a freeze broke is
           // re-proved remotely once, and never once this hold is gone (#473).
           provenTx = await proveDelegated(
-            delegatedProver => executedTx.prove(delegatedProver ? { prover: delegatedProver } : {}),
+            delegatedProver => {
+              if (delegatedProver) {
+                anyDelegatedProverAvailable = true;
+                activeDelegatedStart = runningNow();
+              } else {
+                activeDelegatedStart = undefined;
+              }
+              return executedTx.prove(delegatedProver ? { prover: delegatedProver } : {});
+            },
             'Delegated guardian prove',
-            () => assertStillHoldingLock(hold, 'before the remote re-prove')
+            () => {
+              assertStillHoldingLock(hold, 'before the remote re-prove');
+              flushActiveDelegatedLeg();
+            }
           );
+          flushActiveDelegatedLeg();
           delegatedPending = false;
           reportProve({ startedAt: proveStartedAt, step: 'prove_delegate' });
         } catch (proveError) {
+          flushActiveDelegatedLeg();
           escaped = undefined;
           annotateGuardianProving(proveError, undefined);
           // The delegated prove was the longest parking await in this hold, and the
@@ -4384,7 +4415,13 @@ const runGuardianPipeline = async (
             throw proveError;
           }
           console.warn('Delegated guardian prove failed; retrying with local prover', proveError);
-          delegatedProveFailed();
+          delegatedProveFailed(
+            !anyDelegatedProverAvailable
+              ? 'remote_unavailable'
+              : isDelegatedProveTimeoutError(proveError)
+                ? 'timeout'
+                : 'error'
+          );
           // The outage the fallback is covering for. `proveWithFallback` marks this
           // too, and without it a prover failing only on guardian operations would
           // raise no banner and produce no `service_prover` event.
@@ -4399,8 +4436,10 @@ const runGuardianPipeline = async (
             throw error;
           }
           let fallbackPending = true;
+          const fallbackProveLegStartedAt = runningNow();
           try {
             provenTx = await withWasmLockWatchdogPaused(() => executedTx.prove({ prover: fallbackProver }), hold);
+            recordLeg('prove_local', runningNow() - fallbackProveLegStartedAt);
             fallbackPending = false;
             reportProve({ startedAt: proveStartedAt, step: 'prove_fallback' });
           } catch (fallbackError) {
@@ -4437,6 +4476,7 @@ const runGuardianPipeline = async (
       getUnsettledTipReads: getUnsettledChainTipReadCount,
       assertLive: () => assertStillHoldingLock(hold, 'after reading the chain tip'),
       budgetMs: INLINE_PROOF_BUDGET_MS,
+      preferDelegated: Boolean(delegateTransaction),
       submitGate: {
         commit: async proven => {
           if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
