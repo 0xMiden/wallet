@@ -120,7 +120,7 @@ test.describe('Storage Journal Capacity', () => {
           initiatedAt: now - 300_000,
           completedAt: now - 299_900,
           displayIcon: 'SEND',
-          requestBytes: new Array<number>(200).fill(7)
+          requestBytes: new Array<number>(50).fill(7)
         };
         const legacyOrderSwap = {
           id: 'legacy-order-swap',
@@ -159,8 +159,8 @@ test.describe('Storage Journal Capacity', () => {
         };
 
         // Strictly below the 4 MiB extension cap so StorageJournal.current() accepts the read,
-        // yet close enough that appending the real send row crosses 4 MiB and runs compaction + eviction.
-        const targetBytes = EXTENSION_JOURNAL_MAX_BYTES - 1024;
+        // yet close enough that appending the real send row crosses 4 MiB even after Step 1 compaction.
+        const targetBytes = EXTENSION_JOURNAL_MAX_BYTES - 64;
         const built = snapshotWithPaddedRow(
           {
             ...current.snapshot,
@@ -192,6 +192,7 @@ test.describe('Storage Journal Capacity', () => {
         injectedHead = written.head;
       });
 
+      let sentRowId: string | undefined;
       await steps.step('send_public_note_a_to_b', async () => {
         beforeSend = await snapshotTransfer(
           { page: walletA.page, label: 'A' },
@@ -199,21 +200,50 @@ test.describe('Storage Journal Capacity', () => {
           TOKEN,
           TOKEN_DECIMALS
         );
-        await walletA.sendTokens({
-          recipientAddress: addressB!,
-          amount: SEND_AMOUNT,
-          tokenSymbol: TOKEN,
-          isPrivate: false
-        });
+        await walletA.sendTokens(
+          {
+            recipientAddress: addressB!,
+            amount: SEND_AMOUNT,
+            tokenSymbol: TOKEN,
+            isPrivate: false
+          },
+          rowId => {
+            sentRowId = rowId;
+          }
+        );
+        expect(sentRowId).toEqual(expect.any(String));
       });
 
       await steps.step('verify_post_send_journal_fit', async () => {
+        // Poll the lightweight integer head before decrypting the full ~4 MiB journal once.
         await expect
-          .poll(async () => (await readRecoveryJournal(walletA.page, NETWORK, PASSWORD)).head)
+          .poll(
+            async () => {
+              const head = (await walletA.dumpChromeStorage())[RECOVERY_HEAD_KEY];
+              return typeof head === 'number' && Number.isSafeInteger(head) ? head : 0;
+            },
+            { timeout: 300_000, intervals: [1_000] }
+          )
           .toBeGreaterThan(injectedHead);
+
+        await expect
+          .poll(
+            async () => {
+              const sample = await readRecoveryJournal(walletA.page, NETWORK, PASSWORD);
+              const raw = sample.snapshot.transfers[sentRowId!];
+              if (!raw) return false;
+              const parsed = JSON.parse(raw) as { mayHaveSubmitted?: unknown };
+              return parsed.mayHaveSubmitted === true;
+            },
+            { timeout: 300_000, intervals: [1_000] }
+          )
+          .toBe(true);
 
         const after = await readRecoveryJournal(walletA.page, NETWORK, PASSWORD);
         expect(after.head).toBeGreaterThan(injectedHead);
+        const sentRaw = after.snapshot.transfers[sentRowId!];
+        expect(sentRaw).toBeDefined();
+        expect((JSON.parse(sentRaw!) as { mayHaveSubmitted?: unknown }).mayHaveSubmitted).toBe(true);
         expect(after.byteLength).toBeGreaterThan(DEFAULT_JOURNAL_MAX_BYTES);
         expect(after.byteLength).toBeLessThanOrEqual(EXTENSION_JOURNAL_MAX_BYTES);
 
