@@ -424,9 +424,12 @@ import {
   markInsideSubmitLeaf,
   markKilledBeforeSubmit,
   markLockEvictedError,
+  markSubmitCrossingState,
+  readSubmitCrossingState,
   rethrowTrapOrKill,
   someInCauseChain,
-  SubmitCrossingUnrecordedError
+  SubmitCrossingUnrecordedError,
+  type SubmitCrossingState
 } from '../sdk/sdk-error-code';
 import { recordServiceAccountReadError } from '../sdk/service-account-read-error';
 import { readSubmitEvidence } from '../sdk/submit-evidence';
@@ -833,6 +836,12 @@ const attemptContextOf = (transaction: ITransaction, guardianProposalNonce?: num
 const isConfirmedKill = (error: unknown): boolean =>
   isLockEvictedError(error) || isOperationAbortedError(error) || isClientTerminatedKill(error);
 
+const hasUnretiredSubmitCrossing = (error: unknown): boolean => {
+  if (!isSubmitCrossingUnrecorded(error)) return false;
+  const state = readSubmitCrossingState(error);
+  return state === undefined || state === 'unretired';
+};
+
 const stageStampFor =
   (
     txId: string,
@@ -879,26 +888,27 @@ const stageStampFor =
         // A reliable stamp is written in this realm before its submit call, so failing it keeps the write off the
         // network. A replayed one arrives after the fact and can only under-report, which the attempt's catch backs up.
         if (detail?.reliable !== false) {
-          let crossingRetired = !crossingWritten;
+          let crossingState: SubmitCrossingState = crossingWritten ? 'unretired' : 'unwritten';
           if (crossingWritten && attempt !== undefined) {
             try {
               await markAttemptPreSubmitEndOrThrow(txId, attempt.attemptId);
-              crossingRetired = true;
+              crossingState = 'retired';
             } catch (retireErr) {
               console.warn(
                 `[submit-evidence] could not retire the unrecorded crossing of attempt ${attempt.attemptId} on ${txId}`,
                 retireErr
               );
-              crossingRetired = false;
+              crossingState = 'unretired';
             }
           }
           const reason = readSubmitGateRecordFailureReason(err);
           const unrecorded = new SubmitCrossingUnrecordedError(txId, err, reason);
+          markSubmitCrossingState(unrecorded, crossingState);
           // The recovery copy needs the vault. A lock that lands here is before the submit, as a lock at the sign is,
           // so the row gets the same tag: the loop puts it back in the queue and does not fail it. Only when an
           // attempt exists and any crossing this stamp wrote is retired: without an attempt, `markMayHaveSubmitted`
           // left a row-level flag with no entry to retire.
-          if (reason === 'wallet_locked' && attempt !== undefined && crossingRetired) {
+          if (reason === 'wallet_locked' && attempt !== undefined && crossingState !== 'unretired') {
             tagLockedSignReason(unrecorded, 'locked');
           }
           throw unrecorded;
@@ -986,7 +996,11 @@ const offscreenSubmitGate = (
         try {
           await stamp('submitting', { evidence });
         } catch (error) {
-          if (settled || hasErrorBeforeSubmit(error)) await retireBestEffort();
+          if (isSubmitCrossingUnrecorded(error)) {
+            if (hasUnretiredSubmitCrossing(error)) await retireBestEffort();
+          } else if (settled || hasErrorBeforeSubmit(error)) {
+            await retireBestEffort();
+          }
           throw error;
         }
         opened = true;
@@ -4777,7 +4791,7 @@ const runInlineGuardianLeaf = async ({
       let preSubmitCleanlyRetired = !submittingStampInFlight;
       if (
         preSubmitCleanlyRetired &&
-        (submittingStampCompleted || isPostStampBridgeVeto(error) || isSubmitCrossingUnrecorded(error)) &&
+        (submittingStampCompleted || isPostStampBridgeVeto(error) || hasUnretiredSubmitCrossing(error)) &&
         !submittingRetracted
       ) {
         if (attemptId === undefined) {
@@ -4789,7 +4803,7 @@ const runInlineGuardianLeaf = async ({
             onSubmittingStageRetracted?.();
           } catch {
             preSubmitCleanlyRetired = false;
-            if (isPostStampBridgeVeto(error) || isSubmitCrossingUnrecorded(error)) onSubmittingStageRecorded?.();
+            if (isPostStampBridgeVeto(error) || hasUnretiredSubmitCrossing(error)) onSubmittingStageRecorded?.();
           }
         }
       }
@@ -7677,7 +7691,9 @@ const generateGuardianTransaction = async (
           error: abandonError
         });
         if (
-          (hasErrorBeforeSubmit(error) && (offscreenDispatched || !isPostStampBridgeVeto(error))) ||
+          (hasErrorBeforeSubmit(error) &&
+            (offscreenDispatched ||
+              (!isPostStampBridgeVeto(error) && !(submitStageRecorded && isSubmitCrossingUnrecorded(error))))) ||
           gateShut ||
           inlineSubmitNotReached ||
           isKilledBeforeSubmit(error) ||

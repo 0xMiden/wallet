@@ -1407,6 +1407,42 @@ describe('MultisigService.executeViaGuardian', () => {
     expect(unrecordedBefore.multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
     expect(retractUnrecorded).toHaveBeenCalledTimes(1);
 
+    const { markSubmitCrossingState } = await import('../sdk/sdk-error-code');
+    for (const [state, expectedRetracts] of [
+      ['unwritten', 0],
+      ['retired', 0],
+      ['unretired', 1]
+    ] as const) {
+      const taggedErr = new SubmitCrossingUnrecordedError('tx-1', new Error('journal full'), 'retain_journal_capacity');
+      markSubmitCrossingState(taggedErr, state);
+      const retractTagged = jest.fn(async () => undefined);
+      const taggedBefore = makeService({
+        requestGuardianExecution: jest.fn(async () => {
+          try {
+            await taggedBefore.guardianClient.executeDeltaProposal('0xacc', '0xabc');
+          } catch (err) {
+            throw new GuardianExecutionInDoubtError({
+              proposalId: '0xabc',
+              pendingTransactionId: `0xpending-${state}`,
+              cause: err
+            });
+          }
+          return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+        })
+      });
+      await expect(
+        taggedBefore.service.executeViaGuardian(makeProposal('p2id'), {
+          onBeforeExecute: async () => {
+            throw taggedErr;
+          },
+          onExecuteNotSubmitted: retractTagged
+        })
+      ).rejects.toBe(taggedErr);
+      expect(taggedBefore.guardianClient.executeDeltaProposal).not.toHaveBeenCalled();
+      expect(taggedBefore.multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
+      expect(retractTagged).toHaveBeenCalledTimes(expectedRetracts);
+    }
+
     // Rolled-back failed execution retracts the crossing.
     const rolledBack = makeService({
       waitForGuardianExecution: jest.fn(async () => ({

@@ -143,6 +143,7 @@ import {
   isPipelineKillLink,
   isSubmitCrossingUnrecorded,
   isWasmTrap,
+  readSubmitCrossingState,
   readWasmHandle,
   rethrowTrapOrKill,
   someInCauseChain
@@ -2021,7 +2022,13 @@ export class MultisigService {
                       crossingRecorded = true;
                     } catch (beforeError) {
                       preExecuteFailed = true;
-                      if (isSubmitCrossingUnrecorded(beforeError)) crossingRecorded = true;
+                      const crossingState = readSubmitCrossingState(beforeError);
+                      if (
+                        isSubmitCrossingUnrecorded(beforeError) &&
+                        (crossingState === undefined || crossingState === 'unretired')
+                      ) {
+                        crossingRecorded = true;
+                      }
                       throw beforeError;
                     }
                   }

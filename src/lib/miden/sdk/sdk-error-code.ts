@@ -513,6 +513,31 @@ export class SubmitCrossingUnrecordedError extends Error {
   }
 }
 
+export type SubmitCrossingState = 'unwritten' | 'retired' | 'unretired';
+
+const submitCrossingStates = new WeakMap<object, SubmitCrossingState>();
+
+/** Record whether a `SubmitCrossingUnrecordedError`'s crossing was unwritten, retired, or left unretired. */
+export function markSubmitCrossingState(err: unknown, state: SubmitCrossingState): void {
+  if (typeof err === 'object' && err !== null) {
+    submitCrossingStates.set(err, state);
+  }
+}
+
+/** Read the crossing retirement state recorded via {@link markSubmitCrossingState}, walking the cause chain. */
+export function readSubmitCrossingState(err: unknown): SubmitCrossingState | undefined {
+  let state: SubmitCrossingState | undefined;
+  someInCauseChain(err, link => {
+    const found = submitCrossingStates.get(link);
+    if (found !== undefined) {
+      state = found;
+      return true;
+    }
+    return false;
+  });
+  return state;
+}
+
 /** A failed crossing write anywhere in `err`'s cause chain: never a prover failure, however a caller wrapped it. */
 export function isSubmitCrossingUnrecorded(err: unknown): boolean {
   return someInCauseChain(err, link => link instanceof SubmitCrossingUnrecordedError);
