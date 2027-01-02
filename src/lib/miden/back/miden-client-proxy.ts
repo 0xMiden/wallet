@@ -1377,6 +1377,9 @@ export async function handleOffscreenSubmitGate(
     run = () => gate(msg.evidence);
     verb = 'record';
     recordGen = expectedRecordGen ?? beginOffscreenSubmitRecord(op_id);
+    if (recordGen !== undefined && opSubmitRefusalGens.get(op_id) !== recordGen) {
+      return { ok: false, error: `op ${op_id} record attempt was superseded`, reason: 'other' };
+    }
   }
   const task = (async (): Promise<OffscreenSubmitGateResponse> => {
     let allowed: boolean;
@@ -1395,7 +1398,10 @@ export async function handleOffscreenSubmitGate(
         reason
       };
     }
-    if (verb === 'record' && recordGen !== undefined && opSubmitRefusalGens.get(op_id) === recordGen) {
+    if (
+      verb === 'record' &&
+      ((allowed && inFlight.has(op_id)) || (recordGen !== undefined && opSubmitRefusalGens.get(op_id) === recordGen))
+    ) {
       opSubmitRefusals.delete(op_id);
     }
     if (!allowed) {

@@ -6423,6 +6423,95 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
     await postTakePending;
   });
 
+  it('clears a newer refusal when an active record opens the gate, keeps it on already_settled, and rejects a superseded recordGen', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const {
+      beginOffscreenSubmitRecord,
+      dispatchGuardianPipeline,
+      handleOffscreenSubmitGate,
+      recordOffscreenSubmitRefusal
+    } = await loadProxy(true);
+    const { SubmitCrossingUnrecordedError, isSubmitCrossingUnrecorded } = await import('../sdk/sdk-error-code');
+    const { markSubmitGateRecordFailure } = await import('lib/telemetry/offscreen-guardian-diagnostics');
+    const { isLockedError } = await import('../transaction/helper');
+    const { tagLockedSignReason } = await import('../transaction/sign-callback');
+
+    const makeLockedRefusal = (txId: string) => {
+      const lock = new Error('vault is null');
+      markSubmitGateRecordFailure(lock, 'wallet_locked');
+      const err = new SubmitCrossingUnrecordedError(txId, lock, 'wallet_locked');
+      tagLockedSignReason(err, 'locked');
+      return err;
+    };
+
+    for (const firstOutcome of ['ok', 'already_settled'] as const) {
+      let resolveFirst!: (allowed: boolean) => void;
+      const gate = jest.fn<Promise<boolean>, []>().mockImplementationOnce(
+        () =>
+          new Promise<boolean>(resolve => {
+            resolveFirst = resolve;
+          })
+      );
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+        const gen1 = beginOffscreenSubmitRecord(env.op_id);
+        const firstPending = handleOffscreenSubmitGate(gateReq(env.op_id), gen1);
+        const gen2 = beginOffscreenSubmitRecord(env.op_id);
+        expect(gen1).toBeDefined();
+        expect(gen2).toBeDefined();
+        expect(recordOffscreenSubmitRefusal(env.op_id, makeLockedRefusal(env.op_id), gen2)).toBe(true);
+        resolveFirst(firstOutcome === 'ok');
+        expect(await firstPending).toMatchObject(
+          firstOutcome === 'ok' ? { ok: true } : { ok: false, reason: 'already_settled' }
+        );
+        return { ok: false, op_id: env.op_id, error: 'later non-lock failure', errorBeforeSubmit: true };
+      });
+      const settled = dispatchGuardianPipeline(
+        'acc',
+        trBytes(),
+        false,
+        jest.fn(async () => new Uint8Array()),
+        undefined,
+        undefined,
+        gate
+      ).catch((error: unknown) => error);
+      await flush();
+      fireReady();
+      const error = (await settled) as Error;
+      expect(error.cause === undefined).toBe(firstOutcome === 'ok');
+      expect(isLockedError(error)).toBe(firstOutcome !== 'ok');
+      expect(isSubmitCrossingUnrecorded(error)).toBe(firstOutcome !== 'ok');
+    }
+
+    const supersededGate = jest.fn(async () => true);
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const oldGen = beginOffscreenSubmitRecord(env.op_id);
+      const newGen = beginOffscreenSubmitRecord(env.op_id);
+      expect(oldGen).toBeDefined();
+      expect(newGen).toBeDefined();
+      expect(await handleOffscreenSubmitGate(gateReq(env.op_id), oldGen)).toMatchObject({
+        ok: false,
+        reason: 'other'
+      });
+      expect(supersededGate).not.toHaveBeenCalled();
+      return { ok: false, op_id: env.op_id, error: 'later non-lock failure', errorBeforeSubmit: true };
+    });
+    const supersededSettled = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      supersededGate
+    ).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    const supersededError = (await supersededSettled) as Error;
+    expect(supersededError.cause).toBeUndefined();
+    expect(isLockedError(supersededError)).toBe(false);
+    expect(isSubmitCrossingUnrecorded(supersededError)).toBe(false);
+  });
+
   it('refuses an op that is no longer in flight, and never asks its gate', async () => {
     const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
     const submitGate = jest.fn(async () => true);
